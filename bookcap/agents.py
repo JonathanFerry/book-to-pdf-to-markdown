@@ -212,8 +212,42 @@ def record_session_usage(ledger: Path, stage: str, tokens: int, duration_s: floa
            "note": note, "cost_usd_api_rate": None}
     if transcript and task_root:
         rec["audit"] = audit_transcript_file(Path(transcript), task_root)
+        c = transcript_cost(Path(transcript))
+        rec.update(requests=c["requests"], output_tokens=c["output"], cache_read_tokens=c["cache_read"],
+                   cost_usd_api_rate=c["usd"], cost_basis="transcript usage at API rates")
     append_jsonl(ledger, rec)
     return rec
+
+
+# API-rate prices per token (USD) for the cost estimate of session-runner agents; the cli runner reports its own.
+PRICES = {"claude-opus-5-5": {"in": 4e-6, "out": 20e-6, "cache_read": 0.2e-6, "cache_write_5m": 5e-6, "cache_write_1h": 8e-6}}
+
+
+def transcript_cost(path: Path) -> dict:
+    """Tokens and an API-rate estimate from an agent transcript's per-request usage (each request counted once)."""
+    seen, t = set(), {"requests": 0, "input": 0, "output": 0, "cache_read": 0, "cache_write_5m": 0, "cache_write_1h": 0, "usd": 0.0}
+    for line in Path(path).read_text(encoding="utf-8", errors="ignore").splitlines():
+        try:
+            x = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        m = x.get("message") or {}
+        if x.get("type") != "assistant" or not m.get("usage") or m.get("id") in seen:
+            continue
+        seen.add(m.get("id"))
+        u = m["usage"]
+        price = PRICES.get(m.get("model", ""), PRICES["claude-opus-5-5"])
+        w1 = (u.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0
+        w5 = (u.get("cache_creation_input_tokens") or 0) - w1
+        vals = {"input": u.get("input_tokens") or 0, "output": u.get("output_tokens") or 0,
+                "cache_read": u.get("cache_read_input_tokens") or 0, "cache_write_5m": w5, "cache_write_1h": w1}
+        t["requests"] += 1
+        for k, v in vals.items():
+            t[k] += v
+        t["usd"] += (vals["input"] * price["in"] + vals["output"] * price["out"] + vals["cache_read"] * price["cache_read"]
+                     + w5 * price["cache_write_5m"] + w1 * price["cache_write_1h"])
+    t["usd"] = round(t["usd"], 2)
+    return t
 
 
 def write_json_safely(path: Path, obj) -> None:

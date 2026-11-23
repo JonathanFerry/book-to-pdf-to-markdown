@@ -82,7 +82,7 @@ def yaml_value(v) -> str:
     if isinstance(v, (int, float)) and not isinstance(v, bool):
         return str(v)
     s = str(v)
-    if re.fullmatch(r"[A-Za-z0-9_.-]+", s) and not re.fullmatch(r"\d{4}", s):
+    if re.fullmatch(r"[A-Za-z0-9_.-]+", s) and not re.fullmatch(r"\d{4}|\d+\.\d+", s):
         return s
     return '"' + s.replace('"', "'") + '"'
 
@@ -174,7 +174,8 @@ class Producer:
                     if not changed:
                         break
                     problems = self.stage_recheck(r)
-                    if not any(p.get("severity") == "significant" for p in problems):
+                    # a second (final) round fixes what the recheck found; readability-only notes don't need one
+                    if not any(p.get("severity") in ("significant", "minor", "citation") for p in problems):
                         break
                 return self.stage_decide()
             except AwaitingAgent as e:
@@ -371,7 +372,7 @@ class Producer:
         if r == 1:
             return read_json(self.qc / "validation.json")["issues"]
         rc = read_json(self.qc / f"recheck_{r - 1}.json") or {}
-        return [p for p in rc.get("problems", []) if p.get("severity") in ("significant", "minor", "citation")]
+        return [p for p in rc.get("problems", []) if p.get("severity") in ("significant", "minor", "citation", "readability")]
 
     def stage_correct(self, r: int) -> bool:
         """Returns True when the round changed the summary (a recheck is then due)."""
@@ -474,6 +475,9 @@ class Producer:
             fixed_later = {d.get("finding") for d in (read_json(self.qc / f"corrections_round{last_r + 1}.json") or {}).get("decisions", [])
                            if d.get("decision") in ("fixed", "rejected")}
             open_sig += [p.get("id") for p in rc.get("problems", []) if p.get("severity") == "significant" and p.get("id") not in fixed_later]
+            open_minor = [p for p in rc.get("problems", []) if p.get("severity") != "significant" and p.get("id") not in fixed_later]
+        else:
+            open_minor = []
         text = fm_set(self.summary.read_text(encoding="utf-8"),
                       {"validation_status": "provisional", "validation_rounds": 1 + len(rechecks), "accepted_issues": accepted})
         atomic_write_text(self.summary, text)
@@ -488,28 +492,36 @@ class Producer:
             blocking.append(f"chapter(s) still missing: {', '.join(missing)}")
         if self.st("source").get("extraction_status") == "unverified":
             blocking.append("the source is unverified")
-        review = self.review_md(val, decisions, final, open_sig, accepted, blocking)
+        if not last_r:
+            open_minor = []
+        review = self.review_md(val, decisions, final, open_sig, accepted, blocking, open_minor)
         atomic_write_text(self.p / "REVIEW.md", review)
         if blocking:
             text = fm_set(text, {"validation_status": "incomplete"})
             atomic_write_text(self.summary, text)
             self.done("decide", outcome="incomplete", blocking=blocking)
             return self.hold("; ".join(blocking), f"Read {self.p / 'REVIEW.md'}; fix and `bookcap produce <book> --redo correct-1`, or accept.")
-        self.done("decide", outcome="ready", accepted_issues=accepted, summary_sha256=sha256_file(self.summary))
+        self.done("decide", outcome="ready", accepted_issues=accepted, summary_sha256=sha256_file(self.summary),
+                  open_minor=[p.get("id") for p in open_minor])
         b.advance_to("READY_FOR_APPROVAL", "quality control passed")
         b.m["summary"] = {"path": str(self.summary), "sha256": sha256_file(self.summary), "status": "provisional", "recorded": now_iso()}
         b.save()
         self.log(f"READY_FOR_APPROVAL: review {self.p / 'REVIEW.md'}")
         return b.state
 
-    def review_md(self, val, decisions, final, open_sig, accepted, blocking) -> str:
+    def review_md(self, val, decisions, final, open_sig, accepted, blocking, open_minor=()) -> str:
         sev = {}
         for i in val["issues"]:
             sev[i.get("severity", "?")] = sev.get(i.get("severity", "?"), 0) + 1
         dec = {}
         for d in decisions.values():
             dec[d.get("decision", "?")] = dec.get(d.get("decision", "?"), 0) + 1
+        from .agents import transcript_cost
         costs = read_jsonl(self.ledger)
+        for c in costs:      # older session-runner lines: price them from their audited transcript
+            tr = (c.get("audit") or {}).get("transcript")
+            if c.get("cost_usd_api_rate") is None and tr and Path(tr).exists():
+                c["cost_usd_api_rate"] = transcript_cost(Path(tr))["usd"]
         usd = sum(c.get("cost_usd_api_rate") or 0 for c in costs)
         toks = sum(c.get("total_tokens") or 0 for c in costs)
         info = final["info"]
@@ -529,13 +541,17 @@ class Producer:
                  f"- Recheck: {[self.pm['stages'][k].get('problems') for k in sorted(self.pm['stages']) if k.startswith('recheck-')] or 'not needed'}",
                  f"- Final mechanical check: {len(final['fails'])} FAIL, {len(final['warns'])} WARN", ""]
         lines += [f"  - WARN {w[:220]}" for w in final["warns"][:25]]
+        if open_minor:
+            lines += ["", "## Open minor findings from the last recheck (for your decision at approval)", ""]
+            lines += [f"- {p.get('id')} ({p.get('severity')}), {p.get('location', '')[:80]}: {p.get('suggested_fix', '')[:240]}" for p in open_minor]
         lines += ["", "## Quality record", "",
                   f"- Words: {info.get('words'):,} ({info.get('pct_of_book')}% of {info.get('summarized_book_words'):,} book words); by level {info.get('words_by_level')}",
                   f"- Citations: {info.get('citations')}; quoted share {info.get('quoted_share_pct')}%; copied unquoted words {info.get('copied_unquoted_words')}",
                   f"- Repetition across levels: {info.get('repeated_8gram_share')}",
                   f"- Findings per 1,000 words: {round(1000 * len(val['issues']) / max(info.get('words') or 1, 1), 2)}", "",
                   "## Cost", "",
-                  f"- Agent runs: {len(costs)}; tokens recorded: {toks:,}; API-rate estimate (cli runs only): ${usd:.2f}", ""]
+                  f"- Agent runs: {len(costs)}; tokens recorded: {toks:,}; API-rate estimate: ${usd:.2f} "
+                  f"(not a bill on the subscription)", ""]
         lines += [f"  - {c.get('stage')}: {c.get('backend')}, {c.get('total_tokens') or ''} tokens, {c.get('wall_s')} s"
                   + (f", ${c['cost_usd_api_rate']:.2f}" if c.get("cost_usd_api_rate") else "") for c in costs]
         lines += ["", f"Overall judgement from the validator: {val.get('overall', '')}", ""]

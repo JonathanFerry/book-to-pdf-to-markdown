@@ -328,7 +328,7 @@ def cmd_upload(cfg, a):
             _print(upload.prepare_connector(b, cfg, a.i_authorize_upload))
     else:
         with b.locked():
-            _print(upload.record(b, cfg, a.kind, a.drive_id, a.md5, a.size))
+            _print(upload.record(b, cfg, a.kind, a.drive_id, a.md5, a.size, a.sha256))
     return 0
 
 
@@ -390,7 +390,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("upload", help="Drive uploads of an approved book: plan | prepare | record")
     s.add_argument("action", choices=["plan", "prepare", "record"]); s.add_argument("book")
     s.add_argument("--i-authorize-upload", action="store_true"); s.add_argument("--kind", choices=["book", "summary"])
-    s.add_argument("--drive-id"); s.add_argument("--md5"); s.add_argument("--size", type=int); s.set_defaults(fn=cmd_upload)
+    s.add_argument("--drive-id"); s.add_argument("--md5"); s.add_argument("--sha256"); s.add_argument("--size", type=int); s.set_defaults(fn=cmd_upload)
     s = sub.add_parser("index", help="regenerate library/INDEX.md from the summaries' front matter"); s.add_argument("--out"); s.set_defaults(fn=cmd_index)
     s = sub.add_parser("check-pdf", help="independent text-layer check of any PDF"); s.add_argument("pdf"); s.add_argument("--find", nargs="*"); s.set_defaults(fn=cmd_check_pdf)
     a = p.parse_args(argv)

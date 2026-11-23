@@ -125,6 +125,13 @@ class TestProduction(ProdBase):
         self.assertIn("V2", (self.book.root / "production" / "REVIEW.md").read_text())
         self.assertIn("validation_status: incomplete", (self.book.root / "production" / "Summary - Test Book by Tess Author.md").read_text())
 
+    def test_minor_recheck_problem_gets_one_more_round(self):
+        os.environ["FAKE_MODE"] = "recheck-minor"
+        self.assertEqual(self.produce(), "READY_FOR_APPROVAL")
+        self.assertEqual(self.calls().count("targeted"), 2)
+        self.assertEqual(self.calls().count("check"), 2)
+        self.assertIn("the author concedes", (self.book.root / "production" / "Summary - Test Book by Tess Author.md").read_text())
+
     def test_redo_reruns_from_a_stage(self):
         self.produce()
         Producer(self.cfg, self.book).redo("correct-1")
@@ -173,7 +180,7 @@ class TestApprovalAndUpload(ProdBase):
             upload.record(self.book, self.cfg, "book", "ID1", "0" * 32, b["bytes"])   # md5 mismatch
         upload.record(self.book, self.cfg, "book", "ID1", md5_file(b["path"]), b["bytes"])
         self.assertEqual(self.book.state, "APPROVED")
-        upload.record(self.book, self.cfg, "summary", "ID2", md5_file(s["path"]), s["bytes"])
+        upload.record(self.book, self.cfg, "summary", "ID2", None, s["bytes"], sha256=sha256_file(s["path"]))
         self.assertEqual(self.book.state, "COMPLETE")
         again = upload.prepare_connector(self.book, self.cfg, True)["requests"]
         self.assertEqual({r["status"] for r in again}, {"already verified"})
