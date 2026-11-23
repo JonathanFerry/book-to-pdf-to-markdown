@@ -15,6 +15,11 @@ Open nothing else on this computer: no other folders, no web, no connectors, no 
 - `frontmatter.yaml`: the summary's front matter. Copy it exactly; fill in only `topics` and `genre`.
 - `check_summary.py`: the mechanical checker.
 
+## Compression and rereadability (production calibration)
+The objective is a **rereadable synthesis**, not a miniature rewrite of the source. For an ordinary nonfiction book, aim initially for **8–15% of its substantive words in all three levels combined**, and usually no more than 20%. These are editorial calibration bands, NOT permission to lose essential content; dense reference works can be exceptions with documented reasons. The Level 3 reference should give the idea, its underlying argument or mechanism, the strongest diagnostic evidence, meaningful qualifications, and usable steps of each framework **in compact prose**. Summarize secondary anecdotes in clauses, combine examples proving the same point, omit decorative detail, and do not retell every case chronologically. Keep complete framework steps but shorten their explanations. A content-inventory entry need not consume a separate paragraph. Cite source material at the end of coherent statements or blocks; don't add a citation after every sentence when a single citation covers a group. Avoid extending the text just to satisfy a fixed template heading. Do not expand to hit a length minimum. If you're substantially over the calibration band after a first draft, tighten the structure before the mechanical checker and explain any unavoidable exception in writer_report.json.
+
+The repository's source-agnostic writer brief must agree with SUMMARY_POLICY.md. If the external framework still permits 8–25% without compression review, request synchronization before processing a large batch; do not silently discard load-bearing content.
+
 ## Work efficiently, without losing quality
 - Read the book in a few large consecutive reads (for example, 800-1,200 lines at a time), front to back. Don't make many small exploratory reads.
 - Write each file in one or a few writes.
