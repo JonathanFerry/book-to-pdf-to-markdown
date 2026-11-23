@@ -135,6 +135,27 @@ def hamming(a: int, b: int) -> int:
     return bin(a ^ b).count("1")
 
 
+def save_page_from_capture(src, dst, crop=None) -> None:
+    """Page image for OCR and the PDF from a window capture: the reader's chrome (toolbars,
+    title bar) cut off by the profile's content crop, transparent window corners flattened
+    onto white. Written atomically."""
+    import os
+    from pathlib import Path
+    with Image.open(src) as im:
+        im.load()
+        rgba = im.convert("RGBA")
+        bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+        flat = Image.alpha_composite(bg, rgba).convert("RGB")
+        if crop:
+            w, h = flat.size
+            l, t, r, b = crop
+            flat = flat.crop((int(l * w), int(t * h), int(r * w), int(b * h)))
+        dst = Path(dst)
+        tmp = dst.with_name(f".{dst.name}.tmp.png")
+        flat.save(tmp, format="PNG")
+        os.replace(tmp, dst)
+
+
 def page_region(arr: np.ndarray) -> tuple[int, int, int, int]:
     """Bounding box (x0, y0, x1, y1) of the bright page in a photo taken against a darker
     surface; the whole image for screenshots and scans (no dark surround)."""

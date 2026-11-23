@@ -73,12 +73,29 @@ blurred re-shot duplicate; in one run one page left out.
 | OCR (derived text vs transcription) | CER 2.3 %, content error 1.5 % (mostly kept margin lines) | same |
 | Time / disk | 63 s; ~300 MB cache for 40 pages | same |
 
-### Live UI capture (Apple Books / Preview, real key presses)
+### Live UI capture (real reader, real key presses), 2026-11-23
 
-**Not run.** It takes over the keyboard and screen for about 20 minutes and needs the owner's
-go-ahead (and, for Apple Books, a title he authorizes). Permissions are already granted on this Mac
-(`bookcap doctor`). The harness is ready: `tools/pilot.py live` scores a live run against the
-transcription.
+Book A's markup-free copy open in macOS Preview (Single Page, Zoom to Fit, 760×940-pt window), the
+real driver: `screencapture -l` of the window, key events posted to Preview's process, the
+reader's own "Page n of 208" read through Accessibility.
+
+| Measure | Result |
+|---|---|
+| Completeness | **208/208 pages, exactly once, in order**: the reader's own page counter on the committed screens reads 1, 2, … 208 with no gap or repeat |
+| Proof | start proven; all 207 adjacencies proven by back-step; end at "Page 208 of 208" after 3 no-op presses with "previous" still working |
+| Anomalies | none occurred live (no dropped or double turns, no focus loss) |
+| Time | capture 18.0 min for 208 pages (627 key presses, 5.2 s/page with verification); OCR 12 s, PDF 5 s, validation 25 s |
+| Pure OCR error (Vision vs the PDF's own text layer) | **CER 0.30 %**, content error 0.21 % (worst: contents page) |
+| Searchable PDF | verified (pypdf 1.000 mean, PDFKit 0.999, poppler 0.9995; search, positions, renders); PDF_READY → SUMMARY_PENDING |
+| Size | PDF 45.6 MB; 344 MB processing cache for the book (full-resolution captures) |
+
+One verifier false alarm was found and fixed: on the contents page poppler reads the columns in a
+different order (similarity 0.948, identical letters). Order-only differences are now reported,
+not failed; pages whose letters differ still fail.
+
+Not yet shown live: recovery from an interruption (shown in simulation and in the 208-page fault
+pilot), and Apple Books itself (Preview stands in for the reader mechanics; Books' page-turn
+animation and reflow are covered by the simulator only).
 
 ## Scale-up criteria
 
@@ -88,7 +105,7 @@ problem across 80 books. A criterion is "met" only with the evidence named.
 | # | Criterion | Evidence required | Status |
 |---|---|---|---|
 | S1 | No known silent page-loss failure | all fault scenarios end complete-and-exact or paused/needs-review; pilot exactness by hash sequence | **met** (simulated reader, 24 engine tests, 208-page pilot); photo route detects missing pages by count |
-| S2 | Reliable interruption recovery | resume after a crash completes exactly | **met** in simulation and pilot; **not yet** with the live reader |
+| S2 | Reliable interruption recovery | resume after a crash completes exactly | **met** in simulation and the 208-page pilot; a live interruption has not been run |
 | S3 | Searchable PDF creation | independent verification passes on every page | **met** (routes A, C-sim; photos pass except where order is uncertain) |
 | S4 | OCR quality | screen capture pure CER ≤ 1 %; derived content error ≤ 1 % | **met** for screen captures (0.35 % / 0.56 %); photos 2.3 % / 1.5 %: **not met** (needs review queue use or better photos) |
 | S5 | Visual content | every figure/table/formula flagged and queued; spot-check on a figure-heavy book | flags and queue **built and tested on synthetic pages**; **not yet measured** on a figure-heavy real book (book A has almost none) |
@@ -97,8 +114,8 @@ problem across 80 books. A criterion is "met" only with the evidence named.
 | S8 | Queue behaviour | isolation of failures, idempotent rerun, retries, approval | **met** (tests 17, 18 and queue tests) |
 | S9 | Bounded resources | limits enforced; per-book disk known | **met** for limits; photo cache (~7.5 MB/page) needs a cleanup step before an 80-book photo run |
 | S10 | No accidental upload or leakage | no upload path enabled; leak guard on commit, push and CI | **met** |
-| S11 | Live reader validated | ≥ 50 live screens captured exactly once with a known reference | **open**: needs approval to run |
+| S11 | Live reader validated | ≥ 50 live screens captured exactly once with a known reference | **met** with Preview (208/208, reader counter 1–208); **open** for Apple Books itself |
 
-**Recommendation.** Route A (existing PDFs) can run as a batch now; EPUB preservation is tested on synthetic EPUBs only, so try one real DRM-free EPUB first. Apple Books
-capture should wait for S11 (one live pilot), and the photo route needs either an explicit order file
+**Recommendation.** Route A (existing PDFs) can run as a batch now; the capture mechanics are proven live in Preview; EPUB preservation is tested on synthetic EPUBs only, so try one real DRM-free EPUB first. Apple Books
+capture should wait for one live Apple Books title, and the photo route needs either an explicit order file
 or more work on page-number reading before unattended use.
