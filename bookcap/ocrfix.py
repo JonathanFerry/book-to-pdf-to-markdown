@@ -32,7 +32,7 @@ from PIL import Image
 # A run of Vietnamese-block letters, with i/l between them (never a trailing i/l that
 # starts the next word: "ạẠạIf" keeps its "If"; see _fix_text for the vocabulary check);
 # underscores touching the run belong to it ("_ằ_"). Also an i/l glued right after sentence
-# punctuation ("pathetic?i"): in the pilot that was always a misread closing quote.
+# punctuation ("strange?i"): in the pilot that was always a misread closing quote.
 GARBAGE = re.compile(r"_?(?:[\u1E00-\u1EFF](?:[iIl](?![A-Za-z]))?)+_?|(?<=[.?!,;:])[iIl](?=[\s_\"']|$)")
 WORD_AFTER = re.compile(r"^([iIl])([A-Za-z]+)")
 WORD_BEFORE = re.compile(r"([A-Za-z]+)([iIl])$")
@@ -58,9 +58,9 @@ GLUED_I = re.compile(r"\b([A-Za-z]{3,})i\b(?!-)")
 
 
 def strip_glued_i(text: str, vocab: dict[str, int], quote_open: bool) -> tuple[str, list[dict]]:
-    """'Posti Medium' -> 'Post" Medium' — only where a quotation is open at that point (so the
+    """'Reporti Weekly' -> 'Report" Weekly' — only where a quotation is open at that point (so the
     i can only be its closing quote), the word with the i is not an English word, and the book
-    uses the word without it. Never on a word that continues on the next line ("abili-")."""
+    uses the word without it. Never on a word that continues on the next line ("capabili-")."""
     reps: list[dict] = []
     d = dictionary()
     out, pos = [], 0

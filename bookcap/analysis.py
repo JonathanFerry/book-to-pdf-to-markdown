@@ -464,11 +464,11 @@ def flag_suspect_words(pages: list[tuple[dict, PageAnalysis]]) -> None:
     """Flag (never fix) two OCR failure modes measured in the live pilot, using macOS's spell
     checker (is this an English word?) and the book's own vocabulary as evidence:
     * possible_misread: an unknown word that becomes a known word by swapping one italic
-      look-alike letter (f/j, t/f, l/i, t/i) — "fournal" -> "journal", "tourth" -> "fourth";
+      look-alike letter (f/j, t/f, l/i, t/i) — "fiscal" read as "jiscal" -> flag "fiscal";
       also a lone "t" (t've, t'm …) where "I" belongs. Pieces of words hyphenated across a
       line break are skipped.
     * possible_dropcap: a paragraph after a gap that opens with a capitalised fragment that is
-      not a word but becomes one with a letter in front ("NE DAY" -> "ONE", "HRIS" -> "CHRIS").
+      not a word but becomes one with a letter in front ("NCE" -> "ONCE", "HOMAS" -> "THOMAS").
     The page reviewer settles each from the page image."""
     from . import native
     vocab: dict[str, int] = {}
