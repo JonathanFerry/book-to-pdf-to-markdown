@@ -11,7 +11,8 @@ bookcap/
   library.py        book ids, source fingerprints, duplicate-job detection
   pipeline.py       per-book orchestration: acquire → ocr → analyze → pdf → validate → text → summary
   routes/pdf_source.py   route A: inspect, strip reader markup, repair or rebuild
-  routes/photos.py       route B: orientation, spreads, order inference, duplicates, quality
+  routes/photos.py       route B: orientation, deskew, spreads, order inference, duplicates, quality
+  routes/epub_source.py  DRM-free EPUB: DRM check, structure, spine text, preserved as is
   capture/engine.py      route C: verified screen-by-screen capture with resume
   capture/macos.py       real reader driver (Apple Books; Preview for harness tests; Kindle experimental)
   capture/sim.py         deterministic reader simulator with fault injection (tests, pilots)

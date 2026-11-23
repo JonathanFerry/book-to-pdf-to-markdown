@@ -135,6 +135,28 @@ def hamming(a: int, b: int) -> int:
     return bin(a ^ b).count("1")
 
 
+def page_region(arr: np.ndarray) -> tuple[int, int, int, int]:
+    """Bounding box (x0, y0, x1, y1) of the bright page in a photo taken against a darker
+    surface; the whole image for screenshots and scans (no dark surround)."""
+    h, w = arr.shape
+    bright = arr > (np.percentile(arr, 90) - 50)
+    rows = np.where(bright.mean(axis=1) > 0.5)[0]
+    cols = np.where(bright.mean(axis=0) > 0.5)[0]
+    if len(rows) < h * 0.3 or len(cols) < w * 0.3:
+        return 0, 0, w, h
+    x0, y0, x1, y1 = int(cols[0]), int(rows[0]), int(cols[-1]) + 1, int(rows[-1]) + 1
+    if x0 == 0 and y0 == 0 and x1 == w and y1 == h:
+        return 0, 0, w, h                    # no surround: screenshot or scan
+    # Inset 3 %: a tilted page leaves dark surface in the corners of its bounding box.
+    m = int(min(x1 - x0, y1 - y0) * 0.03)
+    return x0 + m, y0 + m, x1 - m, y1 - m
+
+
+def crop_page(arr: np.ndarray) -> np.ndarray:
+    x0, y0, x1, y1 = page_region(arr)
+    return arr[y0:y1, x0:x1]
+
+
 def blur_score(arr: np.ndarray) -> float:
     """Variance of a 4-neighbour Laplacian on a ~1000px-wide copy. Low = blurry."""
     h, w = arr.shape
@@ -165,7 +187,9 @@ def find_gutter(arr: np.ndarray, lo: float = 0.35, hi: float = 0.65) -> tuple[in
     """Find a vertical spread gutter: an ink-free (or shadowed) column band near
     the centre with text on both sides. Returns (x, strength) or None."""
     h, w = arr.shape
-    cp = col_profile(arr)
+    # Middle band of rows only: a dark table above/below a photographed spread would
+    # otherwise count as ink in every column and hide the gutter.
+    cp = col_profile(arr[int(h * 0.2):int(h * 0.8), :])
     a0, a1 = int(w * lo), int(w * hi)
     if a1 - a0 < 10:
         return None
@@ -180,6 +204,6 @@ def find_gutter(arr: np.ndarray, lo: float = 0.35, hi: float = 0.65) -> tuple[in
     strength = 1.0 - smooth[x] / (min(left, right) + 1e-6)
     # A real spread: both halves carry text, the centre is markedly emptier,
     # and the page is landscape-ish.
-    if w / h > 1.15 and strength > 0.85 and min(left, right) > 0.01:
+    if w / h > 1.15 and strength > 0.8 and min(left, right) > 0.01:
         return x, float(strength)
     return None
