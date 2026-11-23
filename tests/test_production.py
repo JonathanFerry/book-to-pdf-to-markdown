@@ -1,0 +1,193 @@
+"""Summary production (bookcap/produce.py, agents.py, upload.py) end to end on an invented book, with a fake
+`claude` CLI playing each agent. Covers: the full run, resuming without redoing finished stages, a failed agent
+retried within its bound, the session runner, the budget cap, an unauthenticated CLI, the source gate, an open
+significant issue, approval, and the upload gates and verification."""
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+from bookcap import upload
+from bookcap.produce import Producer, produce
+from bookcap.util import read_jsonl, sha256_file, md5_file
+from tests import prodfix
+from tests.helpers import TempWorkspace
+
+
+class ProdBase(TempWorkspace):
+    def setUp(self):
+        super().setUp()
+        self.state = prodfix.install_fake_cli(self.tmp)
+        self.cfg.summary_framework_dir = prodfix.framework_dir(self.tmp)
+        self.book = prodfix.make_book(self.cfg, self.tmp)
+        os.environ.pop("FAKE_MODE", None)
+        self.logs = []
+
+    def tearDown(self):
+        for k in ("BOOKCAP_CLAUDE", "FAKE_STATE", "FAKE_MODE"):
+            os.environ.pop(k, None)
+        super().tearDown()
+
+    def produce(self, backend="cli", until="READY_FOR_APPROVAL"):
+        return produce(self.cfg, self.book, backend=backend, until=until, log=self.logs.append)
+
+    def calls(self):
+        return [c["brief"].split(":")[1].split(" ")[1] for c in read_jsonl(self.state / "calls.jsonl")]
+
+
+class TestProduction(ProdBase):
+    def test_full_run_reaches_ready_for_approval(self):
+        self.assertEqual(self.produce(), "READY_FOR_APPROVAL")
+        self.assertEqual(self.calls(), ["write", "independent", "targeted", "check"])
+        p = self.book.root / "production"
+        summary = (p / "Summary - Test Book by Tess Author.md").read_text()
+        self.assertIn("validation_status: provisional", summary)
+        self.assertIn("may become a chore for some people", summary)
+        self.assertEqual(oct((p / "qc" / "draft_v0.md").stat().st_mode & 0o777), "0o444")
+        self.assertIn("may become a chore (p. 2)", (p / "qc" / "draft_v0.md").read_text())
+        self.assertTrue((p / "qc" / "round1.diff").read_text().strip())
+        review = (p / "REVIEW.md").read_text()
+        self.assertIn("READY FOR APPROVAL", review)
+        self.assertIn("Summary: Test Book by Tess Author.md", review)
+        costs = read_jsonl(p / "costs.jsonl")
+        self.assertEqual(len(costs), 4)
+        self.assertEqual(sum(c["cost_usd_api_rate"] for c in costs), 9.0)
+        # the agents ran in their own task folders, with no MCP servers and no web tools
+        for c in read_jsonl(self.state / "calls.jsonl"):
+            self.assertIn("/production/tasks/", c["cwd"])
+            self.assertIn("--strict-mcp-config", c["argv"])
+            self.assertIn("WebFetch", c["argv"][c["argv"].index("--disallowedTools") + 1:])
+
+    def test_resume_does_not_redo_finished_stages(self):
+        self.assertEqual(self.produce(until="write"), "WRITTEN")
+        self.assertEqual(self.produce(), "READY_FOR_APPROVAL")
+        self.assertEqual(self.produce(), "READY_FOR_APPROVAL")
+        self.assertEqual(self.calls().count("write"), 1)
+        self.assertEqual(len(self.calls()), 4)
+
+    def test_interrupted_process_outputs_are_adopted(self):
+        self.produce(until="write")
+        # a validator finished its work but the pipeline process died before recording it
+        pr = Producer(self.cfg, self.book, "cli")
+        pr.st("validate").update(status="running", attempts=1)
+        self.book.save()
+        out = self.book.root / "production" / "tasks" / "validate" / "out"
+        out.mkdir(parents=True)
+        (out / "validation.json").write_text(json.dumps({"issues": [], "chapters": {"Chapter 1: Small Steps": "ok"}}))
+        self.assertEqual(self.produce(), "READY_FOR_APPROVAL")
+        self.assertNotIn("independent", self.calls())
+        self.assertNotIn("targeted", self.calls())     # nothing to correct
+
+    def test_failed_agent_is_retried_once(self):
+        os.environ["FAKE_MODE"] = "fail-validate-once"
+        self.assertEqual(self.produce(), "READY_FOR_APPROVAL")
+        self.assertEqual(self.calls().count("independent"), 2)
+        self.assertEqual(Producer(self.cfg, self.book).st("validate")["attempts"], 2)
+
+    def test_session_runner_waits_for_the_operator(self):
+        seen = []
+        for _ in range(8):
+            st = self.produce(backend="session")
+            if not st.startswith("AWAITING_AGENT"):
+                break
+            seen.append(st.split(":")[1])
+            prompt = Path(self.book.m["production"]["awaiting"]["prompt"])
+            task_root = prompt.parent
+            # the operator runs the agent with exactly this prompt (here: the fake CLI)
+            subprocess.run([os.environ["BOOKCAP_CLAUDE"], "-p", prompt.read_text()], cwd=task_root, check=True,
+                           capture_output=True)
+        self.assertEqual(st, "READY_FOR_APPROVAL")
+        self.assertEqual(seen, ["write", "validate", "correct-1", "recheck-1"])
+
+    def test_budget_cap_stops_before_the_next_agent(self):
+        self.cfg.limits.max_agent_usd_per_book = 2.0
+        self.assertEqual(self.produce(), "NEEDS_REVIEW")
+        self.assertEqual(self.calls(), ["write"])
+        self.assertIn("budget", (self.book.root / "RECOVERY.md").read_text())
+
+    def test_cli_not_logged_in_is_reported(self):
+        os.environ["FAKE_MODE"] = "not-logged-in"
+        self.assertEqual(self.produce(), "NEEDS_REVIEW")
+        self.assertIn("/login", (self.book.root / "RECOVERY.md").read_text())
+
+    def test_source_gate_blocks_a_missing_page(self):
+        d = Path(self.book.m["artifacts"]["full_text_draft"]["path"])
+        d.write_text(d.read_text().replace("⟦PDF 3 · p. 2⟧", "⟦issue: missing-page: printed page 2⟧\n\n⟦PDF 3 · p. 2⟧"))
+        self.book.m["artifacts"]["full_text_draft"]["sha256"] = sha256_file(d)
+        self.book.save()
+        self.assertEqual(self.produce(), "NEEDS_REVIEW")
+        self.assertEqual(self.calls(), [])
+
+    def test_open_significant_issue_blocks_approval(self):
+        os.environ["FAKE_MODE"] = "significant leave-open"
+        self.assertEqual(self.produce(), "NEEDS_REVIEW")
+        self.assertIn("V2", (self.book.root / "production" / "REVIEW.md").read_text())
+        self.assertIn("validation_status: incomplete", (self.book.root / "production" / "Summary - Test Book by Tess Author.md").read_text())
+
+    def test_redo_reruns_from_a_stage(self):
+        self.produce()
+        Producer(self.cfg, self.book).redo("correct-1")
+        self.assertEqual(self.book.state, "SUMMARY_PENDING")
+        self.assertEqual(self.produce(), "READY_FOR_APPROVAL")
+        self.assertEqual(self.calls().count("targeted"), 2)
+        self.assertEqual(self.calls().count("write"), 1)
+
+
+class TestApprovalAndUpload(ProdBase):
+    def ready(self):
+        self.assertEqual(self.produce(), "READY_FOR_APPROVAL")
+        Producer(self.cfg, self.book).approve("pilot looks right")
+        self.assertEqual(self.book.state, "APPROVED")
+
+    def enable(self):
+        self.cfg.uploads_enabled = True
+        self.cfg.drive = {"read_books_folder_id": "FOLDER_BOOKS", "summaries_folder_id": "FOLDER_SUMMARIES"}
+
+    def test_upload_is_refused_without_approval_and_authorization(self):
+        self.produce()
+        self.enable()
+        with self.assertRaises(Exception):
+            upload.prepare_connector(self.book, self.cfg, True)          # not approved yet
+        Producer(self.cfg, self.book).approve("ok")
+        self.cfg.uploads_enabled = False
+        with self.assertRaises(Exception):
+            upload.prepare_connector(self.book, self.cfg, True)          # uploads disabled
+        self.enable()
+        with self.assertRaises(Exception):
+            upload.prepare_connector(self.book, self.cfg, False)         # not authorized for this run
+
+    def test_prepare_record_and_complete(self):
+        self.ready()
+        self.enable()
+        req = upload.prepare_connector(self.book, self.cfg, True)["requests"]
+        self.assertEqual([r["kind"] for r in req], ["book", "summary"])
+        b, s = req
+        self.assertEqual(b["name"], "Test Book by Tess Author.pdf")
+        self.assertEqual(s["name"], "Summary: Test Book by Tess Author.md")
+        self.assertEqual(b["create_file"]["parentId"], "FOLDER_BOOKS")
+        self.assertTrue(b["create_file"]["disableConversionToGoogleType"])
+        self.assertTrue(b["create_file"]["base64Content"].startswith(f"sha256:{b['sha256']}:/"))
+        self.assertIn("validation_status: production", Path(s["path"]).read_text())
+        with self.assertRaises(Exception):
+            upload.record(self.book, self.cfg, "book", "ID1", "0" * 32, b["bytes"])   # md5 mismatch
+        upload.record(self.book, self.cfg, "book", "ID1", md5_file(b["path"]), b["bytes"])
+        self.assertEqual(self.book.state, "APPROVED")
+        upload.record(self.book, self.cfg, "summary", "ID2", md5_file(s["path"]), s["bytes"])
+        self.assertEqual(self.book.state, "COMPLETE")
+        again = upload.prepare_connector(self.book, self.cfg, True)["requests"]
+        self.assertEqual({r["status"] for r in again}, {"already verified"})
+
+    def test_change_after_approval_voids_it(self):
+        self.ready()
+        self.enable()
+        p = Path(self.book.m["summary"]["path"])
+        p.write_text(p.read_text() + "\nlate edit\n")
+        with self.assertRaises(Exception):
+            upload.prepare_connector(self.book, self.cfg, True)
+
+    def test_highlight_note_names_are_refused(self):
+        self.ready()
+        self.book.m["approval"]["names"]["summary"] = "Markdown: Test Book"
+        with self.assertRaises(Exception):
+            upload.plan(self.book, self.cfg)

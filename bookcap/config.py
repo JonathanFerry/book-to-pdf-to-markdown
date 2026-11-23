@@ -51,6 +51,13 @@ class Limits:
     # AI (multimodal review) budget; estimated tokens, see review.py
     ai_token_budget_per_book: int = 250_000
     ai_token_budget_per_batch: int = 1_500_000
+    # Production (summary) agents
+    max_agent_attempts: int = 2         # launches per agent stage before the book goes to NEEDS_REVIEW
+    max_agent_usd_per_book: float = 60.0      # API-rate estimate reported by the CLI (cli runner); 0 = no cap
+    max_agent_usd_per_batch: float = 400.0
+    agent_timeout_write_s: float = 3 * 3600
+    agent_timeout_review_s: float = 2 * 3600
+    agent_timeout_recheck_s: float = 3600
     # OCR quality thresholds
     low_confidence_line: float = 0.5
     low_confidence_page: float = 0.80
@@ -63,6 +70,9 @@ class Config:
     limits: Limits = field(default_factory=Limits)
     ocr_languages: str = "en-US"
     uploads_enabled: bool = False       # Drive uploads stay off until Jonathan authorizes them
+    agent_cli: str = "claude"           # Claude Code CLI for the cli runner
+    agent_model: str = "claude-opus-5-5"  # the same capable model for writing, validation and correction
+    agent_effort: str = ""              # empty = the CLI's default effort
     drive: dict = field(default_factory=dict)   # folder ids, from config.toml [drive]; never in Git
     summary_framework_dir: Path = field(
         default_factory=lambda: Path.home() / "Documents/context/book-notes/summary-framework"
@@ -103,6 +113,9 @@ def load_config(home: Path | None = None) -> Config:
             cfg.uploads_enabled = bool(data["uploads_enabled"])
         if "drive" in data:
             cfg.drive = dict(data["drive"])
+        for k in ("agent_cli", "agent_model", "agent_effort"):
+            if k in data:
+                setattr(cfg, k, str(data[k]))
         if "summary_framework_dir" in data:
             cfg.summary_framework_dir = Path(data["summary_framework_dir"]).expanduser()
     return cfg

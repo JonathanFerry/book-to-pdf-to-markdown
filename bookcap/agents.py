@@ -1,0 +1,220 @@
+"""Model stages: prepare an isolated task folder, run one agent, verify its outputs, record its cost.
+
+Two backends, chosen per run (`bookcap produce --runner`):
+
+* ``cli``: runs the agent headlessly with the Claude Code CLI on Jonathan's own subscription
+  (``claude -p``). It is restricted to its task folder by permission rules, with no MCP servers, no web and
+  no subagents, and has a wall-clock timeout. The CLI's JSON result (turns, tokens, API-rate cost estimate)
+  goes in the book's cost ledger. Needs a logged-in CLI (`claude` → /login, once).
+* ``session``: the task is prepared and the stage waits (``AwaitingAgent``). An operating Claude session
+  launches the agent with the prompt in ``PROMPT.txt`` (Workflow or Agent tool), then reruns
+  ``bookcap produce``, which verifies the outputs and continues. ``bookcap produce record-usage`` adds the
+  session's token count to the ledger.
+
+Either way, a stage is done only when its required outputs exist and pass their checks; a relaunch is
+bounded (``max_agent_attempts``) and continues from whatever a stopped agent left in its output folder.
+Agent transcripts (cli backend) are audited for file access outside the task folder.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from .util import BookcapError, append_jsonl, atomic_write_json, atomic_write_text, now_iso
+
+BRIEFS = Path(__file__).resolve().parent / "briefs"
+PRE = ("You are one isolated agent in a book-processing pipeline. Read the task file {task} and follow it exactly. "
+       "It names the only folders you may read and write; open nothing else on this computer, and use no web search, "
+       "web fetch, connector tools or subagents. Put any temporary or helper files only in {scratch} "
+       "(not in a shared scratchpad).")
+
+
+class AwaitingAgent(Exception):
+    """The stage's task is prepared; an operating session must run the agent (session backend)."""
+
+    def __init__(self, stage: str, prompt_file: Path):
+        super().__init__(f"{stage}: waiting for an agent run; prompt in {prompt_file}")
+        self.stage, self.prompt_file = stage, prompt_file
+
+
+class AgentFailed(Exception):
+    pass
+
+
+@dataclass
+class Task:
+    stage: str               # write | validate | correct-1 | recheck-1 | …
+    root: Path               # production/tasks/<stage>/
+    brief: str               # brief name in bookcap/briefs (write, validate, correct, recheck)
+    fields: dict             # placeholders for the brief
+    inputs: dict             # name in in/ -> source path (copied, read-only)
+    required: list[str]      # output files (relative to out/) that must exist when done
+    check: Callable[[Path], list[str]] | None = None   # extra output check -> problems
+    timeout_s: float = 3 * 3600
+
+    @property
+    def in_dir(self) -> Path:
+        return self.root / "in"
+
+    @property
+    def out_dir(self) -> Path:
+        return self.root / "out"
+
+    @property
+    def task_file(self) -> Path:
+        return self.root / "TASK.md"
+
+    @property
+    def prompt_file(self) -> Path:
+        return self.root / "PROMPT.txt"
+
+    def prepare(self) -> str:
+        self.in_dir.mkdir(parents=True, exist_ok=True)
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        (self.root / "scratch").mkdir(exist_ok=True)
+        for name, src in self.inputs.items():
+            dst = self.in_dir / name
+            src = Path(src)
+            if dst.exists():
+                if dst.stat().st_size == src.stat().st_size and dst.read_bytes() == src.read_bytes():
+                    continue
+                dst.chmod(0o644)
+            shutil.copyfile(src, dst)
+            dst.chmod(0o444)
+        text = (BRIEFS / f"{self.brief}.md").read_text(encoding="utf-8").format(
+            in_dir=self.in_dir, out_dir=self.out_dir, **self.fields)
+        atomic_write_text(self.task_file, text)
+        prompt = PRE.format(task=self.task_file, scratch=self.root / "scratch")
+        atomic_write_text(self.prompt_file, prompt)
+        return prompt
+
+    def problems(self) -> list[str]:
+        missing = [r for r in self.required if not (self.out_dir / r).exists() or (self.out_dir / r).stat().st_size == 0]
+        if missing:
+            return [f"missing output: {', '.join(missing)}"]
+        return self.check(self.out_dir) if self.check else []
+
+
+def claude_command(cfg, prompt: str) -> list[str]:
+    exe = os.environ.get("BOOKCAP_CLAUDE", cfg.agent_cli)
+    cmd = [exe, "-p", prompt, "--output-format", "json", "--model", cfg.agent_model,
+           "--allowedTools", "Read(./**)", "Write(./out/**)", "Edit(./out/**)", "MultiEdit(./out/**)", "Glob", "Grep",
+           "Bash(python3 -I:*)", "Bash(ls:*)", "Bash(wc:*)", "Bash(mkdir -p ./out:*)",
+           "--disallowedTools", "WebFetch", "WebSearch", "Task", "Agent",
+           "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
+    if cfg.agent_effort:
+        cmd += ["--effort", cfg.agent_effort]
+    return cmd
+
+
+def run_cli(task: Task, cfg, log: Callable[[str], None]) -> dict:
+    """One headless agent run in the task folder. Returns the CLI's JSON result (plus timing)."""
+    prompt = task.prepare()
+    t0 = time.monotonic()
+    logf = task.root / f"agent-{int(time.time())}.log"
+    try:
+        r = subprocess.run(claude_command(cfg, prompt), cwd=task.root, capture_output=True, text=True,
+                           timeout=task.timeout_s)
+    except subprocess.TimeoutExpired:
+        raise AgentFailed(f"agent timed out after {task.timeout_s / 60:.0f} min")
+    except FileNotFoundError:
+        raise AgentFailed(f"agent CLI not found: {cfg.agent_cli}")
+    atomic_write_text(logf, (r.stdout or "") + "\n--- stderr ---\n" + (r.stderr or ""))
+    try:
+        res = json.loads((r.stdout or "").strip().splitlines()[-1])
+    except (json.JSONDecodeError, IndexError):
+        raise AgentFailed(f"agent CLI returned no JSON result (exit {r.returncode}); see {logf.name}")
+    res["wall_s"] = round(time.monotonic() - t0, 1)
+    if res.get("is_error"):
+        msg = str(res.get("result", ""))[:300]
+        if "authenticate" in msg.lower() or "login" in msg.lower():
+            raise AgentFailed(f"the Claude CLI is not logged in ({msg}); run `claude` and /login once, or use --runner session")
+        raise AgentFailed(f"agent error: {msg}")
+    return res
+
+
+def cost_record(stage: str, res: dict, backend: str) -> dict:
+    u = res.get("usage") or {}
+    return {"at": now_iso(), "stage": stage, "backend": backend, "model": ",".join((res.get("modelUsage") or {}).keys()) or res.get("model", ""),
+            "wall_s": res.get("wall_s") or round((res.get("duration_ms") or 0) / 1000, 1), "turns": res.get("num_turns"),
+            "input_tokens": u.get("input_tokens"), "cache_read_tokens": u.get("cache_read_input_tokens"),
+            "cache_write_tokens": u.get("cache_creation_input_tokens"), "output_tokens": u.get("output_tokens"),
+            "total_tokens": res.get("total_tokens"), "cost_usd_api_rate": res.get("total_cost_usd"),
+            "session_id": res.get("session_id")}
+
+
+def audit_transcript(session_id: str, task_root: Path, allowed_extra: list[Path] = ()) -> dict:
+    """Audit a cli agent's transcript, found by its session id under ~/.claude/projects."""
+    projects = Path.home() / ".claude" / "projects"
+    hits = list(projects.glob(f"*/{session_id}.jsonl")) if session_id else []
+    if not hits:
+        return {"audited": False, "note": "transcript not found"}
+    return audit_transcript_file(hits[0], task_root, allowed_extra)
+
+
+def audit_transcript_file(path: Path, task_root: Path, allowed_extra: list[Path] = ()) -> dict:
+    """Flag tool calls in an agent transcript that name files outside its task folder, or use a tool it was
+    not meant to have (web, connectors, subagents). Works for cli transcripts and session-runner agents
+    (Workflow/Agent transcripts) alike."""
+    allowed = [str(Path(task_root).resolve()), str(Path(task_root))] + [str(Path(p).resolve()) for p in allowed_extra]
+    flags, calls = [], 0
+    for line in Path(path).read_text(encoding="utf-8", errors="ignore").splitlines():
+        try:
+            x = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        for c in (x.get("message") or {}).get("content") or []:
+            if not isinstance(c, dict) or c.get("type") != "tool_use":
+                continue
+            calls += 1
+            name, inp = c.get("name"), c.get("input") or {}
+            if name in ("WebFetch", "WebSearch", "Task", "Agent") or str(name).startswith("mcp__") and "ccd_" not in str(name):
+                flags.append({"tool": name, "detail": "tool not allowed"})
+                continue
+            text = json.dumps(inp)
+            for p in re.findall(r"(?<![\w.])(/(?:Users|private|tmp|Volumes|var)/[^\s\"'\\]+)", text):
+                if not any(p.startswith(a) for a in allowed) and "/.claude/projects/" not in p:
+                    flags.append({"tool": name, "path": p[:200]})
+    return {"audited": True, "transcript": str(path), "tool_calls": calls, "flags": flags[:50], "clean": not flags}
+
+
+def run_task(book, task: Task, cfg, backend: str, ledger: Path, log: Callable[[str], None]) -> dict:
+    """Run (or adopt) one agent stage. Returns a summary dict; raises AwaitingAgent or AgentFailed."""
+    if not task.problems():
+        return {"status": "done", "adopted": True}
+    if backend == "session":
+        task.prepare()
+        raise AwaitingAgent(task.stage, task.prompt_file)
+    if backend != "cli":
+        raise BookcapError(f"unknown agent backend: {backend}")
+    log(f"{book.book_id}: running agent stage {task.stage} (cli, model {cfg.agent_model})")
+    res = run_cli(task, cfg, log)
+    rec = cost_record(task.stage, res, "cli")
+    rec["audit"] = audit_transcript(res.get("session_id", ""), task.root)
+    append_jsonl(ledger, rec)
+    probs = task.problems()
+    if probs:
+        raise AgentFailed("; ".join(probs))
+    return {"status": "done", "cost": rec}
+
+
+def record_session_usage(ledger: Path, stage: str, tokens: int, duration_s: float, note: str = "",
+                         transcript: Path | None = None, task_root: Path | None = None) -> dict:
+    rec = {"at": now_iso(), "stage": stage, "backend": "session", "total_tokens": tokens, "wall_s": duration_s,
+           "note": note, "cost_usd_api_rate": None}
+    if transcript and task_root:
+        rec["audit"] = audit_transcript_file(Path(transcript), task_root)
+    append_jsonl(ledger, rec)
+    return rec
+
+
+def write_json_safely(path: Path, obj) -> None:
+    atomic_write_json(path, obj)

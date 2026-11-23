@@ -1,7 +1,10 @@
 # Integration plan: summary framework and Google Drive
 
-Status: **proposal**. Nothing here has been applied to the summary framework, the book-notes
-project or Google Drive. Each numbered change needs Jonathan's approval.
+Status: **applied in summary-framework 3.0 (2026-11-23)**, on Jonathan's instruction: P1-P7 below
+are in effect (the permanent book file is the PDF/EPUB; the Markdown text is derived and local), the
+summary is produced by `bookcap produce` (docs/PRODUCTION.md), and uploads go through the Google Drive
+connector after approval (transport option 1). No upload has been made. This file is kept as the
+record of the proposal.
 
 ## 1. Where the two projects meet
 

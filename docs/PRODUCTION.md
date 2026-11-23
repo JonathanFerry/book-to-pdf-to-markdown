@@ -1,0 +1,107 @@
+# Summary production (summary-framework 3.0)
+
+`bookcap produce <book>` takes a book from its validated permanent file to one three-level summary that
+is ready for Jonathan's approval. The rules, layout and quality standards are those of the summary
+framework (`~/Documents/context/book-notes/summary-framework/`, outside Git). This page covers how the
+pipeline runs them.
+
+## Stages
+
+| Stage | Kind | Reads | Writes (in `books/<id>/production/`) | Done when |
+|---|---|---|---|---|
+| `source` | script | `output/` source text, `structure.json`, validation | `source/Source Text - ….md` (read-only), `qc/source_check.json` | validation is PDF_READY, the structure is resolved, `check_fulltext` has 0 FAIL, and no blocking issue markers |
+| `write` | agent | source text, policy, template, checker, `frontmatter.yaml` | `analysis.md`, `Summary - ….md`, `qc/draft_v0.md` (read-only) | the summary and analysis exist with book_summary front matter |
+| `check` | script | summary, source text, permanent file, analysis | `qc/check.json` | always |
+| `validate` | agent | source text, summary, analysis, check report | `qc/validation.json`, `.md` | valid JSON with issues and chapter verdicts |
+| `correct-N` | agent | source text, findings, check report, checker; the working summary in its out folder | edited summary, `qc/corrections_roundN.json`, `qc/roundN.diff`, `Corrections log.md` | corrections.json lists a decision for each finding |
+| `recheck-N` | agent | source text, summary, diff, corrections | `qc/recheck_N.json` | valid JSON |
+| `decide` | script | everything above | front-matter status, `qc/check_final.json`, `REVIEW.md` | READY_FOR_APPROVAL, or NEEDS_REVIEW with reasons |
+
+**Rounds.**
+- `correct-1` is skipped when the validator found nothing and the check has no FAIL.
+- `recheck-N` runs only when that round changed the summary.
+- A second round runs only for a significant recheck problem. `MAX_ROUNDS` is 2.
+
+**Front matter.** The pipeline owns its keys (book id, hashes, format, policy, extraction status,
+metadata) and re-applies them after every agent stage. The writer fills only `topics` and `genre`.
+
+## Agents
+
+Each agent stage is a task folder, `tasks/<stage>/`, with:
+- `in/`: read-only copies of exactly the inputs allowed;
+- `out/`: its only writable folder;
+- `TASK.md`: the brief from `bookcap/briefs/`, filled in;
+- `PROMPT.txt`: one line pointing to TASK.md.
+
+| Runner | How | Use |
+|---|---|---|
+| `cli` | `claude -p PROMPT --output-format json --model <agent_model> --allowedTools Read(./**) Write(./out/**) Edit(./out/**) … --disallowedTools WebFetch WebSearch Task Agent --strict-mcp-config` in the task folder, with a timeout | unattended queues. It needs a logged-in CLI: run `claude` in a terminal, then `/login`, once |
+| `session` | stops with `AWAITING_AGENT:<stage>`. The operating Claude session runs PROMPT.txt as one agent (Workflow or Agent tool), then reruns `bookcap produce` | when the CLI isn't logged in, or for supervised runs |
+
+**Every run:**
+- **Isolation.** cli runs are audited automatically from their transcripts. For session runs, pass `--transcript` with `--record-usage`. Flags are listed in `costs.jsonl`.
+- **Costs.** `costs.jsonl` gets one line per agent run: turns, tokens, wall time, and the CLI's API-rate estimate. The estimate is not a bill on the subscription.
+- **Resuming.** A rerun skips finished stages. It adopts an agent's outputs when the agent finished but the pipeline didn't record it. It relaunches a failed agent at most `max_agent_attempts` times; the writer brief tells a relaunched writer to continue from the files already in its out folder. After that the book is NEEDS_REVIEW with a RECOVERY.md.
+
+## Limits (`config.toml`)
+
+```toml
+agent_model = "claude-opus-5-5"   # the same capable model for writing, validation and correction
+agent_effort = ""                 # CLI default
+[limits]
+max_agent_attempts = 2
+max_agent_usd_per_book = 60       # API-rate estimate (cli runner); 0 = no cap
+max_agent_usd_per_batch = 400
+agent_timeout_write_s = 10800
+agent_timeout_review_s = 7200
+agent_timeout_recheck_s = 3600
+min_free_disk_gb = 10
+```
+
+Weekly plan usage can't be read by the CLI. Check it between books (the app's usage card), and stop a
+batch well before the weekly limit.
+
+## Quality gates
+
+- **Source gate:** see the `source` stage, and QUALITY_CONTROL.md part A.
+- **Mechanical checks** (`bookcap/fwtools/check_summary.py`, S1-S17):
+  - FAIL:
+    - front-matter keys or hashes;
+    - a missing level or chapter;
+    - a citation to a page that doesn't exist;
+    - a quotation not word for word in the book, or not on its cited page;
+    - quoted share over 10%;
+    - an unquoted 30-word run copied from the book;
+    - process words;
+    - a bloated Level 1 or 2.
+  - WARN: anything else worth a look.
+- **Decision rule:** READY_FOR_APPROVAL needs a passed source gate, 0 FAIL, validation done, every significant finding fixed or rejected with evidence, and a recheck of the changed passages. Anything else is NEEDS_REVIEW.
+
+## Approval and upload
+
+```bash
+bin/bookcap approve <book> --note "…"          # sets validation_status: production; records both files' sha256
+bin/bookcap upload prepare <book> --i-authorize-upload
+# operating session: for each request, search the folder by name (skip a duplicate), then create_file
+# with the given arguments (bytes by sha256 file reference, no conversion), then get_file_metadata
+bin/bookcap upload record <book> --kind book --drive-id <id> --md5 <md5Checksum> --size <size>
+bin/bookcap upload record <book> --kind summary --drive-id <id> --md5 <md5Checksum> --size <size>
+```
+
+**What upload refuses:**
+- a book that isn't APPROVED;
+- `uploads_enabled = false`;
+- a run without `--i-authorize-upload`;
+- a file changed since approval;
+- missing folder ids;
+- any name starting `Markdown:`.
+
+`record` checks Drive's md5 and size against the local file and appends to `uploads.jsonl`. The book
+becomes COMPLETE when both files verify. Only the two permanent files are ever planned, and nothing is
+updated or overwritten.
+
+## Batches
+
+`bookcap batch` queues the source stages. For production, run `bookcap produce` per book. Books are
+independent, so several can run side by side, and each ends in READY_FOR_APPROVAL, NEEDS_REVIEW or
+PAUSED. `bookcap status` (and `status.md`) lists what waits for Jonathan.

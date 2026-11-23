@@ -1,8 +1,10 @@
 # personal-book-capture
 
-Turn an authorized book source — an existing PDF, photographs of a physical book, or an Apple
-Books title you may capture — into a **validated, searchable PDF**, with every step resumable and
-every uncertainty reported instead of hidden. Built for a personal library of about 80 books.
+Turn an authorized book source — an existing PDF or DRM-free EPUB, photographs of a physical book, or
+an Apple Books title you may capture — into the library's **two permanent files**: the book itself
+(the PDF/EPUB as is, or a validated searchable PDF) and **one comprehensive three-level summary**
+(summary-framework 3.0), with every step resumable, every uncertainty reported instead of hidden,
+and nothing uploaded without approval. Built for a personal library of about 80 books.
 
 Derived from [masterleopold/book-capture](https://github.com/masterleopold/book-capture) (MIT),
 commit `ab057b8`. See [NOTICE.md](NOTICE.md) and [docs/upstream-audit.md](docs/upstream-audit.md).
@@ -10,9 +12,11 @@ commit `ab057b8`. See [NOTICE.md](NOTICE.md) and [docs/upstream-audit.md](docs/u
 ## What it does
 
 ```
-source ──► acquire ──► OCR ──► analyze ──► searchable PDF ──► validate ──► derived text ──► summary handoff
-          (PDF / photos /        (Vision,    (order, page        (3 extractors,     (framework     (summary-framework
-           Apple Books)          cached)      numbers, flags)     render, search)    part A draft)   does the summary)
+source ──► acquire ──► OCR ──► analyze ──► permanent PDF/EPUB ──► validate ──► structure ──► source text
+          (PDF / EPUB /   (Vision,  (order, page   (searchable PDF only     (3 extractors,  (contents page  (derived,
+           photos / Books) cached)   numbers, flags) for image sources)      render, search) or outline)     locked)
+   ──► bookcap produce: source gate ─► writer ─► checks ─► validator ─► targeted corrections ─► recheck ─► decide
+   ──► READY_FOR_APPROVAL ─► bookcap approve ─► upload (2 files, verified) ─► COMPLETE ─► library index
 ```
 
 * **One pipeline for three routes.** Each route only produces page images or an existing PDF;
@@ -24,8 +28,11 @@ source ──► acquire ──► OCR ──► analyze ──► searchable PD
   missing. Otherwise it stops at `NEEDS_REVIEW` and says why.
 * **Searchable PDFs that really work.** Invisible text layer per word; checked with poppler,
   pypdf and Apple PDFKit (Preview's engine), search, word positions and a visual comparison.
-* **Your highlights stay out.** Reader markup in a PDF is stripped from the permanent copy; the
-  summary handoff never uses highlight notes.
+* **Your highlights stay out.** Reader markup in a PDF is stripped from the permanent copy; no
+  stage reads highlight notes (summary-framework 3.0, decision D30).
+* **One careful summary, checked.** One writer agent, a mechanical checker (citations, exact
+  quotations, copying, repetition, level lengths), one independent validator, targeted corrections
+  and a recheck of the changed passages; checkpointed, with bounded retries and a cost ledger.
 * **Nothing leaves the Mac.** No uploads during development; a leak guard blocks book content,
   images, PDFs, manifests and secrets from Git.
 
@@ -46,7 +53,10 @@ bin/bookcap add-pdf ~/Books/Some.pdf --title "Some Title" --author "A. Author"
 bin/bookcap add-epub ~/Books/Some.epub --title "Some Title" --author "A. Author"
 bin/bookcap add-photos ~/Pictures/Book --title "Print Book" --author "B" --expected-range 1 320
 bin/bookcap add-books --title "Title in Books" --author "C" --authorized "why this capture is permitted"
-bin/bookcap run <book>              # process (resumes automatically)
+bin/bookcap run <book>              # source stages (resumes automatically)
+bin/bookcap meta <book> --set category=Productivity read=2021-03-22
+bin/bookcap produce <book> --runner cli   # summary + quality control → READY_FOR_APPROVAL
+bin/bookcap approve <book> --note "…"     # after reading production/REVIEW.md
 bin/bookcap status                  # every book; also ~/Documents/context/book-notes/book-capture/workspace/status.md and status.json
 ```
 
@@ -60,7 +70,8 @@ The operator guide covers everything else: [docs/OPERATOR_GUIDE.md](docs/OPERATO
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | stages, manifest, states, capture algorithm, completeness rules |
 | [docs/TESTING.md](docs/TESTING.md) | what each test proves and what stays heuristic |
 | [docs/PILOT_AND_ACCEPTANCE.md](docs/PILOT_AND_ACCEPTANCE.md) | pilot method, results, scale-up criteria |
-| [docs/INTEGRATION_PLAN.md](docs/INTEGRATION_PLAN.md) | summary framework and Google Drive integration |
+| [docs/INTEGRATION_PLAN.md](docs/INTEGRATION_PLAN.md) | summary framework and Google Drive integration (applied in 3.0) |
+| [docs/PRODUCTION.md](docs/PRODUCTION.md) | summary production: stages, runners, quality gates, uploads, batch use |
 | [docs/upstream-audit.md](docs/upstream-audit.md) | upstream review, issue #2, what changed |
 
 ## Tests

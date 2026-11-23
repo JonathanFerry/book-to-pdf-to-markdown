@@ -1,7 +1,7 @@
 # CLAUDE.md — personal-book-capture
 
-Jonathan's private tool for turning authorized book sources into validated searchable PDFs.
-Personal project. Read README.md, then docs/ARCHITECTURE.md before changing code.
+Jonathan's private tool for turning authorized book sources into the library's two permanent files: the
+book (PDF/EPUB) and one three-level summary (summary-framework 3.0). Personal project. Read README.md, then docs/ARCHITECTURE.md before changing code.
 
 ## Hard rules
 
@@ -16,8 +16,12 @@ Personal project. Read README.md, then docs/ARCHITECTURE.md before changing code
 - **Never claim completeness a check did not prove.** Heuristics flag; they never upgrade a book to
   PDF_READY. Keep `validate.py`'s rules honest.
 - **Never delete captures.** Quarantine (`captures/.orphans/`) instead.
-- The summary framework (`~/Documents/context/book-notes/summary-framework/`) and the book-notes
-  project are read-only from here; changes need Jonathan's approval.
+- The summary framework's documents (`~/Documents/context/book-notes/summary-framework/`) stay outside
+  Git and change only with Jonathan's approval. Its checker code is canonical here, in
+  `bookcap/fwtools/` (tested); the framework's `tools/` only launches it. Agent briefs are in
+  `bookcap/briefs/` and use invented examples only.
+- **No highlights.** No stage reads, requires or passes on a highlight note (`Markdown: …`).
+- **No model calls in tests.** Production tests use the fake CLI in `tests/prodfix.py`.
 - Commits only for this repo, with the repo-local identity (JonathanFerry noreply address); never
   the work account.
 

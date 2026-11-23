@@ -20,6 +20,26 @@ from .util import atomic_write_json, atomic_write_text, read_json, read_jsonl
 TERMINAL = ('.', '!', '?', '"', '”', '’', ':', ';', ')', '…')
 
 
+WORD = re.compile(r"[a-z0-9]+")
+STOPW = {"the", "a", "an", "and", "of", "to", "in", "on", "for", "with", "how", "what", "why", "your", "you", "is"}
+
+
+def sig(s: str) -> set[str]:
+    return {w for w in WORD.findall(s.lower().replace("’", "'")) if w not in STOPW and len(w) > 1}
+
+
+def copyright_meta(front: str) -> dict:
+    """Publication year and ISBNs as printed on the copyright page (empty when not found)."""
+    meta = {}
+    m = re.search(r"(?:Copyright|©)\s*(?:©\s*)?(?:\(c\)\s*)?((?:19|20)\d{2})", front, re.I)
+    if m:
+        meta["published"] = m.group(1)
+    isbns = re.findall(r"ISBN(?:-1[03])?:?\s*([0-9][0-9Xx-]{8,16}[0-9Xx])\s*(\([^)]{1,30}\))?", front)
+    if isbns:
+        meta["isbn"] = "; ".join(f"{i} {q}".strip() for i, q in isbns[:4])
+    return meta
+
+
 def _vocab(all_lines: list[str]) -> set[str]:
     v = set()
     for t in all_lines:
@@ -77,19 +97,27 @@ def export_full_text(pl) -> Path:
     out: list[str] = []
     gaps = {g["before_page"]: g for g in ana["book"]["printed_sequence"].get("gaps", [])} if route != "pdf" else {}
     pending = ""     # hyphen-split word fragment carried across a page break
+    struct = read_json(b.output_dir / "structure.json") if (b.output_dir / "structure.json").exists() else {}
+    divs_at: dict[int, list[dict]] = {}
+    for d in struct.get("divisions", []):
+        if d.get("pdf_page"):
+            divs_at.setdefault(int(d["pdf_page"]), []).append(d)
 
-    for e, o, p in zip(idx["pages"], ocrs, pages):
+    from .structure import infer_printed
+    printed_labels, n_inferred = infer_printed([p.get("printed") for p in pages])
+    for e, o, p, printed in zip(idx["pages"], ocrs, pages, printed_labels):
         n = e["index"]
         if n in gaps:
             g = gaps[n]
             m = f"⟦issue: missing-page: printed page(s) {g['missing_printed'][:5]} between PDF {g['after_page']} and {n}⟧"
             issues.append(m)
             out.append(m + "\n")
-        marker = f"⟦PDF {n} · p. {p['printed']}⟧" if p.get("printed") else f"⟦PDF {n}⟧"
+        marker = f"⟦PDF {n} · p. {printed}⟧" if printed else f"⟦PDF {n}⟧"
         roles = {int(k): v for k, v in p["roles"].items()}
         body = [i for i in p["order"] if roles.get(i) in ("body", "heading", "footnote")]
         if not body and not p["figures"]:
-            out.append(f"{marker} {{Blank page}}\n" if e.get("blank") or p["chars"] == 0 else f"{marker}\n")
+            heads = "".join(f"\n\n## {d['title']}" for d in divs_at.get(n, []))
+            out.append((f"{marker} {{Blank page}}" if e.get("blank") or p["chars"] == 0 else marker) + heads + "\n")
             continue
         lines = o["lines"]
         suspects = {}
@@ -106,6 +134,14 @@ def export_full_text(pl) -> Path:
         pending = ""
         prev_bottom = None
         footnotes = []
+        starts = divs_at.get(n, [])
+        title_words = set()
+        for d in starts:
+            paras.append(f"## {d['title']}")
+            title_words |= sig(d["title"]) | sig(d.get("contents_title", "")) | {"chapter", "part"}
+        dropping = bool(starts)      # leading display lines that repeat the division title are dropped
+        display: list[str] = []      # a run of other large-type lines (sub-headings, pull quotes)
+        dropcap = ""
         for i in body:
             ln = lines[i]
             text = ln["text"].strip()
@@ -122,12 +158,24 @@ def export_full_text(pl) -> Path:
                 text = text + " " + m
             role = roles.get(i)
             if role == "heading":
+                if re.fullmatch(r"[A-Z]", text):
+                    dropcap = text           # a drop cap: it begins the next body line
+                    continue
+                if dropping and (not sig(text) or sig(text) <= title_words):
+                    continue
                 if cur:
                     paras.append(cur)
                     cur = ""
-                paras.append(f"## {text}")
+                display.append(text)
                 prev_bottom = ln["box"][1] + ln["box"][3]
                 continue
+            dropping = False
+            if display:
+                paras.append("### " + " ".join(display))
+                display = []
+            if dropcap:
+                text = dropcap + text if text[:1].islower() else dropcap + " " + text
+                dropcap = ""
             if role == "footnote":
                 footnotes.append(f"{{Footnote}} {text}")
                 continue
@@ -158,6 +206,10 @@ def export_full_text(pl) -> Path:
             else:
                 cur = cur + " " + text
             prev_bottom = y + h
+        if display:
+            paras.append("### " + " ".join(display))
+        if dropcap:
+            cur = (cur + " " + dropcap).strip()
         if cur:
             # A paragraph that ends with a hyphenated fragment continues on the next page.
             if cur.endswith("-") and len(cur) > 1 and cur[-2].isalpha():
@@ -174,31 +226,39 @@ def export_full_text(pl) -> Path:
                 m = f"⟦issue: figure-not-represented: graphic on PDF {n}; see the PDF page⟧"
                 issues.append(m)
                 paras.append(m)
-        out.append(marker + " " + "\n\n".join(paras + footnotes) + "\n")
+        chunk = "\n\n".join(paras + footnotes)
+        out.append(marker + ("\n\n" if chunk.startswith("#") else " ") + chunk + "\n")
         if pending:
             out[-1] = out[-1].rstrip("\n") + "\n"
     if pending:
         out.append(pending + "\n")
     fp = b.m["source"].get("fingerprint", "")
     src_desc = Path(b.m["source"].get("path", "")).name or b.m["source"].get("title", "")
+    meta = {**copyright_meta("\n".join(out[:40])), **{k: v for k, v in b.m.get("meta", {}).items() if v not in ("", None)}}
+    permanent = b.m["artifacts"].get("searchable_pdf") or b.m["artifacts"].get("permanent_source") or {}
     fm = "\n".join([
         "---",
         "doc_type: book_full_text",
+        "derived: true                     # regenerated from the permanent source file; local only",
         f'title: "{title}"',
         f'author: "{author}"',
-        'published: ""                     # fill from the copyright page (framework step 0/2)',
-        'edition: ""',
-        'isbn: ""',
-        'category: ""                      # from the Book List; never invented',
-        'read: ""',
+        f'published: "{meta.get("published", "")}"',
+        f'edition: "{meta.get("edition", "")}"',
+        f'isbn: "{meta.get("isbn", "")}"',
+        f'category: "{meta.get("category", "")}"                      # from the Book List; never invented',
+        f'read: "{meta.get("read", "")}"',
+        f'book_id: "{b.book_id}"',
+        f'source_file: "{Path(permanent.get("path", "")).name}"',
+        f'source_sha256: "{permanent.get("sha256", "")}"',
         f'source: "{src_desc} ({route}), {fp[:30]}…"',
         f"source_type: {source_type}",
         "location_scheme: printed_page",
+        f'structure: "{struct.get("method", "none")}, {len(struct.get("divisions", []))} divisions, {struct.get("confirmed", 0)} confirmed"',
         f"extracted: {date.today().isoformat()}",
-        f'method: "personal-book-capture {__version__}, {route}{"/" + idx.get("mode", "") if idx.get("mode") else ""}; machine draft"',
-        "extraction_status: unverified      # set by summary-framework step 3",
+        f'method: "personal-book-capture {__version__}, {route}{"/" + idx.get("mode", "") if idx.get("mode") else ""}"',
+        "extraction_status: unverified      # set by the source gate (bookcap produce)",
         f"open_issues: {len(issues)}",
-        'framework: "summary-framework 2.0"',
+        'framework: "summary-framework 3.0"',
         "---",
     ])
     conventions = (
@@ -207,9 +267,10 @@ def export_full_text(pl) -> Path:
         "each `⟦PDF n · p. m⟧` opens page n of the permanent searchable PDF, with its printed number m when known. "
         "Margin furniture (running heads, folios) has been dropped. A word split by a hyphen at a line end is "
         "joined if the same book prints it unhyphenated somewhere, and keeps its hyphen if the book prints it "
-        "hyphenated. Notes at the foot of a page follow that page, tagged {Footnote}. Lines marked `##` were "
-        "recognised by their larger type and must be compared with the contents page. `⟦issue: …⟧` marks every "
-        "place the machine could not read with confidence. Italics are not reproduced.*\n"
+        "hyphenated. Notes at the foot of a page follow that page, tagged {Footnote}. `##` headings are the book's "
+        "divisions as its contents page (or PDF outline) gives them; the printed title lines they replace are not "
+        "repeated. `###` lines are other large type (sub-headings, display quotes), joined into one line. "
+        "`⟦issue: …⟧` marks every place the machine could not read with confidence. Italics are not reproduced.*\n"
     )
     notes = ["## Transcription notes", "",
              f"- Source: {src_desc}; fingerprint {fp}.",
@@ -217,8 +278,9 @@ def export_full_text(pl) -> Path:
              f"- Route {route}; OCR engine Apple Vision where the source had no text layer.",
              f"- Hyphenation: {joins['dropped']} joins confirmed by the book's vocabulary, {joins['kept']} hyphens kept, "
              f"{joins['unverified']} typesetter breaks joined without confirmation.",
+             f"- Printed page numbers: {n_inferred} inferred from the neighbouring folios (consistent numbering on both sides).",
              f"- Open issues: {len(issues)}."]
-    notes += [f"  - {m}" for m in issues[:500]]
+    notes += [f"  - {m.strip('⟦⟧')}" for m in issues[:500]]   # listed without brackets: the body markers are the count
     text = fm + "\n\n" + conventions + "\n" + "\n".join(out) + "\n" + "\n".join(notes) + "\n"
     dst = b.output_dir / f"Full Text draft - {pl.artifact_name('.md')}"
     atomic_write_text(dst, text)

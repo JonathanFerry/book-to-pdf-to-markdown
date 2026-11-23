@@ -29,7 +29,9 @@ def book_status(b) -> dict:
     if m["state"] == "PAUSED":
         holds = (m.get("recovery") or {}).get("reason")
     elif m["state"] == "NEEDS_REVIEW":
-        holds = "; ".join(v.get("blocking", [])[:3])
+        holds = ((m.get("production") or {}).get("hold") or {}).get("reason") or "; ".join(v.get("blocking", [])[:3])
+    elif m["state"] == "READY_FOR_APPROVAL":
+        holds = "Jonathan's approval (production/REVIEW.md)"
     elif m["state"] in ("FAILED", "SKIPPED"):
         holds = (m["failures"][-1]["error"] if m["failures"] else m["state_history"][-1].get("reason"))
     return {
@@ -50,6 +52,8 @@ def book_status(b) -> dict:
             "review_queue_items": v.get("review_queue"),
             "suspects": len(m.get("suspects", [])),
         },
+        "production": {k: v.get("status") for k, v in (m.get("production") or {}).get("stages", {}).items()} or None,
+        "awaiting_agent": ((m.get("production") or {}).get("awaiting") or {}).get("stage") if m["state"] == "SUMMARY_PENDING" else None,
         "resources": m.get("resources"),
         "artifacts": {k: a["path"] for k, a in m.get("artifacts", {}).items()},
         "updated": m.get("updated"),
@@ -79,13 +83,16 @@ def render_md(st: dict) -> str:
     lines += ["", "| Book | Route | State | Stage | Progress | Completeness | PDF ok | Needs |", "|---|---|---|---|---|---|---|---|"]
     for b in st["books"]:
         prog = ", ".join(f"{k} {v}" for k, v in b["progress"].items())
-        lines.append(f"| {b['title'] or b['book_id']} | {b['route']} | **{b['state']}** | {b['stage']} | {prog} | "
+        stage = b["stage"] if b["state"] not in ("SUMMARY_PENDING", "READY_FOR_APPROVAL", "APPROVED") or not b.get("production") else \
+            next((f"produce:{k}" for k, v in b["production"].items() if v != "done"), "produce:done") + \
+            (f" (awaiting agent: {b['awaiting_agent']})" if b.get("awaiting_agent") else "")
+        lines.append(f"| {b['title'] or b['book_id']} | {b['route']} | **{b['state']}** | {stage} | {prog} | "
                      f"{b['qc']['completeness'] or ''} | {b['qc']['pdf_verified'] if b['qc']['pdf_verified'] is not None else ''} | "
                      f"{(b['awaiting'] or '')[:120]} |")
     t = st["totals"]
     lines += ["", f"Totals: {t['elapsed_s'] / 60:.1f} min elapsed, {t['cpu_s'] / 60:.1f} min CPU, "
                   f"{t['disk_bytes'] / 1e9:.2f} GB on disk, ~{t['ai_tokens_est_queued']:,} review tokens queued (not spent).", ""]
-    waiting = [b for b in st["books"] if b["state"] in ("PAUSED", "NEEDS_REVIEW", "FAILED")]
+    waiting = [b for b in st["books"] if b["state"] in ("PAUSED", "NEEDS_REVIEW", "FAILED", "READY_FOR_APPROVAL")]
     if waiting:
         lines += ["## Waiting for you", ""]
         for b in waiting:
