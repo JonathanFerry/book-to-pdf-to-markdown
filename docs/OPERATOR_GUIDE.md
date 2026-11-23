@@ -88,7 +88,7 @@ bin/bookcap batch list
 Limits (concurrency, retries, timeouts, disk, batch size, AI token budget) are in
 `~/Documents/context/book-notes/book-capture/workspace/config.toml` under `[limits]`; defaults in `bookcap/config.py`.
 
-### Summary production, approval and Drive (summary-framework 3.1; details in PRODUCTION.md)
+### Summary production, approval and Drive (summary-framework 3.2; details in PRODUCTION.md)
 
 ```bash
 bin/bookcap structure show <book>                     # chapter divisions (contents page / PDF outline)
