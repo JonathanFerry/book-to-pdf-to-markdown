@@ -462,13 +462,30 @@ class Producer:
         for r in range(1, MAX_ROUNDS + 1):
             for d in (read_json(self.qc / f"corrections_round{r}.json") or {}).get("decisions", []):
                 decisions[d.get("finding")] = d
+        # A corrector's claim of "fixed" is NOT proof of a fix. A separate
+        # recheck must explicitly verify that finding against the source, and
+        # the corresponding correction round must have changed the document.
+        # Significant rejected findings require operator adjudication.
+        verified_fixes = set()
+        verified_chapters = set()
+        for r in range(1, MAX_ROUNDS + 1):
+            if self.st(f"recheck-{r}").get("status") != "done":
+                continue
+            diff_file = self.qc / f"round{r}.diff"
+            if not diff_file.exists() or not diff_file.read_text(encoding="utf-8").strip():
+                continue
+            rc = read_json(self.qc / f"recheck_{r}.json") or {}
+            disputed = {p.get("id") for p in rc.get("problems", [])}
+            verified_fixes.update(str(x) for x in rc.get("verified_fixes", []) if str(x) not in disputed)
+            verified_chapters.update(str(x) for x in rc.get("chapters_verified", []))
         open_sig, accepted = [], 0
         for i in val["issues"]:
             d = decisions.get(i.get("id"))
             if d and d.get("decision") == "accepted":
                 accepted += 1
-            if i.get("severity") == "significant" and not (d and d.get("decision") in ("fixed", "rejected")):
-                open_sig.append(i.get("id"))
+            if i.get("severity") == "significant":
+                if not (d and d.get("decision") == "fixed" and i.get("id") in verified_fixes):
+                    open_sig.append(i.get("id"))
         last_r = max([int(k.split("-")[1]) for k in self.pm["stages"] if k.startswith("recheck-") and self.pm["stages"][k].get("status") == "done"] or [0])
         if last_r:
             rc = read_json(self.qc / f"recheck_{last_r}.json") or {}
@@ -482,14 +499,23 @@ class Producer:
                       {"validation_status": "provisional", "validation_rounds": 1 + len(rechecks), "accepted_issues": accepted})
         atomic_write_text(self.summary, text)
         final = self.stage_check("check_final")
-        missing = [k for k, c in val["chapters"].items() if str(c).lower().startswith("missing")]
+        unresolved_chapters = [k for k, c in val["chapters"].items()
+                               if not str(c).lower().startswith("ok") and k not in verified_chapters]
         blocking = []
+        if unresolved_chapters:
+            blocking.append("chapter(s) not independently verified as restored: "
+                            + ", ".join(unresolved_chapters[:6]))
+        # The primary use is a rereadable reference, not a short clone of the
+        # book. A high ratio needs intentional editorial work, not an auto
+        # accepted warning or simply more citations.
+        pct = final.get("info", {}).get("pct_of_book", 0)
+        if pct and pct > 20:
+            blocking.append(f"summary is {pct:.1f}% of substantive book text (>20%); "
+                            "compress or request explicit editorial review before approval")
         if final["fails"]:
             blocking.append(f"{len(final['fails'])} mechanical FAIL(s) remain: " + "; ".join(final["fails"][:3]))
         if open_sig:
             blocking.append(f"significant issue(s) still open: {', '.join(map(str, open_sig[:10]))}")
-        if missing and any("S3" in f for f in final["fails"]):
-            blocking.append(f"chapter(s) still missing: {', '.join(missing)}")
         if self.st("source").get("extraction_status") == "unverified":
             blocking.append("the source is unverified")
         if not last_r:
