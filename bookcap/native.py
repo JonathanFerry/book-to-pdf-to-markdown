@@ -143,3 +143,17 @@ def activate(pid: int) -> dict:
 
 def ax_texts(pid: int, max_n: int = 400) -> dict:
     return call("ax-texts", "--pid", str(pid), "--max", str(max_n), timeout=30)
+
+
+def spell_unknown(words: list[str], lang: str = "en") -> set[str]:
+    """Words macOS's spell checker does not know (for flags only). Empty set off macOS."""
+    words = sorted({w for w in words if w})
+    if not words or not is_macos():
+        return set()
+    exe = ensure_built()
+    p = subprocess.run([str(exe), "spell", "--lang", lang], input="\n".join(words) + "\n",
+                       capture_output=True, text=True, timeout=300)
+    if p.returncode != 0:
+        return set()
+    out = [ln for ln in p.stdout.strip().split("\n") if ln.strip()]
+    return set(json.loads(out[-1]).get("unknown", [])) if out else set()

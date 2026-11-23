@@ -1,6 +1,6 @@
 # Testing: what is proven and what stays heuristic
 
-Run: `.venv/bin/python -m unittest discover -s tests -t .` (50 tests, about one minute on an M-series
+Run: `.venv/bin/python -m unittest discover -s tests -t .` (59 tests, about one minute on an M-series
 Mac; the OCR/PDF tests need macOS Vision and PDFKit; CI on Linux runs the leak guard and the
 platform-independent tests). Every fixture (page images, PDFs, photos) is generated at run time.
 
@@ -44,6 +44,7 @@ commits **exactly** the book's screens, once each, in order, with start and end 
 | — | approval / duplicates / retries | unapproved batches don't run; duplicate jobs are refused; transient failures back off exponentially (bounded) and persistent ones end FAILED |
 | — | `TestManifest` | torn journal tails dropped, corrupt middles refused, atomic writes leave no partial file, legal transitions only, one process per book |
 | — | `TestLeakGuard` | PDFs, images, manifests, journals, tokens, denylisted strings and fingerprinted book text are refused |
+| — | `TestQuoteRepair`, `TestFolioRepair`, `TestSuspectFlags` | garbled closing quotes are repaired only inside an open quotation and never eat a real letter ("If", "Jimi", hyphenated words); a folio is corrected only to the predicted number and never duplicated; italic misreads and unread drop caps are flagged, never changed |
 | — | `TestEpub` | a DRM-free EPUB is preserved byte for byte with paragraph markers; FairPlay, Adobe ADEPT and encrypted EPUBs are skipped; font obfuscation alone is allowed |
 
 ## Failures these tests found in this implementation (and fixed)
