@@ -133,6 +133,8 @@ def run_cli(task: Task, cfg, log: Callable[[str], None]) -> dict:
     except (json.JSONDecodeError, IndexError):
         raise AgentFailed(f"agent CLI returned no JSON result (exit {r.returncode}); see {logf.name}")
     res["wall_s"] = round(time.monotonic() - t0, 1)
+    if r.returncode != 0 and not res.get("is_error"):
+        raise AgentFailed(f"agent CLI exited with status {r.returncode}; see {logf.name}")
     if res.get("is_error"):
         msg = str(res.get("result", ""))[:300]
         if "authenticate" in msg.lower() or "login" in msg.lower():
@@ -200,6 +202,8 @@ def run_task(book, task: Task, cfg, backend: str, ledger: Path, log: Callable[[s
     rec = cost_record(task.stage, res, "cli")
     rec["audit"] = audit_transcript(res.get("session_id", ""), task.root)
     append_jsonl(ledger, rec)
+    if rec["audit"].get("audited") and not rec["audit"].get("clean", True):
+        raise AgentFailed("agent attempted an out-of-scope operation; see cost ledger audit flags")
     probs = task.problems()
     if probs:
         raise AgentFailed("; ".join(probs))
