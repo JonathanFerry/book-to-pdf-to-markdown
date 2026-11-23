@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .util import BookcapError, append_jsonl, atomic_write_json, atomic_write_text, now_iso
+from .util import BookcapError, append_jsonl, atomic_write_json, atomic_write_text, now_iso, read_jsonl
 
 BRIEFS = Path(__file__).resolve().parent / "briefs"
 PRE = ("You are one isolated agent in a book-processing pipeline. Read the task file {task} and follow it exactly. "
@@ -59,6 +59,7 @@ class Task:
     required: list[str]      # output files (relative to out/) that must exist when done
     check: Callable[[Path], list[str]] | None = None   # extra output check -> problems
     timeout_s: float = 3 * 3600
+    seed: dict | None = None  # name in out/ -> source path, copied in when absent (e.g. the corrector's working copy)
 
     @property
     def in_dir(self) -> Path:
@@ -80,6 +81,9 @@ class Task:
         self.in_dir.mkdir(parents=True, exist_ok=True)
         self.out_dir.mkdir(parents=True, exist_ok=True)
         (self.root / "scratch").mkdir(exist_ok=True)
+        for name, src in (self.seed or {}).items():
+            if not (self.out_dir / name).exists():
+                shutil.copyfile(src, self.out_dir / name)
         for name, src in self.inputs.items():
             dst = self.in_dir / name
             src = Path(src)
@@ -95,6 +99,15 @@ class Task:
         prompt = PRE.format(task=self.task_file, scratch=self.root / "scratch")
         atomic_write_text(self.prompt_file, prompt)
         return prompt
+
+    def quarantine(self, why: str) -> Path:
+        """Move this attempt's outputs aside (never deleted) so a retry can't adopt them."""
+        dst = self.root / f"out.rejected-{int(time.time())}"
+        if self.out_dir.exists():
+            self.out_dir.rename(dst)
+            atomic_write_text(dst / "REJECTED.txt", why + "\n")
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        return dst
 
     def problems(self) -> list[str]:
         missing = [r for r in self.required if not (self.out_dir / r).exists() or (self.out_dir / r).stat().st_size == 0]
@@ -188,9 +201,19 @@ def audit_transcript_file(path: Path, task_root: Path, allowed_extra: list[Path]
     return {"audited": True, "transcript": str(path), "tool_calls": calls, "flags": flags[:50], "clean": not flags}
 
 
+def last_audit(ledger: Path, stage: str) -> dict | None:
+    recs = [r for r in read_jsonl(ledger) if r.get("stage") == stage and r.get("audit")]
+    return recs[-1]["audit"] if recs else None
+
+
 def run_task(book, task: Task, cfg, backend: str, ledger: Path, log: Callable[[str], None]) -> dict:
-    """Run (or adopt) one agent stage. Returns a summary dict; raises AwaitingAgent or AgentFailed."""
+    """Run (or adopt) one agent stage. Returns a summary dict; raises AwaitingAgent or AgentFailed.
+    Outputs whose run was flagged by the transcript audit are never adopted: they are quarantined."""
     if not task.problems():
+        a = last_audit(ledger, task.stage)
+        if a and a.get("audited") and not a.get("clean", True):
+            task.quarantine(f"transcript audit flagged this run: {a.get('flags', [])[:5]}")
+            raise AgentFailed("the agent's transcript audit was not clean; its outputs were quarantined")
         return {"status": "done", "adopted": True}
     if backend == "session":
         task.prepare()
@@ -203,7 +226,8 @@ def run_task(book, task: Task, cfg, backend: str, ledger: Path, log: Callable[[s
     rec["audit"] = audit_transcript(res.get("session_id", ""), task.root)
     append_jsonl(ledger, rec)
     if rec["audit"].get("audited") and not rec["audit"].get("clean", True):
-        raise AgentFailed("agent attempted an out-of-scope operation; see cost ledger audit flags")
+        task.quarantine(f"transcript audit flagged this run: {rec['audit'].get('flags', [])[:5]}")
+        raise AgentFailed("agent attempted an out-of-scope operation; outputs quarantined; see cost ledger audit flags")
     probs = task.problems()
     if probs:
         raise AgentFailed("; ".join(probs))

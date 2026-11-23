@@ -181,14 +181,16 @@ def _remote_metadata_matches(meta: dict, it: dict, drive_id: str) -> bool:
     """Verify a Drive metadata response before trusting existing or new files."""
     if not isinstance(meta, dict):
         return False
-    parents = meta.get("parents") or []
+    parents = meta.get("parents") or meta.get("parentId") or []     # Drive API | Drive connector field names
     if isinstance(parents, str):
         parents = [parents]
+    name = meta.get("name", meta.get("title"))
+    size = meta.get("size", meta.get("fileSize"))
     return (meta.get("id") == drive_id
             and it["folder"]["id"] in parents
-            and meta.get("name") == it["name"]
+            and name == it["name"]
             and meta.get("md5Checksum") == it["md5"]
-            and int(meta.get("size") or -1) == it["bytes"])
+            and int(size or -1) == it["bytes"])
 
 
 def execute(book, transport: Transport, cfg, authorized: bool) -> list[dict]:

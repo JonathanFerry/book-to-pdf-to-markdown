@@ -3,7 +3,7 @@
 Turn an authorized book source — an existing PDF or DRM-free EPUB, photographs of a physical book, or
 an Apple Books title you may capture — into the library's **two permanent files**: the book itself
 (the PDF/EPUB as is, or a validated searchable PDF) and **one comprehensive three-level summary**
-(summary-framework 3.0), with every step resumable, every uncertainty reported instead of hidden,
+(summary-framework 3.1), with every step resumable, every uncertainty reported instead of hidden,
 and nothing uploaded without approval. Built for a personal library of about 80 books.
 
 Derived from [masterleopold/book-capture](https://github.com/masterleopold/book-capture) (MIT),
@@ -29,7 +29,7 @@ source ──► acquire ──► OCR ──► analyze ──► permanent PDF
 * **Searchable PDFs that really work.** Invisible text layer per word; checked with poppler,
   pypdf and Apple PDFKit (Preview's engine), search, word positions and a visual comparison.
 * **Your highlights stay out.** Reader markup in a PDF is stripped from the permanent copy; no
-  stage reads highlight notes (summary-framework 3.0, decision D30).
+  stage reads highlight notes (summary-framework 3.1, decision D30).
 * **One careful summary, checked.** One writer agent, a mechanical checker (citations, exact
   quotations, copying, repetition, level lengths), one independent validator, targeted corrections
   and a recheck of the changed passages; checkpointed, with bounded retries and a cost ledger.

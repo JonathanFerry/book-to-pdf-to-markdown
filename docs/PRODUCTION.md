@@ -1,4 +1,4 @@
-# Summary production (summary-framework 3.0)
+# Summary production (summary-framework 3.1)
 
 `bookcap produce <book>` takes a book from its validated permanent file to one three-level summary that
 is ready for Jonathan's approval. The rules, layout and quality standards are those of the summary
@@ -78,7 +78,10 @@ batch well before the weekly limit.
   - WARN: anything else worth a look.
 - **Decision rule (fail closed):** READY_FOR_APPROVAL needs a passed source gate, 0 FAIL, validation done, every significant finding corrected and independently verified in recheck, and every thin/missing chapter independently confirmed restored. Corrector claims alone (including "fixed" or "rejected") never satisfy the gate. Otherwise NEEDS_REVIEW for operator adjudication.
 - **Compression review:** for a substantive book of at least 5,000 words, >20% summary/book-body compression automatically goes to NEEDS_REVIEW instead of silently accepting a length warning. Standard target: 8–15%. A dense outlier needs intentional editorial review, not a made-up word quota. Source-grounded fidelity always wins; never delete essential content merely to pass compression.
-- **Policy synchronization:** the external `summary-framework/SUMMARY_POLICY.md` and `QUALITY_CONTROL.md` on the operator's Mac must be updated to agree with the new 8–15% calibration and independent gate before the next production run. They are outside this repository and cannot be changed by this commit.
+- **Documented exception:** `bookcap produce <book> --length-exception "why"` records Jonathan's editorial reason (at least a sentence), writes it to the summary's front matter as `length_exception`, and re-runs `decide`. Redoing `write` or an earlier stage clears it.
+- **Recheck inputs:** each recheck receives the round's `findings.json` and `chapters_to_verify.json` (chapters still marked thin or missing). Chapter names are matched ignoring case and punctuation.
+- **Audited agents:** an agent whose transcript audit is unclean has its outputs moved to `out.rejected-<time>/` and the stage runs again; such outputs are never adopted.
+- **Policy synchronization:** the framework documents (`summary-framework/`, outside Git) are at 3.1 and agree with this code: the same bands, gates and version (`summary_policy: "3.1"`).
 
 ## Approval and upload
 

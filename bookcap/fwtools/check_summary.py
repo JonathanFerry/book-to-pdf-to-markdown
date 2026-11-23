@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mechanical checks for a three-level book summary (summary-framework 3.0; QUALITY_CONTROL.md part B).
+"""Mechanical checks for a three-level book summary (summary-framework 3.1; QUALITY_CONTROL.md part B).
 
 Usage:  python3 -I check_summary.py "<Summary>.md" "<Source text>.md" [--source <permanent PDF/EPUB>]
                                     [--analysis analysis.md] [--json out.json]

@@ -37,7 +37,7 @@ Full Text*
 AI Summary*
 Markdown*
 # --- Local environment and secrets -------------------------------------------
-.venv/
+.venv
 __pycache__/
 *.pyc
 native/bookcap-native

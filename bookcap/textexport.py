@@ -62,12 +62,17 @@ def export_epub_text(pl, idx: dict) -> Path:
             n += 1
             out.append(f"⟦¶ {c}.{n}⟧ {text}")
     fp = b.m["source"].get("fingerprint", "")
-    fm = "\n".join(["---", "doc_type: book_full_text", f'title: "{title}"', f'author: "{author}"', 'published: ""',
-                    'edition: ""', 'isbn: ""', 'category: ""', 'read: ""',
+    meta = {k: v for k, v in b.m.get("meta", {}).items() if v not in ("", None)}
+    permanent = b.m["artifacts"].get("permanent_source") or b.m["artifacts"].get("searchable_pdf") or {}
+    fm = "\n".join(["---", "doc_type: book_full_text", "derived: true", f'title: "{title}"', f'author: "{author}"',
+                    f'published: "{meta.get("published", "")}"', f'edition: "{meta.get("edition", "")}"',
+                    f'isbn: "{meta.get("isbn", "")}"', f'category: "{meta.get("category", "")}"', f'read: "{meta.get("read", "")}"',
+                    f'book_id: "{b.book_id}"', f'source_file: "{Path(permanent.get("path", "")).name}"',
+                    f'source_sha256: "{permanent.get("sha256", "")}"',
                     f'source: "{Path(b.m["source"].get("path", "")).name} (epub), {fp[:30]}…"', "source_type: epub",
                     "location_scheme: paragraph", f"extracted: {date.today().isoformat()}",
-                    f'method: "personal-book-capture {__version__}, epub spine via html.parser; machine draft"',
-                    "extraction_status: unverified", "open_issues: 0", 'framework: "summary-framework 2.0"', "---"])
+                    f'method: "personal-book-capture {__version__}, epub spine via html.parser"',
+                    "extraction_status: unverified", "open_issues: 0", 'framework: "summary-framework 3.1"', "---"])
     body = (f"# {title} by {author}\n\n*Conventions of this machine draft: `⟦¶ c.n⟧` starts paragraph n of spine "
             "item c of the preserved EPUB; `##` lines are the book's own h1–h3 headings.*\n\n" + "\n\n".join(out) +
             f"\n\n## Transcription notes\n\n- Source: preserved EPUB, fingerprint {fp}.\n")
@@ -258,7 +263,7 @@ def export_full_text(pl) -> Path:
         f'method: "personal-book-capture {__version__}, {route}{"/" + idx.get("mode", "") if idx.get("mode") else ""}"',
         "extraction_status: unverified      # set by the source gate (bookcap produce)",
         f"open_issues: {len(issues)}",
-        'framework: "summary-framework 3.0"',
+        'framework: "summary-framework 3.1"',
         "---",
     ])
     conventions = (
