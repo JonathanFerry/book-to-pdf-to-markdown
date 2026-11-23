@@ -15,6 +15,8 @@ No web, connectors or subagents.
 - `corrections.json`: why each change was made.
 
 ## Check every changed passage
+Treat a corrector's `fixed`/ `rejected` claim as untrusted. Compare the changed text and the source for each finding. Only list a finding in `verified_fixes` if its substantive error was actually resolved by a document change and you confirmed that correction against the original book. A claimed fix with no meaningful diff is NOT verified. A disputed rejection is not verified. For a chapter previously marked thin or missing, list it in `chapters_verified` only after independently checking the restored chapter against the full source. Record unresolved findings in `problems`, using their original finding ID when possible.
+
 - **Accuracy:** it is accurate against the cited pages.
 - **Citations:** it cites the right page.
 - **No new errors:** none introduced, such as a hardened hedge, a wrong number, an altered quotation or a broken framework.
@@ -22,6 +24,6 @@ No web, connectors or subagents.
 
 Write `{out_dir}/recheck.json`:
 
-`{{"passages_checked": n, "problems": [{{"id": "R1", "severity": "significant|minor|citation|readability", "location": "…", "summary_text": "…", "book_says": "…", "pages": "…", "suggested_fix": "…"}}], "rejections_disputed": ["finding ids"], "overall": "…"}}`
+`{{"passages_checked": n, "verified_fixes": ["V1"], "chapters_verified": ["Chapter 1: Example"], "problems": [{{"id": "R1", "severity": "significant|minor|citation|readability", "location": "…", "summary_text": "…", "book_says": "…", "pages": "…", "suggested_fix": "…"}}], "rejections_disputed": ["finding ids"], "overall": "…"}}`
 
 Reply with one line: passages checked, problems by severity.
