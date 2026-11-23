@@ -111,9 +111,11 @@ def prepare_connector(book, cfg, authorized: bool) -> dict:
                      "create_file": {"title": it["name"], "parentId": it["folder"]["id"], "contentMimeType": it["mime"],
                                      "base64Content": f"sha256:{it['sha256']}:{Path(it['path']).resolve()}",
                                      "disableConversionToGoogleType": True},
-                     "then": f"get_file_metadata(fileId) → bookcap upload record {book.book_id} --kind {it['kind']} "
-                             f"--drive-id <id> --size <fileSize> and --md5 <md5Checksum>, or, if the metadata has no md5, "
-                             f"--sha256 <sha256 of the file fetched back with download_file_content>"})
+                     "then": f"get_file_metadata(fileId) and confirm name/parent; download_file_content(fileId) to a "
+                             f"distinct local verification file; bookcap upload record {book.book_id} --kind {it['kind']} "
+                             f"--drive-id <id> --size <fileSize> --remote-parent {it['folder']['id']} "
+                             f"--remote-name <exact expected name> --downloaded-copy <downloaded file> "
+                             f"[--md5 <md5Checksum>] (never pass local source as downloaded copy)"})
         append_jsonl(ledger_path(book), {**it, "status": "planned", "at": now_iso()})
     out = {"book_id": book.book_id, "prepared": now_iso(), "requests": reqs}
     from .util import atomic_write_json
