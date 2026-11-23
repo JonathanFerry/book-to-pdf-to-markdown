@@ -125,6 +125,22 @@ class TestProduction(ProdBase):
         self.assertIn("V2", (self.book.root / "production" / "REVIEW.md").read_text())
         self.assertIn("validation_status: incomplete", (self.book.root / "production" / "Summary - Test Book by Tess Author.md").read_text())
 
+    def test_false_significant_fix_cannot_pass_approval(self):
+        # The fake corrector claims V2 is fixed, but only edits V1.
+        # The independent recheck verifies V1, not V2.
+        os.environ["FAKE_MODE"] = "significant"
+        self.assertEqual(self.produce(), "NEEDS_REVIEW")
+        review = (self.book.root / "production" / "REVIEW.md").read_text()
+        self.assertIn("V2", review)
+        self.assertIn("significant", review)
+
+    def test_thin_chapter_without_independent_restoration_blocks(self):
+        os.environ["FAKE_MODE"] = "thin-chapter"
+        self.assertEqual(self.produce(), "NEEDS_REVIEW")
+        review = (self.book.root / "production" / "REVIEW.md").read_text()
+        self.assertIn("Chapter 2", review)
+        self.assertIn("not independently verified", review)
+
     def test_minor_recheck_problem_gets_one_more_round(self):
         os.environ["FAKE_MODE"] = "recheck-minor"
         self.assertEqual(self.produce(), "READY_FOR_APPROVAL")
