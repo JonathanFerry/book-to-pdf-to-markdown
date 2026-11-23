@@ -47,7 +47,7 @@ bin/bookcap add-epub ~/Books/Some.epub --title "Some Title" --author "A. Author"
 bin/bookcap add-photos ~/Pictures/Book --title "Print Book" --author "B" --expected-range 1 320
 bin/bookcap add-books --title "Title in Books" --author "C" --authorized "why this capture is permitted"
 bin/bookcap run <book>              # process (resumes automatically)
-bin/bookcap status                  # every book; also ~/BookCapture/status.md and status.json
+bin/bookcap status                  # every book; also ~/Documents/context/book-notes/book-capture/workspace/status.md and status.json
 ```
 
 The operator guide covers everything else: [docs/OPERATOR_GUIDE.md](docs/OPERATOR_GUIDE.md).

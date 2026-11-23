@@ -1,5 +1,5 @@
-# Example batch. Copy it OUTSIDE the repository (e.g. ~/BookCapture/batch-1.toml), edit, then
-#   bin/bookcap batch add ~/BookCapture/batch-1.toml && bin/bookcap batch run batch-1
+# Example batch. Copy it OUTSIDE the repository (e.g. ~/Documents/context/book-notes/book-capture/workspace/batch-1.toml), edit, then
+#   bin/bookcap batch add ~/Documents/context/book-notes/book-capture/workspace/batch-1.toml && bin/bookcap batch run batch-1
 [batch]
 name = "batch-1"
 approved = false            # set to true only after you have reviewed this list

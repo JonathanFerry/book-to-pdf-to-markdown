@@ -1,5 +1,5 @@
 # --- Never commit book content or processing output -------------------------
-# The workspace (~/BookCapture or $BOOKCAP_HOME) lives outside this repository.
+# The workspace (../workspace next to this repo, or $BOOKCAP_HOME) lives outside this repository.
 # These patterns are a second line of defence; tools/check_no_content.py is the first.
 *.pdf
 *.epub

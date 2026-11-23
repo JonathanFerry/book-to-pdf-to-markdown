@@ -5,7 +5,7 @@
 ```
 bookcap/
   cli.py            command line (bin/bookcap)
-  config.py         workspace location, limits (overridable in ~/BookCapture/config.toml)
+  config.py         workspace location, limits (overridable in ~/Documents/context/book-notes/book-capture/workspace/config.toml)
   util.py           atomic writes, fsync'd journals, locks, hashing, subprocess with timeouts
   manifest.py       per-book manifest, state machine, stage records, event log
   library.py        book ids, source fingerprints, duplicate-job detection
@@ -35,7 +35,7 @@ tools/pilot.py               pilot harness (measures against a trusted transcrip
 ## Workspace (outside Git)
 
 ```
-~/BookCapture/
+~/Documents/context/book-notes/book-capture/workspace/
   config.toml            limits, Drive folder ids, uploads_enabled = false
   status.json, status.md
   queue/                 batches.json, last_run.json

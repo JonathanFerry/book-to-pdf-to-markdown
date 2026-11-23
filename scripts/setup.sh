@@ -14,6 +14,6 @@ PY="${PYTHON:-python3}"
 .venv/bin/pip install -q -r requirements.txt
 .venv/bin/python -c "from bookcap import native; print('native helper:', native.ensure_built())"
 git config core.hooksPath .githooks
-mkdir -p "${BOOKCAP_HOME:-$HOME/BookCapture}/leakguard"
+mkdir -p "${BOOKCAP_HOME:-$ROOT/../workspace}/leakguard"
 echo "setup complete. Next: bin/bookcap doctor"
 echo "Optional: python3 -I tools/check_no_content.py --build-fingerprints   (book-text leak detection)"
