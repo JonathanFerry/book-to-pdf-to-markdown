@@ -194,12 +194,36 @@ class TestApprovalAndUpload(ProdBase):
         self.assertIn("validation_status: production", Path(s["path"]).read_text())
         with self.assertRaises(Exception):
             upload.record(self.book, self.cfg, "book", "ID1", "0" * 32, b["bytes"])   # md5 mismatch
-        upload.record(self.book, self.cfg, "book", "ID1", md5_file(b["path"]), b["bytes"])
+        # A local checksum alone is not proof that a Drive upload happened.
+        with self.assertRaises(Exception):
+            upload.record(self.book, self.cfg, "book", "ID1", md5_file(b["path"]), b["bytes"])
+        readback_b = self.tmp / "drive-downloaded-book.pdf"
+        readback_s = self.tmp / "drive-downloaded-summary.md"
+        readback_b.write_bytes(Path(b["path"]).read_bytes())
+        readback_s.write_bytes(Path(s["path"]).read_bytes())
+        upload.record(self.book, self.cfg, "book", "ID1", md5_file(b["path"]), b["bytes"],
+                      downloaded_copy=readback_b, remote_parent=b["folder"]["id"], remote_name=b["name"])
         self.assertEqual(self.book.state, "APPROVED")
-        upload.record(self.book, self.cfg, "summary", "ID2", None, s["bytes"], sha256=sha256_file(s["path"]))
+        upload.record(self.book, self.cfg, "summary", "ID2", None, s["bytes"],
+                      downloaded_copy=readback_s, remote_parent=s["folder"]["id"], remote_name=s["name"])
         self.assertEqual(self.book.state, "COMPLETE")
         again = upload.prepare_connector(self.book, self.cfg, True)["requests"]
         self.assertEqual({r["status"] for r in again}, {"already verified"})
+
+    def test_wrong_remote_parent_or_bytes_cannot_verify(self):
+        self.ready()
+        self.enable()
+        b = upload.prepare_connector(self.book, self.cfg, True)["requests"][0]
+        path = self.tmp / "downloaded-bad.bin"
+        path.write_bytes(Path(b["path"]).read_bytes())
+        with self.assertRaises(Exception):
+            upload.record(self.book, self.cfg, "book", "ID1", b["md5"], b["bytes"],
+                          downloaded_copy=path, remote_parent="WRONG", remote_name=b["name"])
+        path.write_bytes(b"not the real remote content")
+        with self.assertRaises(Exception):
+            upload.record(self.book, self.cfg, "book", "ID1", b["md5"], b["bytes"],
+                          downloaded_copy=path, remote_parent=b["folder"]["id"], remote_name=b["name"])
+        self.assertEqual(self.book.state, "APPROVED")
 
     def test_change_after_approval_voids_it(self):
         self.ready()
