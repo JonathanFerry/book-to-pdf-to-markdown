@@ -350,8 +350,16 @@ class Pipeline:
         st["result"] = {"screens": result["screens"]}
         recs = read_jsonl(b.captures_journal)
         dpi = float(b.m["options"].get("capture_dpi", 144))
-        pages = [{"index": r["seq"], "image": self.rel(b.captures_dir / r["file"]), "dpi": dpi, "ocr_kind": "vision",
-                  "source_ref": {"screen": r["file"], "verified": r["verified"]}} for r in recs]
+        crop = getattr(driver, "content_crop", None)
+        pages = []
+        for r in recs:
+            src = b.captures_dir / r["file"]
+            dst = b.pages_dir / f"page_{r['seq']:04d}.png"
+            if not dst.exists() or dst.stat().st_mtime < src.stat().st_mtime:
+                imaging.save_page_from_capture(src, dst, crop)
+            pages.append({"index": r["seq"], "image": self.rel(dst), "dpi": dpi, "ocr_kind": "vision",
+                          "source_ref": {"screen": r["file"], "verified": r["verified"],
+                                         "location": r.get("location")}})
         atomic_write_json(b.root / "pages.json", {"route": "capture", "pages": pages})
 
     # ------------------------------------------------------------------ OCR

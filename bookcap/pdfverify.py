@@ -130,16 +130,25 @@ def verify_pdf(pdf: Path, pages: list[dict], title: str, author: str, *, sample:
     per_page = []
     for name, got in extractors.items():
         low = []
+        reordered = []
         sims = []
         for i, exp in enumerate(expected):
             g = got[i] if i < len(got) else ""
             s = similarity(exp, g)
             sims.append(s)
             if letters(exp) and s < min_similarity:
-                low.append((i + 1, round(s, 3)))
+                # Extractors legitimately read table cells and columns (a contents page)
+                # in different orders. Same letters = only the order differs: reported,
+                # not failed. Different letters = text lost or added: failed.
+                c = content_overlap(exp, g)
+                if c >= 0.99:
+                    reordered.append((i + 1, round(s, 3), round(c, 4)))
+                else:
+                    low.append((i + 1, round(s, 3), round(c, 4)))
         checks[f"text_{name}"] = {"min": round(min(sims), 4) if sims else None,
                                    "mean": round(float(np.mean(sims)), 4) if sims else None,
-                                   "pages_below": low[:20], "n_below": len(low)}
+                                   "pages_below": low[:20], "n_below": len(low),
+                                   "pages_order_only": reordered[:20]}
         if low:
             problems.append(f"{name}: {len(low)} page(s) whose extracted text differs from OCR (first: {low[:3]})")
         per_page.append(sims)

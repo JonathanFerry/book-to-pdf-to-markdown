@@ -39,7 +39,7 @@ class Profile:
 PROFILES = {
     "books": Profile("books", "Books", "com.apple.iBooksX", KEY_RIGHT, KEY_LEFT, (0.0, 0.07, 1.0, 1.0),
                      note="Apple Books. Right/left arrows turn pages in left-to-right books; use --rtl for right-to-left."),
-    "preview": Profile("preview", "Preview", "com.apple.Preview", KEY_RIGHT, KEY_LEFT, (0.0, 0.08, 1.0, 1.0),
+    "preview": Profile("preview", "Preview", "com.apple.Preview", KEY_RIGHT, KEY_LEFT, (0.0, 0.10, 1.0, 1.0),
                        note="Preview in Single Page view; used for live harness tests with a PDF you own."),
     "kindle": Profile("kindle", "Amazon Kindle", "com.amazon.Lassen", KEY_PGDN, KEY_PGUP, (0.0, 0.07, 1.0, 1.0),
                       experimental=True, note="Untested on this Mac (Kindle app not installed)."),
