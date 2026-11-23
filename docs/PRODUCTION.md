@@ -76,7 +76,9 @@ batch well before the weekly limit.
     - process words;
     - a bloated Level 1 or 2.
   - WARN: anything else worth a look.
-- **Decision rule:** READY_FOR_APPROVAL needs a passed source gate, 0 FAIL, validation done, every significant finding fixed or rejected with evidence, and a recheck of the changed passages. Anything else is NEEDS_REVIEW.
+- **Decision rule (fail closed):** READY_FOR_APPROVAL needs a passed source gate, 0 FAIL, validation done, every significant finding corrected and independently verified in recheck, and every thin/missing chapter independently confirmed restored. Corrector claims alone (including "fixed" or "rejected") never satisfy the gate. Otherwise NEEDS_REVIEW for operator adjudication.
+- **Compression review:** for a substantive book of at least 5,000 words, >20% summary/book-body compression automatically goes to NEEDS_REVIEW instead of silently accepting a length warning. Standard target: 8–15%. A dense outlier needs intentional editorial review, not a made-up word quota. Source-grounded fidelity always wins; never delete essential content merely to pass compression.
+- **Policy synchronization:** the external `summary-framework/SUMMARY_POLICY.md` and `QUALITY_CONTROL.md` on the operator's Mac must be updated to agree with the new 8–15% calibration and independent gate before the next production run. They are outside this repository and cannot be changed by this commit.
 
 ## Approval and upload
 
@@ -85,13 +87,13 @@ bin/bookcap approve <book> --note "…"          # sets validation_status: produ
 bin/bookcap upload prepare <book> --i-authorize-upload
 # operating session: for each request, search the folder by name (skip a duplicate), then create_file
 # with the given arguments (bytes by sha256 file reference, no conversion), then get_file_metadata
-bin/bookcap upload record <book> --kind book --drive-id <id> --md5 <md5Checksum> --size <size>
-bin/bookcap upload record <book> --kind summary --drive-id <id> --md5 <md5Checksum> --size <size>
+# Download each newly uploaded file BY ITS DRIVE ID to a separate local verification file.
+# Fetch its actual metadata (id, parent, name, size, md5 if available) from Drive.
+bin/bookcap upload record <book> --kind book --drive-id <id> --size <size> --remote-parent <books-folder-id> --remote-name "<book-name>" --downloaded-copy <downloaded-pdf> [--md5 <remote-md5>]
+bin/bookcap upload record <book> --kind summary --drive-id <id> --size <size> --remote-parent <summaries-folder-id> --remote-name "<summary-name>" --downloaded-copy <downloaded-md> [--md5 <remote-md5>]
 ```
 
-If the connector's metadata has no `md5Checksum`, download the file back (`download_file_content`), hash it, and
-pass `--sha256 <hash>` instead of `--md5`. The size must match either way. The duplicate check is
-`search_files` with `title = '<name>' and parentId = '<folder id>'` (the connector does not accept `parents`).
+The operator MUST download both files back from their actual Drive IDs even if the connector returns an MD5. `record` independently hashes the downloaded bytes and checks the supplied destination ID/name, local SHA-256 and file size; a checksum or fake Drive ID alone can no longer mark a book COMPLETE. The operator must ensure the downloaded file and metadata are fetched from the *same* authenticated Drive ID—the local Python tool cannot authenticate this provenance itself. A future native Drive transport should verify IDs and parents in the same authenticated API session. The duplicate check is `search_files` with `title = '<name>' and parentId = '<folder id>'` (the connector does not accept `parents`).
 
 **What upload refuses:**
 - a book that isn't APPROVED;
