@@ -66,7 +66,7 @@ The operator guide covers everything else: [docs/OPERATOR_GUIDE.md](docs/OPERATO
 ## Tests
 
 ```bash
-.venv/bin/python -m unittest discover -s tests -t .      # 50 tests, ~1 minute, macOS
+.venv/bin/python -m unittest discover -s tests -t .      # 59 tests, ~1 minute, macOS
 ```
 
 ## Legal and safety limits

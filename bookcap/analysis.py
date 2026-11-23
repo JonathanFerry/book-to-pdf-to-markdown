@@ -457,10 +457,103 @@ def resolve_printed(pas: list[PageAnalysis], reach: int = 3) -> None:
             pa.printed_num = pa.printed = pa.printed_kind = None
 
 
+CONFUSABLE_SWAPS = [("f", "j"), ("j", "f"), ("t", "f"), ("f", "t"), ("l", "i"), ("i", "l"), ("t", "i"), ("i", "t")]
+
+
+def flag_suspect_words(pages: list[tuple[dict, PageAnalysis]]) -> None:
+    """Flag (never fix) two OCR failure modes measured in the live pilot, using macOS's spell
+    checker (is this an English word?) and the book's own vocabulary as evidence:
+    * possible_misread: an unknown word that becomes a known word by swapping one italic
+      look-alike letter (f/j, t/f, l/i, t/i) — "fournal" -> "journal", "tourth" -> "fourth";
+      also a lone "t" (t've, t'm …) where "I" belongs. Pieces of words hyphenated across a
+      line break are skipped.
+    * possible_dropcap: a paragraph after a gap that opens with a capitalised fragment that is
+      not a word but becomes one with a letter in front ("NE DAY" -> "ONE", "HRIS" -> "CHRIS").
+    The page reviewer settles each from the page image."""
+    from . import native
+    vocab: dict[str, int] = {}
+    for o, _ in pages:
+        for l in o.get("lines", []):
+            for w in re.findall(r"[A-Za-z]+", l.get("text", "")):
+                vocab[w.lower()] = vocab.get(w.lower(), 0) + 1
+    letters = "abcdefghijklmnopqrstuvwxyz"
+    # collect candidates first, then ask the spell checker once
+    cand_words, cand_frags, sites = set(), set(), []
+    for o, pa in pages:
+        lines = o.get("lines", [])
+        prev_bottom, prev_hyphen = None, False
+        for i in pa.order:
+            if pa.roles.get(i) not in ("body", "footnote", "heading"):
+                continue
+            l = lines[i]
+            text = l.get("text", "")
+            x, y, w_, h = _box(l)
+            gap_before = prev_bottom is None or (y - prev_bottom) > 1.5 * h
+            prev_bottom = y + h
+            starts_after_hyphen = prev_hyphen
+            prev_hyphen = text.rstrip().endswith("-")
+            if "http" in text or "www." in text:
+                continue
+            toks = list(re.finditer(r"[A-Za-z]+", text))
+            words = []
+            for k, m in enumerate(toks):
+                if k == 0 and starts_after_hyphen:
+                    continue
+                if text[m.end():].strip() == "-":
+                    continue
+                if len(m.group(0)) >= 4:
+                    words.append(m.group(0))
+            cand_words.update(words)
+            fm = re.match(r"^([A-Z]{1,9})(?=[\s,])", text)
+            frag = fm.group(1) if (fm and gap_before and len(text) > 20 and not ROMAN_RE.match(fm.group(1).lower())) else None
+            if frag:
+                cand_frags.add(frag)
+            sites.append((pa, i, text, words, frag))
+    swaps, frag_opts = set(), set()
+    # Spell checkers accept any ALL-CAPS word, so fragments are checked in lower case.
+    unknown = native.spell_unknown(sorted(cand_words | {f.lower() for f in cand_frags}))
+    unknown |= {f for f in cand_frags if f.lower() in unknown}
+    for w in cand_words & unknown:
+        lw = w.lower()
+        for a, b in CONFUSABLE_SWAPS:
+            swaps.update(lw[:k] + b + lw[k + 1:] for k, ch in enumerate(lw) if ch == a)
+    for f in cand_frags:
+        if f in unknown or len(f) == 1:
+            frag_opts.update(c + f.lower() for c in letters)
+    pool = swaps | frag_opts
+    unknown_swaps = native.spell_unknown(sorted(pool | {w.capitalize() for w in pool}))
+    known = lambda w: w not in unknown_swaps or w.capitalize() not in unknown_swaps   # "chris" -> "Chris"
+    for pa, i, text, words, frag in sites:
+        for w in words:
+            if w not in unknown:
+                continue
+            lw = w.lower()
+            good = []
+            for a, b in CONFUSABLE_SWAPS:
+                good += [lw[:k] + b + lw[k + 1:] for k, ch in enumerate(lw) if ch == a]
+            good = [g for g in good if known(g) and g in swaps]
+            if good:
+                best = max(good, key=lambda g: vocab.get(g, 0))
+                pa.flag("possible_misread", "warn", f"'{w}' is not a word; maybe '{best}' (italic look-alike)",
+                        lines=[i], word=w, suggestion=best)
+        if re.search(r"(?:^|\s)t(?:'(?:ve|m|d|ll))?(?=\s|$)", text):
+            pa.flag("possible_misread", "warn", "a lone 't' where 'I' is expected", lines=[i], word="t", suggestion="I")
+        if frag and (frag in unknown or len(frag) == 1) and frag.lower() not in ("a", "i"):
+            opts = [c + frag.lower() for c in letters if known(c + frag.lower()) and (c + frag.lower()) in frag_opts]
+            opts = [o_ for o_ in opts if vocab.get(o_, 0) >= 1] or opts
+            if opts:
+                best = max(opts, key=lambda o_: vocab.get(o_, 0))
+                pa.flag("possible_dropcap", "warn",
+                        f"paragraph starts '{frag}': a large first letter may be unread (e.g. '{best.upper()}')",
+                        lines=[i], word=frag, suggestion=best.upper())
+
+
 def analyze_book(pages: list[tuple[dict, PageAnalysis]], route: str) -> dict:
     """Cross-page checks. Returns {"flags": [...], "printed_sequence": {...}, "running_heads": [...]}"""
     filter_to_folio_class([pa for _, pa in pages])
     resolve_printed([pa for _, pa in pages])
+    if route != "pdf":                     # OCR'd text only; a PDF's own text layer is not OCR
+        flag_suspect_words(pages)
     flags: list[dict] = []
     # Running heads: header/footer texts repeated (digits masked) on >= 3 pages.
     counts: dict[str, int] = {}

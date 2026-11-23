@@ -17,6 +17,7 @@ bookcap/
   capture/macos.py       real reader driver (Apple Books; Preview for harness tests; Kindle experimental)
   capture/sim.py         deterministic reader simulator with fault injection (tests, pilots)
   ocr.py            Vision OCR (cached by image sha256, bounded concurrency), PDF text layer → same JSON
+  ocrfix.py         recorded repairs of measured Vision failures (garbled quotes, misread page numbers)
   analysis.py       reading order, line roles, printed page numbers, quality flags, book-level checks
   pdfbuild.py       searchable PDF: page image + invisible text layer (glyphless Type0 font)
   pdfverify.py      independent PDF checks (3 extractors, search, positions, render, qpdf)

@@ -77,6 +77,17 @@ func loadCGImage(_ path: String, applyOrientation: Bool = true) -> (CGImage, [St
 
 // MARK: - OCR
 
+struct OCROptions {
+    var revision: Int = 0          // 0 = the OS default (latest)
+    var minHeight: Float = 0       // 0 = Vision's default minimum text height
+}
+var ocrOptions = OCROptions()
+
+func parseOCROptions(_ args: [String]) {
+    if let r = argValue(args, "--revision").flatMap(Int.init) { ocrOptions.revision = r }
+    if let m = argValue(args, "--min-height").flatMap(Float.init) { ocrOptions.minHeight = m }
+}
+
 func ocrImage(_ path: String, languages: [String], correction: Bool) throws -> [String: Any] {
     guard let (cg, _) = loadCGImage(path, applyOrientation: false) else {
         throw NSError(domain: "ocr", code: 2, userInfo: [NSLocalizedDescriptionKey: "cannot decode image: \(path)"])
@@ -84,6 +95,9 @@ func ocrImage(_ path: String, languages: [String], correction: Bool) throws -> [
     let W = CGFloat(cg.width), H = CGFloat(cg.height)
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
+    if ocrOptions.revision > 0 { request.revision = ocrOptions.revision }
+    if ocrOptions.minHeight > 0 { request.minimumTextHeight = ocrOptions.minHeight }
+    request.automaticallyDetectsLanguage = false
     request.recognitionLanguages = languages
     request.usesLanguageCorrection = correction
     let handler = VNImageRequestHandler(cgImage: cg, options: [:])
@@ -158,6 +172,7 @@ func cmdOCR(_ args: [String]) {
     guard args.count >= 1 else { fail("usage: ocr <image> [--lang en-US] [--no-correction]") }
     let langs = (argValue(args, "--lang") ?? "en-US").split(separator: ",").map(String.init)
     do {
+        parseOCROptions(args)
         emit(try ocrImage(args[0], languages: langs, correction: !args.contains("--no-correction")))
     } catch { fail(error.localizedDescription) }
 }
@@ -166,6 +181,7 @@ func cmdOCRBatch(_ args: [String]) {
     // One Vision process for many pages: model load is paid once.
     let defaultLangs = (argValue(args, "--lang") ?? "en-US").split(separator: ",").map(String.init)
     let correction = !args.contains("--no-correction")
+    parseOCROptions(args)
     while let line = readLine() {
         guard let d = line.data(using: .utf8),
               let job = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
@@ -394,6 +410,22 @@ func cmdPDFCheck(_ args: [String]) {
     ])
 }
 
+// MARK: - Spelling (flags only; never used to change text)
+
+func cmdSpell(_ args: [String]) {
+    // Words on stdin, one per line; prints the ones macOS's spell checker does not know.
+    let checker = NSSpellChecker.shared
+    let lang = argValue(args, "--lang") ?? "en"
+    var unknown: [String] = []
+    while let w = readLine() {
+        let word = w.trimmingCharacters(in: .whitespaces)
+        if word.isEmpty { continue }
+        let r = checker.checkSpelling(of: word, startingAt: 0, language: lang, wrap: false, inSpellDocumentWithTag: 0, wordCount: nil)
+        if r.location != NSNotFound { unknown.append(word) }
+    }
+    emit(["unknown": unknown])
+}
+
 // MARK: - Windows, focus, session
 
 func cmdWindows(_ args: [String]) {
@@ -538,6 +570,7 @@ case "screens": cmdScreens()
 case "key": cmdKey(rest)
 case "activate": cmdActivate(rest)
 case "ax-texts": cmdAXTexts(rest)
+case "spell": cmdSpell(rest)
 case "version": emit(["version": "1.0.0"])
 default: fail("unknown command \(cmd)")
 }

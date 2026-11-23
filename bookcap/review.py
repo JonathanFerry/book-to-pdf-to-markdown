@@ -62,13 +62,16 @@ def build_review_queue(pl, ana: dict) -> dict:
             scale = (im.width / float(ocr["width"]), im.height / float(ocr["height"]))
         for f in p["flags"]:
             kind = f["kind"]
-            if kind == "low_confidence_lines":
+            if kind in ("low_confidence_lines", "possible_misread", "possible_dropcap"):
                 for li in f.get("lines", [])[:20]:
                     line = ocr["lines"][li]
                     tid = f"p{p['page']:04d}-l{li:03d}"
                     out = crops / f"{tid}.png"
                     w, h = _crop(src, line["box"], out, scale)
-                    tasks.append({"id": tid, "page": p["page"], "kind": "transcribe_line", "line": li,
+                    if any(t["id"] == tid for t in tasks):
+                        continue
+                    tasks.append({"id": tid, "page": p["page"], "kind": "transcribe_line", "line": li, "reason": kind,
+                                  "hint": f.get("detail") if kind != "low_confidence_lines" else None,
                                   "ocr_text": line["text"], "confidence": line["confidence"],
                                   "crop": str(out), "est_tokens": w * h // IMAGE_TOKENS_DIV + OUTPUT_TOKENS + PROMPT_TOKENS})
             elif kind in ("figure", "table_suspect", "math_suspect", "near_empty_ocr", "ink_without_text", "low_confidence_page"):

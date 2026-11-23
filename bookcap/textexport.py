@@ -92,6 +92,11 @@ def export_full_text(pl) -> Path:
             out.append(f"{marker} {{Blank page}}\n" if e.get("blank") or p["chars"] == 0 else f"{marker}\n")
             continue
         lines = o["lines"]
+        suspects = {}
+        for f in p["flags"]:
+            if f["kind"] in ("possible_misread", "possible_dropcap"):
+                for li in f.get("lines", []):
+                    suspects.setdefault(li, []).append(f["detail"])
         heights = [lines[i]["box"][3] for i in body if roles.get(i) == "body"] or [10]
         lh = statistics.median(heights)
         lefts = [lines[i]["box"][0] for i in body if roles.get(i) == "body"] or [0]
@@ -109,6 +114,10 @@ def export_full_text(pl) -> Path:
                 text = reviewed[rid]["text"].strip()
             elif float(ln.get("confidence", 1)) < low_line:
                 m = f"⟦issue: ocr-uncertain: PDF {n}, line reads “{text[:50]}” (confidence {float(ln['confidence']):.2f})⟧"
+                issues.append(m)
+                text = text + " " + m
+            elif i in suspects:
+                m = f"⟦issue: ocr-uncertain: PDF {n}, {'; '.join(suspects[i])[:120]}⟧"
                 issues.append(m)
                 text = text + " " + m
             role = roles.get(i)

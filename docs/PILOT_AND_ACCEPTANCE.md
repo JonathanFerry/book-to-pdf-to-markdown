@@ -85,13 +85,29 @@ reader's own "Page n of 208" read through Accessibility.
 | Proof | start proven; all 207 adjacencies proven by back-step; end at "Page 208 of 208" after 3 no-op presses with "previous" still working |
 | Anomalies | none occurred live (no dropped or double turns, no focus loss) |
 | Time | capture 18.0 min for 208 pages (627 key presses, 5.2 s/page with verification); OCR 12 s, PDF 5 s, validation 25 s |
-| Pure OCR error (Vision vs the PDF's own text layer) | **CER 0.30 %**, content error 0.21 % (worst: contents page) |
+| Pure OCR error (Vision vs the PDF's own text layer) | CER 0.30 %, content error 0.21 % as captured; **0.278 % / 0.155 % after the recorded repairs** (see below) |
 | Searchable PDF | verified (pypdf 1.000 mean, PDFKit 0.999, poppler 0.9995; search, positions, renders); PDF_READY → SUMMARY_PENDING |
 | Size | PDF 45.6 MB; 344 MB processing cache for the book (full-resolution captures) |
 
 One verifier false alarm was found and fixed: on the contents page poppler reads the columns in a
 different order (similarity 0.948, identical letters). Order-only differences are now reported,
 not failed; pages whose letters differ still fail.
+
+#### Where the OCR differences come from (live run, 717 differing letters of 235,508)
+
+| Cause | Letters | Fix |
+|---|---|---|
+| Page numbers: old-style figures read as letters ("12" → "i2"), not seen, or listed at the top where the reference stores them at the end | 424 | corrected only when the page sequence predicts the number; missed ones re-read in the magnified margin and accepted only on an exact match (34 + 11 repairs, all matching the printed page); the position difference remains and is not an error |
+| Vision writes Vietnamese-block letters ("ại", "ạẠạ") for closing quotes; never a correct ” | 76 + 16 | removed; a closing `"` written only where a quotation is open on the page (98 repairs) |
+| Contents page (number column read as a separate column) and covers | 117 | none needed (order, display type) |
+| The reference stores a decorative arrow glyph as the letter "r" | 26 | none: the OCR is right |
+| Decorative chapter-opening letter not read (a chapter's first word loses its large initial) | ~12 | flagged for the page reviewer, never guessed |
+| Italic capitals misread (J read as F, I as l, f as t) at confidence 1.0 | ~23 | flagged (spell checker + book vocabulary) for the page reviewer, never auto-corrected |
+
+Vision's own settings do not help: language correction off (0.324 %), the older model (0.336 %) and a smaller
+minimum text height (0.304 %) were all no better than the default. After the repairs, body-text errors fall from
+about 150 to about 88 letters (0.037 %, roughly one per six pages); 20 of the remaining cases are flagged
+(2 false alarms: real surnames). Every repair is recorded on its line with the raw text kept.
 
 Not yet shown live: recovery from an interruption (shown in simulation and in the 208-page fault
 pilot), and Apple Books itself (Preview stands in for the reader mechanics; Books' page-turn

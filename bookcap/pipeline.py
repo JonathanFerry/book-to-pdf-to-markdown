@@ -15,7 +15,9 @@ import tempfile
 from pathlib import Path
 from typing import Callable
 
-from . import analysis, imaging, ocr as ocr_mod, pdfbuild, pdfverify
+import json
+
+from . import analysis, imaging, native, ocr as ocr_mod, ocrfix, pdfbuild, pdfverify
 from .config import Config
 from .manifest import NEEDS_HUMAN, Book
 from .routes import epub_source, pdf_source, photos as photos_route
@@ -372,16 +374,21 @@ class Pipeline:
         todo = [e for e in idx["pages"] if e.get("ocr_kind") == "vision"]
         imgs = [self.absp(e["image"]) for e in todo]
         res = ocr_mod.ocr_images(imgs, b.d("ocr") / "cache", self.cfg.ocr_languages, self.cfg.limits.max_ocr_workers)
+        datas = []
         for e, img in zip(todo, imgs):
-            out = b.ocr_dir / f"page_{e['index']:04d}.json"
-            data = dict(res[img])
+            data = json.loads(json.dumps(res[img]))          # copy: the cache keeps the raw OCR
             data["image_sha256"] = sha256_file(img)
+            datas.append(data)
+        st["quote_repairs"] = ocrfix.repair_quotes(datas, self.cfg.ocr_languages)
+        for e, data in zip(todo, datas):
+            out = b.ocr_dir / f"page_{e['index']:04d}.json"
             atomic_write_json(out, data)
             e["ocr"] = self.rel(out)
         atomic_write_json(b.root / "pages.json", idx)
         st["pages_ocrd"] = len(todo)
         st["engine"] = "apple-vision"
-        self.log(f"OCR: {len(todo)} page(s) via Vision, {len(idx['pages']) - len(todo)} from the text layer")
+        self.log(f"OCR: {len(todo)} page(s) via Vision, {len(idx['pages']) - len(todo)} from the text layer; "
+                 f"{st['quote_repairs']} garbled quote(s) repaired")
 
     # ------------------------------------------------------------------ analyze
     def stage_analyze(self, st: dict) -> None:
@@ -391,9 +398,55 @@ class Pipeline:
             atomic_write_json(b.output_dir / "analysis.json", {"pages": [], "book": {"flags": [], "printed_sequence": {}}})
             st["note"] = "not applicable (EPUB)"
             return
+        results, book_level = self._analyze_pages(idx)
+        repaired = self._repair_folios(idx, results)
+        if repaired:
+            st["folio_repairs"] = repaired
+            results, book_level = self._analyze_pages(idx)
+        page_records = []
+        for _, pa in results:
+            page_records.append({
+                "page": pa.page, "printed": pa.printed, "printed_num": pa.printed_num, "printed_kind": pa.printed_kind,
+                "printed_candidates": pa.printed_candidates,
+                "columns": pa.columns, "mean_conf": pa.mean_conf, "chars": pa.chars, "flags": pa.flags,
+                "figures": pa.figures, "order": pa.order, "roles": {str(k): v for k, v in pa.roles.items()},
+                "headings": pa.heading_lines,
+            })
+        self._finish_analysis(st, page_records, book_level)
+
+    def _repair_folios(self, idx: dict, results) -> dict:
+        """Correct misread page numbers on OCR'd pages when the page sequence predicts them
+        (ocrfix.repair_folio), and recover missed ones by a magnified margin re-read that must
+        match the prediction (ocrfix.recover_folio). Returns counts."""
+        pas = [pa for _, pa in results]
+        entries = idx["pages"]
+        known = {i: pa.printed_num for i, pa in enumerate(pas) if pa.printed_kind == "arabic" and pa.printed_num}
+        fixed = recovered = 0
+        for i, (e, (o, pa)) in enumerate(zip(entries, results)):
+            if e.get("ocr_kind") != "vision" or not e.get("image"):
+                continue
+            expected = known.get(i)
+            if expected is None:
+                prev = max((j for j in known if j < i), default=None)
+                nxt = min((j for j in known if j > i), default=None)
+                if prev is None or nxt is None or known[nxt] - known[prev] != nxt - prev:
+                    continue
+                expected = known[prev] + (i - prev)
+            margin = [k for k, r in pa.roles.items() if r in ("page_number", "page_number_top", "header", "footer")]
+            path = self.absp(e["ocr"])
+            n = ocrfix.repair_folio(o, expected, margin)
+            if not n and i not in known and ocrfix.recover_folio(o, self.absp(e["image"]), expected, native.ensure_built()):
+                recovered += 1
+                n = 1
+            elif n:
+                fixed += n
+            if n:
+                atomic_write_json(path, o)
+        return {"corrected": fixed, "recovered": recovered} if (fixed or recovered) else {}
+
+    def _analyze_pages(self, idx: dict):
         L = self.cfg.limits
         results = []
-        page_records = []
         for e in idx["pages"]:
             o = self.ocr_for(e) or {"width": 1, "height": 1, "lines": []}
             img = e.get("image") or e.get("analysis_image")
@@ -405,15 +458,10 @@ class Pipeline:
             if e.get("blank"):
                 pa.flags = [f for f in pa.flags if f["kind"] != "ink_without_text"]
             results.append((o, pa))
-        book_level = analysis.analyze_book(results, idx["route"])
-        for _, pa in results:
-            page_records.append({
-                "page": pa.page, "printed": pa.printed, "printed_num": pa.printed_num, "printed_kind": pa.printed_kind,
-                "printed_candidates": pa.printed_candidates,
-                "columns": pa.columns, "mean_conf": pa.mean_conf, "chars": pa.chars, "flags": pa.flags,
-                "figures": pa.figures, "order": pa.order, "roles": {str(k): v for k, v in pa.roles.items()},
-                "headings": pa.heading_lines,
-            })
+        return results, analysis.analyze_book(results, idx["route"])
+
+    def _finish_analysis(self, st: dict, page_records: list, book_level: dict) -> None:
+        b = self.book
         atomic_write_json(b.output_dir / "analysis.json", {"pages": page_records, "book": book_level})
         b.clear_suspects(stage="analyze")
         counts: dict[str, int] = {}
