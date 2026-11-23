@@ -1,4 +1,4 @@
-# Summary production (summary-framework 3.1)
+# Summary production (summary-framework 3.2)
 
 `bookcap produce <book>` takes a book from its validated permanent file to one three-level summary that
 is ready for Jonathan's approval. The rules, layout and quality standards are those of the summary
@@ -81,7 +81,7 @@ batch well before the weekly limit.
 - **Documented exception:** `bookcap produce <book> --length-exception "why"` records Jonathan's editorial reason (at least a sentence), writes it to the summary's front matter as `length_exception`, and re-runs `decide`. Redoing `write` or an earlier stage clears it.
 - **Recheck inputs:** each recheck receives the round's `findings.json` and `chapters_to_verify.json` (chapters still marked thin or missing). Chapter names are matched ignoring case and punctuation.
 - **Audited agents:** an agent whose transcript audit is unclean has its outputs moved to `out.rejected-<time>/` and the stage runs again; such outputs are never adopted.
-- **Policy synchronization:** the framework documents (`summary-framework/`, outside Git) are at 3.1 and agree with this code: the same bands, gates and version (`summary_policy: "3.1"`).
+- **Policy synchronization:** the framework documents (`summary-framework/`, outside Git) are at 3.1 and agree with this code: the same bands, gates and version (`summary_policy: "3.2"`).
 
 ## Approval and upload
 

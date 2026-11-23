@@ -67,3 +67,19 @@ class TestReviewProbes(ProdBase):
         it = {"folder": {"id": "F"}, "name": "N.pdf", "md5": "m", "bytes": 3}
         meta = {"id": "X", "parentId": "F", "title": "N.pdf", "fileSize": "3", "md5Checksum": "m"}
         self.assertTrue(upload._remote_metadata_matches(meta, it, "X"))
+
+    def test_operator_findings_round_runs_correct_recheck_and_decide(self):
+        self.assertEqual(self.produce(), "READY_FOR_APPROVAL")
+        f = self.tmp / "audit_findings.json"
+        f.write_text(json.dumps({"findings": [{"id": "A1", "severity": "minor", "category": "framework",
+                                               "location": "Chapter 2", "suggested_fix": "restore a conditional step"}]}))
+        r = Producer(self.cfg, self.book).add_findings(f, "external audit")
+        self.assertEqual(r, 3)
+        self.assertEqual(self.book.state, "SUMMARY_PENDING")
+        self.assertEqual(self.produce(), "READY_FOR_APPROVAL")
+        self.assertEqual(self.calls().count("targeted"), 2)
+        self.assertEqual(self.calls().count("check"), 2)
+        qc = self.book.root / "production" / "qc"
+        self.assertTrue((qc / "round3.diff").read_text().strip())
+        self.assertTrue((qc / "recheck_3.json").exists())
+        self.assertTrue((qc / "round1.diff").exists())          # earlier rounds kept

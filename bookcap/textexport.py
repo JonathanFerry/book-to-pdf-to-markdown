@@ -72,7 +72,7 @@ def export_epub_text(pl, idx: dict) -> Path:
                     f'source: "{Path(b.m["source"].get("path", "")).name} (epub), {fp[:30]}…"', "source_type: epub",
                     "location_scheme: paragraph", f"extracted: {date.today().isoformat()}",
                     f'method: "personal-book-capture {__version__}, epub spine via html.parser"',
-                    "extraction_status: unverified", "open_issues: 0", 'framework: "summary-framework 3.1"', "---"])
+                    "extraction_status: unverified", "open_issues: 0", 'framework: "summary-framework 3.2"', "---"])
     body = (f"# {title} by {author}\n\n*Conventions of this machine draft: `⟦¶ c.n⟧` starts paragraph n of spine "
             "item c of the preserved EPUB; `##` lines are the book's own h1–h3 headings.*\n\n" + "\n\n".join(out) +
             f"\n\n## Transcription notes\n\n- Source: preserved EPUB, fingerprint {fp}.\n")
@@ -263,7 +263,7 @@ def export_full_text(pl) -> Path:
         f'method: "personal-book-capture {__version__}, {route}{"/" + idx.get("mode", "") if idx.get("mode") else ""}"',
         "extraction_status: unverified      # set by the source gate (bookcap produce)",
         f"open_issues: {len(issues)}",
-        'framework: "summary-framework 3.1"',
+        'framework: "summary-framework 3.2"',
         "---",
     ])
     conventions = (

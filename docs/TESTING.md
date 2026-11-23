@@ -73,7 +73,7 @@ commits **exactly** the book's screens, once each, in order, with start and end 
 * The book-text leak check samples 1 in 16 ten-word shingles: long passages are caught with
   near certainty, a short quotation may not be.
 
-## Summary production (summary-framework 3.1)
+## Summary production (summary-framework 3.2)
 
 No test calls a model. `tests/prodfix.py` builds an invented two-chapter book (source text, permanent
 "PDF", structure) and a fake `claude` executable that plays writer, validator, corrector and rechecker.

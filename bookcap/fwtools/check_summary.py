@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mechanical checks for a three-level book summary (summary-framework 3.1; QUALITY_CONTROL.md part B).
+"""Mechanical checks for a three-level book summary (summary-framework 3.2; QUALITY_CONTROL.md part B).
 
 Usage:  python3 -I check_summary.py "<Summary>.md" "<Source text>.md" [--source <permanent PDF/EPUB>]
                                     [--analysis analysis.md] [--json out.json]
@@ -568,7 +568,7 @@ def main(argv):
                      "(over 20%: editorial review required; compress redundant examples and avoid book-like paraphrase)")
     elif basis >= 5000 and pct > 15:
         warns.append(f"S16 compression: {words_total:,} words = {pct:.1f}% of {basis:,} substantive source words "
-                     "(above 8–15% calibration target: justify information density or tighten)")
+                     "(above the 8–15% target: tighten, or record why; about 15–18% is acceptable for a framework-dense practical book)")
     elif pct < 5:
         warns.append(f"S16 compression: {words_total:,} words = {pct:.1f}% of the {basis:,} words summarized "
                      "(under 5%: check nothing load-bearing is missing)")

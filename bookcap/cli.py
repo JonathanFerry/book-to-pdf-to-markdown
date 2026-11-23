@@ -255,7 +255,7 @@ def cmd_check_pdf(cfg, a):
     return 0
 
 
-# ---------------------------------------------------------------- production (summary-framework 3.1)
+# ---------------------------------------------------------------- production (summary-framework 3.2)
 def cmd_meta(cfg, a):
     """Record bibliographic/reading metadata (from the copyright page and the Book List); regenerates the source text."""
     b = library.resolve(cfg, a.book)
@@ -301,6 +301,9 @@ def cmd_produce(cfg, a):
         _print(record_session_usage(b.root / "production" / "costs.jsonl", stage, int(tokens), float(secs), a.note or "",
                                     Path(a.transcript) if a.transcript else None, b.root / "production" / "tasks" / stage))
         return 0
+    if a.add_findings:
+        r = Producer(cfg, b, a.runner).add_findings(Path(a.add_findings), a.note or "")
+        print(f"queued operator findings as correction round {r}")
     if a.length_exception:
         pr = Producer(cfg, b, a.runner)
         pr.record_length_exception(a.length_exception)
@@ -391,6 +394,7 @@ def main(argv=None) -> int:
     s.add_argument("--redo", help="reset this production stage and the ones after it first")
     s.add_argument("--record-usage", nargs=3, metavar=("STAGE", "TOKENS", "SECONDS"), help="session runner: log an agent run's usage")
     s.add_argument("--transcript", help="with --record-usage: the agent's transcript (.jsonl), audited for file access")
+    s.add_argument("--add-findings", metavar="FILE", help="queue one targeted correction round from operator/audit findings (JSON), then recheck and re-decide")
     s.add_argument("--length-exception", metavar="REASON", help="record a documented editorial exception for a summary over 20%% of the book, then re-decide")
     s.add_argument("--note", default=""); s.set_defaults(fn=cmd_produce)
     s = sub.add_parser("approve", help="approve a READY_FOR_APPROVAL book's two files for upload"); s.add_argument("book"); s.add_argument("--note", required=True); s.set_defaults(fn=cmd_approve)

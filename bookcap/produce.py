@@ -1,4 +1,4 @@
-"""Production: from a validated permanent source to an approved three-level summary (summary-framework 3.1).
+"""Production: from a validated permanent source to an approved three-level summary (summary-framework 3.2).
 
 Stages (QUALITY_CONTROL.md, overview), each checkpointed in the manifest under ``production``:
 
@@ -169,7 +169,7 @@ class Producer:
                 if until == "write":
                     return "WRITTEN"
                 self.stage_validate()
-                for r in range(1, MAX_ROUNDS + 1):
+                for r in self.all_rounds():
                     changed = self.stage_correct(r)
                     if not changed:
                         break
@@ -177,6 +177,9 @@ class Producer:
                     # a second (final) round fixes what the recheck found; readability-only notes don't need one
                     if not any(p.get("severity") in ("significant", "minor", "citation") for p in problems):
                         break
+                for r in self.extra_rounds():          # operator/audit findings rounds (--add-findings)
+                    if self.stage_correct(r):
+                        self.stage_recheck(r)
                 return self.stage_decide()
             except AwaitingAgent as e:
                 self.pm["awaiting"] = {"stage": e.stage, "prompt": str(e.prompt_file), "at": now_iso()}
@@ -246,7 +249,7 @@ class Producer:
                 "processed": date.today().isoformat(), "book_id": self.book.book_id,
                 "source_file": Path(perm.get("path", "")).name, "source_sha256": perm.get("sha256", ""),
                 "source_text_sha256": self.st("source")["sha256"], "location_scheme": meta.get("location_scheme", "printed_page"),
-                "summary_policy": "3.1", "extraction_status": self.st("source")["extraction_status"],
+                "summary_policy": "3.2", "extraction_status": self.st("source")["extraction_status"],
                 "validation_status": "incomplete", "validation_rounds": 0, "accepted_issues": 0}
         return "\n".join(f"{k}: {yaml_value(v)}" for k, v in vals.items()) + "\n"
 
@@ -256,7 +259,7 @@ class Producer:
         meta = fm_get(self.source_text.read_text(encoding="utf-8"))
         return {"doc_type": "book_summary", "format": "three-level", "book_id": self.book.book_id,
                 "source_file": Path(perm.get("path", "")).name, "source_sha256": perm.get("sha256", ""),
-                "source_text_sha256": self.st("source")["sha256"], "summary_policy": "3.1",
+                "source_text_sha256": self.st("source")["sha256"], "summary_policy": "3.2",
                 "extraction_status": self.st("source")["extraction_status"],
                 **{k: meta[k] for k in ("published", "edition", "category", "read") if meta.get(k)}}
 
@@ -373,7 +376,23 @@ class Producer:
         self.done("validate", issues=counts, citations_checked=v.get("citations_checked"), citations_wrong=v.get("citations_wrong"),
                   chapters_not_ok={k: c for k, c in v["chapters"].items() if not str(c).lower().startswith("ok")})
 
+    def extra_rounds(self) -> list[int]:
+        return [x["round"] for x in self.pm.get("extra_rounds", [])]
+
+    def all_rounds(self) -> list[int]:
+        return list(range(1, MAX_ROUNDS + 1)) + self.extra_rounds()
+
+    def last_check(self, r: int) -> Path:
+        """The newest mechanical report before round r (rounds may have been skipped)."""
+        for k in range(r - 1, 0, -1):
+            if (self.qc / f"check_round{k}.json").exists():
+                return self.qc / f"check_round{k}.json"
+        return self.qc / "check.json"
+
     def findings_for(self, r: int) -> list[dict]:
+        extra = {x["round"]: x for x in self.pm.get("extra_rounds", [])}
+        if r in extra:
+            return (read_json(Path(extra[r]["findings"])) or {}).get("findings", [])
         if r == 1:
             return read_json(self.qc / "validation.json")["issues"]
         rc = read_json(self.qc / f"recheck_{r - 1}.json") or {}
@@ -386,7 +405,7 @@ class Producer:
         if s.get("status") == "done":
             return bool(s.get("changed"))
         findings = self.findings_for(r)
-        last = read_json(self.qc / ("check.json" if r == 1 else f"check_round{r - 1}.json")) or {}
+        last = read_json(self.last_check(r)) or {}
         if not findings and not last.get("fails"):
             self.done(name, changed=False, note="nothing to correct")
             return False
@@ -407,7 +426,7 @@ class Producer:
         task = Task(name, root, "correct", {"title": t, "author": a, "round": r, "source_name": self.source_name,
                                             "summary_name": self.summary_name},
                     {self.source_name: self.source_text, "findings.json": fpath,
-                     "check.json": self.qc / ("check.json" if r == 1 else f"check_round{r - 1}.json"),
+                     "check.json": self.last_check(r),
                      "SUMMARY_POLICY.md": fw / "SUMMARY_POLICY.md", "SUMMARY_TEMPLATE.md": fw / "SUMMARY_TEMPLATE.md",
                      "check_summary.py": FW / "check_summary.py"},
                     [self.summary_name, "corrections.json"], check, self.cfg.limits.agent_timeout_review_s,
@@ -478,7 +497,7 @@ class Producer:
         val = read_json(self.qc / "validation.json")
         rechecks = [k for k in self.pm["stages"] if k.startswith("recheck-") and self.pm["stages"][k].get("status") == "done"]
         decisions = {}
-        for r in range(1, MAX_ROUNDS + 1):
+        for r in self.all_rounds():
             for d in (read_json(self.qc / f"corrections_round{r}.json") or {}).get("decisions", []):
                 decisions[d.get("finding")] = d
         # A corrector's claim of "fixed" is NOT proof of a fix. A separate
@@ -487,7 +506,7 @@ class Producer:
         # Significant rejected findings require operator adjudication.
         verified_fixes = set()
         verified_chapters = set()
-        for r in range(1, MAX_ROUNDS + 1):
+        for r in self.all_rounds():
             if self.st(f"recheck-{r}").get("status") != "done":
                 continue
             diff_file = self.qc / f"round{r}.diff"
@@ -509,7 +528,7 @@ class Producer:
         # A significant issue first discovered in a correction recheck must
         # also be independently verified after its subsequent fix. Don't
         # mistake a later recheck's silence for proof that it is resolved.
-        for r in range(1, MAX_ROUNDS + 1):
+        for r in self.all_rounds():
             if self.st(f"recheck-{r}").get("status") != "done":
                 continue
             result = read_json(self.qc / f"recheck_{r}.json") or {}
@@ -644,6 +663,28 @@ class Producer:
             b.save()
             return b.state
 
+    def add_findings(self, path: Path, note: str = "") -> int:
+        """Queue one targeted correction round from operator or audit findings (a JSON list, or {"findings": [...]}):
+        the corrector verifies and fixes them, a fresh recheck verifies the changed passages, then `decide` re-runs.
+        Earlier rounds and their records are kept. Returns the round number."""
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        findings = data["findings"] if isinstance(data, dict) else data
+        if not findings or not all(isinstance(f, dict) and f.get("id") for f in findings):
+            raise BookcapError("findings must be a non-empty list of objects with an id")
+        with self.book.locked():
+            r = max(self.all_rounds()) + 1
+            dst = self.qc / f"operator_findings_round{r}.json"
+            atomic_write_json(dst, {"round": r, "note": note, "added": now_iso(), "source": str(path), "findings": findings})
+            self.pm.setdefault("extra_rounds", []).append({"round": r, "findings": str(dst), "note": note})
+            for name in (f"correct-{r}", f"recheck-{r}", "decide"):
+                self.pm["stages"][name] = {"status": "pending", "attempts": 0}
+            if self.book.state in ("NEEDS_REVIEW", "READY_FOR_APPROVAL", "APPROVED"):
+                self.book.m.pop("approval", None)
+                self.book.transition("SUMMARY_PENDING", f"operator findings round {r}", force=True)
+            self.book.save()
+            self.book.event("operator_findings", round=r, n=len(findings), note=note)
+        return r
+
     def record_length_exception(self, reason: str) -> None:
         """An explicit editorial decision that a summary over 20% of the book is justified (QC part F)."""
         if not reason or len(reason.strip()) < 20:
@@ -656,7 +697,7 @@ class Producer:
 
     def redo(self, stage: str) -> None:
         """Reset a production stage and everything after it (agent outputs are kept as files, not reused)."""
-        order = ["source", "write", "check", "validate"] + [f"{k}-{r}" for r in range(1, MAX_ROUNDS + 1) for k in ("correct", "recheck")] + ["decide"]
+        order = ["source", "write", "check", "validate"] + [f"{k}-{r}" for r in self.all_rounds() for k in ("correct", "recheck")] + ["decide"]
         if stage not in order:
             raise BookcapError(f"unknown production stage {stage}; one of {', '.join(order)}")
         with self.book.locked():
