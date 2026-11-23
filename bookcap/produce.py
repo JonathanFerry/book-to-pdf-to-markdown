@@ -480,6 +480,7 @@ class Producer:
                 continue
             rc = read_json(self.qc / f"recheck_{r}.json") or {}
             disputed = {p.get("id") for p in rc.get("problems", [])}
+            verified_fixes.difference_update(disputed)
             verified_fixes.update(str(x) for x in rc.get("verified_fixes", []) if str(x) not in disputed)
             verified_chapters.update(str(x) for x in rc.get("chapters_verified", []))
         open_sig, accepted = [], 0
@@ -490,6 +491,17 @@ class Producer:
             if i.get("severity") == "significant":
                 if not (d and d.get("decision") == "fixed" and i.get("id") in verified_fixes):
                     open_sig.append(i.get("id"))
+        # A significant issue first discovered in a correction recheck must
+        # also be independently verified after its subsequent fix. Don't
+        # mistake a later recheck's silence for proof that it is resolved.
+        for r in range(1, MAX_ROUNDS + 1):
+            if self.st(f"recheck-{r}").get("status") != "done":
+                continue
+            result = read_json(self.qc / f"recheck_{r}.json") or {}
+            for issue in result.get("problems", []):
+                iid = issue.get("id")
+                if issue.get("severity") == "significant" and iid not in verified_fixes:
+                    open_sig.append(iid)
         last_r = max([int(k.split("-")[1]) for k in self.pm["stages"] if k.startswith("recheck-") and self.pm["stages"][k].get("status") == "done"] or [0])
         if last_r:
             rc = read_json(self.qc / f"recheck_{last_r}.json") or {}
