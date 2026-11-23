@@ -276,7 +276,7 @@ class Pipeline:
         order_file = None
         if b.m["options"].get("order_file"):
             order_file = [ln.strip() for ln in Path(b.m["options"]["order_file"]).read_text().splitlines() if ln.strip()]
-        inf = photos_route.infer_order(cands, ocr_by, order_file)
+        inf = photos_route.infer_order(cands, ocr_by, order_file, b.m["options"].get("expected_printed_range"))
         dups = photos_route.find_duplicates(cands, ocr_by, inf["analyses"])
         dropped = {d for _, d in dups}
         for i, j, dist in photos_route.visual_duplicates(cands, dropped, ocr_by):
@@ -301,7 +301,7 @@ class Pipeline:
             pages.append({"index": k, "image": self.rel(dst), "dpi": 300, "ocr_kind": "vision",
                           "source_ref": {"photo": c["photo"], "half": c["half"], "sha256": c["sha256"],
                                          "deskewed_deg": c.get("deskewed_deg")},
-                          "printed": c.get("printed")})
+                          "printed": c.get("printed"), "inferred_printed": c.get("inferred_printed")})
         atomic_write_json(b.root / "pages.json", {"route": "photos", "pages": pages, "order_method": inf["method"],
                                                   "disagreements": inf["disagreements"],
                                                   "duplicates": [(cands[k]["photo"], cands[d]["photo"]) for k, d in dups]})
@@ -393,7 +393,7 @@ class Pipeline:
                                        L.low_confidence_line, L.low_confidence_page)
             if e.get("label"):
                 # The PDF's own page labels are the strongest page-number evidence.
-                pa.printed_candidates.insert(0, (e["label"], 5))
+                pa.printed_candidates.insert(0, (e["label"], 5, "pdf-label"))
             if e.get("blank"):
                 pa.flags = [f for f in pa.flags if f["kind"] != "ink_without_text"]
             results.append((o, pa))

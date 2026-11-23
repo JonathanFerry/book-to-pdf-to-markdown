@@ -24,6 +24,7 @@ not pretend to continue) if the Mac locks.
 
 ```bash
 bin/bookcap add-pdf "/path/Book.pdf" --title "Full Title: Subtitle" --author "Author Name"
+bin/bookcap add-epub "/path/Book.epub" --title "…" --author "…"     # DRM-free only; kept as is
 bin/bookcap add-photos "/path/photo-folder" --title "…" --author "…" --expected-range 1 320
 bin/bookcap add-books --title "Title as shown in Books" --author "…" \
     --authorized "Personal copy; private study notes (2026-11-23)"
@@ -33,6 +34,8 @@ bin/bookcap add-books --title "Title as shown in Books" --author "…" \
 * Photos: JPEG, HEIC, PNG, TIFF, WebP; any file names. `--expected-range` lets the system prove the
   first and last pages are there; without it the book ends in NEEDS_REVIEW. `--order-file` gives an
   explicit order (one photo name per line, `name#left` / `name#right` for spread halves).
+* EPUB: a DRM-free `.epub` (or an unpacked EPUB folder) is preserved byte for byte; FairPlay/Adobe-protected
+  EPUBs are reported and skipped. Apple Books' own library folder is protected by macOS and is not read.
 * Apple Books options: `--rtl` for right-to-left books, `--start current` to begin where the book is
   open instead of rewinding to the first page.
 

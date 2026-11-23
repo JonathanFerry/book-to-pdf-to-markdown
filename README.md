@@ -43,6 +43,7 @@ For Apple Books capture only: grant **Accessibility** and **Screen Recording** t
 
 ```bash
 bin/bookcap add-pdf ~/Books/Some.pdf --title "Some Title" --author "A. Author"
+bin/bookcap add-epub ~/Books/Some.epub --title "Some Title" --author "A. Author"
 bin/bookcap add-photos ~/Pictures/Book --title "Print Book" --author "B" --expected-range 1 320
 bin/bookcap add-books --title "Title in Books" --author "C" --authorized "why this capture is permitted"
 bin/bookcap run <book>              # process (resumes automatically)
@@ -65,7 +66,7 @@ The operator guide covers everything else: [docs/OPERATOR_GUIDE.md](docs/OPERATO
 ## Tests
 
 ```bash
-.venv/bin/python -m unittest discover -s tests -t .      # 47 tests, ~1 minute, macOS
+.venv/bin/python -m unittest discover -s tests -t .      # 50 tests, ~1 minute, macOS
 ```
 
 ## Legal and safety limits

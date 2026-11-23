@@ -1,6 +1,6 @@
 # Testing: what is proven and what stays heuristic
 
-Run: `.venv/bin/python -m unittest discover -s tests -t .` (47 tests, about one minute on an M-series
+Run: `.venv/bin/python -m unittest discover -s tests -t .` (50 tests, about one minute on an M-series
 Mac; the OCR/PDF tests need macOS Vision and PDFKit; CI on Linux runs the leak guard and the
 platform-independent tests). Every fixture (page images, PDFs, photos) is generated at run time.
 
@@ -44,6 +44,7 @@ commits **exactly** the book's screens, once each, in order, with start and end 
 | — | approval / duplicates / retries | unapproved batches don't run; duplicate jobs are refused; transient failures back off exponentially (bounded) and persistent ones end FAILED |
 | — | `TestManifest` | torn journal tails dropped, corrupt middles refused, atomic writes leave no partial file, legal transitions only, one process per book |
 | — | `TestLeakGuard` | PDFs, images, manifests, journals, tokens, denylisted strings and fingerprinted book text are refused |
+| — | `TestEpub` | a DRM-free EPUB is preserved byte for byte with paragraph markers; FairPlay, Adobe ADEPT and encrypted EPUBs are skipped; font obfuscation alone is allowed |
 
 ## Failures these tests found in this implementation (and fixed)
 
@@ -52,7 +53,11 @@ commits **exactly** the book's screens, once each, in order, with start and end 
 * A 0.05 % "same screen" tolerance merged distinct pages differing only in a caption and declared a
   one-screen book complete (test 10c); a 40-grey-level pixel tolerance accepted a grey loading
   placeholder for a white blank page (pilot). Tolerance is now bit-level with a caret allowance.
-* The printed-page resolver hid a missing page by out-voting the pages before the gap (test 15b).
+* The printed-page resolver hid a missing page by out-voting the pages before the gap (test 15b);
+  in the photo pilot, placing unnumbered pages into number gaps hid a left-out page until
+  completeness was based on the page count for the expected range.
+* Photo statistics (ink, blur, spread gutter) were taken over the whole frame, so the dark surface
+  around a photographed page made a blank page look inked and blurred and hid a spread's gutter.
 * A dropped key during verification, focus loss during verification and placeholders during the
   return step (tests 2, 6, 7).
 

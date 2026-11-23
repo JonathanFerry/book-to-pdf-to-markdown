@@ -68,28 +68,41 @@ def capture_completeness(pl) -> dict:
 
 
 def photo_completeness(pl, ana: dict) -> dict:
+    """Photos: read page numbers must not repeat or go backwards, and with the expected
+    printed range stated, the number of pages placed in that range must equal its size
+    (unnumbered pages such as chapter openers fill gaps only by count; a gap-filling placement
+    is never proof by itself). A missing photo therefore always shows as a shortfall."""
     seq = ana["book"]["printed_sequence"]
     opts = pl.book.m["options"]
+    idx = pl.pages_index()
     evidence, problems = [], []
     nums = [p["printed_num"] for p in ana["pages"] if p.get("printed_kind") == "arabic" and p.get("printed_num") is not None]
     if not nums:
         return {"status": "heuristic", "evidence": [], "problems": ["no printed page numbers were read; order and completeness rest on capture order"]}
-    if seq["gaps"]:
-        problems.append(f"printed page numbers have {len(seq['gaps'])} gap(s)")
-    if seq["repeats"] or seq["backwards"]:
+    if seq.get("repeats") or seq.get("backwards"):
         problems.append("printed page numbers repeat or go backwards")
-    evidence.append(f"printed pages {min(nums)}–{max(nums)} read on {len(nums)} page(s)")
+    evidence.append(f"printed numbers read on {len(nums)} page(s), {min(nums)}–{max(nums)}")
+    inferred = [e for e in idx["pages"] if e.get("inferred_printed") is not None]
+    if inferred:
+        evidence.append(f"{len(inferred)} unnumbered page(s) placed into gaps of the sequence (inferred, not read)")
     exp = opts.get("expected_printed_range")
+    status = "heuristic"
     if exp:
         lo, hi = int(exp[0]), int(exp[1])
-        if min(nums) > lo or max(nums) < hi:
-            problems.append(f"expected printed pages {lo}–{hi}, saw {min(nums)}–{max(nums)}")
+        in_range = [e for e in idx["pages"]
+                    if lo <= (e.get("inferred_printed") or (int(e["printed"]) if str(e.get("printed") or "").isdigit() else -1)) <= hi]
+        need = hi - lo + 1
+        if len(in_range) < need:
+            problems.append(f"{need - len(in_range)} page(s) missing: {len(in_range)} photographed pages for printed pages {lo}–{hi} ({need})")
+        elif len(in_range) > need:
+            problems.append(f"{len(in_range) - need} page(s) more than printed pages {lo}–{hi}: duplicate or misread numbers")
         else:
-            evidence.append(f"covers the expected printed range {lo}–{hi}")
-    status = "failed" if any("gap" in p or "repeat" in p or "expected" in p for p in problems) else (
-        "verified" if exp else "heuristic")
-    if status == "heuristic":
-        problems.append("ends of the book unproven: set expected_printed_range in the job to verify first/last pages")
+            evidence.append(f"page count matches printed pages {lo}–{hi} ({need})")
+        if seq.get("gaps") and len(in_range) == need and not problems:
+            evidence.append("every gap in the read numbers is filled by an unnumbered page")
+        status = "failed" if problems else "verified"
+    else:
+        problems.append("ends of the book unproven: set expected_printed_range in the job to verify by page count")
     return {"status": status, "evidence": evidence, "problems": problems}
 
 

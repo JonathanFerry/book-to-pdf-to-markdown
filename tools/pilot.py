@@ -321,6 +321,8 @@ def cmd_photos(a) -> None:
     report["ocr_accuracy_on_present_pages"] = {k: v for k, v in cmp_.items() if k != "pages"}
     report["worst_pages"] = sorted(cmp_["pages"], key=lambda r: -r["cer"])[:8]
     report["recovered_order_correct"] = order_seen == sorted(order_seen)
+    report["page_map"] = [{"built": e["index"], "photo": e["source_ref"]["photo"], "half": e["source_ref"]["half"],
+                           "printed_read": e.get("printed")} for e in idx["pages"]]
     report["order_seen_pdf_pages"] = order_seen
     (out / "photos_report.json").write_text(json.dumps(report, indent=2, default=str))
     print(json.dumps({k: report[k] for k in ("state", "pages_built", "order_method", "ocr_accuracy_on_present_pages",

@@ -199,17 +199,17 @@ def classify_roles_ex(lines: list[dict], W: float, H: float):
         short = len(t) <= 70
         if (in_top or in_bottom) and short and (NUM_RE.match(t) or roman_to_int(t)):
             roles[i] = "page_number" if in_bottom else "page_number_top"
-            cands.append((t, 2))
+            cands.append((t, 2, ("bottom" if in_bottom else "top") + "-alone"))
         elif in_top and short:
             roles[i] = "header"
             m = HEAD_NUM_RE.match(t)
             if m:
-                cands.append((m.group(1) or m.group(2), 1))
+                cands.append((m.group(1) or m.group(2), 1, "top-head-" + ("start" if m.group(1) else "end")))
         elif in_bottom and short and h <= body_h * 1.1:
             roles[i] = "footer"
             m = HEAD_NUM_RE.match(t)
             if m and (m.group(1) or m.group(2)):
-                cands.append((m.group(1) or m.group(2), 1))
+                cands.append((m.group(1) or m.group(2), 1, "bottom-foot-" + ("start" if m.group(1) else "end")))
         elif body_h and h >= body_h * 1.45 and len(t) < 90:
             roles[i] = "heading"
             headings.append(i)
@@ -226,6 +226,35 @@ def classify_roles_ex(lines: list[dict], W: float, H: float):
     cands.sort(key=lambda c: -c[1])
     printed = cands[0][0] if cands else None
     return roles, printed, headings, cands
+
+
+def dominant_folio_class(pas) -> str | None:
+    """Where this book prints its page numbers (e.g. 'top-head-end'), by weighted vote."""
+    votes: dict[str, int] = {}
+    for pa in pas:
+        for c in pa.printed_candidates:
+            if len(c) >= 3 and c[0].isdigit():
+                votes[c[2]] = votes.get(c[2], 0) + c[1]
+    if not votes:
+        return None
+    best = max(votes, key=votes.get)
+    return best if votes[best] >= 4 else None
+
+
+def filter_to_folio_class(pas) -> None:
+    """Keep each page's candidates from the book's folio position when it has one there, so
+    footnote numerals or list numbers elsewhere in the margins do not compete."""
+    cls = dominant_folio_class(pas)
+    if not cls:
+        return
+    for pa in pas:
+        same = [c for c in pa.printed_candidates if len(c) < 3 or c[2] == cls or c[1] >= 5]
+        if same:
+            pa.printed_candidates = same
+            pa.printed = same[0][0]
+            n = same[0][0]
+            if n.isdigit():
+                pa.printed_num, pa.printed_kind = int(n), "arabic"
 
 
 def analyze_page(page: int, ocr: dict, image: Path | None = None, crop=None,
@@ -270,13 +299,22 @@ def analyze_page(page: int, ocr: dict, image: Path | None = None, crop=None,
     if image is not None:
         try:
             arr = imaging.load_gray(image, crop)
-            st = imaging.stats(arr)
+            # Photos: measure ink inside the page, not on the surface around it.
+            px0, py0, px1, py1 = imaging.page_region(arr)
+            st = imaging.stats(arr[py0:py1, px0:px1])
             text_ink_expected = chars > 0
             if not text_ink_expected and st.ink_fraction > 0.01:
                 pa.flag("ink_without_text", "review", f"page has ink ({st.ink_fraction:.3f}) but no OCR text")
             elif chars < 40 and st.ink_fraction > 0.03:
                 pa.flag("near_empty_ocr", "review", f"only {chars} characters recognised on an inked page")
-            figs = find_figures(arr, lines, W, H)
+            masked = arr.copy()
+            if (px0, py0, px1, py1) != (0, 0, arr.shape[1], arr.shape[0]):
+                bgv = int(np.median(arr[py0:py1, px0:px1]))
+                masked[:py0, :] = bgv
+                masked[py1:, :] = bgv
+                masked[:, :px0] = bgv
+                masked[:, px1:] = bgv
+            figs = find_figures(masked, lines, W, H)
             if chars < 40 and figs and not any(f["kind"] in ("ink_without_text", "near_empty_ocr") for f in pa.flags):
                 # OCR found (almost) nothing: the "graphic" may just be unreadable text.
                 pa.flag("ink_without_text" if chars == 0 else "near_empty_ocr", "review",
@@ -392,7 +430,8 @@ def resolve_printed(pas: list[PageAnalysis], reach: int = 3) -> None:
     cands = []
     for pa in pas:
         cs = []
-        for t, prio in pa.printed_candidates:
+        for c in pa.printed_candidates:
+            t, prio = c[0], c[1]
             n, kind = parse(t)
             if n is not None:
                 cs.append((n, kind, prio, t))
@@ -420,6 +459,7 @@ def resolve_printed(pas: list[PageAnalysis], reach: int = 3) -> None:
 
 def analyze_book(pages: list[tuple[dict, PageAnalysis]], route: str) -> dict:
     """Cross-page checks. Returns {"flags": [...], "printed_sequence": {...}, "running_heads": [...]}"""
+    filter_to_folio_class([pa for _, pa in pages])
     resolve_printed([pa for _, pa in pages])
     flags: list[dict] = []
     # Running heads: header/footer texts repeated (digits masked) on >= 3 pages.

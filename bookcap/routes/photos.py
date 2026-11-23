@@ -66,12 +66,13 @@ def normalize_all(photos: list[Path], work: Path, max_dim: int = 4000) -> list[d
         else:
             info = native.normalize(p, dst, max_dim=max_dim)
         g = imaging.load_gray(dst)
-        st = imaging.stats(g)
+        st = imaging.stats(imaging.crop_page(g))
         out.append({
             "photo": p.name, "sha256": sha, "normalized": str(dst), "filename_rank": i,
             "exif_time": exif_time(info), "orientation": info.get("orientation", 1),
             "width": g.shape[1], "height": g.shape[0],
-            "blur": round(imaging.blur_score(g), 1), "mean": round(st.mean, 1),
+            "blur": round(imaging.blur_score(imaging.crop_page(g)), 1), "mean": round(st.mean, 1),
+            "blank": bool(st.blank),
         })
     return out
 
@@ -154,13 +155,66 @@ def visual_duplicates(cands: list[dict], already: set[int], ocr_by: dict[str, di
     return out
 
 
-def infer_order(cands: list[dict], ocr: dict[str, dict], order_file: list[str] | None = None) -> dict:
+def _place_unnumbered(cands: list[dict], capture_order: list[int], expected_range=None):
+    """Order numbered pages by number; put each unnumbered page (chapter openers, blank pages,
+    pages whose number OCR missed) into a missing number of the sequence, choosing the gap
+    next to its neighbours in capture order. Inferred numbers are recorded as inferred, never
+    as read. Pages that fit no gap are placed by capture order and flagged."""
+    flags = []
+    nums = {cands[i]["printed_num"] for i in range(len(cands)) if cands[i]["printed_num"] is not None}
+    lo, hi = min(nums), max(nums)
+    if expected_range:
+        lo, hi = min(lo, int(expected_range[0])), max(hi, int(expected_range[1]))
+    missing = sorted(set(range(lo, hi + 1)) - nums)
+    pos = {i: r for r, i in enumerate(capture_order)}
+    unnumbered = [i for i in capture_order if cands[i]["printed_num"] is None]
+    key: dict[int, tuple] = {}
+    for i in range(len(cands)):
+        if cands[i]["printed_num"] is not None:
+            key[i] = (cands[i]["printed_num"], 0, pos[i])
+    # spread halves stay together: the right half follows the left one
+    for i in unnumbered:
+        r = pos[i]
+        before = next((cands[j]["printed_num"] for j in reversed(capture_order[:r]) if cands[j]["printed_num"] is not None), None)
+        after = next((cands[j]["printed_num"] for j in capture_order[r + 1:] if cands[j]["printed_num"] is not None), None)
+        if cands[i]["half"] == "right":
+            left = next((j for j in unnumbered if cands[j]["photo"] == cands[i]["photo"] and cands[j]["half"] == "left"), None)
+            if left is not None and left in key and key[left][0] + 1 in missing:
+                n = key[left][0] + 1
+                missing.remove(n)
+                key[i] = (n, 1, r)
+                cands[i]["inferred_printed"] = n
+                continue
+        guess = (before + 1) if before is not None else ((after - 1) if after is not None else None)
+        if missing:
+            target = min(missing, key=lambda m: (abs(m - guess) if guess is not None else m, m))
+            if guess is None or abs(target - guess) <= 2 or (after is not None and before is not None and before < target < after):
+                missing.remove(target)
+                key[i] = (target, 1, r)
+                cands[i]["inferred_printed"] = target
+                continue
+            # neighbours disagree with every gap (photo shot out of sequence): take the nearest gap, flag it
+            missing.remove(target)
+            key[i] = (target, 1, r)
+            cands[i]["inferred_printed"] = target
+            flags.append({"kind": "order_uncertain", "severity": "review", "page": None, "photo": cands[i]["photo"],
+                          "detail": f"{cands[i]['photo']} has no readable page number; placed at missing page {target}"})
+            continue
+        key[i] = ((before if before is not None else hi) + 0.5, 1, r)
+        flags.append({"kind": "order_uncertain", "severity": "review", "page": None, "photo": cands[i]["photo"],
+                      "detail": f"{cands[i]['photo']} has no readable page number and no gap fits it; placed by capture order"})
+    return sorted(range(len(cands)), key=lambda i: key[i]), flags
+
+
+def infer_order(cands: list[dict], ocr: dict[str, dict], order_file: list[str] | None = None,
+                expected_range=None) -> dict:
     """Decide reading order. Returns {"order": [cand indices], "method", "disagreements", "flags"}."""
     flags: list[dict] = []
     pas = []
     for i, c in enumerate(cands):
-        pa = analysis.analyze_page(i + 1, ocr[c["image"]])
-        pas.append(pa)
+        pas.append(analysis.analyze_page(i + 1, ocr[c["image"]]))
+    analysis.filter_to_folio_class(pas)
+    for c, pa in zip(cands, pas):
         c["printed"] = pa.printed
         c["printed_num"] = pa.printed_num if pa.printed_kind == "arabic" else None
     dated = all(c["exif_time"] is not None for c in cands)
@@ -187,17 +241,8 @@ def infer_order(cands: list[dict], ocr: dict[str, dict], order_file: list[str] |
         numbered = [i for i in range(len(cands)) if cands[i]["printed_num"] is not None]
         if len(numbered) >= max(2, 0.5 * len(cands)):
             method = "printed_page_numbers"
-            # Unnumbered pages keep their place relative to the capture sequence:
-            # they follow the nearest numbered page captured before them.
-            anchor = {}
-            last_num = -1.0
-            for rank, i in enumerate(capture_order):
-                if cands[i]["printed_num"] is not None:
-                    last_num = cands[i]["printed_num"]
-                    anchor[i] = (last_num, 0, rank)
-                else:
-                    anchor[i] = (last_num, 1, rank)
-            order = sorted(range(len(cands)), key=lambda i: anchor[i])
+            order, slot_flags = _place_unnumbered(cands, capture_order, expected_range)
+            flags += slot_flags
         else:
             method = "capture_time" if dated else "filename"
             order = capture_order
@@ -248,6 +293,8 @@ def quality_flags(cands: list[dict], ocr: dict[str, dict]) -> list[dict]:
         name = c["photo"] + (f" ({c['half']})" if c["half"] else "")
         lines = ocr[c["image"]].get("lines", [])
         conf = np.mean([l["confidence"] for l in lines]) if lines else 0
+        if not lines and c.get("blank"):
+            continue          # a blank page has no edges to be sharp: not a blur problem
         if med and c["blur"] < 0.35 * med:
             # Blur matters when it hurts recognition; a soft but well-read photo is a warning only.
             flags.append({"kind": "blurred_photo", "severity": "review" if conf < 0.9 else "warn", "photo": name,
