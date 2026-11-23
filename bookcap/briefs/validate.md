@@ -40,7 +40,7 @@ Read the book in large consecutive parts, chapter by chapter. After each chapter
     - Level 3 holds useful detail, not filler.
     - The levels don't repeat each other needlessly.
     - Quotations aren't excessive, and nothing is copied near-verbatim without quotation marks.
-    - The whole is substantially shorter than the book.
+    - **Compression.** The whole summary should be about 8-15% of the book's substantive words; over 15% needs a reason; over 20% needs an editorial exception (`SUMMARY_POLICY.md` section 8). Name, as `readability` findings with category `compression`, the material that could be compressed without losing understanding: interchangeable examples, retold cases, decorative detail, repeated explanation. Never suggest cutting an L-tier item or a framework step.
 
 **Known error patterns** (invented examples):
 - a target reported as a result ("aimed for 50 sales" became "made 50 sales");

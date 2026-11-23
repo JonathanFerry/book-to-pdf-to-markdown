@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mechanical checks for a complete-text file (summary-framework 3.0; QUALITY_CONTROL.md part A1).
+"""Mechanical checks for a complete-text file (summary-framework 3.1; QUALITY_CONTROL.md part A1).
 
 Canonical copy: personal-book-capture/bookcap/fwtools/ (Git); summary-framework/tools/ runs this file.
 

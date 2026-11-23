@@ -210,8 +210,9 @@ elif brief.startswith("# Task: check the corrected"):
     probs = []
     if "recheck-minor" in mode and "(round 1)" in brief:
         probs = [{"id": "R1", "severity": "minor", "location": "Chapter 2", "suggested_fix": "restore a hedge"}]
+    chapters = ["chapter 2 big leaps"] if "verify-chapter-loosely" in mode else []
     (out / "recheck.json").write_text(json.dumps({"passages_checked": 1, "problems": probs,
-        "verified_fixes": ["V1"], "chapters_verified": []}))
+        "verified_fixes": ["V1"], "chapters_verified": chapters}))
 print(json.dumps({"type": "result", "is_error": False, "result": "done", "num_turns": 7, "session_id": "fake-session",
                   "total_cost_usd": 2.25, "duration_ms": 1000,
                   "usage": {"input_tokens": 100, "output_tokens": 50, "cache_read_input_tokens": 1000,
