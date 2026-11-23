@@ -15,4 +15,4 @@ jobs:
       - name: Platform-independent tests (capture engine, manifest, leak guard)
         run: |
           pip install -q -r requirements.txt
-          python -m unittest tests.test_capture_engine tests.test_pipeline_batch.TestManifest tests.test_pipeline_batch.TestLeakGuard
+          python -m unittest tests.test_capture_engine tests.test_pipeline_batch.TestManifest tests.test_pipeline_batch.TestLeakGuard tests.test_production tests.test_check_summary tests.test_structure tests.test_epub
