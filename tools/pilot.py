@@ -380,6 +380,44 @@ def cmd_live(a) -> None:
     print(json.dumps({k: rep[k] for k in ("state", "screens", "misplaced_screens", "ocr_accuracy")}, indent=2))
 
 
+def heading_pages(text: str) -> list[tuple[int, str]]:
+    """(PDF page, heading) for every `## ` division heading in a full-text file."""
+    text = re.sub(r"^---\n.*?\n---\n", "", text, flags=re.S).split("\n## Transcription notes")[0]
+    out, page = [], 0
+    for line in text.split("\n"):
+        for m in MARK.finditer(line):
+            page = int(m.group(1))
+        if line.startswith("## "):
+            out.append((page, line[3:].strip()))
+    return out
+
+
+def cmd_text(a) -> None:
+    """Compare the derived source text (the summary pipeline's input) with a trusted transcription:
+    page-by-page text accuracy and agreement of the division (chapter) starts."""
+    from bookcap.config import load_config
+    from bookcap.manifest import Book
+    cfg = load_config()
+    book = Book.open(cfg.books_dir / a.book_id)
+    draft = Path(book.m["artifacts"]["full_text_draft"]["path"]).read_text(encoding="utf-8")
+    truth_text = Path(a.truth).read_text(encoding="utf-8")
+    got, truth = truth_pages_from_draft(draft), truth_pages(Path(a.truth))
+    rep = compare(truth, got)
+    th, gh = heading_pages(truth_text), heading_pages(draft)
+    tp = {p for p, h in th if not h.lower().startswith(("praise", "contents"))}
+    gp = {p for p, h in gh if h.lower() != "front matter"}
+    rep["divisions"] = {"truth": th, "derived": gh, "truth_starts_missing": sorted(tp - gp),
+                        "derived_starts_extra": sorted(gp - tp)}
+    worst = sorted(rep["pages"], key=lambda r: -r["wer"])[:8]
+    Path(a.out).mkdir(parents=True, exist_ok=True)
+    (Path(a.out) / "text_report.json").write_text(json.dumps(rep, indent=2, default=str))
+    print(f"pages {len(rep['pages'])} | words {rep['words']:,} | WER {rep['wer']:.4f} | CER {rep['cer']:.4f} | "
+          f"content error rate {rep['content_error_rate']:.4f}")
+    print(f"divisions: truth {len(th)}, derived {len(gh)}; truth starts missing {rep['divisions']['truth_starts_missing']}; "
+          f"derived extra {rep['divisions']['derived_starts_extra']}")
+    print("worst pages (WER):", [(r["page"], r["wer"]) for r in worst])
+
+
 def truth_pages_from_draft(text: str) -> dict[int, str]:
     text = text.split("\n## Transcription notes")[0]
     text = re.sub(r"^---\n.*?\n---\n", "", text, flags=re.S)
@@ -405,6 +443,10 @@ def main() -> None:
     s.add_argument("--book-id", required=True)
     s.add_argument("--truth", required=True)
     s.add_argument("--out", required=True)
+    s = sub.add_parser("text")
+    s.add_argument("--book-id", required=True)
+    s.add_argument("--truth", required=True)
+    s.add_argument("--out", required=True)
     s = sub.add_parser("live")
     s.add_argument("--book-id", required=True)
     s.add_argument("--truth", required=True)
@@ -412,7 +454,7 @@ def main() -> None:
     s.add_argument("--first-page", default="1")
     s.add_argument("--expected", type=int, default=0)
     a = p.parse_args()
-    {"capture": cmd_capture, "photos": cmd_photos, "pdfroute": cmd_pdfroute, "live": cmd_live}[a.cmd](a)
+    {"capture": cmd_capture, "photos": cmd_photos, "pdfroute": cmd_pdfroute, "live": cmd_live, "text": cmd_text}[a.cmd](a)
 
 
 if __name__ == "__main__":

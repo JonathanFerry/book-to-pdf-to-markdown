@@ -11,7 +11,8 @@ redesign:
 * de-duplication: before creating, search the folder for a file whose
   `appProperties.bookcap_sha256` (or md5Checksum) equals the local file; skip if
   found;
-* never overwrite: always create a new file; a name clash gets " (2)";
+* approval gate: only an APPROVED book whose two files still hash as approved;
+* never overwrite: always create a new file; a same-name file in the folder is reported, not replaced;
   existing highlight notes ("Markdown: …") and summaries are never touched;
 * verify: after upload, compare Drive's md5Checksum and size with the local
   file; record the Drive id and result in the ledger;
@@ -44,25 +45,98 @@ def folders(cfg) -> tuple[dict, dict]:
             {"path": SUMMARIES_PATH, "id": cfg.drive.get("summaries_folder_id", "")})
 
 
+MIME = {".pdf": "application/pdf", ".epub": "application/epub+zip", ".md": "text/markdown"}
+
+
 def plan(book, cfg=None) -> list[dict]:
+    """The two permanent files of an approved book, with their Drive names and destinations.
+    Nothing else is ever planned: no source text, analysis, QC file, image or highlight note."""
     from .config import load_config
     READ_BOOKS_FOLDER, SUMMARIES_FOLDER = folders(cfg or load_config())
     arts = book.m.get("artifacts", {})
+    appr = book.m.get("approval") or {}
+    names = appr.get("names") or {}
     items = []
     src = arts.get("searchable_pdf") or arts.get("permanent_source")
-    if src and book.state in ("PDF_READY", "SUMMARY_PENDING", "COMPLETE"):
+    if src and book.state in ("APPROVED", "COMPLETE") and appr:
         p = Path(src["path"])
-        items.append({"kind": "book", "path": str(p), "name": p.name, "folder": READ_BOOKS_FOLDER,
-                      "sha256": src["sha256"], "md5": md5_file(p), "bytes": p.stat().st_size})
+        items.append({"kind": "book", "path": str(p), "name": names.get("book", p.name), "folder": READ_BOOKS_FOLDER,
+                      "sha256": src["sha256"], "md5": md5_file(p), "bytes": p.stat().st_size,
+                      "mime": MIME.get(p.suffix.lower(), "application/octet-stream")})
     s = book.m.get("summary")
-    if s and s.get("status") == "production":
+    if s and s.get("status") == "production" and appr:
         p = Path(s["path"])
-        items.append({"kind": "summary", "path": str(p), "name": p.name, "folder": SUMMARIES_FOLDER,
-                      "sha256": sha256_file(p), "md5": md5_file(p), "bytes": p.stat().st_size})
+        items.append({"kind": "summary", "path": str(p), "name": names.get("summary", p.name), "folder": SUMMARIES_FOLDER,
+                      "sha256": sha256_file(p), "md5": md5_file(p), "bytes": p.stat().st_size, "mime": "text/markdown"})
     for it in items:
         if it["name"].startswith(PROTECTED_NAME_PREFIXES):
             raise BookcapError(f"refusing to plan an upload named like a highlight note: {it['name']}")
     return items
+
+
+def _gate(book, cfg, authorized: bool) -> None:
+    if not cfg.uploads_enabled or not authorized:
+        raise BookcapError("uploads are disabled: set uploads_enabled = true in config.toml and pass --i-authorize-upload")
+    if book.state not in ("APPROVED", "COMPLETE"):
+        raise BookcapError(f"{book.book_id} is {book.state}: only an approved book can be uploaded (`bookcap approve`)")
+    appr = book.m["approval"]
+    s = book.m["summary"]
+    if sha256_file(s["path"]) != appr["summary_sha256"]:
+        raise BookcapError("the summary changed after approval; approval is void — rerun quality control and approve again")
+    src = book.m["artifacts"].get("searchable_pdf") or book.m["artifacts"].get("permanent_source")
+    if sha256_file(src["path"]) != appr["source_sha256"]:
+        raise BookcapError("the permanent source file changed after approval")
+    for f in folders(cfg):
+        if not f["id"]:
+            raise BookcapError(f"no Drive folder id for {f['path']} in config.toml [drive]")
+
+
+def prepare_connector(book, cfg, authorized: bool) -> dict:
+    """Write the exact upload requests for a Claude session's Google Drive connector.
+
+    Each request creates a NEW file (never an update), takes its bytes from the local file by sha256
+    reference, and keeps the file's own type (no conversion). The session first searches the folder for
+    the same name (a duplicate is skipped and reported), then creates, then reads back the metadata and
+    runs `bookcap upload record` with Drive's id, md5Checksum and size."""
+    _gate(book, cfg, authorized)
+    done = ledger_state(book)
+    reqs = []
+    for it in plan(book, cfg):
+        prev = done.get(it["sha256"])
+        if prev and prev["status"] == "verified":
+            reqs.append({**it, "status": "already verified", "drive_id": prev.get("drive_id")})
+            continue
+        reqs.append({**it, "status": "to upload",
+                     "duplicate_check": {"query": f"title = '{it['name']}' and '{it['folder']['id']}' in parents and trashed = false"},
+                     "create_file": {"title": it["name"], "parentId": it["folder"]["id"], "contentMimeType": it["mime"],
+                                     "base64Content": f"sha256:{it['sha256']}:{Path(it['path']).resolve()}",
+                                     "disableConversionToGoogleType": True},
+                     "then": f"get_file_metadata(fileId) → bookcap upload record {book.book_id} --kind {it['kind']} "
+                             f"--drive-id <id> --md5 <md5Checksum> --size <size>"})
+        append_jsonl(ledger_path(book), {**it, "status": "planned", "at": now_iso()})
+    out = {"book_id": book.book_id, "prepared": now_iso(), "requests": reqs}
+    from .util import atomic_write_json
+    atomic_write_json(book.root / "production" / "upload-requests.json", out)
+    return out
+
+
+def record(book, cfg, kind: str, drive_id: str, md5: str, size: int) -> dict:
+    """Verify one uploaded file against the local file and write the ledger. COMPLETE when both are verified."""
+    items = {it["kind"]: it for it in plan(book, cfg)}
+    if kind not in items:
+        raise BookcapError(f"nothing of kind {kind!r} is planned for {book.book_id}")
+    it = items[kind]
+    ok = (md5 or "").lower() == it["md5"] and int(size) == it["bytes"]
+    rec = {**it, "status": "verified" if ok else "failed", "drive_id": drive_id, "remote_md5": md5, "remote_size": int(size),
+           "at": now_iso()}
+    append_jsonl(ledger_path(book), rec)
+    st = ledger_state(book)
+    if ok and all(st.get(x["sha256"], {}).get("status") == "verified" for x in items.values()) and book.state == "APPROVED":
+        book.transition("COMPLETE", "both permanent files uploaded and verified")
+    book.save()
+    if not ok:
+        raise BookcapError(f"upload verification failed for {kind}: Drive md5/size {md5}/{size} vs local {it['md5']}/{it['bytes']}")
+    return rec
 
 
 def ledger_path(book) -> Path:
@@ -79,8 +153,7 @@ def ledger_state(book) -> dict[str, dict]:
 def execute(book, transport: Transport, cfg, authorized: bool) -> list[dict]:
     """Run planned uploads through `transport`. Refuses unless uploads are enabled
     in config.toml AND the caller passes authorized=True for this run."""
-    if not cfg.uploads_enabled or not authorized:
-        raise BookcapError("uploads are disabled: set uploads_enabled = true in config.toml and pass --i-authorize-upload")
+    _gate(book, cfg, authorized)
     done = ledger_state(book)
     out = []
     for it in plan(book, cfg):
@@ -103,4 +176,7 @@ def execute(book, transport: Transport, cfg, authorized: bool) -> list[dict]:
                "remote_md5": meta.get("md5Checksum"), "remote_size": meta.get("size")}
         append_jsonl(ledger_path(book), rec)
         out.append(rec)
+    st = ledger_state(book)
+    if out and all(st.get(r["sha256"], {}).get("status") == "verified" for r in out) and book.state == "APPROVED":
+        book.transition("COMPLETE", "both permanent files uploaded and verified")
     return out

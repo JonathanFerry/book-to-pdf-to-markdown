@@ -44,7 +44,7 @@ from .pipeline import Pipeline
 from .status import write_status
 from .util import BookcapError, TransientError, atomic_write_json, free_disk_bytes, now_iso, read_json
 
-DONE_STATES = {"PDF_READY", "SUMMARY_PENDING", "COMPLETE"}
+DONE_STATES = {"PDF_READY", "SUMMARY_PENDING", "READY_FOR_APPROVAL", "APPROVED", "COMPLETE"}
 HOLD_STATES = {"PAUSED", "NEEDS_REVIEW", "FAILED", "SKIPPED"}
 
 

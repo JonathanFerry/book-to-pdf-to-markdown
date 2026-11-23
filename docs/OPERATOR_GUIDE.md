@@ -12,7 +12,7 @@ works (e.g. the first few words of the title).
 | Photos: shoot the pages (any order); give the expected first/last printed page | Orientation, spreads, order, duplicates, OCR, PDF, checks |
 | Apple Books: open the book, leave the Mac **unlocked and awake**, don't touch it during capture | Page turns, verification, recovery from dropped/double turns, end of book |
 | Read `status.md` when convenient; act on PAUSED / NEEDS_REVIEW books | Retries of transient failures, skipping finished books |
-| Approve batches and (later) uploads | — |
+| Read `production/REVIEW.md`; approve each book; enable and authorize uploads | Summary, validation, corrections, recheck, status decision |
 
 UI capture cannot run while the screen is locked, the display sleeps or another user session is
 active. `bookcap` keeps the display awake with `caffeinate` while it runs and **pauses** (it does
@@ -88,20 +88,31 @@ bin/bookcap batch list
 Limits (concurrency, retries, timeouts, disk, batch size, AI token budget) are in
 `~/Documents/context/book-notes/book-capture/workspace/config.toml` under `[limits]`; defaults in `bookcap/config.py`.
 
-### Summary and Drive
+### Summary production, approval and Drive (summary-framework 3.0; details in PRODUCTION.md)
 
 ```bash
-bin/bookcap summary prepare <book>                    # handoff for summary-framework step 2
-bin/bookcap summary record <book> --summary "<approved summary.md>"   # marks COMPLETE
-bin/bookcap upload-plan <book>                        # what would be uploaded where (uploads are off)
+bin/bookcap structure show <book>                     # chapter divisions (contents page / PDF outline)
+bin/bookcap structure set <book> divisions.json       # [{"title": "…", "pdf_page": n}, …] when detection failed
+bin/bookcap meta <book> --set category=… read=YYYY-MM-DD [edition="Publisher, 2018"]
+bin/bookcap produce <book> --runner cli               # unattended (needs a logged-in `claude` CLI)
+bin/bookcap produce <book> --runner session           # stops at AWAITING_AGENT:<stage>; run PROMPT.txt, rerun
+bin/bookcap produce <book> --record-usage write 412000 1800 --transcript <agent.jsonl>   # session runner
+bin/bookcap produce <book> --redo correct-1           # reset a stage and the ones after it
+bin/bookcap approve <book> --note "read REVIEW.md; ok"
+bin/bookcap upload plan <book>
+bin/bookcap upload prepare <book> --i-authorize-upload   # needs uploads_enabled = true
+bin/bookcap upload record <book> --kind book --drive-id … --md5 … --size …
+bin/bookcap index                                     # library/INDEX.md
 ```
 
-Re-running a summary never repeats capture: the framework starts from the validated PDF and the
-derived text in `output/`.
+Re-running production never repeats capture or a finished stage; an interrupted agent's finished
+outputs are adopted. The old handoff commands (`summary prepare|record`, `upload-plan`) remain for
+compatibility.
 
 ## States
 
-`PENDING → CAPTURING → OCR → VALIDATING → PDF_READY → SUMMARY_PENDING → COMPLETE`, plus
+`PENDING → CAPTURING → OCR → VALIDATING → PDF_READY → SUMMARY_PENDING → READY_FOR_APPROVAL →
+APPROVED → COMPLETE` (COMPLETE = both permanent files uploaded and verified), plus
 `PAUSED` (needs you; see RECOVERY.md), `NEEDS_REVIEW` (validation could not prove completeness or
 quality; see `show`), `FAILED` (permanent error; `resume` retries), `SKIPPED` (not processable:
 encrypted, capture blocked, no authorization).
@@ -109,5 +120,7 @@ encrypted, capture blocked, no authorization).
 ## Where files are
 
 `~/Documents/context/book-notes/book-capture/workspace/` (override with `BOOKCAP_HOME`): `books/<book>/output/` holds the searchable PDF,
-`validation.json`, `analysis.json`, the derived full-text draft and the summary handoff;
+`validation.json`, `analysis.json`, `structure.json` and the derived source text; `books/<book>/production/`
+holds the summary, the chapter analysis, `qc/` (draft_v0, checks, validation, corrections, diffs,
+rechecks), `tasks/` (each agent's folder), `REVIEW.md` and `costs.jsonl`;
 `captures/`, `pages/`, `ocr/` are the local processing cache. Nothing here is uploaded or committed.

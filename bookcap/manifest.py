@@ -47,11 +47,12 @@ from .util import (
 SCHEMA_VERSION = 1
 
 STATES = [
-    "PENDING", "CAPTURING", "OCR", "VALIDATING", "PDF_READY", "SUMMARY_PENDING", "COMPLETE",
+    "PENDING", "CAPTURING", "OCR", "VALIDATING", "PDF_READY", "SUMMARY_PENDING", "READY_FOR_APPROVAL", "APPROVED", "COMPLETE",
     "PAUSED", "NEEDS_REVIEW", "FAILED", "SKIPPED",
 ]
-PIPELINE = ["PENDING", "CAPTURING", "OCR", "VALIDATING", "PDF_READY", "SUMMARY_PENDING", "COMPLETE"]
-TERMINAL_OK = {"PDF_READY", "SUMMARY_PENDING", "COMPLETE"}
+PIPELINE = ["PENDING", "CAPTURING", "OCR", "VALIDATING", "PDF_READY", "SUMMARY_PENDING", "READY_FOR_APPROVAL",
+            "APPROVED", "COMPLETE"]
+TERMINAL_OK = {"PDF_READY", "SUMMARY_PENDING", "READY_FOR_APPROVAL", "APPROVED", "COMPLETE"}
 NEEDS_HUMAN = {"PAUSED", "NEEDS_REVIEW", "FAILED"}
 
 # Legal transitions. Anything may move to PAUSED/FAILED/SKIPPED/NEEDS_REVIEW;
@@ -62,18 +63,21 @@ _FORWARD = {
     "OCR": {"VALIDATING"},
     "VALIDATING": {"PDF_READY"},
     "PDF_READY": {"SUMMARY_PENDING"},
-    "SUMMARY_PENDING": {"COMPLETE"},
+    "SUMMARY_PENDING": {"READY_FOR_APPROVAL", "COMPLETE"},   # COMPLETE: a summary recorded from outside (legacy)
+    "READY_FOR_APPROVAL": {"APPROVED"},
+    "APPROVED": {"COMPLETE"},                                 # COMPLETE: both files uploaded and verified
     "COMPLETE": set(),
 }
 _ESCAPE = {"PAUSED", "FAILED", "SKIPPED", "NEEDS_REVIEW"}
 
-STAGES = ["acquire", "ocr", "analyze", "pdf", "validate", "text", "summary"]
+STAGES = ["acquire", "ocr", "analyze", "pdf", "validate", "structure", "text", "summary"]
 STAGE_STATE = {
     "acquire": "CAPTURING",
     "ocr": "OCR",
     "analyze": "OCR",
     "pdf": "VALIDATING",
     "validate": "VALIDATING",
+    "structure": "VALIDATING",
     "text": "VALIDATING",
     "summary": "SUMMARY_PENDING",
 }

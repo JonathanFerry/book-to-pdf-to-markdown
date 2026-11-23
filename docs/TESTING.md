@@ -72,3 +72,17 @@ commits **exactly** the book's screens, once each, in order, with start and end 
 * OCR continuity across page boundaries is not used as proof of completeness anywhere.
 * The book-text leak check samples 1 in 16 ten-word shingles: long passages are caught with
   near certainty, a short quotation may not be.
+
+## Summary production (summary-framework 3.0)
+
+No test calls a model. `tests/prodfix.py` builds an invented two-chapter book (source text, permanent
+"PDF", structure) and a fake `claude` executable that plays writer, validator, corrector and rechecker.
+
+| Test file | What it proves |
+|---|---|
+| `test_structure.py` | contents-page parsing (dot leaders, wrapped titles, roman numerals, a contents page joined into one paragraph); titles canonicalised; each division confirmed against the top of its page, with a one-page offset for chapter title pages; missing or unconfirmed entries are reported as problems |
+| `test_check_summary.py` | a clean three-level summary passes; each injected defect is caught: an invented quotation, a quotation on the wrong page, a citation to a missing page, a missing chapter, a 35-word unquoted copy of the book, a changed number (WARN), process words, a missing level, a bloated Level 1, repetition across levels (WARN), a source-text hash mismatch |
+| `test_production.py` | the full run to READY_FOR_APPROVAL (4 agent stages, isolated task folders, no MCP or web tools, the read-only draft, the diff, REVIEW.md, the cost ledger); resuming without redoing a finished stage; adopting an interrupted agent's finished outputs; one bounded retry of a failed agent; the session runner end to end; the per-book budget cap; an unauthenticated CLI; the source gate blocking a missing page; an open significant finding blocking approval; `--redo`; approval voided by a later edit; upload refused without approval, enablement or per-run authorization; connector requests (new file, sha256 file reference, no conversion); md5/size verification; COMPLETE after both files verify; duplicate uploads skipped; highlight-note names refused |
+
+On real books, `tools/pilot.py text` compares the derived source text with a trusted transcription
+(page-level word and character error rates; agreement of the chapter starts).

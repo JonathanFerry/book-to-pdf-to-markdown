@@ -97,7 +97,8 @@ class Pipeline:
                 self._verify_done_artifacts()
                 order = [("acquire", "CAPTURING", self.stage_acquire), ("ocr", "OCR", self.stage_ocr),
                          ("analyze", "OCR", self.stage_analyze), ("pdf", "VALIDATING", self.stage_pdf),
-                         ("validate", "VALIDATING", self.stage_validate), ("text", "VALIDATING", self.stage_text)]
+                         ("validate", "VALIDATING", self.stage_validate), ("structure", "VALIDATING", self.stage_structure),
+                         ("text", "VALIDATING", self.stage_text)]
                 for name, state, fn in order:
                     if b.stage_done(name):
                         continue
@@ -560,7 +561,30 @@ class Pipeline:
             self.book.transition("NEEDS_REVIEW", "; ".join(report["blocking"][:5]) or "validation needs review")
             self.log("NEEDS_REVIEW: " + "; ".join(report["blocking"][:5]))
 
-    # ------------------------------------------------------------------ text / summary
+    # ------------------------------------------------------------------ structure / text / summary
+    def stage_structure(self, st: dict) -> None:
+        """Divisions from the PDF outline or the printed contents page (structure.py). An operator override
+        (`bookcap structure set`) wins. An unresolved structure is a flag, not a stop: the source gate in
+        `bookcap produce` refuses to summarize until it is resolved."""
+        from . import structure
+        b = self.book
+        override = b.root / "structure_override.json"
+        res = structure.load_override(override) if override.exists() else structure.detect(self)
+        atomic_write_json(b.output_dir / "structure.json", res)
+        b.clear_suspects(stage="structure")
+        for pr in res.get("problems", []):
+            b.suspect("structure_unresolved", "warning", pr, stage="structure")
+        st["method"], st["ok"], st["divisions"] = res.get("method"), res.get("ok"), len(res.get("divisions", []))
+        # the text export depends on the structure: regenerate it
+        if b.stage("text").get("status") == "done":
+            b.m["stages"]["text"] = {"status": "pending", "attempts": 0}
+
+    def run_text_only(self) -> None:
+        """Regenerate the derived source text (after `bookcap meta`), without touching other stages."""
+        with self.book.locked():
+            with self.book.running_stage("text") as st:
+                self.stage_text(st)
+
     def stage_text(self, st: dict) -> None:
         from .textexport import export_full_text
         out = export_full_text(self)

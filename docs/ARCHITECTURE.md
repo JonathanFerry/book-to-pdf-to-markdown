@@ -23,11 +23,16 @@ bookcap/
   pdfverify.py      independent PDF checks (3 extractors, search, positions, render, qpdf)
   validate.py       completeness and quality gate → PDF_READY or NEEDS_REVIEW
   review.py         multimodal review queue with import guardrails and token estimates
-  textexport.py     derived full-text draft in the summary framework's part-A shape
-  summary_iface.py  handoff to / record from the summary framework
+  structure.py      chapter divisions from the PDF outline or the printed contents page
+  textexport.py     derived source text (summary-framework part A) with division headings and page markers
+  produce.py        summary production: source gate, write, check, validate, correct, recheck, decide, approve
+  agents.py         isolated agent tasks; cli (headless `claude -p`) and session runners; cost ledger; audit
+  briefs/           the writer, validator, corrector and recheck briefs (templates, invented examples)
+  fwtools/          summary-framework checkers: check_fulltext, check_summary (three-level), library_index
+  summary_iface.py  legacy handoff to / record from the summary framework
   queue.py          batches: approval, sequential UI capture, concurrent processing, retries
   status.py         status.json / status.md
-  upload.py         Drive upload plan + ledger (no transport; uploads off)
+  upload.py         Drive upload plan, approval gate, connector requests, verification ledger
 native/BookcapNative.swift   Vision OCR, PDFKit check, windows/focus/session, pid-addressed key events, EXIF
 tools/check_no_content.py    leak guard (hooks + CI)
 tools/pilot.py               pilot harness (measures against a trusted transcription)
@@ -60,8 +65,8 @@ photo names and hashes; of title|author for Apple Books). The same source never 
 ## States and stages
 
 ```
-PENDING → CAPTURING → OCR → VALIDATING → PDF_READY → SUMMARY_PENDING → COMPLETE
-                 └─────────┴──────┴──────────→ PAUSED | NEEDS_REVIEW | FAILED | SKIPPED
+PENDING → CAPTURING → OCR → VALIDATING → PDF_READY → SUMMARY_PENDING → READY_FOR_APPROVAL → APPROVED → COMPLETE
+                 └─────────┴──────┴──────────┴──────────────┴──→ PAUSED | NEEDS_REVIEW | FAILED | SKIPPED
 ```
 
 | Stage | State | Idempotence |
@@ -71,6 +76,7 @@ PENDING → CAPTURING → OCR → VALIDATING → PDF_READY → SUMMARY_PENDING �
 | analyze | OCR | pure function of OCR + images |
 | pdf | VALIDATING | deterministic bytes (fixed dates, deterministic /ID); never overwrites a different result (`(r2)`) |
 | validate | VALIDATING | pure; writes validation.json |
+| structure | VALIDATING | pure; writes structure.json (an operator override wins); resets `text` |
 | text | VALIDATING | derived file, regenerated |
 | summary | SUMMARY_PENDING | handoff file; COMPLETE only when an approved summary is recorded |
 
@@ -135,3 +141,8 @@ together and in order. Slightly tilted photo lines (≥ 1.5°) are drawn along t
 
 Existing PDFs keep their page content streams byte for byte (verified by hash): markup annotations
 are removed from a copy, Title/Author are set, and image-only pages get an overlay text layer.
+
+## Summary production
+
+See [PRODUCTION.md](PRODUCTION.md). Production stages are recorded under `production.stages` in the
+manifest, separately from the capture stages above, and use the book's lock.

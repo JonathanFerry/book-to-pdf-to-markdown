@@ -88,7 +88,7 @@ def cmd_run(cfg, a):
     print(f"{b.book_id}: {st}")
     if st == "PAUSED":
         print(f"  see {b.root / 'RECOVERY.md'}")
-    return 0 if st in ("PDF_READY", "SUMMARY_PENDING", "COMPLETE") else 3
+    return 0 if st in ("PDF_READY", "SUMMARY_PENDING", "READY_FOR_APPROVAL", "APPROVED", "COMPLETE") else 3
 
 
 def cmd_resume(cfg, a):
@@ -114,7 +114,7 @@ def cmd_redo(cfg, a):
         if a.stage == "acquire":
             raise BookcapError("use `bookcap recapture` to redo capture (it keeps the committed screens before the chosen one)")
         b.reset_stage(a.stage)
-        if b.state in ("PDF_READY", "SUMMARY_PENDING", "COMPLETE", "NEEDS_REVIEW", "FAILED"):
+        if b.state in ("PDF_READY", "SUMMARY_PENDING", "READY_FOR_APPROVAL", "APPROVED", "COMPLETE", "NEEDS_REVIEW", "FAILED"):
             target = "OCR" if a.stage in ("ocr", "analyze") else "VALIDATING"
             b.transition(target, f"operator redo from stage {a.stage}", force=True)
     return cmd_run(cfg, a)
@@ -255,6 +255,92 @@ def cmd_check_pdf(cfg, a):
     return 0
 
 
+# ---------------------------------------------------------------- production (summary-framework 3.0)
+def cmd_meta(cfg, a):
+    """Record bibliographic/reading metadata (from the copyright page and the Book List); regenerates the source text."""
+    b = library.resolve(cfg, a.book)
+    allowed = {"published", "edition", "isbn", "category", "read"}
+    with b.locked():
+        meta = b.m.setdefault("meta", {})
+        for kv in a.set or []:
+            k, _, v = kv.partition("=")
+            if k not in allowed:
+                raise BookcapError(f"unknown metadata key {k!r}; one of {', '.join(sorted(allowed))}")
+            meta[k] = v
+        if b.stage("text").get("status") == "done":
+            b.m["stages"]["text"] = {"status": "pending", "attempts": 0}
+        b.save()
+    if b.state in ("SUMMARY_PENDING", "PDF_READY", "READY_FOR_APPROVAL"):
+        Pipeline(cfg, b).run_text_only()
+    _print(b.m.get("meta"))
+    return 0
+
+
+def cmd_structure(cfg, a):
+    b = library.resolve(cfg, a.book)
+    if a.action == "show":
+        _print(read_json(b.output_dir / "structure.json"))
+        return 0
+    src = Path(a.file)
+    json.loads(src.read_text(encoding="utf-8"))
+    shutil.copyfile(src, b.root / "structure_override.json")
+    with b.locked():
+        for s in ("structure", "text"):
+            b.m["stages"][s] = {"status": "pending", "attempts": 0}
+        b.save()
+    print("structure override recorded; rerun `bookcap run` and `bookcap produce`")
+    return 0
+
+
+def cmd_produce(cfg, a):
+    from .produce import Producer, produce
+    from .agents import record_session_usage
+    b = library.resolve(cfg, a.book)
+    if a.record_usage:
+        stage, tokens, secs = a.record_usage
+        _print(record_session_usage(b.root / "production" / "costs.jsonl", stage, int(tokens), float(secs), a.note or "",
+                                    Path(a.transcript) if a.transcript else None, b.root / "production" / "tasks" / stage))
+        return 0
+    if a.redo:
+        Producer(cfg, b, a.runner).redo(a.redo)
+    st = produce(cfg, b, backend=a.runner, until=a.until)
+    print(f"{b.book_id}: {st}")
+    if st.startswith("AWAITING_AGENT"):
+        print(f"prompt: {(b.m.get('production') or {}).get('awaiting', {}).get('prompt')}")
+    return 0 if st in ("READY_FOR_APPROVAL", "SOURCE_OK", "WRITTEN") or st.startswith("AWAITING_AGENT") else 3
+
+
+def cmd_approve(cfg, a):
+    from .produce import Producer
+    b = library.resolve(cfg, a.book)
+    print(f"{b.book_id}: {Producer(cfg, b).approve(a.note)}")
+    _print((b.m.get("approval") or {}))
+    return 0
+
+
+def cmd_upload(cfg, a):
+    b = library.resolve(cfg, a.book)
+    if a.action == "plan":
+        _print({"uploads_enabled": cfg.uploads_enabled, "state": b.state, "plan": upload.plan(b, cfg),
+                "ledger": list(upload.ledger_state(b).values())})
+    elif a.action == "prepare":
+        with b.locked():
+            _print(upload.prepare_connector(b, cfg, a.i_authorize_upload))
+    else:
+        with b.locked():
+            _print(upload.record(b, cfg, a.kind, a.drive_id, a.md5, a.size))
+    return 0
+
+
+def cmd_index(cfg, a):
+    import subprocess
+    tool = Path(__file__).resolve().parent / "fwtools" / "library_index.py"
+    out = Path(a.out).expanduser() if a.out else Path.home() / "Documents/context/book-notes/library"
+    r = subprocess.run([sys.executable, "-I", str(tool), str(cfg.books_dir), "--out", str(out)], capture_output=True, text=True)
+    print(r.stdout or r.stderr)
+    return r.returncode
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="bookcap", description="Reliable, resumable book capture → searchable PDF")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -291,6 +377,21 @@ def main(argv=None) -> int:
     s = rp.add_parser("import"); s.add_argument("book"); s.add_argument("results"); s.set_defaults(fn=cmd_review_import)
     s = sub.add_parser("summary", help="summary-framework handoff"); s.add_argument("action", choices=["prepare", "record"]); s.add_argument("book"); s.add_argument("--summary"); s.set_defaults(fn=cmd_summary)
     s = sub.add_parser("upload-plan", help="show what would be uploaded to Drive (uploads are off)"); s.add_argument("book"); s.set_defaults(fn=cmd_upload_plan)
+    s = sub.add_parser("meta", help="record published/edition/isbn/category/read for a book"); s.add_argument("book"); s.add_argument("--set", nargs="*", metavar="KEY=VALUE"); s.set_defaults(fn=cmd_meta)
+    s = sub.add_parser("structure", help="show the detected chapter structure, or set it by hand"); s.add_argument("action", choices=["show", "set"]); s.add_argument("book"); s.add_argument("file", nargs="?"); s.set_defaults(fn=cmd_structure)
+    s = sub.add_parser("produce", help="source gate, summary, validation, corrections, recheck → READY_FOR_APPROVAL")
+    s.add_argument("book"); s.add_argument("--runner", choices=["session", "cli"], default="session")
+    s.add_argument("--until", default="READY_FOR_APPROVAL", choices=["source", "write", "READY_FOR_APPROVAL"])
+    s.add_argument("--redo", help="reset this production stage and the ones after it first")
+    s.add_argument("--record-usage", nargs=3, metavar=("STAGE", "TOKENS", "SECONDS"), help="session runner: log an agent run's usage")
+    s.add_argument("--transcript", help="with --record-usage: the agent's transcript (.jsonl), audited for file access")
+    s.add_argument("--note", default=""); s.set_defaults(fn=cmd_produce)
+    s = sub.add_parser("approve", help="approve a READY_FOR_APPROVAL book's two files for upload"); s.add_argument("book"); s.add_argument("--note", required=True); s.set_defaults(fn=cmd_approve)
+    s = sub.add_parser("upload", help="Drive uploads of an approved book: plan | prepare | record")
+    s.add_argument("action", choices=["plan", "prepare", "record"]); s.add_argument("book")
+    s.add_argument("--i-authorize-upload", action="store_true"); s.add_argument("--kind", choices=["book", "summary"])
+    s.add_argument("--drive-id"); s.add_argument("--md5"); s.add_argument("--size", type=int); s.set_defaults(fn=cmd_upload)
+    s = sub.add_parser("index", help="regenerate library/INDEX.md from the summaries' front matter"); s.add_argument("--out"); s.set_defaults(fn=cmd_index)
     s = sub.add_parser("check-pdf", help="independent text-layer check of any PDF"); s.add_argument("pdf"); s.add_argument("--find", nargs="*"); s.set_defaults(fn=cmd_check_pdf)
     a = p.parse_args(argv)
     cfg = load_config()
