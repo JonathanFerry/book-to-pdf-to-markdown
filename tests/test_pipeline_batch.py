@@ -1,0 +1,338 @@
+"""Photo route, whole-pipeline idempotency and resume, batch queue, manifest
+durability and the leak guard."""
+
+from __future__ import annotations
+
+import json
+import zlib
+import os
+import shutil
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from PIL import Image, ImageFilter
+
+from bookcap import library, native, ocr as ocr_mod
+from bookcap.capture.sim import Faults, SimCrash, SimReader, make_text_screens
+from bookcap.manifest import Book
+from bookcap.pipeline import Pipeline
+from bookcap.queue import Runner, add_batch
+from bookcap.util import BookcapError, TransientError, append_jsonl, atomic_write_json, read_jsonl
+from tests.helpers import TempWorkspace, book_pages, cer
+from tests.test_ocr_pdf import make_text_pdf
+
+MAC = native.is_macos()
+REPO = Path(__file__).resolve().parent.parent
+
+
+def save_photo(im: Image.Image, path: Path, when: str | None, orientation: int = 1) -> None:
+    """Write a JPEG 'camera photo' with EXIF capture time and orientation."""
+    if orientation == 6:      # camera stored the pixels rotated; tag says rotate 90° CW to display
+        im = im.transpose(Image.Transpose.ROTATE_90)
+    exif = Image.Exif()
+    exif[0x0112] = orientation
+    if when:
+        exif.get_ifd(0x8769)[0x9003] = when
+    im.convert("RGB").save(path, format="JPEG", quality=88, exif=exif)
+
+
+@unittest.skipUnless(MAC, "needs macOS Vision")
+class TestPhotos(TempWorkspace):
+    def make_photos(self, missing: set[int] = frozenset(), dup: int | None = None) -> tuple[Path, list[str]]:
+        imgs, texts = book_pages(8, first_number=11)
+        src = self.tmp / "photos"
+        src.mkdir()
+        # Shuffled file names and capture times that disagree with reading order: page 4 was
+        # re-shot at the end; page 6 is rotated by the camera (EXIF 6); pages 7-8 are one spread.
+        shots = [0, 1, 2, 4, 5, 3]
+        t = 0
+        names = []
+        for k, i in enumerate(shots):
+            if i in missing:
+                continue
+            name = f"IMG_{9 - k:04d}.JPG"
+            save_photo(imgs[i], src / name, f"2026:11:20 10:{t:02d}:00", orientation=6 if i == 5 else 1)
+            names.append(name)
+            t += 1
+        spread = Image.new("L", (2600, 1754), 252)
+        spread.paste(imgs[6], (0, 0))
+        spread.paste(imgs[7], (1360, 0))
+        save_photo(spread, src / "IMG_0100.JPG", f"2026:11:20 10:{t:02d}:00")
+        if dup is not None:
+            save_photo(imgs[dup].filter(ImageFilter.GaussianBlur(1.2)), src / "IMG_0200.JPG", "2026:11:20 11:00:00")
+        return src, texts
+
+    def run_book(self, src: Path, **opts):
+        b, _ = library.register(self.cfg, {"type": "photos", "path": str(src), "title": "Photo Book", "author": "A"}, opts)
+        st = Pipeline(self.cfg, b, log=lambda s: None).run()
+        return b, st
+
+    def test_15_photo_order_rotation_spread_duplicate(self):
+        """15. Wrong file-name and capture-time order, a camera-rotated photo, a two-page spread and a
+        duplicate re-shot page: order is recovered from printed page numbers (disagreements reported),
+        the rotation is applied, the spread is split, the duplicate is dropped and recorded, and with
+        the expected printed range given the book verifies and produces a searchable PDF."""
+        src, texts = self.make_photos(dup=2)
+        b, st = self.run_book(src, expected_printed_range=[11, 18])
+        idx = json.loads((b.root / "pages.json").read_text())
+        printed = [p.get("printed") for p in idx["pages"]]
+        self.assertEqual(printed, [str(n) for n in range(11, 19)])
+        self.assertEqual(idx["order_method"], "printed_page_numbers")
+        self.assertTrue(idx["disagreements"])
+        self.assertTrue(idx["duplicates"])
+        self.assertEqual(st, "SUMMARY_PENDING", b.m["validation"])
+        self.assertTrue((b.output_dir / "order-preview.html").exists())
+        from bookcap import pdfverify
+        pages = pdfverify.pdftotext_pages(Path(b.m["artifacts"]["searchable_pdf"]["path"]))
+        for i, (t, g) in enumerate(zip(texts, pages)):
+            self.assertLess(cer(f"TEST BOOK {t} {11 + i}", g), 0.03, f"page {i}")
+
+    def test_15b_missing_photo_is_detected(self):
+        """15b. A missing page photo shows up as a printed-page gap: NEEDS_REVIEW, never complete."""
+        src, _ = self.make_photos(missing={3})
+        b, st = self.run_book(src, expected_printed_range=[11, 18])
+        self.assertEqual(st, "NEEDS_REVIEW")
+        self.assertTrue(any("gap" in x for x in b.m["validation"]["blocking"]))
+        self.assertIn("failed", b.m["validation"]["completeness"])
+
+    def test_15c_without_expected_range_needs_review(self):
+        """15c. Without a stated first/last page the ends of the book cannot be proven: NEEDS_REVIEW."""
+        src, _ = self.make_photos()
+        b, st = self.run_book(src)
+        self.assertEqual(st, "NEEDS_REVIEW")
+        self.assertEqual(b.m["validation"]["completeness"], "heuristic")
+
+
+class SimFactory:
+    """Keeps one simulated reader per book across pipeline runs (the app outlives the process)."""
+
+    def __init__(self, n=6, faults=None):
+        self.n, self.faults, self.sims = n, faults, {}
+
+    def __call__(self, book):
+        if book.book_id not in self.sims:
+            screens, _ = make_text_screens(self.n, size=(900, 1200), seed=zlib.crc32(book.book_id.encode()) % 1000)
+            self.sims[book.book_id] = SimReader(screens, self.faults() if self.faults else Faults())
+        return self.sims[book.book_id]
+
+
+@unittest.skipUnless(MAC, "needs macOS Vision")
+class TestPipeline(TempWorkspace):
+    def sim_book(self, title="Sim", n=6):
+        b, _ = library.register(self.cfg, {"type": "sim", "title": title, "author": "T", "n": n})
+        return b
+
+    def test_17_rerun_is_idempotent(self):
+        """17. Running a finished book again does no work: no OCR call, no stage re-run, same
+        artifacts. Deleting the PDF rebuilds only the PDF and what depends on it."""
+        fac = SimFactory()
+        b = self.sim_book()
+        self.assertEqual(Pipeline(self.cfg, b, lambda s: None, fac).run(), "SUMMARY_PENDING")
+        attempts = {k: v["attempts"] for k, v in b.m["stages"].items()}
+        pdf_sha = b.m["artifacts"]["searchable_pdf"]["sha256"]
+        with mock.patch.object(ocr_mod.native, "ocr_batch", side_effect=AssertionError("OCR must not run")):
+            self.assertEqual(Pipeline(self.cfg, b, lambda s: None, fac).run(), "SUMMARY_PENDING")
+            self.assertEqual({k: v["attempts"] for k, v in b.m["stages"].items()}, attempts)
+            Path(b.m["artifacts"]["searchable_pdf"]["path"]).unlink()
+            b.transition("PDF_READY", "test", force=True)
+            st = Pipeline(self.cfg, b, lambda s: None, fac).run()
+        self.assertEqual(st, "SUMMARY_PENDING")
+        self.assertEqual(b.m["artifacts"]["searchable_pdf"]["sha256"], pdf_sha)  # deterministic rebuild
+        self.assertEqual(b.m["stages"]["acquire"]["attempts"], 1)
+
+    def test_crash_during_capture_then_rerun_resumes(self):
+        """A process killed mid-capture resumes from the journal on the next run, through the pipeline."""
+        fac = SimFactory(n=10, faults=lambda: Faults(crash_at_press={9}))
+        b = self.sim_book("Crashy", 10)
+        with self.assertRaises(SimCrash):
+            Pipeline(self.cfg, b, lambda s: None, fac).run()
+        fac.sims[b.book_id].faults.crash_at_press.clear()
+        b.load()
+        self.assertEqual(b.state, "CAPTURING")
+        self.assertEqual(Pipeline(self.cfg, b, lambda s: None, fac).run(), "SUMMARY_PENDING")
+        self.assertEqual(len(read_jsonl(b.captures_journal)), 10)
+
+    def test_18_batch_with_one_failed_book(self):
+        """18. A batch of four: one book has a corrupt source and fails; the others complete; the
+        report and status files say exactly that. Rerunning skips the finished books."""
+        good_pdf = self.tmp / "good.pdf"
+        make_text_pdf(good_pdf, [f"Page {i}. This is a normal page of text with enough words to count as text." * 3 for i in range(3)])
+        bad_pdf = self.tmp / "bad.pdf"
+        bad_pdf.write_bytes(b"%PDF-1.4\n%garbage that is not a valid document\n")
+        batch = self.tmp / "batch.toml"
+        batch.write_text(f'''[batch]
+name = "t18"
+approved = true
+
+[[book]]
+source = "pdf"
+path = "{good_pdf}"
+title = "Good PDF"
+author = "A"
+
+[[book]]
+source = "pdf"
+path = "{bad_pdf}"
+title = "Broken PDF"
+author = "B"
+''')
+        rep = add_batch(self.cfg, batch)
+        sims = [self.sim_book(f"Sim {i}") for i in range(2)]
+        ids = rep["added"] + [s.book_id for s in sims]
+        fac = SimFactory()
+        out = Runner(self.cfg, log=lambda s: None, driver_factory=fac, sleep=lambda s: None).run(ids, approved=True)
+        states = out["results"]
+        detail = {bid: library.resolve(self.cfg, bid).m["validation"].get("blocking") for bid in states}
+        self.assertEqual(sorted(states.values()), ["FAILED", "SUMMARY_PENDING", "SUMMARY_PENDING", "SUMMARY_PENDING"], detail)
+        status = json.loads((self.cfg.home / "status.json").read_text())
+        self.assertEqual(status["counts"].get("FAILED"), 1)
+        self.assertIn("Waiting for you", (self.cfg.home / "status.md").read_text())
+        again = Runner(self.cfg, log=lambda s: None, driver_factory=fac, sleep=lambda s: None).run(ids, approved=True)
+        self.assertEqual(again["results"], {})
+        self.assertEqual(len(again["skipped_already_done_or_held"]), 4)
+
+    def test_batch_requires_approval_and_rejects_duplicates(self):
+        """Batches never run unapproved; the same source twice in a batch is refused; registering an
+        already-known source returns the existing book instead of a second job."""
+        b = self.sim_book()
+        with self.assertRaises(BookcapError):
+            Runner(self.cfg, log=lambda s: None).run([b.book_id], approved=False)
+        pdf = self.tmp / "x.pdf"
+        make_text_pdf(pdf, ["Enough words on this page to be a page of text for the test." * 2])
+        f = self.tmp / "dup.toml"
+        f.write_text(f'[batch]\nname="d"\napproved=true\n[[book]]\nsource="pdf"\npath="{pdf}"\ntitle="X"\n'
+                     f'[[book]]\nsource="pdf"\npath="{pdf}"\ntitle="X again"\n')
+        with self.assertRaises(BookcapError):
+            add_batch(self.cfg, f)
+        b1, c1 = library.register(self.cfg, {"type": "pdf", "path": str(pdf), "title": "X"})
+        b2, c2 = library.register(self.cfg, {"type": "pdf", "path": str(pdf), "title": "X"})
+        self.assertTrue(c1)
+        self.assertFalse(c2)
+        self.assertEqual(b1.book_id, b2.book_id)
+
+    def test_transient_failures_retry_with_bounded_backoff(self):
+        """Transient OCR failures are retried with exponential backoff (bounded), recorded in the
+        manifest, and the book then completes; persistent ones end FAILED after max_retries."""
+        b = self.sim_book("Flaky")
+        fac = SimFactory()
+        real = ocr_mod.ocr_images
+        calls = {"n": 0}
+
+        def flaky(*a, **k):
+            calls["n"] += 1
+            if calls["n"] <= 2:
+                raise TransientError("Vision busy")
+            return real(*a, **k)
+
+        sleeps = []
+        with mock.patch.object(ocr_mod, "ocr_images", flaky):
+            out = Runner(self.cfg, log=lambda s: None, driver_factory=fac, sleep=sleeps.append).run([b.book_id], approved=True)
+        self.assertEqual(out["results"][b.book_id], "SUMMARY_PENDING")
+        self.assertEqual(len(sleeps), 2)
+        self.assertLess(sleeps[0], sleeps[1] * 1.01 + self.cfg.limits.backoff_base_s)
+        self.assertTrue(all(s <= self.cfg.limits.backoff_max_s for s in sleeps))
+        b.load()
+        self.assertEqual(len(b.m["retries"]), 2)
+        b2 = self.sim_book("Dead")
+        with mock.patch.object(ocr_mod, "ocr_images", side_effect=TransientError("down")):
+            out = Runner(self.cfg, log=lambda s: None, driver_factory=fac, sleep=lambda s: None).run([b2.book_id], approved=True)
+        self.assertEqual(out["results"][b2.book_id], "FAILED")
+
+
+class TestManifest(TempWorkspace):
+    def test_torn_journal_tail_is_dropped(self):
+        p = self.tmp / "j.jsonl"
+        for i in range(3):
+            append_jsonl(p, {"seq": i})
+        with open(p, "a") as f:
+            f.write('{"seq": 3, "fi')
+        self.assertEqual([r["seq"] for r in read_jsonl(p)], [0, 1, 2])
+
+    def test_corrupt_middle_record_raises(self):
+        p = self.tmp / "j2.jsonl"
+        p.write_text('{"a":1}\nnot json\n{"a":2}\n{"a":3}\n')
+        with self.assertRaises(BookcapError):
+            read_jsonl(p)
+
+    def test_atomic_write_leaves_no_partial_file(self):
+        p = self.tmp / "m.json"
+        atomic_write_json(p, {"ok": 1})
+        with mock.patch("os.replace", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                atomic_write_json(p, {"ok": 2})
+        self.assertEqual(json.loads(p.read_text()), {"ok": 1})
+        self.assertEqual([x.name for x in self.tmp.iterdir()], ["m.json"])
+
+    def test_state_machine(self):
+        b = Book.create(self.tmp / "sm", "sm", {"type": "sim"})
+        with self.assertRaises(BookcapError):
+            b.transition("PDF_READY")
+        b.advance_to("OCR")
+        b.pause("display asleep", "Wake it.")
+        self.assertEqual(b.state, "PAUSED")
+        self.assertTrue((b.root / "RECOVERY.md").exists())
+        self.assertEqual(b.leave_hold("resumed"), "OCR")
+        hist = [h["state"] for h in b.m["state_history"]]
+        self.assertEqual(hist, ["PENDING", "CAPTURING", "OCR", "PAUSED", "OCR"])
+
+    def test_second_process_cannot_work_on_same_book(self):
+        b = Book.create(self.tmp / "lk", "lk", {"type": "sim"})
+        with b.locked():
+            code = ("import sys; sys.path.insert(0, %r)\nfrom bookcap.manifest import Book\n"
+                    "from pathlib import Path\ntry:\n  b=Book.open(Path(%r))\n  b.locked().__enter__()\n  print('GOT')\n"
+                    "except Exception as e:\n  print('BLOCKED')") % (str(REPO), str(b.root))
+            out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout
+        self.assertIn("BLOCKED", out)
+
+
+class TestLeakGuard(TempWorkspace):
+    def run_guard(self, files: dict[str, bytes], env_extra=None) -> tuple[int, str]:
+        d = self.tmp / "repo"
+        d.mkdir(exist_ok=True)
+        names = []
+        for n, data in files.items():
+            p = d / n
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data)
+            names.append(n)
+        env = dict(os.environ, BOOKCAP_HOME=str(self.tmp / "ws"))
+        r = subprocess.run([sys.executable, "-I", str(REPO / "tools/check_no_content.py"), "--paths", *names],
+                           cwd=d, capture_output=True, text=True, env=env)
+        return r.returncode, r.stderr + r.stdout
+
+    def test_blocks_content_secrets_and_personal_strings(self):
+        """The leak guard refuses PDFs, images, manifests, capture journals, tokens, denylisted
+        strings and fingerprinted book text, and passes ordinary code."""
+        code, _ = self.run_guard({"ok.py": b"print('hello')\n"})
+        self.assertEqual(code, 0)
+        for name, data in {
+            "book.pdf": b"%PDF-1.4",
+            "page.png": b"\x89PNG",
+            "x/manifest.json": b"{}",
+            "captures.jsonl": b"{}\n",
+            "notes/Full Text - Something.md": b"text",
+            "conf.py": b"TOKEN = 'ghp_" + b"a" * 36 + b"'\n",
+        }.items():
+            c, out = self.run_guard({name: data})
+            self.assertEqual(c, 1, f"{name} should be refused: {out}")
+        guard = self.tmp / "ws" / "leakguard"
+        guard.mkdir(parents=True)
+        (guard / "denylist.txt").write_text("someone@example.org\n")
+        c, _ = self.run_guard({"readme.md": b"contact someone@example.org"})
+        self.assertEqual(c, 1)
+        book_text = " ".join(f"word{i % 97} sentence{i % 13} clause{i % 7}" for i in range(400))
+        src = self.tmp / "books"
+        src.mkdir()
+        (src / "Full Text - B.md").write_text(book_text)
+        subprocess.run([sys.executable, "-I", str(REPO / "tools/check_no_content.py"), "--build-fingerprints", str(src)],
+                       env=dict(os.environ, BOOKCAP_HOME=str(self.tmp / "ws")), capture_output=True, check=True)
+        excerpt = " ".join(book_text.split()[300:600])
+        c, out = self.run_guard({"docs/example.md": excerpt.encode()})
+        self.assertEqual(c, 1, out)
+
+
+if __name__ == "__main__":
+    unittest.main()

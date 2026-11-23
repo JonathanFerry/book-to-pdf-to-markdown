@@ -1,0 +1,366 @@
+"""Capture-engine regression tests against the fault-injecting simulator.
+
+Each test states what it proves. "Proves" here means: for the modelled fault,
+the engine either captures every screen exactly once in reading order, or stops
+(PAUSED / SKIPPED) without claiming completion. The simulator's behaviour is a
+model of a reader app; see docs/TESTING.md for what a model cannot show.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+
+from bookcap import imaging
+from bookcap.capture import engine as engine_mod
+from bookcap.capture.engine import CaptureEngine
+from bookcap.capture.sim import Faults, SimCrash, SimReader, make_text_screens
+from bookcap.config import Limits
+from bookcap.manifest import Book
+from bookcap.util import NeedsIntervention, Skip, read_jsonl
+from tests.helpers import TempWorkspace
+
+
+def sha(arr: np.ndarray) -> str:
+    return hashlib.sha256(arr.tobytes()).hexdigest()
+
+
+class EngineCase(TempWorkspace):
+    N = 14
+
+    def make(self, faults: Faults | None = None, n: int | None = None, start: int = 0, location=None, **kw):
+        n = n or self.N
+        screens, _ = make_text_screens(n, **kw)
+        self.screens = screens
+        self.sim = SimReader(screens, faults or Faults(), location_mode=location, start_index=start)
+        self.book = Book.create(self.tmp / f"book{len(list(self.tmp.iterdir()))}", "b", {"type": "sim", "title": "Sim"})
+        self.limits = Limits()
+        return self.sim
+
+    def engine(self) -> CaptureEngine:
+        return CaptureEngine(self.book, self.sim, self.limits)
+
+    def committed_indices(self) -> list[int]:
+        index = {}
+        for i, s in enumerate(self.screens):
+            index.setdefault(sha(s), i)
+        return [index.get(r["pixel_sha256"], -1) for r in read_jsonl(self.book.captures_journal)]
+
+    def assert_complete(self, expected: list[int] | None = None):
+        exp = expected if expected is not None else list(range(len(self.screens)))
+        self.assertEqual(self.committed_indices(), exp)
+        cap = self.book.m["capture"]
+        self.assertTrue(cap["start"]["verified"])
+        self.assertTrue(cap["end"]["verified"])
+        # Files on disk == journal, nothing deleted, nothing extra.
+        files = sorted(p.name for p in self.book.captures_dir.glob("screen_*.png"))
+        self.assertEqual(files, [r["file"] for r in read_jsonl(self.book.captures_journal)])
+
+    def kinds(self) -> list[str]:
+        return [s["kind"] for s in self.book.m["suspects"]]
+
+
+class TestScenarios(EngineCase):
+    def test_01_normal_capture(self):
+        """1. A normal multi-page capture commits every screen once, in order, with start, every
+        adjacency and end proven by navigation."""
+        self.make()
+        out = self.engine().run()
+        self.assertEqual(out["screens"], self.N)
+        self.assert_complete()
+        verified = {r["verified"] for r in read_jsonl(self.book.captures_journal)}
+        self.assertLessEqual(verified, {"start", "backstep"})
+
+    def test_02_turn_does_not_advance(self):
+        """2. Dropped key presses: the engine notices the unchanged screen, re-sends exactly one
+        turn at a time, and still captures every screen exactly once."""
+        self.make(Faults(miss_next={2, 9, 10, 23}))
+        self.engine().run()
+        self.assert_complete()
+        self.assertTrue({"unchanged_then_advanced", "turn_retried"} & set(self.kinds()))
+
+    def test_03_turn_advances_too_far(self):
+        """3. A press that turns two or three screens: the back-step exposes the skip, the skipped
+        screens are recovered and committed in reading order."""
+        self.make(Faults(double_next={5}, triple_next={20}))
+        self.engine().run()
+        self.assert_complete()
+        self.assertGreaterEqual(self.kinds().count("multi_advance"), 2)
+        flags = [r["flags"] for r in read_jsonl(self.book.captures_journal)]
+        self.assertTrue(any("skipped_screen_recovered" in f for f in flags))
+
+    def test_04_duplicate_screenshot_never_committed_twice(self):
+        """4. A turn that fails leaves the same screen on display; that duplicate is never committed
+        as a second page (upstream kept such duplicates as separate pages)."""
+        self.make(Faults(miss_next={4, 5}))
+        self.engine().run()
+        hashes = [r["pixel_sha256"] for r in read_jsonl(self.book.captures_journal)]
+        self.assertEqual(len(hashes), len(set(hashes)))
+        self.assert_complete()
+
+    def test_05_missing_page_cannot_pass_silently(self):
+        """5. A jump far beyond what the back-step can bridge (e.g. a link or menu jump) pauses the
+        job; screens after the jump are not committed as if contiguous."""
+        self.make(Faults(jump={8: 12}), n=20)
+        with self.assertRaises(NeedsIntervention) as cm:
+            self.engine().run()
+        self.assertEqual(cm.exception.code, "unexpected_navigation")
+        idx = self.committed_indices()
+        self.assertEqual(idx, list(range(len(idx))))  # contiguous prefix only
+
+    def test_06_delayed_transition_and_loading_placeholder(self):
+        """6. Slow renders, a blank loading placeholder and an animated spinner: the engine waits
+        for a stable, non-placeholder screen and never commits the placeholder."""
+        f = Faults(delay={3: 2.5, 9: 6.0, 15: 1.0}, blank_while_loading=True, animation_s=0.4)
+        self.make(f)
+        self.engine().run()
+        self.assert_complete()
+        self.make(Faults(delay={4: 3.0, 12: 2.0}, spinner_while_loading=True))
+        self.engine().run()
+        self.assert_complete()
+
+    def test_07_focus_loss(self):
+        """7. Focus loss: the press is never delivered elsewhere; the engine re-activates the reader
+        once and continues, or pauses if the reader cannot be brought back."""
+        self.make(Faults(focus_loss={6: True, 17: True}))
+        self.engine().run()
+        self.assert_complete()
+        self.assertIn("focus_lost", self.kinds())
+        self.make(Faults(focus_loss={6: False}))
+        with self.assertRaises(NeedsIntervention) as cm:
+            self.engine().run()
+        self.assertIn(cm.exception.code, ("focus",))
+
+    def test_08_crash_mid_capture_then_resume(self):
+        """8 + 9. A crash in the middle of a page turn or a screenshot loses nothing: a new process
+        resumes from the journal and finishes with every screen exactly once."""
+        for faults in (Faults(crash_at_press={11}), Faults(crash_at_capture={60}), Faults(crash_at_press={2})):
+            with self.subTest(faults=faults):
+                self.make(faults)
+                with self.assertRaises(SimCrash):
+                    self.engine().run()
+                self.sim.faults.crash_at_press.clear()
+                self.sim.faults.crash_at_capture.clear()
+                self.engine().run()          # fresh engine = restarted process
+                self.assert_complete()
+
+    def test_08b_crash_between_rename_and_journal(self):
+        """8b. Crash after the image was renamed into place but before its journal line: the orphan
+        file is quarantined (not deleted) and the screen is committed again on resume."""
+        self.make()
+        real = engine_mod.append_jsonl
+        calls = {"n": 0}
+
+        def flaky(path, rec):
+            calls["n"] += 1
+            if calls["n"] == 6:
+                raise SimCrash("power loss")
+            return real(path, rec)
+
+        with mock.patch.object(engine_mod, "append_jsonl", flaky):
+            with self.assertRaises(SimCrash):
+                self.engine().run()
+        self.engine().run()
+        self.assert_complete()
+        self.assertTrue(any((self.book.captures_dir / ".orphans").iterdir()))
+
+    def test_09_resume_when_reader_moved(self):
+        """9. Resume after the reader was moved ahead or back while the job was stopped: the engine
+        finds its position by matching captures and continues without gaps or repeats."""
+        self.make(Faults(crash_at_press={16}))
+        with self.assertRaises(SimCrash):
+            self.engine().run()
+        self.sim.faults.crash_at_press.clear()
+        self.sim.idx = min(self.sim.idx + 3, self.N - 1)   # someone paged ahead
+        self.engine().run()
+        self.assert_complete()
+        self.make(Faults(crash_at_press={20}))
+        with self.assertRaises(SimCrash):
+            self.engine().run()
+        self.sim.faults.crash_at_press.clear()
+        self.sim.idx = 1                                  # someone paged back
+        self.engine().run()
+        self.assert_complete()
+
+    def test_09b_resume_far_away_pauses_with_instructions(self):
+        """9b. If the reader is nowhere near the last capture, resume pauses with a recovery target."""
+        self.make(Faults(crash_at_press={16}), n=30)
+        with self.assertRaises(SimCrash):
+            self.engine().run()
+        self.sim.faults.crash_at_press.clear()
+        self.sim.idx = 29
+        with self.assertRaises(NeedsIntervention) as cm:
+            self.engine().run()
+        self.assertEqual(cm.exception.code, "position")
+        self.assertTrue((self.book.root / "RECOVERY_TARGET.png").exists())
+
+    def test_10_false_end_of_book(self):
+        """10. A frozen reader (ignores every key for a while) is not mistaken for the end of the
+        book: the job pauses; after the freeze, resume completes the book."""
+        self.make(Faults(freeze_from=14, freeze_until=40))
+        with self.assertRaises(NeedsIntervention) as cm:
+            self.engine().run()
+        self.assertEqual(cm.exception.code, "frozen")
+        self.assertNotIn("end", self.book.m["capture"])
+        self.sim.faults.freeze_from = None
+        self.engine().run()
+        self.assert_complete()
+
+    def test_10b_reader_position_contradicts_end(self):
+        """10b. 'next' blocked while the reader reports page 6 of 14: paused as a false end."""
+        self.make(Faults(freeze_from=None), location="screen")
+        sim = self.sim
+        orig = sim.press
+
+        def blocked(direction):
+            if direction == "next" and sim.idx == 5:
+                sim.presses += 1
+                return
+            return orig(direction)
+
+        sim.press = blocked
+        with self.assertRaises(NeedsIntervention) as cm:
+            self.engine().run()
+        self.assertEqual(cm.exception.code, "false_end")
+
+    def test_10c_upstream_dhash_false_end(self):
+        """10c. Regression for upstream's end-of-book rule (3 consecutive 9x8 dHash matches end the
+        capture and delete the last 3 pages). Distinct pages that look alike at thumbnail scale (a
+        run of plates that differ only in their caption) satisfy that rule; here every one is kept."""
+        from PIL import Image, ImageDraw
+        from bookcap.capture.sim import _font
+        screens = []
+        for i in range(12):
+            im = Image.new("L", (900, 1200), 250)
+            d = ImageDraw.Draw(im)
+            d.rectangle((120, 150, 780, 850), outline=30, width=6)
+            for k in range(8):
+                d.line((150, 200 + 80 * k, 750, 820 - 60 * k), fill=60, width=4)
+            d.text((120, 900), f"Plate {i + 1}. Observed values for condition {chr(65 + i)}", fill=20, font=_font(30))
+            screens.append(__import__("numpy").asarray(im, dtype="uint8").copy())
+        hashes = [imaging.dhash64(s) for s in screens]
+        run = best = 0
+        for a, b in zip(hashes, hashes[1:]):
+            run = run + 1 if imaging.hamming(a, b) <= 5 else 0
+            best = max(best, run)
+        self.assertGreaterEqual(best, 3, "fixture must satisfy upstream's 3-in-a-row end rule")
+        self.screens = screens
+        self.sim = SimReader(screens)
+        self.book = Book.create(self.tmp / "dh", "dh", {"type": "sim", "title": "x"})
+        self.limits = Limits()
+        self.engine().run()
+        self.assert_complete()
+
+    def test_11_legitimate_blank_or_repeated_pages(self):
+        """11. Blank pages and an exactly repeated page do not end the capture. With a reader-reported
+        page number the repeated page is kept as its own screen; without one it is collapsed and
+        recorded (identical content: nothing distinct can be lost)."""
+        self.make(Faults(), n=16, blanks={4, 5, 6}, repeats={10})
+        self.engine().run()
+        idx = self.committed_indices()
+        self.assertEqual(idx[-1], 15)
+        self.assertEqual(sorted(set(idx)), [i for i in range(16) if i not in (5, 6, 10)] or idx)
+        self.make(Faults(), n=16, repeats={10}, location="page")
+        self.engine().run()
+        recs = read_jsonl(self.book.captures_journal)
+        self.assertEqual(len(recs), 16)
+        self.assertIn("identical_to_previous", recs[10]["flags"])
+
+    def test_12_corrupted_screenshot(self):
+        """12. Truncated screenshot files are rejected by full decoding and retaken; a capture that
+        keeps failing pauses instead of committing a broken file."""
+        self.make(Faults(corrupt_capture={5, 40, 41, 90}))
+        self.engine().run()
+        self.assert_complete()
+        self.assertIn("corrupt_screenshot", self.kinds())
+        self.make(Faults(corrupt_capture=set(range(30, 200))))
+        with self.assertRaises(NeedsIntervention) as cm:
+            self.engine().run()
+        self.assertEqual(cm.exception.code, "capture_failed")
+
+    def test_12b_corrupted_file_on_disk_before_resume(self):
+        """12b. A committed capture damaged on disk is detected on resume (sha256); the journal is cut
+        back to the last good screen and the rest is captured again."""
+        self.make(Faults(crash_at_press={25}))
+        with self.assertRaises(SimCrash):
+            self.engine().run()
+        self.sim.faults.crash_at_press.clear()
+        recs = read_jsonl(self.book.captures_journal)
+        victim = self.book.captures_dir / recs[3]["file"]
+        victim.write_bytes(victim.read_bytes()[:200])
+        self.engine().run()
+        self.assert_complete()
+        self.assertIn("journal_truncated", self.kinds())
+
+
+class TestGuards(EngineCase):
+    def test_protected_window_is_skipped(self):
+        """Protected (black) windows and windows that refuse capture are skipped, not worked around."""
+        self.make(Faults(black=True))
+        with self.assertRaises(Skip):
+            self.engine().run()
+        self.make(Faults(sharing_none=True))
+        with self.assertRaises(Skip):
+            self.engine().run()
+
+    def test_window_resize(self):
+        """A resized window is restored to its baseline size, or the job pauses (reflow)."""
+        self.make(Faults(resize_at={9}))
+        self.engine().run()
+        self.assert_complete()
+        self.assertIn("window_resized", self.kinds())
+        self.make(Faults(resize_at={9}, restore_allowed=False))
+        with self.assertRaises(NeedsIntervention) as cm:
+            self.engine().run()
+        self.assertEqual(cm.exception.code, "geometry")
+
+    def test_lock_and_quit(self):
+        """Screen lock and an app that quits pause the job (UI capture cannot run locked)."""
+        self.make(Faults(locked_at={7}))
+        with self.assertRaises(NeedsIntervention) as cm:
+            self.engine().run()
+        self.assertEqual(cm.exception.code, "locked")
+        self.make(Faults(quit_at={7}))
+        with self.assertRaises(NeedsIntervention) as cm:
+            self.engine().run()
+        self.assertEqual(cm.exception.code, "app_gone")
+
+    def test_screen_limit_is_not_completion(self):
+        """Hitting max_screens_per_book pauses; it never marks the book complete."""
+        self.make(n=30)
+        self.limits.max_screens_per_book = 10
+        with self.assertRaises(NeedsIntervention) as cm:
+            self.engine().run()
+        self.assertEqual(cm.exception.code, "limit")
+        self.assertNotIn("end", self.book.m["capture"])
+
+    def test_starts_mid_book_rewinds(self):
+        """A book left open mid-way is rewound to its first screen before capture starts."""
+        self.make(start=6)
+        self.engine().run()
+        self.assert_complete()
+        self.assertEqual(self.book.m["capture"]["start"]["rewound"], 6)
+
+    def test_start_current_policy_refuses_mid_book(self):
+        self.make(start=4)
+        e = self.engine()
+        e.start_policy = "current"
+        with self.assertRaises(NeedsIntervention) as cm:
+            e.run()
+        self.assertEqual(cm.exception.code, "start")
+
+    def test_same_screen_metric_separates_text_pages(self):
+        """The screen-equality metric never confuses two different text screens, while identical
+        re-captures compare equal (calibration for SAME_FRACTION)."""
+        screens, _ = make_text_screens(30, size=(900, 1200), lines=24)
+        fr = [engine_mod.diff_fraction(a, b) for a, b in zip(screens, screens[1:])]
+        self.assertGreater(min(fr), engine_mod.SAME_FRACTION * 10)
+        self.assertEqual(engine_mod.diff_fraction(screens[3], screens[3].copy()), 0.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

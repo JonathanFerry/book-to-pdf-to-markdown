@@ -1,0 +1,305 @@
+"""`bookcap` command line. Run `bookcap -h` or see docs/OPERATOR_GUIDE.md."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+from pathlib import Path
+
+from . import library, native, review as review_mod, status as status_mod, summary_iface, upload
+from .config import load_config
+from .manifest import STAGES
+from .pipeline import Pipeline
+from .queue import Runner, add_batch
+from .util import BookcapError, read_json, read_jsonl, rewrite_jsonl
+
+
+def _print(obj) -> None:
+    print(json.dumps(obj, indent=2, ensure_ascii=False, default=str))
+
+
+def cmd_doctor(cfg, a) -> int:
+    ok = True
+    print(f"workspace: {cfg.home}")
+    for tool in ("pdftotext", "pdftoppm", "pdfinfo", "pdffonts", "qpdf", "swiftc", "screencapture", "caffeinate"):
+        found = shutil.which(tool)
+        print(f"  {'ok ' if found else 'MISSING'} {tool}")
+        ok &= bool(found)
+    try:
+        native.ensure_built()
+        s = native.session()
+        print(f"  ok  bookcap-native ({native.BIN})")
+        print(f"  {'ok ' if s['screen_capture_access'] else 'NO '} Screen Recording permission (needed for Apple Books capture)")
+        print(f"  {'ok ' if s['accessibility_trusted'] else 'NO '} Accessibility permission (needed for page turns)")
+        print(f"  {'ok ' if not s['screen_locked'] else 'NO '} screen unlocked; display {'asleep' if s['display_asleep'] else 'awake'}")
+    except BookcapError as e:
+        print(f"  MISSING bookcap-native: {e}")
+        ok = False
+    try:
+        import pikepdf, pypdf, fontTools  # noqa: F401
+        print("  ok  python packages (pikepdf, pypdf, fonttools, pillow, numpy)")
+    except ImportError as e:
+        print(f"  MISSING python package: {e}")
+        ok = False
+    print(f"  uploads_enabled = {cfg.uploads_enabled} (keep false until you authorize uploads)")
+    return 0 if ok else 1
+
+
+def _register(cfg, src, opts, auth) -> int:
+    b, created = library.register(cfg, src, opts, auth)
+    print(("registered " if created else "already registered (same source): ") + b.book_id)
+    print(f"  folder: {b.root}")
+    print(f"  next:   bookcap run {b.book_id}")
+    return 0
+
+
+def cmd_add_pdf(cfg, a):
+    return _register(cfg, {"type": "pdf", "path": a.path, "title": a.title, "author": a.author}, {}, None)
+
+
+def cmd_add_epub(cfg, a):
+    return _register(cfg, {"type": "epub", "path": a.path, "title": a.title, "author": a.author}, {}, None)
+
+
+def cmd_add_photos(cfg, a):
+    opts = {}
+    if a.expected_range:
+        opts["expected_printed_range"] = a.expected_range
+    if a.order_file:
+        opts["order_file"] = str(Path(a.order_file).resolve())
+    return _register(cfg, {"type": "photos", "path": a.dir, "title": a.title, "author": a.author}, opts, None)
+
+
+def cmd_add_books(cfg, a):
+    opts = {"profile": a.profile, "rtl": a.rtl, "start": a.start}
+    src = {"type": "apple_books", "title": a.title, "author": a.author}
+    if a.window_title:
+        src["window_title"] = a.window_title
+    from .util import now_iso
+    return _register(cfg, src, opts, {"note": a.authorized, "recorded": now_iso()} if a.authorized else None)
+
+
+def cmd_run(cfg, a):
+    b = library.resolve(cfg, a.book)
+    st = Pipeline(cfg, b).run(until=a.until)
+    status_mod.write_status(cfg)
+    print(f"{b.book_id}: {st}")
+    if st == "PAUSED":
+        print(f"  see {b.root / 'RECOVERY.md'}")
+    return 0 if st in ("PDF_READY", "SUMMARY_PENDING", "COMPLETE") else 3
+
+
+def cmd_resume(cfg, a):
+    b = library.resolve(cfg, a.book)
+    with b.locked():
+        if b.state == "PAUSED":
+            for name, s in b.m["stages"].items():
+                if s.get("status") in ("running", "failed"):
+                    s["status"] = "pending"
+            target = b.leave_hold("operator resumed")
+            print(f"resuming from {target}")
+        elif b.state == "FAILED":
+            for name, s in b.m["stages"].items():
+                if s.get("status") in ("running", "failed"):
+                    s["status"] = "pending"
+            b.leave_hold("operator retry after failure")
+    return cmd_run(cfg, a)
+
+
+def cmd_redo(cfg, a):
+    b = library.resolve(cfg, a.book)
+    with b.locked():
+        if a.stage == "acquire":
+            raise BookcapError("use `bookcap recapture` to redo capture (it keeps the committed screens before the chosen one)")
+        b.reset_stage(a.stage)
+        if b.state in ("PDF_READY", "SUMMARY_PENDING", "COMPLETE", "NEEDS_REVIEW", "FAILED"):
+            target = "OCR" if a.stage in ("ocr", "analyze") else "VALIDATING"
+            b.transition(target, f"operator redo from stage {a.stage}", force=True)
+    return cmd_run(cfg, a)
+
+
+def cmd_redo_page(cfg, a):
+    b = library.resolve(cfg, a.book)
+    with b.locked():
+        idx = read_json(b.root / "pages.json")
+        e = next((p for p in idx["pages"] if p["index"] == a.page), None)
+        if not e:
+            raise BookcapError(f"no page {a.page}")
+        if e.get("image"):
+            from .util import sha256_file
+            img = (b.root / e["image"]).resolve()
+            cache = b.root / "ocr" / "cache" / f"{sha256_file(img)}.json"
+            if cache.exists():
+                cache.unlink()
+        b.reset_stage("ocr")
+        if b.state not in ("PENDING", "CAPTURING", "OCR"):
+            b.transition("OCR", f"operator re-OCR of page {a.page}", force=True)
+    print(f"page {a.page} will be re-OCR'd; other pages come from the OCR cache")
+    return cmd_run(cfg, a)
+
+
+def cmd_recapture(cfg, a):
+    b = library.resolve(cfg, a.book)
+    with b.locked():
+        recs = read_jsonl(b.captures_journal)
+        if a.from_screen < 2 or a.from_screen > len(recs) + 1:
+            raise BookcapError(f"--from must be between 2 and {len(recs) + 1}")
+        keep = recs[: a.from_screen - 1]
+        rewrite_jsonl(b.captures_journal, keep)
+        b.m.setdefault("capture", {}).pop("end", None)
+        b.m["capture"]["status"] = "running"
+        b.reset_stage("acquire")
+        b.event("recapture", from_screen=a.from_screen, kept=len(keep))
+        b.transition("CAPTURING", f"operator recapture from screen {a.from_screen}", force=True)
+    print(f"kept screens 1–{a.from_screen - 1}; open the book at (or near) screen {a.from_screen - 1} and run again")
+    return 0
+
+
+def cmd_accept(cfg, a):
+    b = library.resolve(cfg, a.book)
+    with b.locked():
+        if b.state != "NEEDS_REVIEW":
+            raise BookcapError(f"book is {b.state}, not NEEDS_REVIEW")
+        b.m["validation"]["accepted_by_operator"] = {"note": a.note, "blocking_at_acceptance": b.m["validation"].get("blocking", [])}
+        b.save()
+        b.transition("VALIDATING", "operator accepted: " + a.note, force=True)
+        b.stage("validate")["status"] = "done"
+        b.save()
+    print("accepted; continuing")
+    return cmd_run(cfg, a)
+
+
+def cmd_status(cfg, a):
+    st = status_mod.write_status(cfg)
+    if a.json:
+        _print(st)
+    else:
+        print(status_mod.render_md(st))
+        print(f"(also written to {cfg.home / 'status.md'} and status.json)")
+    return 0
+
+
+def cmd_show(cfg, a):
+    b = library.resolve(cfg, a.book)
+    _print(status_mod.book_status(b) | {"suspects": b.m["suspects"][-25:], "stages": b.m["stages"]})
+    return 0
+
+
+def cmd_batch_add(cfg, a):
+    _print(add_batch(cfg, Path(a.file)))
+    return 0
+
+
+def cmd_batch_run(cfg, a):
+    q = read_json(cfg.queue_dir / "batches.json", {"batches": {}})
+    if a.name not in q["batches"]:
+        raise BookcapError(f"no batch named {a.name}; add it first")
+    bt = q["batches"][a.name]
+    rep = Runner(cfg, until=a.until).run(bt["books"], approved=bt["approved"] or a.approve)
+    _print(rep)
+    return 0
+
+
+def cmd_batch_list(cfg, a):
+    _print(read_json(cfg.queue_dir / "batches.json", {"batches": {}}))
+    return 0
+
+
+def cmd_review_export(cfg, a):
+    b = library.resolve(cfg, a.book)
+    bs = review_mod.batches(b, a.size, a.max_tokens)
+    q = read_json(b.review_dir / "tasks.json") or {}
+    print(f"{sum(len(x) for x in bs)} task(s) in {len(bs)} batch(es); queue estimate {q.get('est_tokens', 0):,} tokens "
+          f"(budget {q.get('budget', 0):,}).")
+    for i, batch in enumerate(bs, 1):
+        out = b.review_dir / f"batch_{i:02d}.json"
+        out.write_text(json.dumps(batch, indent=2))
+        print(f"  {out}")
+    print(f"Dispatch each batch to the page-reviewer agent (.claude/agents/page-reviewer.md), at most "
+          f"{cfg.limits.max_ai_concurrency} at a time (limits.max_ai_concurrency), then run `bookcap review import`.")
+    return 0
+
+
+def cmd_review_import(cfg, a):
+    b = library.resolve(cfg, a.book)
+    results = json.loads(Path(a.results).read_text())
+    _print(review_mod.import_results(b, results))
+    return 0
+
+
+def cmd_summary(cfg, a):
+    b = library.resolve(cfg, a.book)
+    if a.action == "prepare":
+        pl = Pipeline(cfg, b)
+        print(summary_iface.prepare_handoff(pl))
+    else:
+        summary_iface.record_summary(b, Path(a.summary))
+        print(f"recorded; book is {b.state}")
+    return 0
+
+
+def cmd_upload_plan(cfg, a):
+    b = library.resolve(cfg, a.book)
+    _print({"uploads_enabled": cfg.uploads_enabled, "plan": upload.plan(b, cfg), "ledger": list(upload.ledger_state(b).values())})
+    return 0
+
+
+def cmd_check_pdf(cfg, a):
+    from . import pdfverify
+    pages = pdfverify.pdftotext_pages(Path(a.pdf))
+    kit = native.pdfcheck(Path(a.pdf), a.find or None)
+    _print({"pages": len(pages), "pages_without_text": [i + 1 for i, t in enumerate(pages) if len(pdfverify.letters(t)) < 10],
+            "pdfkit_pages": kit["page_count"], "title": kit["title"], "author": kit["author"], "finds": kit["finds"]})
+    return 0
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="bookcap", description="Reliable, resumable book capture → searchable PDF")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("doctor", help="check prerequisites and macOS permissions"); s.set_defaults(fn=cmd_doctor)
+    s = sub.add_parser("add-pdf", help="register an existing PDF"); s.add_argument("path"); s.add_argument("--title", required=True); s.add_argument("--author", default=""); s.set_defaults(fn=cmd_add_pdf)
+    s = sub.add_parser("add-epub", help="register a DRM-free EPUB (file or unpacked folder); it is preserved as is")
+    s.add_argument("path"); s.add_argument("--title", required=True); s.add_argument("--author", default=""); s.set_defaults(fn=cmd_add_epub)
+    s = sub.add_parser("add-photos", help="register a folder of page photos")
+    s.add_argument("dir"); s.add_argument("--title", required=True); s.add_argument("--author", default="")
+    s.add_argument("--expected-range", nargs=2, type=int, metavar=("FIRST", "LAST"), help="printed page range the photos must cover")
+    s.add_argument("--order-file", help="explicit reading order (one photo name per line, #left/#right for spreads)")
+    s.set_defaults(fn=cmd_add_photos)
+    s = sub.add_parser("add-books", help="register an Apple Books title for UI capture")
+    s.add_argument("--title", required=True, help="book title (as shown in the Books window)"); s.add_argument("--author", default="")
+    s.add_argument("--authorized", required=True, help="why capturing this title is permitted for your personal use")
+    s.add_argument("--profile", default="books", choices=["books", "preview", "kindle"]); s.add_argument("--rtl", action="store_true")
+    s.add_argument("--start", default="beginning", choices=["beginning", "current"]); s.add_argument("--window-title")
+    s.set_defaults(fn=cmd_add_books)
+    for name, fn, h in (("run", cmd_run, "process a book (resumes automatically)"), ("resume", cmd_resume, "resume a PAUSED/FAILED book after fixing the cause")):
+        s = sub.add_parser(name, help=h); s.add_argument("book"); s.add_argument("--until", default="SUMMARY_PENDING", choices=["PDF_READY", "SUMMARY_PENDING"]); s.set_defaults(fn=fn)
+    s = sub.add_parser("redo", help="re-run a stage and those after it (never re-captures)")
+    s.add_argument("book"); s.add_argument("--stage", required=True, choices=[x for x in STAGES if x != "summary"]); s.add_argument("--until", default="SUMMARY_PENDING"); s.set_defaults(fn=cmd_redo)
+    s = sub.add_parser("redo-page", help="re-OCR one page and rebuild downstream"); s.add_argument("book"); s.add_argument("page", type=int); s.add_argument("--until", default="SUMMARY_PENDING"); s.set_defaults(fn=cmd_redo_page)
+    s = sub.add_parser("recapture", help="discard captured screens from N on and capture again from there"); s.add_argument("book"); s.add_argument("--from", dest="from_screen", type=int, required=True); s.set_defaults(fn=cmd_recapture)
+    s = sub.add_parser("accept", help="accept a NEEDS_REVIEW book after checking it"); s.add_argument("book"); s.add_argument("--note", required=True); s.add_argument("--until", default="SUMMARY_PENDING"); s.set_defaults(fn=cmd_accept)
+    s = sub.add_parser("status", help="show every book's state"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_status)
+    s = sub.add_parser("show", help="details for one book"); s.add_argument("book"); s.set_defaults(fn=cmd_show)
+    bp = sub.add_parser("batch", help="batch queue").add_subparsers(dest="bcmd", required=True)
+    s = bp.add_parser("add"); s.add_argument("file"); s.set_defaults(fn=cmd_batch_add)
+    s = bp.add_parser("run"); s.add_argument("name"); s.add_argument("--approve", action="store_true"); s.add_argument("--until", default="SUMMARY_PENDING"); s.set_defaults(fn=cmd_batch_run)
+    s = bp.add_parser("list"); s.set_defaults(fn=cmd_batch_list)
+    rp = sub.add_parser("review", help="multimodal review queue").add_subparsers(dest="rcmd", required=True)
+    s = rp.add_parser("export"); s.add_argument("book"); s.add_argument("--size", type=int, default=25); s.add_argument("--max-tokens", type=int); s.set_defaults(fn=cmd_review_export)
+    s = rp.add_parser("import"); s.add_argument("book"); s.add_argument("results"); s.set_defaults(fn=cmd_review_import)
+    s = sub.add_parser("summary", help="summary-framework handoff"); s.add_argument("action", choices=["prepare", "record"]); s.add_argument("book"); s.add_argument("--summary"); s.set_defaults(fn=cmd_summary)
+    s = sub.add_parser("upload-plan", help="show what would be uploaded to Drive (uploads are off)"); s.add_argument("book"); s.set_defaults(fn=cmd_upload_plan)
+    s = sub.add_parser("check-pdf", help="independent text-layer check of any PDF"); s.add_argument("pdf"); s.add_argument("--find", nargs="*"); s.set_defaults(fn=cmd_check_pdf)
+    a = p.parse_args(argv)
+    cfg = load_config()
+    try:
+        return a.fn(cfg, a)
+    except BookcapError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

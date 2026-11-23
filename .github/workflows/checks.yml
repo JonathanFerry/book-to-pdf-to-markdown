@@ -1,0 +1,18 @@
+name: checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest     # cheap; macOS-only tests (Vision, PDFKit) run locally
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Leak guard (no book content, images, PDFs, manifests or secrets)
+        run: python3 -I tools/check_no_content.py --all
+      - name: Platform-independent tests (capture engine, manifest, leak guard)
+        run: |
+          pip install -q -r requirements.txt
+          python -m unittest tests.test_capture_engine tests.test_pipeline_batch.TestManifest tests.test_pipeline_batch.TestLeakGuard

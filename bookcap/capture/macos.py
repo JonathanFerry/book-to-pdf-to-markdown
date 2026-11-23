@@ -1,0 +1,206 @@
+"""Real reader driver for macOS (Apple Books; Preview for harness tests; Kindle experimental).
+
+Capture uses the system `screencapture -l <window>` under the user's Screen
+Recording grant; navigation posts one key event addressed to the reader's pid
+(never "to whatever is frontmost", which is how upstream could type into the
+wrong app after a focus change). If the window reports that it does not allow
+capture, or captures as black, the title is reported as blocked and skipped:
+nothing here works around content protection.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+from .. import native
+from ..imaging import ImageInvalid
+from ..util import NeedsIntervention, run
+from .driver import Clock, Context, Location, Preflight
+
+KEY_RIGHT, KEY_LEFT, KEY_DOWN, KEY_UP, KEY_PGDN, KEY_PGUP = 124, 123, 125, 126, 121, 116
+
+
+@dataclass
+class Profile:
+    key: str
+    app_name: str             # CGWindowList owner name
+    bundle_id: str
+    next_key: int
+    prev_key: int
+    content_crop: tuple[float, float, float, float] | None
+    experimental: bool = False
+    note: str = ""
+
+
+PROFILES = {
+    "books": Profile("books", "Books", "com.apple.iBooksX", KEY_RIGHT, KEY_LEFT, (0.0, 0.07, 1.0, 1.0),
+                     note="Apple Books. Right/left arrows turn pages in left-to-right books; use --rtl for right-to-left."),
+    "preview": Profile("preview", "Preview", "com.apple.Preview", KEY_RIGHT, KEY_LEFT, (0.0, 0.08, 1.0, 1.0),
+                       note="Preview in Single Page view; used for live harness tests with a PDF you own."),
+    "kindle": Profile("kindle", "Amazon Kindle", "com.amazon.Lassen", KEY_PGDN, KEY_PGUP, (0.0, 0.07, 1.0, 1.0),
+                      experimental=True, note="Untested on this Mac (Kindle app not installed)."),
+}
+
+_LOC_PATTERNS = [
+    (re.compile(r"\bpage\s+(\d+)\s+of\s+(\d+)\b", re.I), "page"),
+    (re.compile(r"\blocation\s+(\d+)\s+of\s+(\d+)\b", re.I), "screen"),
+    (re.compile(r"^\s*(\d+)\s+of\s+(\d+)\s*$", re.I), "page"),
+]
+
+
+def parse_location(texts: list[str]) -> Location | None:
+    for t in texts:
+        for pat, kind in _LOC_PATTERNS:
+            m = pat.search(t)
+            if m:
+                return Location(int(m.group(1)), int(m.group(2)), kind, raw=t)
+    return None
+
+
+class MacReaderDriver:
+    def __init__(self, profile: Profile, expected_title: str | None = None, rtl: bool = False,
+                 clock: Clock | None = None):
+        self.p = profile
+        self.name = profile.key
+        self.expected_title = expected_title
+        self.clock = clock or Clock()
+        self.content_crop = profile.content_crop
+        self.next_key, self.prev_key = (profile.prev_key, profile.next_key) if rtl else (profile.next_key, profile.prev_key)
+        self._win: dict | None = None
+
+    # ------------------------------------------------------------ discovery
+    def _target(self) -> dict | None:
+        wins = [w for w in native.windows(owner=self.p.app_name)
+                if w["layer"] == 0 and w["bounds"][2] * w["bounds"][3] > 40000 and w["alpha"] > 0]
+        if not wins:
+            return None
+        if self.expected_title:
+            titled = [w for w in wins if self._title_ok(w["title"])]
+            wins = titled or wins
+        w = max(wins, key=lambda w: w["bounds"][2] * w["bounds"][3])
+        self._win = w
+        return w
+
+    def _title_ok(self, title: str) -> bool:
+        if not self.expected_title:
+            return True
+        norm = lambda s: re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+        return norm(self.expected_title)[:40] in norm(title) or norm(title)[:40] in norm(self.expected_title)
+
+    @staticmethod
+    def _screensaver_running() -> bool:
+        return subprocess.run(["pgrep", "-x", "ScreenSaverEngine"], capture_output=True).returncode == 0
+
+    # ------------------------------------------------------------ driver interface
+    def preflight(self) -> Preflight:
+        problems: list[str] = []
+        warnings: list[str] = []
+        facts: dict = {"profile": self.p.key}
+        if not native.is_macos():
+            return Preflight(False, ["macOS is required for UI capture"], [], facts)
+        s = native.session()
+        facts["session"] = s
+        if s["screen_locked"] or self._screensaver_running():
+            problems.append("screen is locked or the screen saver is running (UI capture cannot run unattended while locked)")
+        if not s["on_console"]:
+            problems.append("this user session is not on the console (fast user switching)")
+        if s["display_asleep"]:
+            problems.append("display is asleep")
+        if not s["screen_capture_access"]:
+            problems.append("Screen Recording permission is not granted to the app running bookcap")
+        if not s["accessibility_trusted"]:
+            problems.append("Accessibility permission is not granted to the app running bookcap")
+        if self.p.experimental:
+            warnings.append(f"profile '{self.p.key}' is experimental: {self.p.note}")
+        w = self._target() if not problems else None
+        if not problems:
+            if not w:
+                problems.append(f"no visible {self.p.app_name} window; open the book first")
+            else:
+                facts["window"] = {k: w[k] for k in ("id", "title", "bounds", "sharing_state")}
+                if w["sharing_state"] == 0:
+                    problems.append("the reader window does not allow screen capture (protected); this title will be skipped")
+                if self.expected_title and not self._title_ok(w["title"]):
+                    problems.append(f"the open window is '{w['title']}', not '{self.expected_title}'")
+        return Preflight(not problems, problems, warnings, facts)
+
+    def context(self) -> Context:
+        s = native.session()
+        w = self._target()
+        fm = native.frontmost()
+        displays = json.dumps(native.screens(), sort_keys=True)
+        if not w:
+            return Context(False, False, None, "", None, displays, s["screen_locked"], s["display_asleep"])
+        locked = s["screen_locked"] or self._screensaver_running()
+        return Context(
+            app_running=True,
+            frontmost=fm.get("pid") == w["pid"],
+            window_id=w["id"],
+            window_title=w["title"],
+            bounds=tuple(w["bounds"]),
+            displays=displays,
+            screen_locked=locked,
+            display_asleep=s["display_asleep"],
+            capture_allowed=w["sharing_state"] != 0,
+        )
+
+    def ensure_focus(self) -> bool:
+        w = self._win or self._target()
+        if not w:
+            return False
+        native.activate(w["pid"])
+        self.clock.sleep(1.0)
+        return native.frontmost().get("pid") == w["pid"]
+
+    def capture(self, path: Path) -> None:
+        w = self._win or self._target()
+        if not w:
+            raise ImageInvalid("reader window not found")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        res = run(["screencapture", "-x", "-o", "-t", "png", "-l", str(w["id"]), str(path)], timeout=30, check=False)
+        if res.returncode != 0 or not path.exists() or path.stat().st_size == 0:
+            self._win = None  # window id may be stale; re-discover next time
+            raise ImageInvalid(f"screencapture failed (exit {res.returncode}): {res.stderr.strip()[:200]}")
+
+    def press(self, direction: str) -> None:
+        w = self._win or self._target()
+        if not w:
+            raise NeedsIntervention("reader window disappeared", "Re-open the book, then resume.", code="app_gone")
+        # Last-moment focus check: never post a key while another app is in front.
+        if native.frontmost().get("pid") != w["pid"]:
+            raise NeedsIntervention("another app came to the front just before a page turn",
+                                    "Click the reader window, then resume.", code="focus")
+        native.key(w["pid"], self.next_key if direction == "next" else self.prev_key)
+
+    def location(self) -> Location | None:
+        w = self._win or self._target()
+        if not w:
+            return None
+        try:
+            ax = native.ax_texts(w["pid"], 300)
+        except Exception:
+            return None
+        texts = [t.get("value") or t.get("description") or t.get("title") or "" for t in ax.get("texts", [])]
+        return parse_location(texts)
+
+    def restore_bounds(self, bounds) -> bool:
+        x, y, wd, ht = bounds
+        script = (f'tell application "System Events" to tell process "{self.p.app_name}" to '
+                  f'set {{position, size}} of front window to {{{{{int(x)}, {int(y)}}}, {{{int(wd)}, {int(ht)}}}}}')
+        res = run(["osascript", "-e", script], timeout=20, check=False)
+        self.clock.sleep(1.0)
+        w = self._target()
+        return bool(res.returncode == 0 and w and abs(w["bounds"][2] - wd) <= 1 and abs(w["bounds"][3] - ht) <= 1)
+
+
+def keep_awake(pid: int) -> subprocess.Popen | None:
+    """Prevent idle/display sleep while capture runs (standard `caffeinate`; it
+    cannot and does not unlock a locked screen)."""
+    try:
+        return subprocess.Popen(["caffeinate", "-dimsu", "-w", str(pid)])
+    except FileNotFoundError:
+        return None

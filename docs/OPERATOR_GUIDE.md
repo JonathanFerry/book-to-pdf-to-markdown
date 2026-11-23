@@ -1,0 +1,110 @@
+# Operator guide
+
+Everything you type, in one place. All commands are `bin/bookcap …` from the repository folder
+(`~/dev/personal-book-capture`). `<book>` is the book id that `add-…` prints; any unique prefix
+works (e.g. the first few words of the title).
+
+## What you do by hand, and what runs unattended
+
+| You do | Runs on its own |
+|---|---|
+| Decide a source is authorized; for Apple Books, write the authorization note | Everything after the source is registered |
+| Photos: shoot the pages (any order); give the expected first/last printed page | Orientation, spreads, order, duplicates, OCR, PDF, checks |
+| Apple Books: open the book, leave the Mac **unlocked and awake**, don't touch it during capture | Page turns, verification, recovery from dropped/double turns, end of book |
+| Read `status.md` when convenient; act on PAUSED / NEEDS_REVIEW books | Retries of transient failures, skipping finished books |
+| Approve batches and (later) uploads | — |
+
+UI capture cannot run while the screen is locked, the display sleeps or another user session is
+active. `bookcap` keeps the display awake with `caffeinate` while it runs and **pauses** (it does
+not pretend to continue) if the Mac locks.
+
+## Commands
+
+### Register a source
+
+```bash
+bin/bookcap add-pdf "/path/Book.pdf" --title "Full Title: Subtitle" --author "Author Name"
+bin/bookcap add-photos "/path/photo-folder" --title "…" --author "…" --expected-range 1 320
+bin/bookcap add-books --title "Title as shown in Books" --author "…" \
+    --authorized "Personal copy; private study notes (2026-11-23)"
+```
+
+* Registering the same source twice returns the existing book (no duplicate job).
+* Photos: JPEG, HEIC, PNG, TIFF, WebP; any file names. `--expected-range` lets the system prove the
+  first and last pages are there; without it the book ends in NEEDS_REVIEW. `--order-file` gives an
+  explicit order (one photo name per line, `name#left` / `name#right` for spread halves).
+* Apple Books options: `--rtl` for right-to-left books, `--start current` to begin where the book is
+  open instead of rewinding to the first page.
+
+### Process, resume, inspect
+
+```bash
+bin/bookcap run <book>        # does every remaining stage; safe to repeat
+bin/bookcap status            # table of all books (also ~/BookCapture/status.md / status.json)
+bin/bookcap show <book>       # one book's stages, flags and artifacts
+bin/bookcap resume <book>     # after you fixed the cause of a PAUSED (or FAILED) book
+```
+
+A paused book has `~/BookCapture/books/<book>/RECOVERY.md` saying exactly what to do. For a capture
+that lost its place it also has `RECOVERY_TARGET.png`: open the book at (or near) that screen and
+resume; the engine finds its position by itself.
+
+### Fix part of a book without starting over
+
+```bash
+bin/bookcap redo-page <book> 47          # re-OCR page 47 only (others come from the cache)
+bin/bookcap redo <book> --stage ocr      # re-run OCR and everything after it (never re-captures)
+bin/bookcap redo <book> --stage pdf      # rebuild/repair the searchable PDF, then re-validate
+bin/bookcap redo <book> --stage validate # re-run validation
+bin/bookcap recapture <book> --from 120  # keep screens 1–119, capture again from there
+bin/bookcap check-pdf "/any/file.pdf" --find word1 word2   # independent text-layer check of any PDF
+```
+
+### Review
+
+```bash
+bin/bookcap show <book>                         # see why it is NEEDS_REVIEW
+open ~/BookCapture/books/<book>/output/order-preview.html   # photos: inferred order
+bin/bookcap accept <book> --note "checked pages 1-10 and the gap at p. 88 is a blank"   # after checking
+bin/bookcap review export <book> --max-tokens 100000         # uncertain regions -> agent batches
+bin/bookcap review import <book> results.json                # guarded merge of agent results
+```
+
+The review agent is `.claude/agents/page-reviewer.md`; in Claude Code from this folder, ask it to
+process a batch file. Imports reject invented or over-long text.
+
+### Batches
+
+```bash
+cp examples/batch.example.toml ~/BookCapture/batch-1.toml   # edit; set approved = true when ready
+bin/bookcap batch add ~/BookCapture/batch-1.toml
+bin/bookcap batch run batch-1
+bin/bookcap batch list
+```
+
+Limits (concurrency, retries, timeouts, disk, batch size, AI token budget) are in
+`~/BookCapture/config.toml` under `[limits]`; defaults in `bookcap/config.py`.
+
+### Summary and Drive
+
+```bash
+bin/bookcap summary prepare <book>                    # handoff for summary-framework step 2
+bin/bookcap summary record <book> --summary "<approved summary.md>"   # marks COMPLETE
+bin/bookcap upload-plan <book>                        # what would be uploaded where (uploads are off)
+```
+
+Re-running a summary never repeats capture: the framework starts from the validated PDF and the
+derived text in `output/`.
+
+## States
+
+`PENDING → CAPTURING → OCR → VALIDATING → PDF_READY → SUMMARY_PENDING → COMPLETE`, plus
+`PAUSED` (needs you; see RECOVERY.md), `NEEDS_REVIEW` (validation could not prove completeness or
+quality; see `show`), `FAILED` (permanent error; `resume` retries), `SKIPPED` (not processable:
+encrypted, capture blocked, no authorization).
+
+## Where files are
+
+`~/BookCapture/` (override with `BOOKCAP_HOME`): `books/<book>/output/` holds the searchable PDF,
+`validation.json`, `analysis.json`, the derived full-text draft and the summary handoff;
+`captures/`, `pages/`, `ocr/` are the local processing cache. Nothing here is uploaded or committed.

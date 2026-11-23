@@ -1,0 +1,99 @@
+"""Book registry: ids, source fingerprints, duplicate-job detection."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+
+from .config import Config
+from .manifest import Book
+from .util import BookcapError, sha256_file, slugify
+
+PHOTO_EXT = {".heic", ".heif", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
+
+
+def fingerprint(source: dict) -> str:
+    t = source["type"]
+    if t == "pdf":
+        return "pdf:" + sha256_file(source["path"])
+    if t == "epub":
+        ep = Path(source["path"])
+        if ep.is_dir():
+            h = hashlib.sha256()
+            for f in sorted(x for x in ep.rglob("*") if x.is_file()):
+                h.update(str(f.relative_to(ep)).encode())
+                h.update(sha256_file(f).encode())
+            return "epub:" + h.hexdigest()
+        return "epub:" + sha256_file(ep)
+    if t == "photos":
+        h = hashlib.sha256()
+        for p in sorted(Path(source["path"]).iterdir()):
+            if p.suffix.lower() in PHOTO_EXT and p.is_file():
+                h.update(p.name.encode())
+                h.update(sha256_file(p).encode())
+        return "photos:" + h.hexdigest()
+    if t == "apple_books":
+        key = f"{source.get('title', '').strip().lower()}|{source.get('author', '').strip().lower()}"
+        return "apple_books:" + hashlib.sha256(key.encode()).hexdigest()
+    if t == "sim":
+        return "sim:" + hashlib.sha256(repr(sorted(source.items())).encode()).hexdigest()
+    raise BookcapError(f"unknown source type {t}")
+
+
+def all_books(cfg: Config) -> list[Book]:
+    out = []
+    if not cfg.books_dir.exists():
+        return out
+    for d in sorted(cfg.books_dir.iterdir()):
+        if (d / "manifest.json").exists():
+            try:
+                out.append(Book.open(d))
+            except BookcapError:
+                continue
+    return out
+
+
+def find_by_fingerprint(cfg: Config, fp: str) -> Book | None:
+    for b in all_books(cfg):
+        if b.m["source"].get("fingerprint") == fp:
+            return b
+    return None
+
+
+def resolve(cfg: Config, ref: str) -> Book:
+    """Book by id, id prefix, or exact title."""
+    books = all_books(cfg)
+    exact = [b for b in books if b.book_id == ref]
+    if exact:
+        return exact[0]
+    pref = [b for b in books if b.book_id.startswith(ref)]
+    if len(pref) == 1:
+        return pref[0]
+    titled = [b for b in books if (b.m["source"].get("title") or "").lower() == ref.lower()]
+    if len(titled) == 1:
+        return titled[0]
+    if len(pref) > 1 or len(titled) > 1:
+        raise BookcapError(f"'{ref}' is ambiguous: {[b.book_id for b in pref or titled]}")
+    raise BookcapError(f"no book matches '{ref}'")
+
+
+def register(cfg: Config, source: dict, options: dict | None = None, authorization: dict | None = None) -> tuple[Book, bool]:
+    """Create the book, or return the existing one for the same source. Returns (book, created)."""
+    src = dict(source)
+    if src["type"] in ("pdf", "epub", "photos"):
+        src["path"] = str(Path(os.path.expanduser(src["path"])).resolve())
+        if not Path(src["path"]).exists():
+            raise BookcapError(f"source not found: {src['path']}")
+    fp = fingerprint(src)
+    src["fingerprint"] = fp
+    existing = find_by_fingerprint(cfg, fp)
+    if existing:
+        return existing, False
+    if src["type"] == "apple_books" and not (authorization and authorization.get("note")):
+        raise BookcapError("Apple Books capture needs an authorization note (--authorized \"...\"): "
+                           "say why capturing this title is permitted for your personal use")
+    title = src.get("title") or Path(src.get("path", "book")).stem
+    book_id = f"{slugify(title)}-{fp.split(':', 1)[1][:8]}"
+    b = Book.create(cfg.books_dir / book_id, book_id, src, options, authorization)
+    return b, True

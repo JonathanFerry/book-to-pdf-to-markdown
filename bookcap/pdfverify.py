@@ -1,0 +1,224 @@
+"""Independent verification of a searchable PDF.
+
+A PDF passes only if three independent text extractors (poppler `pdftotext`,
+pure-Python `pypdf`, and Apple PDFKit, the engine Preview uses) all return
+each page's OCR text in page order; PDFKit search finds sampled words on the
+right page; `pdftotext -bbox` places sampled words where OCR saw them; the
+rendered page still looks like the source image (so the text layer really is
+invisible); `qpdf --check` finds no structural error; and title/author are set.
+"""
+
+from __future__ import annotations
+
+import difflib
+import html
+import random
+import re
+import tempfile
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from . import native
+from .util import run
+
+
+def letters(s: str) -> str:
+    return re.sub(r"[^0-9a-z]", "", s.lower())
+
+
+def similarity(a: str, b: str) -> float:
+    a, b = letters(a), letters(b)
+    if not a and not b:
+        return 1.0
+    if not a or not b:
+        return 0.0
+    sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    return 2 * sum(m.size for m in sm.get_matching_blocks()) / (len(a) + len(b))
+
+
+def content_overlap(a: str, b: str) -> float:
+    """Order-independent content agreement: overlap of letter multisets (1.0 = same letters)."""
+    from collections import Counter
+    ca, cb = Counter(letters(a)), Counter(letters(b))
+    na, nb = sum(ca.values()), sum(cb.values())
+    if not na and not nb:
+        return 1.0
+    return sum((ca & cb).values()) / max(na, nb)
+
+
+def ocr_page_text(ocr: dict | None) -> str:
+    if not ocr:
+        return ""
+    return "\n".join(l.get("text", "") for l in ocr.get("lines", []) if not l.get("exclude_from_text_layer"))
+
+
+def pdftotext_pages(pdf: Path, timeout: float = 600) -> list[str]:
+    out = run(["pdftotext", "-enc", "UTF-8", str(pdf), "-"], timeout=timeout).stdout
+    pages = out.split("\f")
+    if pages and pages[-1].strip() == "":
+        pages = pages[:-1]
+    return pages
+
+
+def pypdf_pages(pdf: Path) -> list[str]:
+    import pypdf
+    r = pypdf.PdfReader(str(pdf))
+    return [(p.extract_text() or "") for p in r.pages]
+
+
+def bbox_words(pdf: Path, page: int, timeout: float = 120) -> list[tuple[str, float, float, float, float]]:
+    out = run(["pdftotext", "-bbox", "-f", str(page), "-l", str(page), str(pdf), "-"], timeout=timeout).stdout
+    words = []
+    for m in re.finditer(r'<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">(.*?)</word>', out):
+        words.append((html.unescape(m.group(5)), float(m.group(1)), float(m.group(2)), float(m.group(3)), float(m.group(4))))
+    return words
+
+
+def render_page(pdf: Path, page: int, dpi: float, out_prefix: Path) -> Path:
+    run(["pdftoppm", "-r", f"{dpi:.2f}", "-f", str(page), "-l", str(page), "-gray", "-png", "-singlefile",
+         str(pdf), str(out_prefix)], timeout=300)
+    return out_prefix.with_suffix(".png")
+
+
+def _iou(a, b) -> float:
+    ax0, ay0, ax1, ay1 = a
+    bx0, by0, bx1, by1 = b
+    ix = max(0.0, min(ax1, bx1) - max(ax0, bx0))
+    iy = max(0.0, min(ay1, by1) - max(ay0, by0))
+    inter = ix * iy
+    union = (ax1 - ax0) * (ay1 - ay0) + (bx1 - bx0) * (by1 - by0) - inter
+    return inter / union if union > 0 else 0.0
+
+
+def verify_pdf(pdf: Path, pages: list[dict], title: str, author: str, *, sample: int = 6,
+               min_similarity: float = 0.97, full_visual: bool = False, seed: int = 1) -> dict:
+    """pages: the same list given to build_searchable_pdf ({"image","ocr","dpi"}).
+    Returns {"ok": bool, "checks": {...}, "problems": [...]}."""
+    problems: list[str] = []
+    checks: dict = {}
+    rng = random.Random(seed)
+    # Structure
+    q = run(["qpdf", "--check", str(pdf)], timeout=600, check=False)
+    checks["qpdf_check"] = q.returncode == 0
+    if q.returncode != 0:
+        problems.append(f"qpdf --check failed: {q.stdout[-300:]}")
+    info = run(["pdfinfo", str(pdf)], timeout=120).stdout
+    n_pages = int(re.search(r"^Pages:\s+(\d+)", info, re.M).group(1))
+    checks["page_count"] = {"pdf": n_pages, "expected": len(pages)}
+    if n_pages != len(pages):
+        problems.append(f"PDF has {n_pages} pages, expected {len(pages)}")
+    t = re.search(r"^Title:\s+(.*)$", info, re.M)
+    a = re.search(r"^Author:\s+(.*)$", info, re.M)
+    checks["metadata"] = {"title": t.group(1).strip() if t else "", "author": a.group(1).strip() if a else ""}
+    if title and (not t or t.group(1).strip() != title):
+        problems.append("title metadata missing or wrong")
+    if author and (not a or a.group(1).strip() != author):
+        problems.append("author metadata missing or wrong")
+    if re.search(r"^Encrypted:\s+yes", info, re.M):
+        problems.append("PDF is encrypted")
+    # Text, three extractors
+    expected = [ocr_page_text(p.get("ocr")) for p in pages]
+    extractors = {"pdftotext": pdftotext_pages(pdf), "pypdf": pypdf_pages(pdf)}
+    try:
+        kit = native.pdfcheck(pdf)
+        extractors["pdfkit"] = kit["page_text"]
+    except Exception as e:
+        problems.append(f"PDFKit could not open the PDF: {e}")
+        kit = None
+    per_page = []
+    for name, got in extractors.items():
+        low = []
+        sims = []
+        for i, exp in enumerate(expected):
+            g = got[i] if i < len(got) else ""
+            s = similarity(exp, g)
+            sims.append(s)
+            if letters(exp) and s < min_similarity:
+                low.append((i + 1, round(s, 3)))
+        checks[f"text_{name}"] = {"min": round(min(sims), 4) if sims else None,
+                                   "mean": round(float(np.mean(sims)), 4) if sims else None,
+                                   "pages_below": low[:20], "n_below": len(low)}
+        if low:
+            problems.append(f"{name}: {len(low)} page(s) whose extracted text differs from OCR (first: {low[:3]})")
+        per_page.append(sims)
+    # Order: each page's text must match its own OCR better than its neighbours'
+    misplaced = []
+    pt = extractors["pdftotext"]
+    for i in range(len(expected)):
+        if len(letters(expected[i])) < 60 or i >= len(pt):
+            continue
+        own = similarity(expected[i], pt[i])
+        for j in (i - 1, i + 1):
+            if 0 <= j < len(expected) and len(letters(expected[j])) >= 60 and similarity(expected[j], pt[i]) > own + 0.05:
+                misplaced.append(i + 1)
+    checks["page_order"] = {"misplaced": misplaced}
+    if misplaced:
+        problems.append(f"pages out of order or scrambled: {misplaced[:10]}")
+    # Search (PDFKit) on sampled words
+    text_pages = [i for i, e in enumerate(expected) if len(letters(e)) > 30]
+    sample_pages = sorted(set(([text_pages[0], text_pages[-1]] if text_pages else []) +
+                              rng.sample(text_pages, min(sample, len(text_pages)))))
+    queries = []
+    for i in sample_pages:
+        words = [w for w in re.findall(r"[A-Za-z]{7,}", expected[i])]
+        if words:
+            queries.append((rng.choice(words), i + 1))
+    if kit is not None and queries:
+        res = native.pdfcheck(pdf, [q for q, _ in queries])
+        found = {f["query"]: f["pages"] for f in res["finds"]}
+        miss = [(q, p) for q, p in queries if p not in found.get(q, [])]
+        checks["search_pdfkit"] = {"queries": len(queries), "missed": miss}
+        if miss:
+            problems.append(f"PDFKit search did not find {len(miss)} sampled word(s) on their page: {miss[:3]}")
+    # Word positions (pdftotext -bbox vs OCR word boxes)
+    pos_checked, pos_bad = 0, []
+    for i in sample_pages[:4]:
+        p = pages[i]
+        ocr = p.get("ocr")
+        if not ocr:
+            continue
+        img_w, img_h = float(ocr["width"]), float(ocr["height"])
+        dpi = float(p.get("dpi") or 144)
+        with Image.open(p["image"]) as im:
+            pw, ph = im.width * 72 / dpi, im.height * 72 / dpi
+        sx, sy = pw / img_w, ph / img_h
+        bw = bbox_words(pdf, i + 1)
+        ocr_words = [(w["text"], w["box"]) for l in ocr["lines"] for w in (l.get("words") or [])]
+        for text, box in rng.sample(ocr_words, min(8, len(ocr_words))):
+            if len(text) < 4:
+                continue
+            ob = (box[0] * sx, box[1] * sy, (box[0] + box[2]) * sx, (box[1] + box[3]) * sy)
+            cands = [w for w in bw if w[0] == text]
+            pos_checked += 1
+            if not cands or max(_iou(ob, w[1:]) for w in cands) < 0.3:
+                pos_bad.append((i + 1, text))
+    checks["word_positions"] = {"checked": pos_checked, "misplaced": pos_bad}
+    if pos_checked and len(pos_bad) > max(1, pos_checked // 10):
+        problems.append(f"{len(pos_bad)}/{pos_checked} sampled words are not where the page shows them")
+    # Visual fidelity: rendered page vs source image
+    vis_pages = range(len(pages)) if full_visual else sample_pages
+    vis = []
+    with tempfile.TemporaryDirectory() as td:
+        for i in vis_pages:
+            p = pages[i]
+            dpi = float(p.get("dpi") or 144)
+            r = render_page(pdf, i + 1, dpi, Path(td) / f"r{i}")
+            with Image.open(r) as a_im, Image.open(p["image"]) as b_im:
+                # Compare at 1/4 scale: JPEG block noise averages out, a missing,
+                # shifted or altered page does not.
+                size = (max(1, a_im.width // 4), max(1, a_im.height // 4))
+                a = np.asarray(a_im.convert("L").resize(size, Image.Resampling.BOX), dtype=np.float32)
+                b = np.asarray(b_im.convert("L").resize(size, Image.Resampling.BOX), dtype=np.float32)
+            d = float(np.abs(a - b).mean())
+            vis.append((i + 1, round(d, 2)))
+    checks["visual"] = {"pages": len(vis), "max_mean_abs_diff_quarter_scale": max((d for _, d in vis), default=0),
+                        "detail": vis[:12]}
+    bad_vis = [v for v in vis if v[1] > 4.0]
+    if bad_vis:
+        problems.append(f"rendered pages differ from the source images: {bad_vis[:3]}")
+    # Fonts
+    fonts = run(["pdffonts", str(pdf)], timeout=120).stdout
+    checks["fonts_embedded"] = "GlyphLessFont" in fonts or "yes" in fonts
+    return {"ok": not problems, "checks": checks, "problems": problems}

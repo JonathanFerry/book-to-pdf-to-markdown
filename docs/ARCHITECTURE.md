@@ -1,0 +1,135 @@
+# Architecture
+
+## Layout
+
+```
+bookcap/
+  cli.py            command line (bin/bookcap)
+  config.py         workspace location, limits (overridable in ~/BookCapture/config.toml)
+  util.py           atomic writes, fsync'd journals, locks, hashing, subprocess with timeouts
+  manifest.py       per-book manifest, state machine, stage records, event log
+  library.py        book ids, source fingerprints, duplicate-job detection
+  pipeline.py       per-book orchestration: acquire → ocr → analyze → pdf → validate → text → summary
+  routes/pdf_source.py   route A: inspect, strip reader markup, repair or rebuild
+  routes/photos.py       route B: orientation, spreads, order inference, duplicates, quality
+  capture/engine.py      route C: verified screen-by-screen capture with resume
+  capture/macos.py       real reader driver (Apple Books; Preview for harness tests; Kindle experimental)
+  capture/sim.py         deterministic reader simulator with fault injection (tests, pilots)
+  ocr.py            Vision OCR (cached by image sha256, bounded concurrency), PDF text layer → same JSON
+  analysis.py       reading order, line roles, printed page numbers, quality flags, book-level checks
+  pdfbuild.py       searchable PDF: page image + invisible text layer (glyphless Type0 font)
+  pdfverify.py      independent PDF checks (3 extractors, search, positions, render, qpdf)
+  validate.py       completeness and quality gate → PDF_READY or NEEDS_REVIEW
+  review.py         multimodal review queue with import guardrails and token estimates
+  textexport.py     derived full-text draft in the summary framework's part-A shape
+  summary_iface.py  handoff to / record from the summary framework
+  queue.py          batches: approval, sequential UI capture, concurrent processing, retries
+  status.py         status.json / status.md
+  upload.py         Drive upload plan + ledger (no transport; uploads off)
+native/BookcapNative.swift   Vision OCR, PDFKit check, windows/focus/session, pid-addressed key events, EXIF
+tools/check_no_content.py    leak guard (hooks + CI)
+tools/pilot.py               pilot harness (measures against a trusted transcription)
+```
+
+## Workspace (outside Git)
+
+```
+~/BookCapture/
+  config.toml            limits, Drive folder ids, uploads_enabled = false
+  status.json, status.md
+  queue/                 batches.json, last_run.json
+  leakguard/             denylist.txt, shingles.txt (local only)
+  books/<book_id>/
+    manifest.json        state, stages, flags, artifacts, resources (atomic rewrite)
+    events.jsonl         append-only event log
+    captures.jsonl       append-only capture journal (route C)
+    pages.json           the unified page list every later stage reads
+    source/              read-only copy of the source PDF (+ clean copy without markup)
+    captures/ pages/     page images        ocr/   per-page OCR JSON + cache by image sha256
+    review/              crops, tasks.json, results.jsonl
+    output/              <Title by Author>.pdf, validation.json, analysis.json,
+                         Full Text draft - ….md, uncertain.json, summary-handoff.json, order-preview.html
+    RECOVERY.md          when paused: what happened and what to do
+```
+
+`book_id` = slug of the title + 8 hex of the source fingerprint (sha256 of the PDF bytes; of the
+photo names and hashes; of title|author for Apple Books). The same source never becomes two jobs.
+
+## States and stages
+
+```
+PENDING → CAPTURING → OCR → VALIDATING → PDF_READY → SUMMARY_PENDING → COMPLETE
+                 └─────────┴──────┴──────────→ PAUSED | NEEDS_REVIEW | FAILED | SKIPPED
+```
+
+| Stage | State | Idempotence |
+|---|---|---|
+| acquire | CAPTURING | capture resumes from its journal; PDF/photo acquisition re-derives from the source |
+| ocr | OCR | cache keyed by image sha256; only uncached images are OCR'd |
+| analyze | OCR | pure function of OCR + images |
+| pdf | VALIDATING | deterministic bytes (fixed dates, deterministic /ID); never overwrites a different result (`(r2)`) |
+| validate | VALIDATING | pure; writes validation.json |
+| text | VALIDATING | derived file, regenerated |
+| summary | SUMMARY_PENDING | handoff file; COMPLETE only when an approved summary is recorded |
+
+A stage is marked done in the manifest only after its outputs are written atomically. On every
+run, artifacts are re-hashed; a changed or missing artifact resets the stage that produced it.
+Leaving PAUSED / NEEDS_REVIEW / FAILED needs an operator command (`resume`, `accept`, `redo`).
+
+## Capture algorithm (route C)
+
+Per screen:
+
+1. **Context check**: reader running, frontmost (else one re-activation, else pause), window title =
+   the book, window size = baseline (else restore or pause), display unchanged, screen unlocked,
+   display awake, window allows capture (else SKIPPED).
+2. **One key event**, posted to the reader's process id (never to "whatever is frontmost"), after a
+   last-moment frontmost check.
+3. **Adaptive settle**: poll the window (`screencapture -l`) every 0.25 s; the turn is complete when
+   three consecutive frames are identical and differ from the previous page. A blank frame after a
+   page with content waits once more (loading placeholder). Nothing changed after 8 s → wait again
+   without pressing (late render), then re-check focus and press again (bounded).
+4. **Back-step proof**: "previous" must show the last committed screen bit-for-bit, then "next" must
+   return to the candidate (one overshoot is corrected). If "previous" shows something else, the
+   turn skipped screens: walk back (≤ 8) to the last committed screen and forward again, committing
+   the skipped screens in order before the candidate.
+5. **Commit**: image renamed into place, sha256 recorded, one fsync'd journal line appended.
+   Nothing is deleted; leftovers are quarantined.
+
+**Start**: "previous" must be a no-op (else the book is rewound, bounded). **End**: "next" does
+nothing after retries, "previous" still works and shows the screen before the last, "next" returns
+to the last, and a reader-reported position (if any) does not contradict. Otherwise PAUSED
+(`frozen`, `false_end`, …). **Resume**: committed files are re-hashed; the journal is cut at the
+first bad record; the reader's current screen is matched against the captures (forward replay if
+it is behind; a backward search if it is ahead); if it is nowhere near, PAUSED with
+`RECOVERY_TARGET.png`.
+
+"Same screen" means bit-identical within a caret-sized tolerance (≤ 0.002 % of pixels may differ by
+> 2 grey levels): macOS screenshots of an unchanged window are bit-identical. Looser tolerances were
+measured to merge distinct pages and to accept loading placeholders (see docs/TESTING.md).
+
+## Completeness rules
+
+See `bookcap/validate.py`. In short: PDF route = the source itself; capture route = navigation proof
+(start, every adjacency, end); photo route = printed page numbers without gaps or repeats **and** an
+expected first/last printed page. Anything weaker is `heuristic` → NEEDS_REVIEW. Heuristic checks
+(OCR overlap at page boundaries, near-duplicate neighbours, printed-number gaps on captures, chapter
+headings) add flags; they never upgrade a book.
+
+**What cannot be proven**: for reflowable Apple Books content without page numbers, the proof covers
+every screen the reader shows, in its own order. Content the reader itself withholds (a sample, a
+hidden chapter) or renders identically (two identical blank screens) cannot be distinguished by any
+screen-based method. Photo sets cannot prove pages outside the expected printed range (e.g.
+unnumbered back matter) were photographed.
+
+## Searchable PDF
+
+Each page is the page image (JPEG, greyscale when the page has no colour) at its physical size,
+plus an invisible text layer (`3 Tr`) in a generated two-glyph TrueType font through
+Type0/Identity-H with a ToUnicode CMap: every BMP character copies and searches correctly; spaces
+are real characters. Each OCR line is one text run (one text matrix), each word stretched with `Tz`
+to reach the next word, so selection highlights the visible word and every extractor keeps lines
+together and in order. Slightly tilted photo lines (≥ 1.5°) are drawn along the line's baseline.
+
+Existing PDFs keep their page content streams byte for byte (verified by hash): markup annotations
+are removed from a copy, Title/Author are set, and image-only pages get an overlay text layer.
