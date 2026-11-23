@@ -563,10 +563,15 @@ def main(argv):
     basis = sum(d["words"] for d, _ in matched) or ft["words"]
     pct = 100.0 * words_total / max(basis, 1)
     info["words"], info["pct_of_book"], info["summarized_book_words"] = words_total, round(pct, 1), basis
-    if pct > 30:
-        warns.append(f"S16 compression: {words_total:,} words = {pct:.1f}% of the {basis:,} words summarized (over 30%: tighten, or record why)")
+    if basis >= 5000 and pct > 20:
+        warns.append(f"S16 compression: {words_total:,} words = {pct:.1f}% of {basis:,} substantive source words "
+                     "(over 20%: editorial review required; compress redundant examples and avoid book-like paraphrase)")
+    elif basis >= 5000 and pct > 15:
+        warns.append(f"S16 compression: {words_total:,} words = {pct:.1f}% of {basis:,} substantive source words "
+                     "(above 8–15% calibration target: justify information density or tighten)")
     elif pct < 5:
-        warns.append(f"S16 compression: {words_total:,} words = {pct:.1f}% of the {basis:,} words summarized (under 5%: check nothing load-bearing is missing)")
+        warns.append(f"S16 compression: {words_total:,} words = {pct:.1f}% of the {basis:,} words summarized "
+                     "(under 5%: check nothing load-bearing is missing)")
 
     # S17 analysis items (optional)
     ana = opt("--analysis")
