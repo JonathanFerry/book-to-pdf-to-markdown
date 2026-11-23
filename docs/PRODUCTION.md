@@ -20,7 +20,8 @@ pipeline runs them.
 **Rounds.**
 - `correct-1` is skipped when the validator found nothing and the check has no FAIL.
 - `recheck-N` runs only when that round changed the summary.
-- A second round runs only for a significant recheck problem. `MAX_ROUNDS` is 2.
+- A second round runs when the recheck finds a significant, minor or citation problem. `MAX_ROUNDS` is 2.
+- Findings still open after the last round are listed in REVIEW.md for Jonathan's decision; a significant one blocks the book (NEEDS_REVIEW).
 
 **Front matter.** The pipeline owns its keys (book id, hashes, format, policy, extraction status,
 metadata) and re-applies them after every agent stage. The writer fills only `topics` and `genre`.
@@ -87,6 +88,10 @@ bin/bookcap upload prepare <book> --i-authorize-upload
 bin/bookcap upload record <book> --kind book --drive-id <id> --md5 <md5Checksum> --size <size>
 bin/bookcap upload record <book> --kind summary --drive-id <id> --md5 <md5Checksum> --size <size>
 ```
+
+If the connector's metadata has no `md5Checksum`, download the file back (`download_file_content`), hash it, and
+pass `--sha256 <hash>` instead of `--md5`. The size must match either way. The duplicate check is
+`search_files` with `title = '<name>' and parentId = '<folder id>'` (the connector does not accept `parents`).
 
 **What upload refuses:**
 - a book that isn't APPROVED;

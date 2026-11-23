@@ -200,13 +200,17 @@ elif brief.startswith("# Task: independent review"):
 elif brief.startswith("# Task: targeted corrections"):
     s = out / summary_name()
     t = s.read_text()
-    s.write_text(t.replace("may become a chore", "may become a chore for some people"))
+    s.write_text(t.replace("may become a chore", "may become a chore for some people") if "round 2" not in brief
+                 else t.replace("must be made whole", "must, the author concedes, be made whole"))
     dec = [{"finding": "V1", "decision": "fixed", "reason": "hedge kept", "correction": "added scope"}]
     if "significant" in mode and "leave-open" not in mode:
         dec.append({"finding": "V2", "decision": "fixed", "reason": "added", "correction": "added"})
     (out / "corrections.json").write_text(json.dumps({"round": 1, "decisions": dec}))
 elif brief.startswith("# Task: check the corrected"):
-    (out / "recheck.json").write_text(json.dumps({"passages_checked": 1, "problems": []}))
+    probs = []
+    if "recheck-minor" in mode and "(round 1)" in brief:
+        probs = [{"id": "R1", "severity": "minor", "location": "Chapter 2", "suggested_fix": "restore a hedge"}]
+    (out / "recheck.json").write_text(json.dumps({"passages_checked": 1, "problems": probs}))
 print(json.dumps({"type": "result", "is_error": False, "result": "done", "num_turns": 7, "session_id": "fake-session",
                   "total_cost_usd": 2.25, "duration_ms": 1000,
                   "usage": {"input_tokens": 100, "output_tokens": 50, "cache_read_input_tokens": 1000,

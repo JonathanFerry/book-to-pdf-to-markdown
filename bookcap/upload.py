@@ -107,12 +107,13 @@ def prepare_connector(book, cfg, authorized: bool) -> dict:
             reqs.append({**it, "status": "already verified", "drive_id": prev.get("drive_id")})
             continue
         reqs.append({**it, "status": "to upload",
-                     "duplicate_check": {"query": f"title = '{it['name']}' and '{it['folder']['id']}' in parents and trashed = false"},
+                     "duplicate_check": {"search_files": f"title = '{it['name']}' and parentId = '{it['folder']['id']}'"},
                      "create_file": {"title": it["name"], "parentId": it["folder"]["id"], "contentMimeType": it["mime"],
                                      "base64Content": f"sha256:{it['sha256']}:{Path(it['path']).resolve()}",
                                      "disableConversionToGoogleType": True},
                      "then": f"get_file_metadata(fileId) → bookcap upload record {book.book_id} --kind {it['kind']} "
-                             f"--drive-id <id> --md5 <md5Checksum> --size <size>"})
+                             f"--drive-id <id> --size <fileSize> and --md5 <md5Checksum>, or, if the metadata has no md5, "
+                             f"--sha256 <sha256 of the file fetched back with download_file_content>"})
         append_jsonl(ledger_path(book), {**it, "status": "planned", "at": now_iso()})
     out = {"book_id": book.book_id, "prepared": now_iso(), "requests": reqs}
     from .util import atomic_write_json
@@ -120,22 +121,26 @@ def prepare_connector(book, cfg, authorized: bool) -> dict:
     return out
 
 
-def record(book, cfg, kind: str, drive_id: str, md5: str, size: int) -> dict:
-    """Verify one uploaded file against the local file and write the ledger. COMPLETE when both are verified."""
+def record(book, cfg, kind: str, drive_id: str, md5: str | None, size: int, sha256: str | None = None) -> dict:
+    """Verify one uploaded file against the local file and write the ledger. The size must match, and so must
+    Drive's md5Checksum or the sha256 of the file downloaded back from Drive. COMPLETE when both verify."""
     items = {it["kind"]: it for it in plan(book, cfg)}
     if kind not in items:
         raise BookcapError(f"nothing of kind {kind!r} is planned for {book.book_id}")
+    if not md5 and not sha256:
+        raise BookcapError("give --md5 (Drive's md5Checksum) or --sha256 (of the file downloaded back from Drive)")
     it = items[kind]
-    ok = (md5 or "").lower() == it["md5"] and int(size) == it["bytes"]
-    rec = {**it, "status": "verified" if ok else "failed", "drive_id": drive_id, "remote_md5": md5, "remote_size": int(size),
-           "at": now_iso()}
+    same = (md5 and md5.lower() == it["md5"]) or (sha256 and sha256.lower() == it["sha256"])
+    ok = bool(same) and int(size) == it["bytes"]
+    rec = {**it, "status": "verified" if ok else "failed", "drive_id": drive_id, "remote_md5": md5, "remote_sha256": sha256,
+           "remote_size": int(size), "at": now_iso()}
     append_jsonl(ledger_path(book), rec)
     st = ledger_state(book)
     if ok and all(st.get(x["sha256"], {}).get("status") == "verified" for x in items.values()) and book.state == "APPROVED":
         book.transition("COMPLETE", "both permanent files uploaded and verified")
     book.save()
     if not ok:
-        raise BookcapError(f"upload verification failed for {kind}: Drive md5/size {md5}/{size} vs local {it['md5']}/{it['bytes']}")
+        raise BookcapError(f"upload verification failed for {kind}: Drive {md5 or sha256}/{size} vs local {it['md5']}/{it['bytes']}")
     return rec
 
 
