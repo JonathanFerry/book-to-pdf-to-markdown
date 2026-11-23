@@ -195,7 +195,7 @@ elif brief.startswith("# Task: independent review"):
         issues.append({"id": "V2", "severity": "significant", "category": "omission", "location": "Chapter 2",
                        "summary_text": "", "book_says": "x", "pages": "p. 3", "suggested_fix": "add it"})
     (out / "validation.json").write_text(json.dumps({"issues": issues,
-        "chapters": {"Chapter 1: Small Steps": "ok", "Chapter 2: Big Leaps": "ok"}, "citations_checked": 20,
+        "chapters": {"Chapter 1: Small Steps": "ok", "Chapter 2: Big Leaps": "thin: missing crucial reasoning" if "thin-chapter" in mode else "ok"}, "citations_checked": 20,
         "citations_wrong": 0, "overall": "sound"}))
 elif brief.startswith("# Task: targeted corrections"):
     s = out / summary_name()
@@ -210,7 +210,8 @@ elif brief.startswith("# Task: check the corrected"):
     probs = []
     if "recheck-minor" in mode and "(round 1)" in brief:
         probs = [{"id": "R1", "severity": "minor", "location": "Chapter 2", "suggested_fix": "restore a hedge"}]
-    (out / "recheck.json").write_text(json.dumps({"passages_checked": 1, "problems": probs}))
+    (out / "recheck.json").write_text(json.dumps({"passages_checked": 1, "problems": probs,
+        "verified_fixes": ["V1"], "chapters_verified": []}))
 print(json.dumps({"type": "result", "is_error": False, "result": "done", "num_turns": 7, "session_id": "fake-session",
                   "total_cost_usd": 2.25, "duration_ms": 1000,
                   "usage": {"input_tokens": 100, "output_tokens": 50, "cache_read_input_tokens": 1000,
