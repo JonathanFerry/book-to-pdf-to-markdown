@@ -1,0 +1,26 @@
+# Example batch. Copy it OUTSIDE the repository (e.g. ~/BookCapture/batch-1.toml), edit, then
+#   bin/bookcap batch add ~/BookCapture/batch-1.toml && bin/bookcap batch run batch-1
+[batch]
+name = "batch-1"
+approved = false            # set to true only after you have reviewed this list
+
+[[book]]
+source = "pdf"
+path = "~/Books/Example Book.pdf"
+title = "Example Book: A Subtitle"
+author = "Example Author"
+
+[[book]]
+source = "photos"
+path = "~/Pictures/Example Print Book"
+title = "Example Print Book"
+author = "Another Author"
+expected_printed_range = [1, 288]   # proves the first and last pages are present
+
+[[book]]
+source = "apple_books"
+title = "Example Apple Books Title"   # as shown in the Books window title
+author = "Third Author"
+authorized = "Why capturing this title is permitted for my personal use"
+# rtl = true                # right-to-left book
+# start = "current"         # start where the book is open instead of the first page

@@ -1,0 +1,542 @@
+"""Per-book pipeline: acquire → OCR → analyze → PDF → validate → text → summary handoff.
+
+Every stage is idempotent and checkpointed in the manifest; rerunning a book
+skips finished stages after checking their artifacts still hash correctly.
+Stages can be re-run on their own (`bookcap redo <book> --stage ocr`), which
+resets that stage and the ones after it, never the capture.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import tempfile
+from pathlib import Path
+from typing import Callable
+
+from . import analysis, imaging, ocr as ocr_mod, pdfbuild, pdfverify
+from .config import Config
+from .manifest import NEEDS_HUMAN, Book
+from .routes import epub_source, pdf_source, photos as photos_route
+from .util import (
+    BookcapError,
+    NeedsIntervention,
+    Skip,
+    TransientError,
+    atomic_copy,
+    atomic_write_json,
+    dir_size,
+    file_lock,
+    free_disk_bytes,
+    now_iso,
+    read_json,
+    read_jsonl,
+    safe_filename,
+    sha256_file,
+)
+
+
+class Pipeline:
+    def __init__(self, cfg: Config, book: Book, log: Callable[[str], None] | None = None,
+                 driver_factory: Callable[[Book], object] | None = None):
+        self.cfg = cfg
+        self.book = book
+        self.log = log or print
+        self.driver_factory = driver_factory
+
+    # ------------------------------------------------------------------ helpers
+    @property
+    def src(self) -> dict:
+        return self.book.m["source"]
+
+    @property
+    def route(self) -> str:
+        return self.src["type"]
+
+    def rel(self, p: Path) -> str:
+        return os.path.relpath(p, self.book.root)
+
+    def absp(self, rel: str) -> Path:
+        return (self.book.root / rel).resolve()
+
+    def pages_index(self) -> dict:
+        idx = read_json(self.book.root / "pages.json")
+        if idx is None:
+            raise BookcapError("pages.json missing: acquisition has not completed")
+        return idx
+
+    def ocr_for(self, entry: dict) -> dict | None:
+        if not entry.get("ocr"):
+            return None
+        return read_json(self.absp(entry["ocr"]))
+
+    def title_author(self) -> tuple[str, str]:
+        return self.src.get("title") or self.book.book_id, self.src.get("author") or ""
+
+    def artifact_name(self, ext: str) -> str:
+        t, a = self.title_author()
+        name = f"{t} by {a}" if a else t
+        return safe_filename(name.replace(": ", " - ").replace(":", " -")) + ext
+
+    def _disk_guard(self) -> None:
+        if free_disk_bytes(self.cfg.home) < self.cfg.limits.min_free_disk_gb * 1e9:
+            raise NeedsIntervention("free disk space is below limits.min_free_disk_gb",
+                                    "Free some disk space (or lower the limit in config.toml), then resume.", code="disk")
+
+    # ------------------------------------------------------------------ run
+    def run(self, until: str = "SUMMARY_PENDING") -> str:
+        b = self.book
+        with b.locked():
+            if b.state in NEEDS_HUMAN or b.state in ("SKIPPED", "COMPLETE"):
+                return b.state
+            try:
+                self._disk_guard()
+                self._verify_done_artifacts()
+                order = [("acquire", "CAPTURING", self.stage_acquire), ("ocr", "OCR", self.stage_ocr),
+                         ("analyze", "OCR", self.stage_analyze), ("pdf", "VALIDATING", self.stage_pdf),
+                         ("validate", "VALIDATING", self.stage_validate), ("text", "VALIDATING", self.stage_text)]
+                for name, state, fn in order:
+                    if b.stage_done(name):
+                        continue
+                    b.advance_to(state, f"stage {name}")
+                    with b.running_stage(name) as st:
+                        fn(st)
+                    if b.state == "NEEDS_REVIEW":
+                        return b.state
+                    if until == "CAPTURED_ONLY" and name == "acquire":
+                        return b.state
+                if b.state == "VALIDATING":
+                    b.advance_to("PDF_READY", "validation passed")
+                if until in ("SUMMARY_PENDING", "COMPLETE") and b.state == "PDF_READY":
+                    with b.running_stage("summary") as st:
+                        self.stage_summary_prepare(st)
+                    b.advance_to("SUMMARY_PENDING", "summary handoff prepared")
+                b.m["resources"]["disk_bytes"] = dir_size(b.root)
+                b.save()
+                return b.state
+            except NeedsIntervention as e:
+                b.pause(e.reason, e.instructions, e.code)
+                self.log(f"PAUSED: {e.reason}")
+                return b.state
+            except Skip as e:
+                b.record_failure(self._current_stage(), str(e))
+                b.transition("SKIPPED", str(e))
+                self.log(f"SKIPPED: {e}")
+                return b.state
+            except TransientError:
+                raise
+            except Exception as e:  # permanent failure of this book; the batch continues
+                b.record_failure(self._current_stage(), f"{type(e).__name__}: {e}")
+                b.transition("FAILED", f"{type(e).__name__}: {e}")
+                self.log(f"FAILED: {type(e).__name__}: {e}")
+                return b.state
+
+    def _current_stage(self) -> str:
+        for name, st in self.book.m["stages"].items():
+            if st.get("status") in ("running", "failed"):
+                return name
+        return "unknown"
+
+    def _verify_done_artifacts(self) -> None:
+        """A finished stage whose outputs were deleted or altered is reset (idempotent rerun)."""
+        for key, art in list(self.book.m.get("artifacts", {}).items()):
+            p = Path(art["path"])
+            if not p.exists() or sha256_file(p) != art["sha256"]:
+                stage = {"searchable_pdf": "pdf", "permanent_source": "pdf", "full_text_draft": "text"}.get(key)
+                self.book.event("artifact_changed", artifact=key, path=str(p))
+                del self.book.m["artifacts"][key]
+                if stage:
+                    self.book.reset_stage(stage)
+                    if self.book.state in ("PDF_READY", "SUMMARY_PENDING", "COMPLETE", "VALIDATING"):
+                        self.book.transition("VALIDATING", f"{key} changed on disk; rebuilding", force=True)
+
+    # ------------------------------------------------------------------ acquire
+    def stage_acquire(self, st: dict) -> None:
+        fn = {"pdf": self._acquire_pdf, "photos": self._acquire_photos, "epub": self._acquire_epub,
+              "apple_books": self._acquire_capture, "sim": self._acquire_capture}.get(self.route)
+        if fn is None:
+            raise Skip(f"source type '{self.route}' is not supported yet")
+        fn(st)
+
+    def _acquire_pdf(self, st: dict) -> None:
+        b = self.book
+        src = Path(self.src["path"])
+        orig = b.d("source") / "original.pdf"
+        if not orig.exists() or sha256_file(orig) != self.src["fingerprint"].split(":", 1)[1]:
+            atomic_copy(src, orig)
+        if sha256_file(orig) != self.src["fingerprint"].split(":", 1)[1]:
+            raise BookcapError("source PDF changed while copying")
+        os.chmod(orig, 0o444)
+        info = pdf_source.inspect_pdf(orig)
+        st["pdf_info"] = {k: v for k, v in info.items() if k != "content_hashes"}
+        base = orig
+        if info["markup"]:
+            clean = b.d("source") / "clean.pdf"
+            res = pdf_source.clean_copy(orig, clean)
+            st["markup_removed"] = res
+            b.suspect("user_markup_removed", "info",
+                      f"removed {res['removed']} markup annotation(s) on {info['markup_pages']} page(s) "
+                      f"({', '.join(f'{k[1:]}: {v}' for k, v in info['markup'].items())}); page content unchanged",
+                      stage="acquire")
+            base = clean
+        work = b.d("work")
+        with tempfile.TemporaryDirectory(dir=work) as td:
+            per_page = pdf_source.page_text_and_ink(base, Path(td))
+        labels = pdf_source.page_labels(base)
+        text_layers = b.d("ocr") / "text_layer"
+        text_layers.mkdir(exist_ok=True)
+        need_ocr = [p["page"] for p in per_page if p["chars"] < 20 and (p["ink"] or 0) > 0.002]
+        blank = [p["page"] for p in per_page if p["chars"] < 20 and (p["ink"] or 0) <= 0.002]
+        textp = [p["page"] for p in per_page if p["chars"] >= 200]
+        # Sample the text layer against OCR of the rendered page.
+        sample = sorted(set(textp[:: max(1, len(textp) // 8)][:8])) if textp else []
+        renders = pdf_source.render_pages(base, sample + need_ocr, b.d("work") / "render300", dpi=300)
+        ocr_res = ocr_mod.ocr_images([renders[p] for p in sample + need_ocr], b.d("ocr") / "cache",
+                                     self.cfg.ocr_languages, self.cfg.limits.max_ocr_workers)
+        agree = pdf_source.text_layer_agreement([p["layer"] for p in per_page],
+                                                {p: ocr_res[renders[p]] for p in sample})
+        st["text_layer_agreement"] = agree
+        med = sorted(agree.values())[len(agree) // 2] if agree else 1.0
+        if agree and med < 0.85:
+            mode = "rebuild"
+        elif need_ocr:
+            mode = "repair"
+        else:
+            mode = "preserve-clean" if info["markup"] else "preserve"
+        st["mode"] = mode
+        analysis_imgs = pdf_source.render_pages(base, [p["page"] for p in per_page], b.d("work") / "render72", dpi=72) \
+            if mode != "rebuild" else {}
+        if mode == "rebuild":
+            renders = pdf_source.render_pages(base, [p["page"] for p in per_page], b.d("work") / "render300", dpi=300)
+        pages = []
+        for p in per_page:
+            n = p["page"]
+            lp = text_layers / f"page_{n:04d}.json"
+            atomic_write_json(lp, p["layer"])
+            entry = {"index": n, "pdf_page": n, "source_ref": {"pdf_page": n}, "chars_text_layer": p["chars"],
+                     "ink": p["ink"], "label": labels[n - 1] if labels else None}
+            if mode == "rebuild" or n in need_ocr:
+                entry.update({"image": self.rel(renders[n]), "dpi": 300, "ocr_kind": "vision"})
+            else:
+                entry.update({"ocr": self.rel(lp), "ocr_kind": "text_layer"})
+                if n in analysis_imgs:
+                    entry["analysis_image"] = self.rel(analysis_imgs[n])
+            if n in blank:
+                entry["blank"] = True
+            pages.append(entry)
+        atomic_write_json(b.root / "pages.json", {"route": "pdf", "mode": mode, "base_pdf": self.rel(base),
+                                                  "pages": pages, "need_ocr": need_ocr, "blank_pages": blank})
+        b.m["pdf"]["mode"] = mode
+        self.log(f"PDF route: {len(pages)} pages, mode {mode}, {len(need_ocr)} page(s) need OCR, "
+                 f"text-layer agreement median {med:.3f}")
+
+    def _acquire_epub(self, st: dict) -> None:
+        b = self.book
+        src = Path(self.src["path"])
+        info = epub_source.inspect_epub(src)          # raises Skip for DRM
+        st["epub"] = {k: v for k, v in info.items() if k != "spine"} | {"spine_items": len(info["spine"])}
+        if info["missing"]:
+            raise BookcapError(f"EPUB spine references missing files: {info['missing'][:5]}")
+        orig = b.d("source") / "original.epub"
+        epub_source.copy_epub(src, orig)
+        blocks = epub_source.spine_text(orig, info["spine"])
+        second = epub_source.second_extraction(orig, info["spine"])
+        pages = []
+        for i, (sp, bl, sec) in enumerate(zip(info["spine"], blocks, second), 1):
+            pages.append({"index": i, "href": sp["href"], "linear": sp["linear"], "blocks": len(bl),
+                          "letters": sum(len(re.sub(r"[^A-Za-z]", "", t)) for _, t in bl)})
+        atomic_write_json(b.root / "work" / "epub_text.json", {"blocks": blocks, "second": second})
+        atomic_write_json(b.root / "pages.json", {"route": "epub", "mode": "preserve-epub", "pages": pages,
+                                                  "toc_entries": info["toc_entries"], "toc_unresolved": info["toc_unresolved"],
+                                                  "epub": self.rel(orig)})
+        for k in ("ocr", "analyze"):
+            b.stage(k)["note"] = "not applicable: EPUB text is the source's own"
+        self.log(f"EPUB route: {len(pages)} spine items, {info['toc_entries']} contents entries, DRM-free")
+
+    def _acquire_photos(self, st: dict) -> None:
+        b = self.book
+        src = Path(self.src["path"])
+        photos = photos_route.list_photos(src)
+        if not photos:
+            raise Skip(f"no supported photos in {src}")
+        work = b.d("work") / "photos"
+        items = photos_route.normalize_all(photos, work)
+        cands = photos_route.split_spreads(items, work)
+        imgs = [Path(c["image"]) for c in cands]
+        ocr_res = ocr_mod.ocr_images(imgs, b.d("ocr") / "cache", self.cfg.ocr_languages, self.cfg.limits.max_ocr_workers)
+        ocr_by = {c["image"]: ocr_res[Path(c["image"])] for c in cands}
+        tilted = photos_route.deskew_candidates(cands, ocr_by, work)
+        if tilted:
+            res2 = ocr_mod.ocr_images([Path(c["image"]) for c in tilted], b.d("ocr") / "cache", self.cfg.ocr_languages,
+                                      self.cfg.limits.max_ocr_workers)
+            for c in tilted:
+                ocr_by[c["image"]] = res2[Path(c["image"])]
+            b.event("deskewed", photos=len(tilted))
+        order_file = None
+        if b.m["options"].get("order_file"):
+            order_file = [ln.strip() for ln in Path(b.m["options"]["order_file"]).read_text().splitlines() if ln.strip()]
+        inf = photos_route.infer_order(cands, ocr_by, order_file)
+        dups = photos_route.find_duplicates(cands, ocr_by, inf["analyses"])
+        dropped = {d for _, d in dups}
+        for i, j, dist in photos_route.visual_duplicates(cands, dropped, ocr_by):
+            b.suspect("possible_duplicate_photo", "review",
+                      f"{cands[i]['photo']} and {cands[j]['photo']} look alike (distance {dist}) but their text could not "
+                      "confirm it; both kept", stage="acquire", photo=cands[j]["photo"])
+        for keep, drop in dups:
+            b.suspect("duplicate_photo_removed", "warn",
+                      f"{cands[drop]['photo']} shows the same page as {cands[keep]['photo']}; kept the sharper one",
+                      stage="acquire", photo=cands[drop]["photo"])
+        used = [c for i, c in enumerate(cands) if i not in dropped]
+        for f in inf["flags"] + photos_route.quality_flags(used, ocr_by):
+            b.suspect(f["kind"], f["severity"], f["detail"], stage="acquire", photo=f.get("photo"))
+        order = [i for i in inf["order"] if i not in dropped]
+        pages = []
+        pdir = b.pages_dir
+        for k, i in enumerate(order, 1):
+            c = cands[i]
+            dst = pdir / f"page_{k:04d}.png"
+            if not dst.exists() or sha256_file(dst) != sha256_file(c["image"]):
+                atomic_copy(Path(c["image"]), dst)
+            pages.append({"index": k, "image": self.rel(dst), "dpi": 300, "ocr_kind": "vision",
+                          "source_ref": {"photo": c["photo"], "half": c["half"], "sha256": c["sha256"],
+                                         "deskewed_deg": c.get("deskewed_deg")},
+                          "printed": c.get("printed")})
+        atomic_write_json(b.root / "pages.json", {"route": "photos", "pages": pages, "order_method": inf["method"],
+                                                  "disagreements": inf["disagreements"],
+                                                  "duplicates": [(cands[k]["photo"], cands[d]["photo"]) for k, d in dups]})
+        photos_route.write_preview(b.output_dir / "order-preview.html", cands, inf["order"], dropped, inf["method"])
+        with open(b.output_dir / "order.tsv", "w") as f:
+            f.write("position\tphoto\thalf\tprinted\tdropped\n")
+            for k, i in enumerate(inf["order"], 1):
+                c = cands[i]
+                f.write(f"{k}\t{c['photo']}\t{c['half'] or ''}\t{c.get('printed') or ''}\t{'yes' if i in dropped else ''}\n")
+        st.update({"photos": len(photos), "candidates": len(cands), "spreads": sum(1 for c in cands if c["spread"]) // 2,
+                   "order_method": inf["method"], "duplicates": len(dups), "pages": len(pages)})
+        self.log(f"photos route: {len(photos)} photos -> {len(pages)} pages (order by {inf['method']}, {len(dups)} duplicate(s))")
+
+    def _acquire_capture(self, st: dict) -> None:
+        from .capture.engine import CaptureEngine
+        b = self.book
+        if self.route == "apple_books" and not (b.m.get("authorization") or {}).get("note"):
+            raise Skip("no authorization recorded for this title; capture not attempted")
+        if self.driver_factory:
+            driver = self.driver_factory(b)
+        else:
+            from .capture.macos import PROFILES, MacReaderDriver
+            prof = PROFILES[b.m["options"].get("profile", "books")]
+            driver = MacReaderDriver(prof, expected_title=self.src.get("window_title") or self.src.get("title"),
+                                     rtl=bool(b.m["options"].get("rtl")))
+        pf = driver.preflight()
+        st["preflight"] = {"problems": pf.problems, "warnings": pf.warnings}
+        if not pf.ok:
+            if any("does not allow screen capture" in p for p in pf.problems):
+                raise Skip("; ".join(pf.problems))
+            raise NeedsIntervention("preflight failed: " + "; ".join(pf.problems),
+                                    "Fix the listed conditions (open the book, unlock the Mac, grant permissions in System Settings › "
+                                    "Privacy & Security), then resume.", code="preflight")
+        awake = None
+        if self.route == "apple_books":
+            from .capture.macos import keep_awake
+            awake = keep_awake(os.getpid())
+        try:
+            with file_lock(self.cfg.gui_lock):
+                engine = CaptureEngine(b, driver, self.cfg.limits, log=self.log,
+                                       start_policy=b.m["options"].get("start", "beginning"))
+                result = engine.run()
+        finally:
+            if awake:
+                awake.terminate()
+        st["result"] = {"screens": result["screens"]}
+        recs = read_jsonl(b.captures_journal)
+        dpi = float(b.m["options"].get("capture_dpi", 144))
+        pages = [{"index": r["seq"], "image": self.rel(b.captures_dir / r["file"]), "dpi": dpi, "ocr_kind": "vision",
+                  "source_ref": {"screen": r["file"], "verified": r["verified"]}} for r in recs]
+        atomic_write_json(b.root / "pages.json", {"route": "capture", "pages": pages})
+
+    # ------------------------------------------------------------------ OCR
+    def stage_ocr(self, st: dict) -> None:
+        b = self.book
+        idx = self.pages_index()
+        if idx["route"] == "epub":
+            st["note"] = "not applicable (EPUB)"
+            return
+        todo = [e for e in idx["pages"] if e.get("ocr_kind") == "vision"]
+        imgs = [self.absp(e["image"]) for e in todo]
+        res = ocr_mod.ocr_images(imgs, b.d("ocr") / "cache", self.cfg.ocr_languages, self.cfg.limits.max_ocr_workers)
+        for e, img in zip(todo, imgs):
+            out = b.ocr_dir / f"page_{e['index']:04d}.json"
+            data = dict(res[img])
+            data["image_sha256"] = sha256_file(img)
+            atomic_write_json(out, data)
+            e["ocr"] = self.rel(out)
+        atomic_write_json(b.root / "pages.json", idx)
+        st["pages_ocrd"] = len(todo)
+        st["engine"] = "apple-vision"
+        self.log(f"OCR: {len(todo)} page(s) via Vision, {len(idx['pages']) - len(todo)} from the text layer")
+
+    # ------------------------------------------------------------------ analyze
+    def stage_analyze(self, st: dict) -> None:
+        b = self.book
+        idx = self.pages_index()
+        if idx["route"] == "epub":
+            atomic_write_json(b.output_dir / "analysis.json", {"pages": [], "book": {"flags": [], "printed_sequence": {}}})
+            st["note"] = "not applicable (EPUB)"
+            return
+        L = self.cfg.limits
+        results = []
+        page_records = []
+        for e in idx["pages"]:
+            o = self.ocr_for(e) or {"width": 1, "height": 1, "lines": []}
+            img = e.get("image") or e.get("analysis_image")
+            pa = analysis.analyze_page(e["index"], o, self.absp(img) if img else None, None,
+                                       L.low_confidence_line, L.low_confidence_page)
+            if e.get("label"):
+                # The PDF's own page labels are the strongest page-number evidence.
+                pa.printed_candidates.insert(0, (e["label"], 5))
+            if e.get("blank"):
+                pa.flags = [f for f in pa.flags if f["kind"] != "ink_without_text"]
+            results.append((o, pa))
+        book_level = analysis.analyze_book(results, idx["route"])
+        for _, pa in results:
+            page_records.append({
+                "page": pa.page, "printed": pa.printed, "printed_num": pa.printed_num, "printed_kind": pa.printed_kind,
+                "printed_candidates": pa.printed_candidates,
+                "columns": pa.columns, "mean_conf": pa.mean_conf, "chars": pa.chars, "flags": pa.flags,
+                "figures": pa.figures, "order": pa.order, "roles": {str(k): v for k, v in pa.roles.items()},
+                "headings": pa.heading_lines,
+            })
+        atomic_write_json(b.output_dir / "analysis.json", {"pages": page_records, "book": book_level})
+        b.clear_suspects(stage="analyze")
+        counts: dict[str, int] = {}
+        for r in page_records:
+            for f in r["flags"]:
+                counts[f["kind"]] = counts.get(f["kind"], 0) + 1
+        for f in book_level["flags"]:
+            counts[f["kind"]] = counts.get(f["kind"], 0) + 1
+            b.suspect(f["kind"], f["severity"], f["detail"], stage="analyze", page=f.get("page"))
+        st["flag_counts"] = counts
+        st["printed_sequence"] = book_level["printed_sequence"]
+        b.save()
+
+    # ------------------------------------------------------------------ PDF
+    def _pdf_pages(self) -> list[dict]:
+        idx = self.pages_index()
+        return [{"image": self.absp(e["image"]), "ocr": self.ocr_for(e), "dpi": e.get("dpi", 144)} for e in idx["pages"]]
+
+    def _place_artifact(self, built: Path, key: str) -> Path:
+        """Move a freshly built file into output/ without overwriting a different previous result."""
+        final = self.book.output_dir / built.name
+        if final.exists():
+            if sha256_file(final) == sha256_file(built):
+                built.unlink()
+                return final
+            stem, ext = final.stem, final.suffix
+            k = 2
+            while (self.book.output_dir / f"{stem} (r{k}){ext}").exists():
+                k += 1
+            final = self.book.output_dir / f"{stem} (r{k}){ext}"
+            self.book.event("artifact_version", previous=built.name, new=final.name)
+        os.replace(built, final)
+        self.book.set_artifact(key, final, sha256_file(final))
+        return final
+
+    def stage_pdf(self, st: dict) -> None:
+        b = self.book
+        idx = self.pages_index()
+        title, author = self.title_author()
+        stage_dir = b.d("work") / "pdf"
+        stage_dir.mkdir(exist_ok=True)
+        built = stage_dir / self.artifact_name(".pdf")
+        ana = read_json(b.output_dir / "analysis.json") or {"pages": []}
+        if idx["route"] == "epub":
+            built = stage_dir / self.artifact_name(".epub")
+            atomic_copy(self.absp(idx["epub"]), built)
+            final = self._place_artifact(built, "permanent_source")
+            b.m["pdf"].update({"status": "not_applicable", "path": str(final), "sha256": sha256_file(final),
+                               "bytes": final.stat().st_size, "mode": "preserve-epub"})
+            b.save()
+            st["mode"] = "preserve-epub"
+            self.log(f"EPUB preserved: {final.name}")
+            return
+        if idx["route"] == "pdf":
+            base = self.absp(idx["base_pdf"])
+            mode = idx["mode"]
+            if mode == "rebuild":
+                self._build_from_images(built, title, author, ana)
+            else:
+                need = {e["index"] - 1: self.ocr_for(e) for e in idx["pages"] if e.get("ocr_kind") == "vision"}
+                if need:
+                    pdfbuild.overlay_text_layer(base, built, need)
+                else:
+                    atomic_copy(base, built)
+                _set_metadata(built, title, author, self.src.get("fingerprint", ""))
+            st["mode"] = mode
+        else:
+            self._build_from_images(built, title, author, ana)
+            st["mode"] = "searchable-from-images"
+        final = self._place_artifact(built, "searchable_pdf")
+        b.m["pdf"].update({"status": "built", "path": str(final), "sha256": sha256_file(final),
+                           "bytes": final.stat().st_size, "mode": st["mode"]})
+        b.save()
+        self.log(f"PDF: {final.name} ({final.stat().st_size / 1e6:.1f} MB)")
+
+    def _build_from_images(self, out: Path, title: str, author: str, ana: dict) -> None:
+        pages = self._pdf_pages()
+        printed = [(p.get("printed_num"), p.get("printed_kind")) for p in ana.get("pages", [])]
+        labels = pdfbuild.page_labels_from_printed(printed) if any(n for n, _ in printed) else None
+        pdfbuild.build_searchable_pdf(out, pages, title, author, jpeg_quality=self.cfg.limits.pdf_jpeg_quality,
+                                      page_labels=labels, created=self.book.m["created"],
+                                      extra_info={"BookcapSource": self.src.get("fingerprint", "")[:23]})
+
+    # ------------------------------------------------------------------ validate
+    def stage_validate(self, st: dict) -> None:
+        from .validate import evaluate
+        report = evaluate(self)
+        atomic_write_json(self.book.output_dir / "validation.json", report)
+        self.book.m["validation"] = {"status": report["decision"], "completeness": report["completeness"]["status"],
+                                     "blocking": report["blocking"][:30], "at": now_iso(),
+                                     "review_queue": report["review_queue"]["items"]}
+        self.book.m["pdf"]["verify"] = {"ok": report["pdf"]["ok"], "problems": report["pdf"]["problems"][:10]}
+        self.book.save()
+        st["decision"] = report["decision"]
+        if report["decision"] != "PDF_READY":
+            self.book.transition("NEEDS_REVIEW", "; ".join(report["blocking"][:5]) or "validation needs review")
+            self.log("NEEDS_REVIEW: " + "; ".join(report["blocking"][:5]))
+
+    # ------------------------------------------------------------------ text / summary
+    def stage_text(self, st: dict) -> None:
+        from .textexport import export_full_text
+        out = export_full_text(self)
+        self.book.set_artifact("full_text_draft", out, sha256_file(out), derived=True)
+        st["file"] = out.name
+
+    def stage_summary_prepare(self, st: dict) -> None:
+        from .summary_iface import prepare_handoff
+        out = prepare_handoff(self)
+        st["handoff"] = str(out)
+
+
+def _set_metadata(pdf_path: Path, title: str, author: str, source_fp: str) -> None:
+    """Set Title/Author on a copied PDF without touching page content (verified)."""
+    import pikepdf
+    with pikepdf.open(pdf_path, allow_overwriting_input=True) as pdf:
+        before = [pdf_source._content_hash(p) for p in pdf.pages]
+        if title:
+            pdf.docinfo["/Title"] = title
+        if author:
+            pdf.docinfo["/Author"] = author
+        pdf.docinfo["/BookcapSource"] = source_fp[:23]
+        with pdf.open_metadata(set_pikepdf_as_editor=False) as meta:
+            if title:
+                meta["dc:title"] = title
+            if author:
+                meta["dc:creator"] = [author]
+        tmp = pdf_path.with_name(f".{pdf_path.name}.tmp")
+        pdf.save(tmp, deterministic_id=True)   # same input -> same bytes (reruns reuse the artifact)
+    with pikepdf.open(tmp) as chk:
+        after = [pdf_source._content_hash(p) for p in chk.pages]
+    if after != before:
+        tmp.unlink()
+        raise BookcapError("page content changed while setting metadata")
+    tmp.replace(pdf_path)

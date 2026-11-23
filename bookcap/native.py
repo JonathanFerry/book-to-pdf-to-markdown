@@ -1,0 +1,145 @@
+"""Wrapper around the compiled Swift helper `native/bookcap-native`.
+
+The binary is rebuilt automatically when the Swift source is newer than it
+(upstream's ensureVisionOCR only checked existence, so an edited source kept
+serving a stale binary silently).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import subprocess
+import threading
+from pathlib import Path
+
+from .config import REPO_ROOT
+from .util import BookcapError, TransientError, run
+
+SRC = REPO_ROOT / "native" / "BookcapNative.swift"
+BIN = REPO_ROOT / "native" / "bookcap-native"
+_build_lock = threading.Lock()
+
+
+def is_macos() -> bool:
+    return platform.system() == "Darwin"
+
+
+def ensure_built() -> Path:
+    with _build_lock:
+        if BIN.exists() and BIN.stat().st_mtime >= SRC.stat().st_mtime:
+            return BIN
+        if not is_macos():
+            raise BookcapError("bookcap-native requires macOS")
+        tmp = BIN.with_suffix(".building")
+        run(["swiftc", "-O", "-swift-version", "5", "-o", str(tmp), str(SRC)], timeout=600)
+        os.replace(tmp, BIN)
+        return BIN
+
+
+def call(*args: str, timeout: float = 120) -> dict:
+    exe = ensure_built()
+    res = run([str(exe), *args], timeout=timeout, check=False)
+    if res.returncode != 0:
+        msg = res.stderr.strip()
+        try:
+            msg = json.loads(msg.splitlines()[-1]).get("error", msg)
+        except Exception:
+            pass
+        if res.returncode == 3:
+            raise BookcapError(f"permission missing: {msg}")
+        raise BookcapError(f"bookcap-native {args[0]}: {msg}")
+    # split on "\n" only: str.splitlines() also splits on U+2028 etc., which occur in book text
+    out = [ln for ln in res.stdout.strip().split("\n") if ln.strip()]
+    return json.loads(out[-1]) if out else {}
+
+
+def ocr(image: Path, out: Path, languages: str = "en-US", timeout: float = 300) -> dict:
+    res = call("ocr", str(image), "--lang", languages, timeout=timeout)
+    from .util import atomic_write_json
+    atomic_write_json(out, res)
+    return res
+
+
+def ocr_batch(jobs: list[tuple[Path, Path]], languages: str = "en-US", timeout: float = 3600) -> list[dict]:
+    """OCR many images in one Vision process. Each result is written atomically by the helper."""
+    if not jobs:
+        return []
+    exe = ensure_built()
+    payload = "".join(json.dumps({"image": str(i), "out": str(o)}) + "\n" for i, o in jobs)
+    try:
+        p = subprocess.run([str(exe), "ocr-batch", "--lang", languages], input=payload,
+                           capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        raise TransientError(f"OCR batch timed out after {timeout}s") from e
+    results = []
+    for line in p.stdout.split("\n"):
+        line = line.strip()
+        if line:
+            results.append(json.loads(line))
+    if len(results) != len(jobs):
+        raise TransientError(f"OCR batch returned {len(results)} of {len(jobs)} results (exit {p.returncode})")
+    return results
+
+
+def pdfcheck(pdf: Path, finds: list[str] | None = None, timeout: float = 300) -> dict:
+    args = ["pdfcheck", str(pdf)]
+    if finds:
+        args += ["--find", "\x1f".join(finds)]
+    return call(*args, timeout=timeout)
+
+
+def normalize(src: Path, dst: Path, max_dim: int | None = None, jpeg: float | None = None) -> dict:
+    args = ["normalize", str(src), str(dst)]
+    if max_dim:
+        args += ["--max-dim", str(max_dim)]
+    if jpeg:
+        args += ["--jpeg", str(jpeg)]
+    return call(*args, timeout=120)
+
+
+def exif(path: Path) -> dict:
+    return call("exif", str(path), timeout=60)
+
+
+def session() -> dict:
+    return call("session", timeout=30)
+
+
+def frontmost() -> dict:
+    return call("frontmost", timeout=30)
+
+
+def windows(owner: str | None = None, pid: int | None = None, all_windows: bool = False) -> list[dict]:
+    args = ["windows"]
+    if owner:
+        args += ["--owner", owner]
+    if pid:
+        args += ["--pid", str(pid)]
+    if all_windows:
+        args.append("--all")
+    return call(*args, timeout=30)["windows"]
+
+
+def screens() -> list[dict]:
+    return call("screens", timeout=30)["screens"]
+
+
+def key(pid: int, code: int, shift: bool = False, cmd: bool = False, alt: bool = False) -> dict:
+    args = ["key", "--pid", str(pid), "--code", str(code)]
+    if shift:
+        args.append("--shift")
+    if cmd:
+        args.append("--cmd")
+    if alt:
+        args.append("--alt")
+    return call(*args, timeout=30)
+
+
+def activate(pid: int) -> dict:
+    return call("activate", "--pid", str(pid), timeout=30)
+
+
+def ax_texts(pid: int, max_n: int = 400) -> dict:
+    return call("ax-texts", "--pid", str(pid), "--max", str(max_n), timeout=30)

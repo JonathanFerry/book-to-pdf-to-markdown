@@ -1,0 +1,107 @@
+"""Workspace location and safety limits.
+
+The workspace (default ~/BookCapture, override with BOOKCAP_HOME) holds every
+book-derived file: captures, OCR, manifests, PDFs, logs. It is deliberately
+outside the Git repository. Limits come from <workspace>/config.toml when
+present; every key is optional.
+"""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def workspace_root() -> Path:
+    return Path(os.environ.get("BOOKCAP_HOME", str(Path.home() / "BookCapture"))).expanduser()
+
+
+@dataclass
+class Limits:
+    # Concurrency
+    max_ocr_workers: int = 3            # parallel Vision OCR processes
+    max_ai_concurrency: int = 2         # parallel multimodal review agents (when dispatched)
+    # Retries / timeouts
+    max_retries: int = 3                # transient-failure retries per stage
+    backoff_base_s: float = 5.0         # exponential backoff base (5, 10, 20 … capped)
+    backoff_max_s: float = 300.0
+    stage_timeout_s: float = 6 * 3600   # wall-clock cap per stage
+    tool_timeout_s: float = 900         # per external tool call
+    # Capture safety
+    max_screens_per_book: int = 4000    # hard stop -> PAUSED, never "complete"
+    max_capture_minutes: float = 600
+    settle_timeout_s: float = 8.0       # wait for a page transition to settle
+    settle_poll_s: float = 0.25
+    settle_stable_frames: int = 2       # consecutive identical frames = settled
+    nav_retries: int = 2                # re-sends of a page turn that did not register
+    verify_mode: str = "every"          # every | sample | off   (back-step adjacency proof)
+    verify_sample_every: int = 10
+    same_pixel_delta: int = 2           # grey levels a pixel may change and still be "the same screen"
+    same_fraction: float = 0.00002      # share of pixels allowed beyond that (a caret)
+    # Disk
+    min_free_disk_gb: float = 10.0      # refuse to start / pause below this
+    max_book_cache_gb: float = 8.0      # per-book processing cache
+    # Batch
+    max_books_per_batch: int = 10
+    # AI (multimodal review) budget; estimated tokens, see review.py
+    ai_token_budget_per_book: int = 250_000
+    ai_token_budget_per_batch: int = 1_500_000
+    # OCR quality thresholds
+    low_confidence_line: float = 0.5
+    low_confidence_page: float = 0.80
+    pdf_jpeg_quality: float = 0.82
+
+
+@dataclass
+class Config:
+    home: Path = field(default_factory=workspace_root)
+    limits: Limits = field(default_factory=Limits)
+    ocr_languages: str = "en-US"
+    uploads_enabled: bool = False       # Drive uploads stay off until Jonathan authorizes them
+    drive: dict = field(default_factory=dict)   # folder ids, from config.toml [drive]; never in Git
+    summary_framework_dir: Path = field(
+        default_factory=lambda: Path.home() / "Documents/context/book-notes/summary-framework"
+    )
+
+    @property
+    def books_dir(self) -> Path:
+        return self.home / "books"
+
+    @property
+    def queue_dir(self) -> Path:
+        return self.home / "queue"
+
+    @property
+    def logs_dir(self) -> Path:
+        return self.home / "logs"
+
+    @property
+    def gui_lock(self) -> Path:
+        return self.home / "locks" / "gui.lock"
+
+
+def load_config(home: Path | None = None) -> Config:
+    cfg = Config(home=home or workspace_root())
+    path = cfg.home / "config.toml"
+    if path.exists():
+        with open(path, "rb") as f:
+            data = tomllib.load(f)
+        lim = data.get("limits", {})
+        known = {f.name: f.type for f in fields(Limits)}
+        for k, v in lim.items():
+            if k not in known:
+                raise ValueError(f"unknown limit in {path}: {k}")
+            setattr(cfg.limits, k, v)
+        if "ocr_languages" in data:
+            cfg.ocr_languages = str(data["ocr_languages"])
+        if "uploads_enabled" in data:
+            cfg.uploads_enabled = bool(data["uploads_enabled"])
+        if "drive" in data:
+            cfg.drive = dict(data["drive"])
+        if "summary_framework_dir" in data:
+            cfg.summary_framework_dir = Path(data["summary_framework_dir"]).expanduser()
+    return cfg

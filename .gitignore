@@ -1,10 +1,53 @@
-scripts/node_modules/
-scripts/package-lock.json
-scripts/vision-ocr
-.DS_Store
+# --- Never commit book content or processing output -------------------------
+# The workspace (~/BookCapture or $BOOKCAP_HOME) lives outside this repository.
+# These patterns are a second line of defence; tools/check_no_content.py is the first.
+*.pdf
+*.epub
+*.mobi
+*.azw*
+*.djvu
+*.png
+*.jpg
+*.jpeg
+*.heic
+*.heif
+*.webp
+*.tif
+*.tiff
+*.gif
+*.bmp
+*.zip
+*.npz
+*.npy
+*.sqlite
+*.db
+manifest.json
+pages.json
+*.jsonl
+status.json
+status.md
+RECOVERY*.md
+book-captures/
+BookCapture/
+captures/
+output/
+work/
+/books/
+Full Text*
+AI Summary*
+Markdown*
+# --- Local environment and secrets -------------------------------------------
+.venv/
+__pycache__/
+*.pyc
+native/bookcap-native
+native/*.building
 .env
 .env.*
 *.pem
 *.key
-.claude/
-book-captures/
+credentials*.json
+token*.json
+client_secret*
+.DS_Store
+.claude/settings.local.json

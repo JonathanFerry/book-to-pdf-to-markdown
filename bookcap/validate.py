@@ -1,0 +1,257 @@
+"""Book-level validation: completeness, text-layer/PDF verification, quality gate.
+
+Completeness statuses (never upgraded by a heuristic):
+
+* ``verified`` — independent evidence that no page/screen is missing:
+    - PDF route: the source file itself (every page preserved; page count equal);
+    - capture route: start proven (previous-key no-op), every adjacency proven by
+      back-step (or a reader-reported position advancing by one), end proven by
+      the end-of-book probe, and no unresolved navigation anomaly;
+    - photo route: printed page numbers run without gaps or repeats across the
+      numbered range, and the job states the expected first/last printed page
+      (otherwise the ends of the book cannot be proven).
+* ``heuristic`` — no contradiction found, but the evidence is OCR/continuity
+  only. The book goes to NEEDS_REVIEW; a person can accept it.
+* ``failed`` — positive evidence of a missing, duplicated or misordered page.
+
+A book is PDF_READY only with completeness ``verified``, a PDF that passed
+`pdfverify`, and no blocking quality flag. Figures, tables and formulas never
+block the PDF (it carries the page images); they go to the review queue for the
+text/summary stage.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from . import pdfverify
+from .review import build_review_queue
+from .util import read_json, read_jsonl
+
+BLOCKING = {
+    "printed_page_gap", "printed_page_repeat", "printed_page_backwards", "duplicate_page", "extra_pages",
+    "near_duplicate_neighbours", "order_unverified", "ink_without_text", "near_empty_ocr", "image_unreadable",
+    "blurred_photo", "dark_photo", "journal_truncated", "possible_duplicate_photo",
+}
+ROUTE_INFO_ONLY = {"pdf": {"printed_page_gap", "printed_page_repeat", "printed_page_backwards", "extra_pages",
+                           "duplicate_page", "near_duplicate_neighbours"}}
+LOW_CONF_PAGE_SHARE = 0.02   # more than 2 % unreadable pages blocks
+
+
+def capture_completeness(pl) -> dict:
+    b = pl.book
+    cap = b.m.get("capture", {})
+    recs = read_jsonl(b.captures_journal)
+    evidence, problems = [], []
+    if cap.get("start", {}).get("verified"):
+        evidence.append("start: 'previous' changed nothing on the first screen")
+    else:
+        problems.append("start of book not proven")
+    proven = {"start", "backstep", "backstep-recovered", "backstep-resume", "location"}
+    unproven = [r["seq"] for r in recs if r["verified"] not in proven]
+    if unproven:
+        problems.append(f"{len(unproven)} screen(s) committed without adjacency proof (verify_mode={cap.get('verify_mode')})")
+    else:
+        evidence.append(f"all {len(recs)} adjacencies proven by back-step navigation")
+    end = cap.get("end") or {}
+    if end.get("verified"):
+        evidence.append(f"end: 'next' changed nothing {end.get('next_noop_presses')}x while 'previous' worked")
+    else:
+        problems.append("end of book not proven")
+    recovered = [s for s in b.m["suspects"] if s["kind"] == "multi_advance"]
+    if recovered:
+        evidence.append(f"{len(recovered)} multi-screen turn(s) detected and the skipped screens recovered")
+    status = "verified" if not problems else ("heuristic" if recs else "failed")
+    return {"status": status, "evidence": evidence, "problems": problems, "screens": len(recs),
+            "scope": "every screen the reader app navigates through, in its own order; content the reader does not "
+                     "display (e.g. a sample's missing chapters) cannot be detected"}
+
+
+def photo_completeness(pl, ana: dict) -> dict:
+    seq = ana["book"]["printed_sequence"]
+    opts = pl.book.m["options"]
+    evidence, problems = [], []
+    nums = [p["printed_num"] for p in ana["pages"] if p.get("printed_kind") == "arabic" and p.get("printed_num") is not None]
+    if not nums:
+        return {"status": "heuristic", "evidence": [], "problems": ["no printed page numbers were read; order and completeness rest on capture order"]}
+    if seq["gaps"]:
+        problems.append(f"printed page numbers have {len(seq['gaps'])} gap(s)")
+    if seq["repeats"] or seq["backwards"]:
+        problems.append("printed page numbers repeat or go backwards")
+    evidence.append(f"printed pages {min(nums)}–{max(nums)} read on {len(nums)} page(s)")
+    exp = opts.get("expected_printed_range")
+    if exp:
+        lo, hi = int(exp[0]), int(exp[1])
+        if min(nums) > lo or max(nums) < hi:
+            problems.append(f"expected printed pages {lo}–{hi}, saw {min(nums)}–{max(nums)}")
+        else:
+            evidence.append(f"covers the expected printed range {lo}–{hi}")
+    status = "failed" if any("gap" in p or "repeat" in p or "expected" in p for p in problems) else (
+        "verified" if exp else "heuristic")
+    if status == "heuristic":
+        problems.append("ends of the book unproven: set expected_printed_range in the job to verify first/last pages")
+    return {"status": status, "evidence": evidence, "problems": problems}
+
+
+def evaluate(pl) -> dict:
+    b = pl.book
+    idx = pl.pages_index()
+    ana = read_json(b.output_dir / "analysis.json") or {"pages": [], "book": {"flags": [], "printed_sequence": {}}}
+    route = idx["route"]
+    if route == "epub":
+        return evaluate_epub(pl, idx)
+    if route == "pdf":
+        n_src = b.m["stages"]["acquire"].get("pdf_info", {}).get("pages")
+        comp = {"status": "verified" if n_src == len(idx["pages"]) else "failed",
+                "evidence": [f"source PDF pages preserved: {n_src}"], "problems": [] if n_src == len(idx["pages"]) else ["page count mismatch"]}
+    elif route == "photos":
+        comp = photo_completeness(pl, ana)
+    else:
+        comp = capture_completeness(pl)
+    # PDF verification
+    pdf_path = Path(b.m["pdf"]["path"])
+    title, author = pl.title_author()
+    if route == "pdf":
+        pdf_rep = verify_preserved_pdf(pl, pdf_path, title, author)
+    else:
+        pdf_rep = pdfverify.verify_pdf(pdf_path, pl._pdf_pages(), title, author)
+    # Quality gate
+    blocking: list[str] = []
+    info_only = ROUTE_INFO_ONLY.get(route, set())
+    page_flags = [f for p in ana["pages"] for f in p["flags"]]
+    all_flags = page_flags + ana["book"]["flags"] + [s for s in b.m["suspects"] if s.get("stage") == "acquire"]
+    for f in all_flags:
+        if f["kind"] in BLOCKING and f["kind"] not in info_only and f.get("severity") in ("review", "error"):
+            blocking.append(f"{f['kind']}" + (f" (page {f.get('page')})" if f.get("page") else "") + f": {f['detail']}")
+    lowp = [p["page"] for p in ana["pages"] if any(f["kind"] == "low_confidence_page" for f in p["flags"])]
+    if lowp and len(lowp) > max(1, LOW_CONF_PAGE_SHARE * len(ana["pages"])):
+        blocking.append(f"{len(lowp)} page(s) with low OCR confidence (first: {lowp[:5]})")
+    if comp["status"] != "verified":
+        blocking.insert(0, f"completeness {comp['status']}: " + "; ".join(comp["problems"]))
+    if not pdf_rep["ok"]:
+        blocking.insert(0, "PDF verification failed: " + "; ".join(pdf_rep["problems"][:3]))
+    queue = build_review_queue(pl, ana)
+    decision = "PDF_READY" if not blocking else "NEEDS_REVIEW"
+    return {"decision": decision, "completeness": comp, "pdf": pdf_rep, "blocking": blocking,
+            "review_queue": queue, "route": route,
+            "flag_counts": _counts(all_flags)}
+
+
+def _counts(flags):
+    c: dict[str, int] = {}
+    for f in flags:
+        c[f["kind"]] = c.get(f["kind"], 0) + 1
+    return c
+
+
+def verify_preserved_pdf(pl, pdf_path: Path, title: str, author: str) -> dict:
+    """Checks for a preserved/cleaned/repaired source PDF."""
+    import random
+    from .routes import pdf_source
+    from . import native
+    from .util import run
+    problems, checks = [], {}
+    idx = pl.pages_index()
+    info = pdf_source.inspect_pdf(pdf_path)
+    checks["pages"] = info["pages"]
+    if info["pages"] != len(idx["pages"]):
+        problems.append("page count changed")
+    checks["markup_remaining"] = info["markup"]
+    if info["markup"]:
+        problems.append(f"markup annotations remain: {info['markup']}")
+    base_info = pdf_source.inspect_pdf(pl.absp(idx["base_pdf"]))
+    changed = [i + 1 for i, (a, c) in enumerate(zip(base_info["content_hashes"], info["content_hashes"])) if a != c]
+    need = set(idx.get("need_ocr", []))
+    unexpected = [p for p in changed if p not in need]
+    checks["content_changed_pages"] = changed[:50]
+    if idx["mode"] != "rebuild" and unexpected:
+        problems.append(f"page content changed on pages {unexpected[:10]}")
+    q = run(["qpdf", "--check", str(pdf_path)], timeout=600, check=False)
+    checks["qpdf_check"] = {"exit": q.returncode, "tail": q.stdout.strip().splitlines()[-1:] if q.stdout else []}
+    if q.returncode == 2:
+        problems.append("qpdf --check reports errors")
+    # Two independent extractions agree per page
+    a = pdfverify.pdftotext_pages(pdf_path)
+    bpages = pdfverify.pypdf_pages(pdf_path)
+    content = [(i + 1, pdfverify.content_overlap(x, y), pdfverify.similarity(x, y))
+               for i, (x, y) in enumerate(zip(a, bpages)) if len(pdfverify.letters(x)) > 40]
+    checks["second_extraction"] = {
+        "pages_compared": len(content),
+        "content_min": round(min(c for _, c, _ in content), 4) if content else None,
+        "content_mean": round(sum(c for _, c, _ in content) / len(content), 4) if content else None,
+        "order_differs_pages": [p for p, _, o in content if o < 0.95][:50],
+        "content_differs_pages": [(p, round(c, 3)) for p, c, _ in content if c < 0.97][:50],
+    }
+    bad = [p for p, c, _ in content if c < 0.97]
+    if bad:
+        problems.append(f"pdftotext and pypdf extract different content on {len(bad)} page(s): {bad[:10]}")
+    # Text exists on every inked page
+    textless = [i + 1 for i, t in enumerate(a) if len(pdfverify.letters(t)) < 10 and not idx["pages"][i].get("blank")]
+    checks["inked_pages_without_text"] = textless[:50]
+    if textless:
+        problems.append(f"{len(textless)} inked page(s) still have no text layer: {textless[:10]}")
+    # PDFKit opens it and finds sampled words on the right pages
+    rng = random.Random(3)
+    # Whole words from the middle of lines only: a word the book hyphenates across a
+    # line break is legitimately not findable as one word in Preview.
+    cand = []
+    for e in idx["pages"]:
+        o = pl.ocr_for(e)
+        if not o:
+            continue
+        for ln in o["lines"]:
+            ws = ln.get("words") or []
+            for w in ws[1:-1]:
+                t = w["text"]
+                if len(t) >= 8 and t.isalpha():
+                    cand.append((e["index"], t))
+    sample = rng.sample(cand, min(12, len(cand)))
+    try:
+        res = native.pdfcheck(pdf_path, [w for _, w in sample])
+        found = {f["query"]: f["pages"] for f in res["finds"]}
+        miss = [(p, w) for p, w in sample if p not in found.get(w, [])]
+        checks["pdfkit"] = {"page_count": res["page_count"], "title": res["title"], "author": res["author"],
+                            "search_missed": miss}
+        if miss:
+            problems.append(f"PDFKit search missed {len(miss)} sampled word(s)")
+        if res["page_count"] != info["pages"]:
+            problems.append("PDFKit page count differs")
+    except Exception as e:
+        problems.append(f"PDFKit could not open the PDF: {e}")
+    checks["metadata"] = {"title": info["docinfo"].get("Title", ""), "author": info["docinfo"].get("Author", "")}
+    if title and info["docinfo"].get("Title") != title:
+        problems.append("title metadata not set")
+    return {"ok": not problems, "checks": checks, "problems": problems}
+
+
+def evaluate_epub(pl, idx: dict) -> dict:
+    """EPUB: complete = every spine file present and parsed, every contents entry resolves,
+    and a second, independent extraction (textutil) agrees on each spine item's letters."""
+    from .routes import epub_source
+    b = pl.book
+    data = read_json(b.root / "work" / "epub_text.json")
+    problems, evidence = [], []
+    per = []
+    for i, (bl, sec) in enumerate(zip(data["blocks"], data["second"]), 1):
+        first = " ".join(t for _, t in bl)
+        if len(pdfverify.letters(first)) < 20 and len(pdfverify.letters(sec)) < 20:
+            continue
+        per.append((i, round(pdfverify.content_overlap(first, sec), 4)))
+    low = [(i, c) for i, c in per if c < 0.97]
+    if low:
+        problems.append(f"second extraction disagrees on {len(low)} spine item(s): {low[:5]}")
+    else:
+        evidence.append(f"second extraction agrees on all {len(per)} text-bearing spine items")
+    if idx.get("toc_unresolved"):
+        problems.append(f"{len(idx['toc_unresolved'])} contents entries do not resolve: {idx['toc_unresolved'][:3]}")
+    else:
+        evidence.append(f"all {idx.get('toc_entries', 0)} contents entries resolve to spine files")
+    art = b.m["artifacts"].get("permanent_source", {})
+    if art and art.get("sha256") and art["sha256"] == __import__("bookcap.util", fromlist=["sha256_file"]).sha256_file(art["path"]):
+        evidence.append("EPUB preserved; artifact hash recorded")
+    comp = {"status": "verified" if not problems else "failed", "evidence": evidence, "problems": problems}
+    blocking = [] if not problems else ["completeness failed: " + "; ".join(problems)]
+    return {"decision": "PDF_READY" if not blocking else "NEEDS_REVIEW", "completeness": comp,
+            "pdf": {"ok": not problems, "checks": {"second_extraction": per[:300]}, "problems": problems},
+            "blocking": blocking, "review_queue": {"items": 0, "est_tokens": 0, "within_budget": True, "by_kind": {}},
+            "route": "epub", "flag_counts": {}}

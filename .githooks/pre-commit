@@ -1,0 +1,3 @@
+#!/bin/sh
+# Leak guard: no book content, personal reading data, images, PDFs or secrets in Git.
+exec python3 -I "$(git rev-parse --show-toplevel)/tools/check_no_content.py" --staged

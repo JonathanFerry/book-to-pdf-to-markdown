@@ -1,0 +1,68 @@
+# Testing: what is proven and what stays heuristic
+
+Run: `.venv/bin/python -m unittest discover -s tests -t .` (47 tests, about one minute on an M-series
+Mac; the OCR/PDF tests need macOS Vision and PDFKit; CI on Linux runs the leak guard and the
+platform-independent tests). Every fixture (page images, PDFs, photos) is generated at run time.
+
+## The capture engine against a fault-injecting simulator
+
+`bookcap/capture/sim.py` models a reader app on a virtual clock. A test passes only if the engine
+commits **exactly** the book's screens, once each, in order, with start and end proven — or stops
+(PAUSED/SKIPPED) without claiming completion.
+
+| # (brief) | Test | What it proves |
+|---|---|---|
+| 1 | `test_01_normal_capture` | every screen once, in order; all adjacencies proven by back-step |
+| 2 | `test_02_turn_does_not_advance` | dropped key presses are retried one at a time; nothing lost or doubled |
+| 3 | `test_03_turn_advances_too_far` | 2- and 3-screen jumps are detected and the skipped screens recovered in order |
+| 4 | `test_04_duplicate_screenshot_never_committed_twice` | an unchanged screen is never stored as a second page |
+| 5 | `test_05_missing_page_cannot_pass_silently` | a jump beyond repair pauses; only the contiguous prefix is committed |
+| 6 | `test_06_delayed_transition_and_loading_placeholder` | slow renders, white placeholders and an animated spinner are waited out, never committed |
+| 7 | `test_07_focus_loss` | focus loss: one re-activation then continue, or pause; keys never go elsewhere |
+| 8 | `test_08_crash_mid_capture_then_resume`, `test_08b_…` | process death during a press, a screenshot, or between file rename and journal append loses nothing; resume completes exactly |
+| 9 | `test_09_resume_when_reader_moved`, `test_09b_…` | resume finds the position when the reader was moved ahead or back; pauses with a recovery target when it is far away |
+| 10 | `test_10_false_end_of_book`, `10b`, `10c` | a frozen reader pauses (not "end"); a reader reporting "6 of 14" contradicts an apparent end; distinct look-alike pages that satisfy **upstream's** end rule are all captured |
+| 11 | `test_11_legitimate_blank_or_repeated_pages` | blank pages don't end the book; an exactly repeated page is kept when the reader reports positions |
+| 12 | `test_12_corrupted_screenshot`, `12b` | truncated screenshots are retaken; persistent failure pauses; a damaged committed file is detected by hash on resume and re-captured |
+| — | `TestGuards` | protected/black windows are SKIPPED; resize restored or paused; lock and quit pause; the screen limit never means "complete"; mid-book start is rewound; the screen-equality metric separates text pages |
+
+## OCR, visuals, PDFs, routes, batch
+
+| # | Test | What it proves |
+|---|---|---|
+| — | `test_clean_page_accuracy` | Vision CER < 1 % on a clean synthetic page; header/page number recognised |
+| 13 | `test_13_low_confidence_page_is_flagged` | a degraded page is flagged for review, not passed off as text |
+| 14 | `test_14_table_and_diagram_are_flagged_for_image_review` | a table and a causal diagram are flagged; the diagram region is located; the caption is not taken as the figure |
+| — | `test_two_column_reading_order` | columns are read in order |
+| 15 | `test_15_…`, `15b`, `15c` | photos in wrong name/time order, one camera-rotated, a two-page spread, a re-shot duplicate: order from printed page numbers, rotation applied, spread split, duplicate dropped and recorded; a missing photo is caught; without an expected range the book is NEEDS_REVIEW |
+| 16 | `test_16_searchable_pdf_generation_and_extraction` | poppler, pypdf and PDFKit each extract every page's text (≥ 0.97 similarity, CER < 2 % against the drawn text); PDFKit search hits the right page; word boxes match; renders equal the source images; labels and metadata correct; qpdf clean |
+| — | `test_scrambled_pages_are_detected` | a PDF whose pages are out of order is caught |
+| — | `TestPDFRoute` | route A preserves page content byte for byte, strips reader markup (keeps links), repairs image-only pages, skips encrypted PDFs |
+| 17 | `test_17_rerun_is_idempotent` | a finished book reruns with no OCR and no stage re-run; a deleted PDF is rebuilt byte-identically |
+| — | `test_crash_during_capture_then_rerun_resumes` | resume through the whole pipeline after a mid-capture kill |
+| 18 | `test_18_batch_with_one_failed_book` | one corrupt source fails, three books complete, the status files say so, a rerun skips finished books |
+| — | approval / duplicates / retries | unapproved batches don't run; duplicate jobs are refused; transient failures back off exponentially (bounded) and persistent ones end FAILED |
+| — | `TestManifest` | torn journal tails dropped, corrupt middles refused, atomic writes leave no partial file, legal transitions only, one process per book |
+| — | `TestLeakGuard` | PDFs, images, manifests, journals, tokens, denylisted strings and fingerprinted book text are refused |
+
+## Failures these tests found in this implementation (and fixed)
+
+* Per-word text matrices made PDFKit split slightly tilted OCR lines into reversed one-word lines
+  (found by a randomized fixture; text layer now writes one run per line).
+* A 0.05 % "same screen" tolerance merged distinct pages differing only in a caption and declared a
+  one-screen book complete (test 10c); a 40-grey-level pixel tolerance accepted a grey loading
+  placeholder for a white blank page (pilot). Tolerance is now bit-level with a caret allowance.
+* The printed-page resolver hid a missing page by out-voting the pages before the gap (test 15b).
+* A dropped key during verification, focus loss during verification and placeholders during the
+  return step (tests 2, 6, 7).
+
+## What remains heuristic or unproven
+
+* **The simulator is a model.** It cannot reproduce every behaviour of Apple Books (e.g. its exact
+  animations, iCloud loading, overlays). The live Apple Books pilot is the check for that; see
+  PILOT_AND_ACCEPTANCE.md.
+* Reading order on complex layouts, header/footer detection, table/figure/formula detection,
+  footnote detection and chapter headings are heuristics; they flag, they do not prove.
+* OCR continuity across page boundaries is not used as proof of completeness anywhere.
+* The book-text leak check samples 1 in 16 ten-word shingles: long passages are caught with
+  near certainty, a short quotation may not be.

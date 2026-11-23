@@ -1,0 +1,4 @@
+#!/bin/bash
+# personal-book-capture command. Uses the repo's own virtualenv.
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+exec "$ROOT/.venv/bin/python" -m bookcap.cli "$@"

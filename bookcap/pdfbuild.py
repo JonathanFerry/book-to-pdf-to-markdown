@@ -1,0 +1,313 @@
+"""Searchable PDF assembly.
+
+Each page = the captured/photographed page image, full bleed, plus an
+invisible text layer (PDF text render mode 3) built from the OCR words. Text
+uses a generated glyphless TrueType font through a Type0/Identity-H font with
+a ToUnicode CMap, so any BMP character round-trips through copy/paste and
+search, and spaces between words are real space characters (Quartz drops
+space glyphs from invisible text, which made extractors merge words; see
+docs/searchable-pdf.md). Each word is stretched (Tz) to its OCR box so
+selections highlight the visible word.
+
+The same text-layer writer repairs an existing PDF: `overlay_text_layer` adds
+invisible text to chosen pages of a *copy* and leaves page appearance and the
+original file untouched.
+"""
+
+from __future__ import annotations
+
+import io
+import math
+import zlib
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pikepdf
+from PIL import Image
+
+from .config import workspace_root
+from .util import atomic_copy
+
+FONT_NAME = "GlyphLessFont"
+_ASC, _DESC, _ADV = 800, -200, 500
+
+
+def glyphless_font_bytes() -> bytes:
+    """A two-glyph TrueType font whose glyphs are empty, 500 units wide."""
+    cache = workspace_root() / "cache" / "glyphless.ttf"
+    if cache.exists():
+        return cache.read_bytes()
+    from fontTools.fontBuilder import FontBuilder
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+
+    fb = FontBuilder(1000, isTTF=True)
+    fb.setupGlyphOrder([".notdef", "blank"])
+    fb.setupCharacterMap({0x20: "blank"})
+    empty = TTGlyphPen(None).glyph()
+    fb.setupGlyf({".notdef": empty, "blank": empty})
+    fb.setupHorizontalMetrics({".notdef": (_ADV, 0), "blank": (_ADV, 0)})
+    fb.setupHorizontalHeader(ascent=_ASC, descent=_DESC)
+    fb.setupNameTable({"familyName": FONT_NAME, "styleName": "Regular"})
+    fb.setupOS2(sTypoAscender=_ASC, sTypoDescender=_DESC, usWinAscent=_ASC, usWinDescent=-_DESC)
+    fb.setupPost()
+    buf = io.BytesIO()
+    fb.save(buf)
+    data = buf.getvalue()
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_bytes(data)
+    return data
+
+
+def _tounicode_cmap() -> bytes:
+    ranges = [f"<{hi:02X}00> <{hi:02X}FF> <{hi:02X}00>" for hi in range(256) if not (0xD8 <= hi <= 0xDF)]
+    blocks = []
+    for i in range(0, len(ranges), 100):
+        chunk = ranges[i:i + 100]
+        blocks.append(f"{len(chunk)} beginbfrange\n" + "\n".join(chunk) + "\nendbfrange")
+    return ("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
+            "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n"
+            "/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n"
+            "1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n" + "\n".join(blocks) +
+            "\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n").encode("ascii")
+
+
+def make_font(pdf: pikepdf.Pdf) -> pikepdf.Object:
+    font_file = pikepdf.Stream(pdf, glyphless_font_bytes())
+    descriptor = pdf.make_indirect(pikepdf.Dictionary(
+        Type=pikepdf.Name.FontDescriptor, FontName=pikepdf.Name(f"/{FONT_NAME}"), Flags=5,
+        FontBBox=[0, _DESC, _ADV, _ASC], ItalicAngle=0, Ascent=_ASC, Descent=_DESC, CapHeight=_ASC,
+        StemV=80, FontFile2=font_file))
+    cid2gid = pikepdf.Stream(pdf, zlib.compress(b"\x00\x01" * 65536, 9))
+    cid2gid.Filter = pikepdf.Name.FlateDecode
+    cidfont = pdf.make_indirect(pikepdf.Dictionary(
+        Type=pikepdf.Name.Font, Subtype=pikepdf.Name.CIDFontType2, BaseFont=pikepdf.Name(f"/{FONT_NAME}"),
+        CIDSystemInfo=pikepdf.Dictionary(Registry="Adobe", Ordering="Identity", Supplement=0),
+        FontDescriptor=descriptor, DW=_ADV, CIDToGIDMap=cid2gid))
+    tounicode = pikepdf.Stream(pdf, _tounicode_cmap())
+    return pdf.make_indirect(pikepdf.Dictionary(
+        Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type0, BaseFont=pikepdf.Name(f"/{FONT_NAME}"),
+        Encoding=pikepdf.Name("/Identity-H"), DescendantFonts=[cidfont], ToUnicode=tounicode))
+
+
+def _hex(text: str) -> str:
+    out = []
+    for ch in text:
+        cp = ord(ch)
+        if cp > 0xFFFF or 0xD800 <= cp <= 0xDFFF:
+            cp = 0xFFFD
+        out.append(f"{cp:04X}")
+    return "<" + "".join(out) + ">"
+
+
+def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FBC") -> tuple[str, int]:
+    """PDF operators drawing every OCR word invisibly inside its box.
+
+    Each OCR line is ONE text run: one text matrix at the line's start (rotated
+    only for a clearly skewed line, >= 1.5°), then per word a horizontal scale
+    (Tz) that makes the word plus its trailing space span exactly to the next
+    word, and a TJ offset for any remaining gap. PDF readers group a line only
+    when it is one continuous run; per-word matrices made PDFKit split slightly
+    tilted lines into reversed one-word lines."""
+    W, H = float(ocr.get("width") or 1), float(ocr.get("height") or 1)
+    sx, sy = page_w / W, page_h / H
+    ops = ["BT", "3 Tr"]
+    nwords = 0
+    lift_k = -_DESC / 1000.0
+    for line in ocr.get("lines", []):
+        if line.get("exclude_from_text_layer"):
+            continue
+        lb = line.get("box") or [0, 0, 0, 0]
+        words = [w for w in (line.get("words") or [{"text": line.get("text", ""), "box": lb}]) if w.get("text")]
+        if not words:
+            continue
+        angle = 0.0
+        q = line.get("quad")
+        if q and len(q) == 8 and abs(q[4] - q[6]) > 1e-6:
+            a = -math.atan2((q[5] - q[7]) * sy, (q[4] - q[6]) * sx)
+            if abs(a) >= math.radians(1.5):
+                angle = a
+        c, s = math.cos(angle), math.sin(angle)
+        if angle:
+            fs = max(1.0, math.hypot((q[0] - q[6]) * sx, (q[1] - q[7]) * sy))
+            x_span = q[4] - q[6]
+            line_len = math.hypot((q[4] - q[6]) * sx, (q[5] - q[7]) * sy)
+            starts = [(w["box"][0] - q[6]) / x_span * line_len for w in words]
+            ends = [(w["box"][0] + w["box"][2] - q[6]) / x_span * line_len for w in words]
+            ox, oy = q[6] * sx, page_h - q[7] * sy
+            ox, oy = ox - s * lift_k * fs, oy + c * lift_k * fs
+        else:
+            fs = max(1.0, lb[3] * sy)
+            ox = words[0]["box"][0] * sx
+            oy = page_h - (lb[1] + lb[3]) * sy + lift_k * fs
+            starts = [w["box"][0] * sx - ox for w in words]
+            ends = [(w["box"][0] + w["box"][2]) * sx - ox for w in words]
+        if any(b < a - 0.5 for a, b in zip(starts, starts[1:])):
+            order = sorted(range(len(words)), key=lambda i: starts[i])
+            words = [words[i] for i in order]
+            starts = [starts[i] for i in order]
+            ends = [ends[i] for i in order]
+        parts = [f"{font_res} {fs:.3f} Tf {c:.5f} {s:.5f} {-s:.5f} {c:.5f} {ox:.3f} {oy:.3f} Tm"]
+        pen = 0.0
+        for k, w in enumerate(words):
+            last = k == len(words) - 1
+            text = w["text"] if last else w["text"] + " "
+            start = starts[k]
+            span = (starts[k + 1] - start) if not last else (ends[k] - start)
+            if span <= 0.5:
+                span = max(0.5, ends[k] - start)
+            tz = 100.0 * span / (len(text) * _ADV / 1000.0 * fs)
+            th = tz / 100.0
+            gap = start - pen
+            adj = -gap * 1000.0 / (fs * th) if abs(gap) > 0.01 else 0.0
+            parts.append(f"{tz:.3f} Tz [{adj:.2f} {_hex(text)}] TJ")
+            pen = start + span
+            nwords += 1
+        ops.append(" ".join(parts))
+    ops.append("ET")
+    return "\n".join(ops) + "\n", nwords
+
+
+def _image_stream(pdf: pikepdf.Pdf, path: Path, jpeg_quality: float) -> tuple[pikepdf.Stream, int, int]:
+    with Image.open(path) as im:
+        im.load()
+        if im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+        if im.mode == "RGB":
+            # Store as greyscale when the page carries no colour (smaller, same look).
+            small = im.resize((max(1, im.width // 8), max(1, im.height // 8)))
+            px = small.getdata()
+            if max((max(p) - min(p)) for p in px) < 12:
+                im = im.convert("L")
+        buf = io.BytesIO()
+        im.save(buf, format="JPEG", quality=int(round(jpeg_quality * 100)), optimize=True)
+        w, h, mode = im.width, im.height, im.mode
+    st = pikepdf.Stream(pdf, buf.getvalue())
+    st.Type = pikepdf.Name.XObject
+    st.Subtype = pikepdf.Name.Image
+    st.Width, st.Height = w, h
+    st.ColorSpace = pikepdf.Name.DeviceGray if mode == "L" else pikepdf.Name.DeviceRGB
+    st.BitsPerComponent = 8
+    st.Filter = pikepdf.Name.DCTDecode
+    return st, w, h
+
+
+def build_searchable_pdf(out: Path, pages: list[dict], title: str, author: str, *, subject: str = "",
+                         keywords: str = "", jpeg_quality: float = 0.82, page_labels: list[tuple[int, str, int]] | None = None,
+                         outline: list[tuple[str, int]] | None = None, extra_info: dict | None = None,
+                         created: str | None = None) -> dict:
+    """pages: [{"image": Path, "ocr": dict|None, "dpi": float}]. Written atomically."""
+    pdf = pikepdf.new()
+    font = make_font(pdf)
+    report = []
+    for i, p in enumerate(pages):
+        img, iw, ih = _image_stream(pdf, Path(p["image"]), jpeg_quality)
+        dpi = float(p.get("dpi") or 144)
+        pw, ph = iw * 72.0 / dpi, ih * 72.0 / dpi
+        content = f"q {pw:.3f} 0 0 {ph:.3f} 0 0 cm /Im0 Do Q\n"
+        nwords = 0
+        if p.get("ocr"):
+            ocr = dict(p["ocr"])
+            # OCR coordinates are in the OCR image's pixels; it may differ from the stored image size.
+            ops, nwords = text_layer_ops(ocr, pw, ph)
+            content += ops
+        page = pikepdf.Dictionary(
+            Type=pikepdf.Name.Page, MediaBox=[0, 0, round(pw, 3), round(ph, 3)],
+            Resources=pikepdf.Dictionary(XObject=pikepdf.Dictionary(Im0=img), Font=pikepdf.Dictionary(FBC=font)),
+            Contents=pikepdf.Stream(pdf, content.encode("latin-1")))
+        pdf.pages.append(pikepdf.Page(page))
+        report.append({"page": i + 1, "words": nwords, "width_pt": round(pw, 2), "height_pt": round(ph, 2)})
+    _finish(pdf, title, author, subject, keywords, page_labels, outline, extra_info, created)
+    tmp = out.with_name(f".{out.name}.tmp")
+    # Same inputs -> same bytes (fixed dates, deterministic /ID), so reruns are verifiable.
+    pdf.save(tmp, compress_streams=True, object_stream_mode=pikepdf.ObjectStreamMode.generate, deterministic_id=True)
+    pdf.close()
+    tmp.replace(out)
+    return {"pages": report, "bytes": out.stat().st_size}
+
+
+def _finish(pdf, title, author, subject, keywords, page_labels, outline, extra_info, created=None) -> None:
+    when = datetime.now(timezone.utc)
+    if created:
+        try:
+            when = datetime.strptime(created, "%Y-%m-%dT%H:%M:%S%z")
+        except ValueError:
+            pass
+    now = when.astimezone(timezone.utc).strftime("D:%Y%m%d%H%M%SZ")
+    pdf.docinfo["/Title"] = title
+    pdf.docinfo["/Author"] = author
+    if subject:
+        pdf.docinfo["/Subject"] = subject
+    if keywords:
+        pdf.docinfo["/Keywords"] = keywords
+    pdf.docinfo["/Creator"] = "personal-book-capture"
+    pdf.docinfo["/Producer"] = f"pikepdf {pikepdf.__version__}"
+    pdf.docinfo["/CreationDate"] = now
+    for k, v in (extra_info or {}).items():
+        pdf.docinfo[f"/{k}"] = str(v)
+    with pdf.open_metadata(set_pikepdf_as_editor=False, update_docinfo=False) as meta:
+        meta["dc:title"] = title
+        meta["dc:creator"] = [author] if author else []
+        meta["xmp:CreatorTool"] = "personal-book-capture"
+        meta["xmp:CreateDate"] = when.isoformat()
+    pdf.Root.ViewerPreferences = pikepdf.Dictionary(DisplayDocTitle=True)
+    if page_labels:
+        nums = []
+        for start_index, style, start_number in page_labels:
+            d = pikepdf.Dictionary()
+            if style:
+                d.S = pikepdf.Name(f"/{style}")
+            d.St = start_number
+            nums += [start_index, d]
+        pdf.Root.PageLabels = pikepdf.Dictionary(Nums=nums)
+    if outline:
+        with pdf.open_outline() as ol:
+            for title_text, page_index in outline:
+                ol.root.append(pikepdf.OutlineItem(title_text[:120], page_index))
+
+
+def page_labels_from_printed(printed: list[tuple[int | None, str | None]]) -> list[tuple[int, str, int]]:
+    """Build /PageLabels ranges from per-page (number, kind) where a page's number
+    continues the previous one; unnumbered stretches get plain labels."""
+    labels: list[tuple[int, str, int]] = []
+    prev = None
+    for i, (num, kind) in enumerate(printed):
+        style = "D" if kind == "arabic" else ("r" if kind == "roman" else None)
+        if num is None:
+            # an unnumbered page continues the running sequence if one exists
+            if prev and prev[1] in ("D", "r"):
+                prev = (i, prev[1], prev[2] + 1)
+                continue
+            if prev is None or prev[1] is not None:
+                labels.append((i, None, i + 1))
+            prev = (i, None, i + 1)
+            continue
+        if prev and prev[1] == style and prev[2] + 1 == num:
+            prev = (i, style, num)
+            continue
+        labels.append((i, style, num))
+        prev = (i, style, num)
+    return [(a, b or "", c) for a, b, c in labels]
+
+
+def overlay_text_layer(src: Path, out: Path, page_ocr: dict[int, dict]) -> dict:
+    """Copy `src` to `out` and add invisible text to the 0-based pages in
+    `page_ocr` (OCR coordinates relative to each page's rendered image)."""
+    atomic_copy(src, out)
+    with pikepdf.open(out, allow_overwriting_input=True) as pdf:
+        font = make_font(pdf)
+        added = 0
+        for idx, ocr in page_ocr.items():
+            page = pdf.pages[idx]
+            x0, y0, x1, y1 = [float(v) for v in page.mediabox]
+            ops, n = text_layer_ops(ocr, x1 - x0, y1 - y0, font_res="/FBC")
+            if x0 or y0:
+                ops = f"q 1 0 0 1 {x0} {y0} cm\n{ops}Q\n"
+            page.obj.Resources = page.obj.get("/Resources", pikepdf.Dictionary())
+            fonts = page.obj.Resources.get("/Font", pikepdf.Dictionary())
+            fonts.FBC = font
+            page.obj.Resources.Font = fonts
+            page.contents_add(pikepdf.Stream(pdf, ("q\n" + ops + "Q\n").encode("latin-1")), prepend=False)
+            added += n
+        pdf.save(out.with_name(f".{out.name}.tmp"))
+    out.with_name(f".{out.name}.tmp").replace(out)
+    return {"pages": len(page_ocr), "words": added}
