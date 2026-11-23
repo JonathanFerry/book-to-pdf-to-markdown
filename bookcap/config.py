@@ -1,8 +1,9 @@
 """Workspace location and safety limits.
 
-The workspace (default ~/BookCapture, override with BOOKCAP_HOME) holds every
-book-derived file: captures, OCR, manifests, PDFs, logs. It is deliberately
-outside the Git repository. Limits come from <workspace>/config.toml when
+The workspace holds every book-derived file: captures, OCR, manifests, PDFs,
+logs. By default it is the `workspace` folder next to this repository
+(book-notes/book-capture/workspace), deliberately outside the Git repository;
+BOOKCAP_HOME overrides it. Limits come from <workspace>/config.toml when
 present; every key is optional.
 """
 
@@ -17,7 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def workspace_root() -> Path:
-    return Path(os.environ.get("BOOKCAP_HOME", str(Path.home() / "BookCapture"))).expanduser()
+    return Path(os.environ.get("BOOKCAP_HOME", str(REPO_ROOT.parent / "workspace"))).expanduser()
 
 
 @dataclass

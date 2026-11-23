@@ -10,7 +10,7 @@ Personal project. Read README.md, then docs/ARCHITECTURE.md before changing code
   (`tools/check_no_content.py`) enforce this; never bypass them (`--no-verify` is forbidden).
   Tests generate their fixtures at run time.
 - **No uploads** to Google Drive unless Jonathan authorizes the specific upload; `uploads_enabled`
-  stays false in `~/BookCapture/config.toml` otherwise.
+  stays false in `~/Documents/context/book-notes/book-capture/workspace/config.toml` otherwise.
 - **No circumvention**: no DRM removal, no bypass of protected windows or platform controls, no
   stealth automation. A blocked title is SKIPPED with a reason.
 - **Never claim completeness a check did not prove.** Heuristics flag; they never upgrade a book to

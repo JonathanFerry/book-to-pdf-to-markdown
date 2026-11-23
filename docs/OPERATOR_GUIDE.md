@@ -1,7 +1,7 @@
 # Operator guide
 
 Everything you type, in one place. All commands are `bin/bookcap …` from the repository folder
-(`~/dev/personal-book-capture`). `<book>` is the book id that `add-…` prints; any unique prefix
+(`~/Documents/context/book-notes/book-capture/personal-book-capture`). `<book>` is the book id that `add-…` prints; any unique prefix
 works (e.g. the first few words of the title).
 
 ## What you do by hand, and what runs unattended
@@ -43,12 +43,12 @@ bin/bookcap add-books --title "Title as shown in Books" --author "…" \
 
 ```bash
 bin/bookcap run <book>        # does every remaining stage; safe to repeat
-bin/bookcap status            # table of all books (also ~/BookCapture/status.md / status.json)
+bin/bookcap status            # table of all books (also ~/Documents/context/book-notes/book-capture/workspace/status.md / status.json)
 bin/bookcap show <book>       # one book's stages, flags and artifacts
 bin/bookcap resume <book>     # after you fixed the cause of a PAUSED (or FAILED) book
 ```
 
-A paused book has `~/BookCapture/books/<book>/RECOVERY.md` saying exactly what to do. For a capture
+A paused book has `~/Documents/context/book-notes/book-capture/workspace/books/<book>/RECOVERY.md` saying exactly what to do. For a capture
 that lost its place it also has `RECOVERY_TARGET.png`: open the book at (or near) that screen and
 resume; the engine finds its position by itself.
 
@@ -67,7 +67,7 @@ bin/bookcap check-pdf "/any/file.pdf" --find word1 word2   # independent text-la
 
 ```bash
 bin/bookcap show <book>                         # see why it is NEEDS_REVIEW
-open ~/BookCapture/books/<book>/output/order-preview.html   # photos: inferred order
+open ~/Documents/context/book-notes/book-capture/workspace/books/<book>/output/order-preview.html   # photos: inferred order
 bin/bookcap accept <book> --note "checked pages 1-10 and the gap at p. 88 is a blank"   # after checking
 bin/bookcap review export <book> --max-tokens 100000         # uncertain regions -> agent batches
 bin/bookcap review import <book> results.json                # guarded merge of agent results
@@ -79,14 +79,14 @@ process a batch file. Imports reject invented or over-long text.
 ### Batches
 
 ```bash
-cp examples/batch.example.toml ~/BookCapture/batch-1.toml   # edit; set approved = true when ready
-bin/bookcap batch add ~/BookCapture/batch-1.toml
+cp examples/batch.example.toml ~/Documents/context/book-notes/book-capture/workspace/batch-1.toml   # edit; set approved = true when ready
+bin/bookcap batch add ~/Documents/context/book-notes/book-capture/workspace/batch-1.toml
 bin/bookcap batch run batch-1
 bin/bookcap batch list
 ```
 
 Limits (concurrency, retries, timeouts, disk, batch size, AI token budget) are in
-`~/BookCapture/config.toml` under `[limits]`; defaults in `bookcap/config.py`.
+`~/Documents/context/book-notes/book-capture/workspace/config.toml` under `[limits]`; defaults in `bookcap/config.py`.
 
 ### Summary and Drive
 
@@ -108,6 +108,6 @@ encrypted, capture blocked, no authorization).
 
 ## Where files are
 
-`~/BookCapture/` (override with `BOOKCAP_HOME`): `books/<book>/output/` holds the searchable PDF,
+`~/Documents/context/book-notes/book-capture/workspace/` (override with `BOOKCAP_HOME`): `books/<book>/output/` holds the searchable PDF,
 `validation.json`, `analysis.json`, the derived full-text draft and the summary handoff;
 `captures/`, `pages/`, `ocr/` are the local processing cache. Nothing here is uploaded or committed.

@@ -14,10 +14,10 @@ Checks, in order:
 3. size: any file over 300 KB;
 4. secrets: tokens and private keys by pattern;
 5. local denylist (optional): literal strings, one per line, in
-   ~/BookCapture/leakguard/denylist.txt — e-mail addresses, names, Drive ids you never
+   <workspace>/leakguard/denylist.txt — e-mail addresses, names, Drive ids you never
    want in Git. Kept outside the repository on purpose;
 6. book text (optional): sampled 10-word shingles of your local book texts, built with
-   --build-fingerprints into ~/BookCapture/leakguard/shingles.txt. A passage of more
+   --build-fingerprints into <workspace>/leakguard/shingles.txt. A passage of more
    than ~150 words from any fingerprinted text is caught with near certainty; a short
    quotation may not be (documented limitation).
 
@@ -58,7 +58,10 @@ SECRET = [
 MAX_BYTES = 300_000
 SHINGLE_K = 10
 SAMPLE_MOD = 16
-GUARD_DIR = Path(os.environ.get("BOOKCAP_HOME", str(Path.home() / "BookCapture"))) / "leakguard"
+REPO = Path(__file__).resolve().parent.parent
+GUARD_DIR = Path(os.environ.get("BOOKCAP_HOME", str(REPO.parent / "workspace"))) / "leakguard"
+# Code folders are never fingerprinted as "book text" (they sit inside book-notes).
+NOT_BOOK_TEXT = [REPO, REPO.parent / "upstream-book-capture"]
 ALLOW_TEXT_FILES = {"LICENSE", "NOTICE.md"}
 
 
@@ -140,12 +143,24 @@ def check(files: list[tuple[str, bytes]]) -> list[str]:
     return problems
 
 
+def strip_generated(text: str) -> str:
+    """Drafts written by this tool (textexport) contain the tool's own boilerplate; keep only
+    the book text so the code that writes the boilerplate is not flagged as a leak."""
+    if 'method: "personal-book-capture' not in text[:3000]:
+        return text
+    text = re.sub(r"^---\n.*?\n---\n", "", text, flags=re.S)
+    text = re.sub(r"^\*Conventions of this machine draft.*?\*\n", "", text, flags=re.S | re.M)
+    return text.split("\n## Transcription notes")[0]
+
+
 def build_fingerprints(roots: list[Path]) -> int:
     GUARD_DIR.mkdir(parents=True, exist_ok=True)
     hs: set[int] = set()
     n = 0
     for root in roots:
         for p in root.rglob("*"):
+            if any(p.resolve().is_relative_to(x.resolve()) for x in NOT_BOOK_TEXT if x.exists()):
+                continue
             if p.suffix.lower() in (".md", ".txt") and p.is_file():
                 try:
                     t = p.read_text(encoding="utf-8", errors="replace")
@@ -153,7 +168,7 @@ def build_fingerprints(roots: list[Path]) -> int:
                     continue
                 if len(t) < 2000:
                     continue
-                hs.update(shingle_hashes(t))
+                hs.update(shingle_hashes(strip_generated(t)))
                 n += 1
     (GUARD_DIR / "shingles.txt").write_text("\n".join(str(h) for h in sorted(hs)) + "\n")
     print(f"fingerprinted {n} text file(s): {len(hs):,} sampled shingles -> {GUARD_DIR / 'shingles.txt'}")
@@ -163,7 +178,7 @@ def build_fingerprints(roots: list[Path]) -> int:
 def main(argv: list[str]) -> int:
     if "--build-fingerprints" in argv:
         roots = [Path(a).expanduser() for a in argv[argv.index("--build-fingerprints") + 1:]] or [
-            Path.home() / "Documents/context/book-notes", Path.home() / "BookCapture/books"]
+            Path.home() / "Documents/context/book-notes", GUARD_DIR.parent / "books"]
         return build_fingerprints([r for r in roots if r.exists()])
     if "--staged" in argv:
         files = staged_files()

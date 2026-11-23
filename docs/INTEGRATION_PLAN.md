@@ -56,7 +56,7 @@ modified. In the pilot (book A), 72 markup annotations on 71 pages were removed.
 
 ## 3. Google Drive
 
-Destinations (folder ids in `~/BookCapture/config.toml`, never in Git):
+Destinations (folder ids in `~/Documents/context/book-notes/book-capture/workspace/config.toml`, never in Git):
 
 * searchable book → `My Drive/Writings/Book Summaries/Read Books`, named `<Title> by <Author>.pdf`;
 * approved summary → `My Drive/Writings/Book Summaries`.
