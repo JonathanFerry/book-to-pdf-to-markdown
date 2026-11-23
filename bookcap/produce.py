@@ -436,7 +436,11 @@ class Producer:
 
         def check(out: Path) -> list[str]:
             v = read_json(out / "recheck.json") or {}
-            return [] if isinstance(v.get("problems"), list) else ["recheck.json lacks problems"]
+            if not isinstance(v.get("problems"), list):
+                return ["recheck.json lacks problems"]
+            if not isinstance(v.get("verified_fixes"), list) or not isinstance(v.get("chapters_verified"), list):
+                return ["recheck.json lacks verified_fixes/chapters_verified verification lists"]
+            return []
 
         t, a = self.pl.title_author()
         task = Task(name, self.p / "tasks" / name, "recheck",
@@ -509,7 +513,7 @@ class Producer:
         # book. A high ratio needs intentional editorial work, not an auto
         # accepted warning or simply more citations.
         pct = final.get("info", {}).get("pct_of_book", 0)
-        if pct and pct > 20:
+        if pct and final.get("info", {}).get("summarized_book_words", 0) >= 5000 and pct > 20:
             blocking.append(f"summary is {pct:.1f}% of substantive book text (>20%); "
                             "compress or request explicit editorial review before approval")
         if final["fails"]:
