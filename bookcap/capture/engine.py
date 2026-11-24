@@ -389,6 +389,15 @@ class CaptureEngine:
         }
         if links:
             rec["links"] = links
+        if links is not None or verified in ("start", "location", "backstep"):
+            fn = getattr(self.d, "page_text", None)
+            if fn:
+                try:
+                    txt = fn()
+                except Exception:
+                    txt = None
+                if txt:
+                    rec["page_text"] = txt
         append_jsonl(self.book.captures_journal, rec)
         self.records.append(rec)
         f.path = dst

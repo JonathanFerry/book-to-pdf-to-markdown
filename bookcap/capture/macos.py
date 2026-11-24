@@ -239,6 +239,24 @@ class MacReaderDriver:
         texts = [t.get("value") or t.get("description") or t.get("title") or "" for t in ax.get("texts", [])]
         return parse_location(texts)
 
+    def page_text(self) -> list[str] | None:
+        """The visible page's text as the reader exposes it (Apple Books keeps note references in it,
+        e.g. "all.1", where OCR drops the superscript). Running title and page label left out."""
+        w = self._win or self._target()
+        if not w:
+            return None
+        try:
+            ax = native.ax_texts(w["pid"], 400)
+        except Exception:
+            return None
+        title = (ax.get("window_title") or "").strip()
+        out = []
+        for t in ax.get("texts", []):
+            v = (t.get("value") or "").strip()
+            if v and v != title and not parse_location([v]) and v not in out:
+                out.append(v)
+        return out
+
     def links(self) -> list[dict]:
         """Links on the visible page, from the reader's accessibility tree: text, URL when the reader
         exposes one (Books does not), and the box in window points (top-left origin)."""
@@ -286,26 +304,24 @@ class MacReaderDriver:
         return "none"
 
     def _print_page_numbers(self) -> str:
-        """Default to the print edition's page numbers when the reader has a print page map for this
-        book: 'on' (switched on or already on), 'unavailable' (the menu item is disabled: no map),
-        or 'unknown'."""
+        """Whether the reader has a print page map for this book: 'available' or 'unavailable'
+        ('unknown' if it can't be read). Capture keeps the reader on its own (digital) page numbers,
+        which advance by exactly one per screen and so prove no screen was skipped; print labels
+        cover ranges and repeat, so they can't."""
         if not self.p.print_pages_menu:
             return "unknown"
         menu, item = self.p.print_pages_menu
-        ref = f'menu item "{item}" of menu 1 of menu bar item "{menu}" of menu bar 1'
         tell = f'tell application "System Events" to tell process "{self.p.app_name}" to '
-        res = run(["osascript", "-e", tell + f'get {{enabled, value of attribute "AXMenuItemMarkChar"}} of {ref}'],
-                  timeout=20, check=False)
+        ref = f'menu item "{item}" of menu 1 of menu bar item "{menu}" of menu bar 1'
+        res = run(["osascript", "-e", tell + f"get enabled of {ref}"], timeout=20, check=False)
         if res.returncode != 0:
             return "unknown"
-        parts = [x.strip() for x in res.stdout.split(",")]
-        if parts[0] != "true":
+        if res.stdout.strip() != "true":
             return "unavailable"
-        if len(parts) > 1 and parts[1] not in ("", "missing value"):
-            return "on"
-        ok = run(["osascript", "-e", tell + f"click {ref}"], timeout=20, check=False).returncode == 0
-        self.clock.sleep(1.0)
-        return "on" if ok else "unknown"
+        digital = f'menu item "Digital Book Page Numbers" of menu 1 of menu bar item "{menu}" of menu bar 1'
+        run(["osascript", "-e", tell + f"click {digital}"], timeout=20, check=False)
+        self.clock.sleep(0.8)
+        return "available"
 
     def normalize_view(self) -> dict:
         """Put the reader in a fixed, repeatable state before a fresh capture: default text size and a
