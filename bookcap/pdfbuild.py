@@ -254,11 +254,28 @@ def _norm_words(t: str) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", (t or "").lower()))
 
 
-def link_target(text: str, url: str, page_index: int, page_lines: list[list[str]]):
+def _close(key: str, line: str) -> bool:
+    """An OCR misread of the same heading: very similar letters, identical numbers ("IF TWERE YOU" is
+    "IF I WERE YOU"; "CHAPTER 2" is never "CHAPTER 1")."""
+    import difflib
+    return (abs(len(line) - len(key)) <= 4 and re.findall(r"\d+", key) == re.findall(r"\d+", line)
+            and difflib.SequenceMatcher(None, key, line).ratio() >= 0.85)
+
+
+def _line_hits(key: str, page_lines: list, exclude: int, fuzzy: bool) -> list[int]:
+    hits = [j for j, lines in enumerate(page_lines) if j != exclude and key in lines]
+    if hits or not fuzzy or len(key) < 8:
+        return hits
+    # OCR misreads a heading now and then ("IF TWERE YOU"): a close line counts
+    return [j for j, lines in enumerate(page_lines) if j != exclude and any(_close(key, ln) for ln in lines)]
+
+
+def link_target(text: str, url: str, page_index: int, page_lines: list, hubs: set | None = None):
     """('uri', url) | ('page', index) | None. A reader that hides hrefs (Apple Books) leaves only the link's
-    text: an address-shaped text is its own URL; otherwise the target is the page whose OCR has a line
-    equal to the text (a contents entry and its chapter heading), preferring the first page after the
-    link. Anything else has no recoverable target and is left unlinked rather than guessed."""
+    text. An address-shaped text is its own URL. Otherwise the target is a page with a line equal (or, for
+    an OCR misread, very close) to the text: from a contents page, the first such page after it; from a
+    heading that is itself a link (its text is on its own page), the contents page ("back to contents").
+    Anything else has no recoverable target here and is left unlinked rather than guessed."""
     if url and re.match(r"^(https?|mailto):", url, re.I):
         return ("uri", url)
     t = (text or "").strip()
@@ -269,9 +286,15 @@ def link_target(text: str, url: str, page_index: int, page_lines: list[list[str]
     key = _norm_words(t)
     if len(key) < 3:
         return None
-    hits = [j for j, lines in enumerate(page_lines) if j != page_index and key in lines]
+    hits = _line_hits(key, page_lines, page_index, fuzzy=True)
     if not hits:
         return None
+    hubs = hubs or set()
+    if page_index not in hubs and key in page_lines[page_index]:
+        back = [j for j in hits if j in hubs]
+        if back:
+            before = [j for j in back if j < page_index]
+            return ("page", before[-1] if before else back[0])
     after = [j for j in hits if j > page_index]
     return ("page", after[0] if after else hits[0])
 
@@ -334,21 +357,31 @@ def _ax_ref_candidates(pages: list[dict]) -> list[dict]:
                 for t in _norm_words(w.get("text", "")).split():
                     toks.append((t, li, w))
         norms = [t for t, _, _ in toks]
+        cursor = 0                                  # references are placed in reading order on the page
         for para in p.get("page_text") or []:
             for m in _AX_REF.finditer(para):
-                before = _norm_words(para[:m.start(2)]).split()[-3:]
-                key = (int(m.group(2)), " ".join(before), para[m.end():m.end() + 30])
-                if key in seen or not before:
+                ctx = _norm_words(para[:m.start(2)]).split()
+                key = (int(m.group(2)), " ".join(ctx[-3:]), para[m.end():m.end() + 30])
+                if key in seen or not ctx:
                     continue
-                for k in range(len(toks) - len(before) + 1):
-                    if norms[k:k + len(before)] == before:
-                        _, li, w = toks[k + len(before) - 1]
-                        x, y, ww, hh = w["box"]
-                        seen.add(key)
-                        # the link covers the word the number is attached to plus the number's space
-                        out.append({"page": i, "line": li, "n": int(m.group(2)), "box": [x, y, ww + hh * 0.6, hh],
-                                    "word": w["text"], "order": (i, li, x)})
+                # the longest context (6 words, down to 2) that occurs on the page after the previous
+                # reference: two references after the same words ("...am well pleased.") stay apart
+                hit = None
+                for n in (6, 5, 4, 3, 2):
+                    before = ctx[-n:]
+                    found = [k for k in range(cursor, len(toks) - len(before) + 1) if norms[k:k + len(before)] == before]
+                    if found:
+                        hit = (found[0], before)
                         break
+                if hit:
+                    k, before = hit
+                    _, li, w = toks[k + len(before) - 1]
+                    x, y, ww, hh = w["box"]
+                    seen.add(key)
+                    # the link covers the word the number is attached to plus the number's space
+                    out.append({"page": i, "line": li, "n": int(m.group(2)), "box": [x, y, ww + hh * 0.6, hh],
+                                "word": w["text"], "order": (i, li, x)})
+                    cursor = k + len(before)
     out.sort(key=lambda r: r["order"])
     return out
 
@@ -442,6 +475,10 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         annots.setdefault(i, []).append(a)
         placed.append({"page": i + 1, "text": text, "target": tgt[1] if tgt[0] == "uri" else tgt[1] + 1})
 
+    # contents pages: pages carrying many links (the contents, a list of chapters)
+    hubs = {i for i, p in enumerate(pages)
+            if sum(1 for ln in (p.get("links") or []) if not _NOTE_NUM.match((ln.get("text") or "").strip())) >= 5}
+    pending: list[list] = []            # [page, box, text, target or None] in reading order
     for i, p in enumerate(pages):
         ocr = p.get("ocr") or {}
         lines = ocr.get("lines", [])
@@ -458,11 +495,50 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 continue
             if _URL.match(text) and ocr_text.lower().startswith(text.lower()) and len(ocr_text) > len(text):
                 text = text + ocr_text[len(text):]          # the reader cut the address short
-            tgt = link_target(text, ln.get("url", ""), i, page_lines)
-            if not tgt:
-                unresolved.append(text[:60])
-                continue
-            add(i, box, text, tgt)
+            pending.append([i, box, text, link_target(text, ln.get("url", ""), i, page_lines, hubs)])
+    # Contents entries come in reading order: each one points to the first matching page after the
+    # previous entry's target (a repeated title like "Interlude" gets the right one), never to a contents
+    # page. An entry with no matching heading ("Cover", "Copyright") points between its neighbours:
+    # "Cover" before the first one is the first page; a single page between the neighbours is the entry's
+    # page; else the one page in that range whose text has the entry.
+    on_hub = [k for k, e in enumerate(pending) if e[0] in hubs and (e[3] is None or e[3][0] == "page")]
+    prev_t = None
+    for k in on_hub:
+        key = _norm_words(pending[k][2])
+        hits = []
+        if len(key) >= 3:
+            exact = _line_hits(key, page_lines, pending[k][0], fuzzy=False)
+            close = [j for j, lines in enumerate(page_lines) if j != pending[k][0] and len(key) >= 8 and
+                     any(_close(key, ln) for ln in lines)]
+            hits = sorted({j for j in exact + close if j not in hubs})
+        # the same page as the previous entry is allowed (a chapter number and its title both link there)
+        later = [j for j in hits if prev_t is None or j >= prev_t]
+        pending[k][3] = ("page", later[0]) if later else None
+        if pending[k][3]:
+            prev_t = later[0]
+    for pos, k in enumerate(on_hub):
+        if pending[k][3]:
+            continue
+        prev_t = next((pending[on_hub[q]][3][1] for q in range(pos - 1, -1, -1) if pending[on_hub[q]][3]), None)
+        next_t = next((pending[on_hub[q]][3][1] for q in range(pos + 1, len(on_hub)) if pending[on_hub[q]][3]), None)
+        key = _norm_words(pending[k][2])
+        if prev_t is None and key == "cover":
+            pending[k][3] = ("page", 0)
+            continue
+        lo = 0 if prev_t is None else prev_t + 1
+        hi = (next_t - 1) if next_t is not None else len(pages) - 1
+        rng = [j for j in range(lo, hi + 1) if j not in hubs]
+        if len(rng) == 1:
+            pending[k][3] = ("page", rng[0])
+            continue
+        cands = [j for j in rng if any(key in ln for ln in page_lines[j])]
+        if len(cands) == 1:
+            pending[k][3] = ("page", cands[0])
+    for i, box, text, tgt in pending:
+        if not tgt:
+            unresolved.append(text[:60])
+            continue
+        add(i, box, text, tgt)
 
     notes.sort(key=lambda n: (n["page"], n["line"]))
     refs = (_ax_ref_candidates(pages) if any(p.get("page_text") for p in pages) else _ref_candidates(pages)) if notes else []
