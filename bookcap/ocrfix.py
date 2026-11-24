@@ -284,3 +284,97 @@ def repair_glyphs(ocrs: list[dict]) -> int:
                 ln.setdefault("repairs", []).append({"kind": "glyph", "before": t})
                 ln["text"] = t2
     return n
+
+
+_LOOKALIKE = str.maketrans("АВЕЗКМНОРСТУХаеорсухіІЗ", "ABE3KMHOPCTYXaeopcyxiI3")
+
+
+def drop_ornaments(ocr: dict) -> int:
+    """Remove lines that are decoration read as text: no letters, and either no digits or a leading
+    symbol (a fleuron under a heading came out as "_20"). Page numbers, index continuation lines and
+    bare chapter numbers ("3", "IV") stay. Returns the number removed."""
+    keep, dropped = [], 0
+    for ln in ocr.get("lines", []):
+        t = (ln.get("text") or "").strip()
+        if not re.search(r"[A-Za-z]", t) and (not re.search(r"\d", t) or re.match(r"^[_~^`|\\/<>«»•·*=+]", t)):
+            dropped += 1
+            continue
+        keep.append(ln)
+    ocr["lines"] = keep
+    return dropped
+
+
+def recover_standalone(ocr: dict, reader_text: list[str], image_path, native_bin=None) -> int:
+    """A short item the reader's own text has on this page (a chapter number "3", a roman "IV") that OCR
+    missed in large display type: re-read ink OCR didn't cover, magnified, and add it where it reads
+    exactly as the reader's text says. Returns the number added."""
+    import numpy as np
+    import tempfile
+    from pathlib import Path
+    from PIL import Image
+    from . import native
+    wanted = [t.strip() for t in (reader_text or []) if re.fullmatch(r"\d{1,3}|[IVXLC]{1,6}", t.strip())]
+    have = {(ln.get("text") or "").strip() for ln in ocr.get("lines", [])}
+    wanted = [t for t in dict.fromkeys(wanted) if t not in have]
+    if not wanted:
+        return 0
+    with Image.open(image_path) as im:
+        g = np.asarray(im.convert("L"))
+    sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
+    sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
+    ink = g < 140
+    for ln in ocr.get("lines", []):
+        x, y, w, h = ln["box"]
+        ink[max(0, int((y - 6) * sy)):int((y + h + 6) * sy), max(0, int((x - 6) * sx)):int((x + w + 6) * sx)] = False
+    rows = np.where(ink.sum(axis=1) > 2)[0]
+    if not len(rows):
+        return 0
+    bands, start, prev = [], rows[0], rows[0]
+    for r in rows[1:]:
+        if r - prev > 8:
+            bands.append((start, prev + 1)); start = r
+        prev = r
+    bands.append((start, prev + 1))
+    added = 0
+    with tempfile.TemporaryDirectory() as td:
+        for y0, y1 in bands:
+            if y1 - y0 < 15:
+                continue
+            cols = np.where(ink[y0:y1].any(axis=0))[0]
+            segs, s0, pv = [], cols[0], cols[0]
+            for c in cols[1:]:
+                if c - pv > 25:
+                    segs.append((s0, pv + 1)); s0 = c
+                pv = c
+            segs.append((s0, pv + 1))
+            for x0, x1 in segs:
+                pad = 30
+                base = Image.fromarray(g[max(0, y0 - pad):y1 + pad, max(0, x0 - pad):x1 + pad])
+                got = None
+                for scale in (2, 3):
+                    f = Path(td) / f"c{y0}_{x0}_{scale}.png"
+                    base.resize((base.width * scale, base.height * scale)).save(f)
+                    try:
+                        lines = native.call("ocr", str(f), timeout=60).get("lines", [])
+                    except Exception:
+                        continue
+                    # OCR may read a "3" as the Cyrillic look-alike "З": compare readings and alternatives as Latin
+                    reads = {(ln.get("text") or "").strip().translate(_LOOKALIKE) for ln in lines}
+                    for ln in lines:
+                        reads |= {(a.get("text") or "").strip().translate(_LOOKALIKE) for a in ln.get("alternatives", [])}
+                    hit = next((w for w in wanted if w in reads), None)
+                    if hit:
+                        got = hit
+                        break
+                if got:
+                    box = [x0 / sx, y0 / sy, (x1 - x0) / sx, (y1 - y0) / sy]
+                    ocr["lines"].append({"text": got, "box": box, "confidence": 1.0, "recovered_from_reader_text": True,
+                                         "words": [{"text": got, "box": box}]})
+                    wanted.remove(got)
+                    added += 1
+                    if not wanted:
+                        break
+            if not wanted:
+                break
+    ocr["lines"].sort(key=lambda l: (l["box"][1], l["box"][0]))
+    return added

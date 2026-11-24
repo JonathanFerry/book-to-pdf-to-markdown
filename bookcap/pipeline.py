@@ -532,6 +532,12 @@ class Pipeline:
             if e.get("ocr_image"):
                 data["read_from"] = "original capture (highlights removed from the page image only)"
             datas.append(data)
+        st["ornaments_dropped"] = sum(ocrfix.drop_ornaments(d) for d in datas)
+        rec = 0
+        for e, d in zip(todo, datas):
+            if e.get("page_text"):
+                rec += ocrfix.recover_standalone(d, e["page_text"], self.absp(e.get("ocr_image") or e["image"]))
+        st["recovered_from_reader_text"] = rec
         st["quote_repairs"] = ocrfix.repair_quotes(datas, self.cfg.ocr_languages)
         st["glyph_repairs"] = ocrfix.repair_glyphs(datas)
         for e, data in zip(todo, datas):
@@ -633,7 +639,8 @@ class Pipeline:
     def _pdf_pages(self) -> list[dict]:
         idx = self.pages_index()
         return [{"image": self.absp(e["image"]), "ocr": self.ocr_for(e), "dpi": e.get("dpi", 144), "links": e.get("links"),
-                 "page_text": e.get("page_text"), "print_label": e.get("print_label")}
+                 "page_text": e.get("page_text"), "print_label": e.get("print_label"),
+                 "level": idx["route"] == "capture"}
                 for e in idx["pages"]]
 
     def _place_artifact(self, built: Path, key: str) -> Path:
