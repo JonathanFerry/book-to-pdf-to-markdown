@@ -38,11 +38,16 @@ class Profile:
     portrait_aspect: float | None = None          # window width / height that makes the reader show one page
     font_reset_menu: tuple[str, str] | None = None  # (menu, item) that resets the text size to default
     font_reset_key: int | None = None             # fallback: key code sent with Command (0 = code 29)
+    print_pages_menu: tuple[str, str] | None = None  # (menu, item) that switches to print-edition page numbers
+    page_size_in: tuple[float, float] | None = None  # PDF page size for this reader's pages (letter for Books)
+    chrome_top_pt: float | None = None            # reader chrome (running title) height in points; overrides
+                                                  # content_crop's top so a taller window doesn't eat text
 
 
 PROFILES = {
     "books": Profile("books", "Books", "com.apple.iBooksX", KEY_RIGHT, KEY_LEFT, (0.0, 0.07, 1.0, 1.0),
-                     portrait_aspect=0.69, font_reset_menu=("View", "Reset Font Size to Default"), font_reset_key=29,
+                     portrait_aspect=8.5 / 11, chrome_top_pt=44, font_reset_menu=("View", "Reset Font Size to Default"), font_reset_key=29, page_size_in=(8.5, 11.0),
+                     print_pages_menu=("View", "Print Edition Page Numbers"),
                      note="Apple Books. Right/left arrows turn pages in left-to-right books; use --rtl for right-to-left."),
     "preview": Profile("preview", "Preview", "com.apple.Preview", KEY_RIGHT, KEY_LEFT, (0.0, 0.10, 1.0, 1.0),
                        note="Preview in Single Page view; used for live harness tests with a PDF you own."),
@@ -73,9 +78,21 @@ class MacReaderDriver:
         self.name = profile.key
         self.expected_title = expected_title
         self.clock = clock or Clock()
-        self.content_crop = profile.content_crop
+        self._crop = profile.content_crop
         self.next_key, self.prev_key = (profile.prev_key, profile.next_key) if rtl else (profile.next_key, profile.prev_key)
         self._win: dict | None = None
+
+    @property
+    def content_crop(self):
+        """The profile's crop, with the top edge at a fixed point height when the profile gives one
+        (Books' running title is 44 pt tall at any window size; a fraction would cut text on tall windows)."""
+        if not self._crop or not self.p.chrome_top_pt:
+            return self._crop
+        w = self._win or self._target()
+        if not w or not w["bounds"][3]:
+            return self._crop
+        l, _, r, b = self._crop
+        return (l, self.p.chrome_top_pt / w["bounds"][3], r, b)
 
     # ------------------------------------------------------------ discovery
     def _target(self) -> dict | None:
@@ -215,12 +232,34 @@ class MacReaderDriver:
             return f"key: cmd+{self.p.font_reset_key}"
         return "none"
 
+    def _print_page_numbers(self) -> str:
+        """Default to the print edition's page numbers when the reader has a print page map for this
+        book: 'on' (switched on or already on), 'unavailable' (the menu item is disabled: no map),
+        or 'unknown'."""
+        if not self.p.print_pages_menu:
+            return "unknown"
+        menu, item = self.p.print_pages_menu
+        ref = f'menu item "{item}" of menu 1 of menu bar item "{menu}" of menu bar 1'
+        tell = f'tell application "System Events" to tell process "{self.p.app_name}" to '
+        res = run(["osascript", "-e", tell + f'get {{enabled, value of attribute "AXMenuItemMarkChar"}} of {ref}'],
+                  timeout=20, check=False)
+        if res.returncode != 0:
+            return "unknown"
+        parts = [x.strip() for x in res.stdout.split(",")]
+        if parts[0] != "true":
+            return "unavailable"
+        if len(parts) > 1 and parts[1] not in ("", "missing value"):
+            return "on"
+        ok = run(["osascript", "-e", tell + f"click {ref}"], timeout=20, check=False).returncode == 0
+        self.clock.sleep(1.0)
+        return "on" if ok else "unknown"
+
     def normalize_view(self) -> dict:
         """Put the reader in a fixed, repeatable state before a fresh capture: default text size and a
         portrait window as tall as the display allows, so the reader lays out one page per screen.
         Returns the facts for the manifest; raises NeedsIntervention when the window can't be set."""
         facts: dict = {"profile": self.p.key}
-        if not self.p.portrait_aspect and not self.p.font_reset_menu and self.p.font_reset_key is None:
+        if not (self.p.portrait_aspect or self.p.font_reset_menu or self.p.print_pages_menu) and self.p.font_reset_key is None:
             facts["skipped"] = "profile has no normalization"
             return facts
         w = self._target()
@@ -229,6 +268,7 @@ class MacReaderDriver:
         if not self.ensure_focus():
             raise NeedsIntervention("could not bring the reader to the front", "Click the reader window, then resume.", code="focus")
         facts["font_reset"] = self._reset_font(w["pid"])
+        facts["print_page_numbers"] = self._print_page_numbers()
         self.clock.sleep(1.5)
         if self.p.portrait_aspect:
             target, disp = portrait_rect(w["bounds"], native.screens(), self.p.portrait_aspect)
