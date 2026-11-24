@@ -324,7 +324,7 @@ def analyze_page(page: int, ocr: dict, image: Path | None = None, crop=None,
             st = imaging.stats(arr[py0:py1, px0:px1])
             text_ink_expected = chars > 0
             if not text_ink_expected and st.ink_fraction > 0.01:
-                if _looks_like_picture(arr[py0:py1, px0:px1]):
+                if ocr.get("picture_page") or ocr.get("figure_lines") or _looks_like_picture(arr[py0:py1, px0:px1]):
                     # a drawing or photo: one solid block of ink, not the stripes of lines of type
                     pa.flag("picture_page", "info", f"page is a picture (ink {st.ink_fraction:.3f}, no text)")
                 else:
@@ -339,6 +339,15 @@ def analyze_page(page: int, ocr: dict, image: Path | None = None, crop=None,
                 masked[:, :px0] = bgv
                 masked[:, px1:] = bgv
             figs = find_figures(masked, lines, W, H)
+            picture = bool(ocr.get("picture_page"))
+            if picture and figs:
+                # a page that is one picture (a cover, an image title page, an advertisement): one figure
+                x0 = min(f["bbox"][0] for f in figs); y0 = min(f["bbox"][1] for f in figs)
+                x1 = max(f["bbox"][0] + f["bbox"][2] for f in figs); y1 = max(f["bbox"][1] + f["bbox"][3] for f in figs)
+                figs = [{"bbox": [x0, y0, round(x1 - x0, 1), round(y1 - y0, 1)],
+                         "area_frac": round((x1 - x0) * (y1 - y0) / (W * H), 4)}]
+            if picture and not any(f["kind"] == "picture_page" for f in pa.flags):
+                pa.flag("picture_page", "info", "page is a picture (its words are part of the image)")
             if chars < 40 and figs and not any(f["kind"] in ("ink_without_text", "near_empty_ocr", "picture_page") for f in pa.flags):
                 # OCR found (almost) nothing: the "graphic" may just be unreadable text.
                 pa.flag("ink_without_text" if chars == 0 else "near_empty_ocr", "review",

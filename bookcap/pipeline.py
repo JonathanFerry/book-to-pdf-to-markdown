@@ -559,17 +559,22 @@ class Pipeline:
         # words printed inside pictures (covers, diagram labels, logos) leave the searchable text; the
         # picture keeps them and its description (review queue) stands in for them in the source text
         fig, fig_pages = 0, []
-        for e, d in zip(todo, datas):
+        # only for reader captures: their own type is always crisp, so soft-edged words are a picture's
+        # (a scanned or photographed page is soft everywhere)
+        for e, d in zip(todo, datas) if idx["route"] == "capture" else ():
             k = ocrfix.separate_figure_text(d, e.get("page_text"), self.absp(e.get("ocr_image") or e["image"]))
             fig += k
             if k:
                 fig_pages.append(e["index"])
         st["figure_text_lines"] = fig
+        st["boxes_trimmed_to_ink"] = sum(ocrfix.trim_to_ink(d, self.absp(e.get("ocr_image") or e["image"]))
+                                          for e, d in zip(todo, datas))
         # the cover (first page, a picture with no reader text): title and author as printed on it
         first = next(((e, d) for e, d in zip(todo, datas) if e["index"] == 1 and not e.get("page_text")), None)
         if first:
             title, author = self.title_author()
-            cov = ocrfix.cover_meta(first[1], title, author)
+            d1 = first[1]
+            cov = ocrfix.cover_meta({**d1, "lines": d1.get("lines", []) + d1.get("figure_lines", [])}, title, author)
             if cov:
                 b.m["cover"] = cov
                 st["cover"] = cov

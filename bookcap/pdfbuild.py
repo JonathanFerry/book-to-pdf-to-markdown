@@ -667,7 +667,9 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     geo = []
     for p in pages:
         ocr = p.get("ocr") or {}
-        page_lines.append({_norm_words(ln.get("text", "")) for ln in ocr.get("lines", [])})
+        # what a page shows, for finding where a link goes: its picture text counts (a title page that
+        # is an image is still the title page), though it is not part of the searchable text
+        page_lines.append({_norm_words(ln.get("text", "")) for ln in ocr.get("lines", []) + ocr.get("figure_lines", [])})
     for i, p in enumerate(pages):
         mb = [float(v) for v in pdf.pages[i].MediaBox]
         ocr = p.get("ocr") or {}
@@ -834,7 +836,8 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         if not tgt or tgt[0] != "page" or tgt[1] in hubs:
             continue
         t, key = tgt[1], _norm_words(pending[k][2])
-        top = ((pages[t].get("ocr") or {}).get("lines") or [])[:4]
+        _o = pages[t].get("ocr") or {}
+        top = sorted((_o.get("lines") or []) + (_o.get("figure_lines") or []), key=lambda l: (l.get("box") or [0, 0])[1])[:4]
         line = next((l for l in top if _norm_words(l.get("text", "")) == key or _close(key, _norm_words(l.get("text", "")))), None)
         if not line or any(e[0] == t and _overlap(e[1], line["box"]) > 0.3 for e in pending):
             continue

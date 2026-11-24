@@ -532,6 +532,33 @@ def recover_missed_lines(ocr: dict, image_path) -> tuple[int, int]:
     return added, unread
 
 
+def edge_softness(gray, box, sx: float = 1.0, sy: float = 1.0):
+    """How soft a line's letter edges are: mid-tone pixels per edge pixel of the dark strokes. Type the
+    reader draws is crisp (0.5-0.85); words that are part of a picture scaled into the page (a cover, a
+    title-page image, a logo, an advertisement) are blurred (1.4 and up). None when the box has no
+    contrast."""
+    import numpy as np
+    x, y, w, h = box
+    r = gray[max(0, int(y * sy)):int((y + h) * sy), max(0, int(x * sx)):int((x + w) * sx)].astype(np.int32)
+    if r.size == 0:
+        return None
+    lo, hi = int(r.min()), int(r.max())
+    if hi - lo < 60:
+        return None
+    t1, t2 = lo + 0.2 * (hi - lo), lo + 0.8 * (hi - lo)
+    dark = r <= t1
+    mid = (r > t1) & (r < t2)
+    core = dark.copy()
+    core[1:, :] &= dark[:-1, :]
+    core[:-1, :] &= dark[1:, :]
+    core[:, 1:] &= dark[:, :-1]
+    core[:, :-1] &= dark[:, 1:]
+    return float(mid.sum()) / max(1, int((dark & ~core).sum()))
+
+
+SOFT_EDGES = 1.3
+
+
 _COMMON = set("a an and are as at be but by for from has have he her his i in is it its me my no not of on or our she so that the their them they this to us was we were what when which who will with you your".split())
 
 
@@ -543,16 +570,36 @@ def separate_figure_text(ocr: dict, reader_text: list[str], image_path) -> int:
       - its words are not in the reader's text for the page (< 60% found), and
       - it sits on or next to non-text ink (a photo, the strokes of a diagram), or is itself drawn in
         soft greys with no solid black (words inside a scaled picture such as a logo).
-    The second test keeps real text the reader's text happens to lack. Returns the number moved."""
+    The second test keeps real text the reader's text happens to lack. Independently of the reader's
+    text, a line whose letters have soft edges (edge_softness) is part of a picture, and a page where
+    most lines do is a picture page (a cover, an image title page, an advertisement): all of its lines
+    move. Returns the number moved."""
     import numpy as np
     from PIL import Image
     from .analysis import find_figures
+    lines = ocr.get("lines", [])
+    with Image.open(image_path) as im:
+        rgb = np.asarray(im.convert("RGB")).astype(np.int32)
+    arr = (rgb[..., 0] * 299 + rgb[..., 1] * 587 + rgb[..., 2] * 114) // 1000
+    chroma = rgb.max(axis=2) - rgb.min(axis=2)
+    W, H = float(ocr.get("width") or arr.shape[1]), float(ocr.get("height") or arr.shape[0])
+    sx, sy = arr.shape[1] / W, arr.shape[0] / H
+    # 1. words drawn as part of a picture have soft edges; a page where most lines do is a picture page
+    soft = {id(l): edge_softness(arr, l["box"], sx, sy) for l in lines if l.get("box")}
+    measured = [v for v in soft.values() if v is not None]
+    picture_page = bool(measured) and sorted(measured)[len(measured) // 2] >= SOFT_EDGES
+    moved = [l for l in lines if l.get("box") and (picture_page or (soft.get(id(l)) or 0) >= SOFT_EDGES)]
+    if picture_page:
+        ocr["picture_page"] = True
     if not reader_text:
-        return 0
+        if moved:
+            ids = {id(l) for l in moved}
+            ocr["lines"] = [l for l in lines if id(l) not in ids]
+            ocr.setdefault("figure_lines", []).extend(moved)
+        return len(moved)
     joined = " ".join(reader_text).translate(_LOOKALIKE).lower()
     vocab = set(re.findall(r"[a-z0-9]{2,}", joined))
     letters = re.sub(r"[^a-z0-9]", "", joined)
-    lines = ocr.get("lines", [])
 
     def in_reader(line) -> bool:
         toks = re.findall(r"[a-z0-9]{2,}", (line.get("text") or "").translate(_LOOKALIKE).lower())
@@ -577,16 +624,9 @@ def separate_figure_text(ocr: dict, reader_text: list[str], image_path) -> int:
                 return True
         return False
 
-    with Image.open(image_path) as im:
-        rgb = np.asarray(im.convert("RGB")).astype(np.int32)
-    arr = (rgb[..., 0] * 299 + rgb[..., 1] * 587 + rgb[..., 2] * 114) // 1000
-    chroma = rgb.max(axis=2) - rgb.min(axis=2)
-    W, H = float(ocr.get("width") or arr.shape[1]), float(ocr.get("height") or arr.shape[0])
-    sx, sy = arr.shape[1] / W, arr.shape[0] / H
     figs = None
-    moved = []
     for l in lines:
-        if not l.get("box"):
+        if not l.get("box") or any(l is m for m in moved):
             continue
         x, y, w, h = l["box"]
         win = (slice(max(0, int(y * sy)), int((y + h) * sy)), slice(max(0, int(x * sx)), int((x + w) * sx)))
@@ -656,3 +696,47 @@ def cover_meta(ocr: dict, known_title: str = "", known_author: str = "") -> dict
         out["author_matches_record"] = author_line is not None and \
             SequenceMatcher(None, norm(out.get("author", "")), norm(known_author)).ratio() >= 0.8
     return out
+
+
+def trim_to_ink(ocr: dict, image_path) -> int:
+    """Vision sometimes pads a line's box with blank space before the first letter or after the last
+    (seen on centred headings: 17-26 px), so selecting the line starts in empty space. Trim the line's
+    first word's left edge and last word's right edge to where its ink begins and ends. Only shrinks.
+    Returns the number of lines trimmed."""
+    import numpy as np
+    from PIL import Image
+    with Image.open(image_path) as im:
+        g = np.asarray(im.convert("L")).astype(np.int16)
+    sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
+    sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
+    n = 0
+    for ln in ocr.get("lines", []):
+        words = ln.get("words") or []
+        if not ln.get("box") or not words:
+            continue
+        x, y, w, h = ln["box"]
+        x0, x1 = max(0, int(x * sx)), min(g.shape[1], int((x + w) * sx))
+        band = g[max(0, int((y + 0.15 * h) * sy)):int((y + 0.85 * h) * sy), x0:x1]
+        if band.size == 0:
+            continue
+        lo, hi = int(band.min()), int(band.max())
+        if hi - lo < 60:
+            continue
+        cols = np.where((band < lo + 0.5 * (hi - lo)).any(axis=0))[0]
+        if not len(cols):
+            continue
+        left, right = (x0 + cols[0]) / sx, (x0 + cols[-1] + 1) / sx
+        changed = False
+        fw = words[0]["box"]
+        if left - fw[0] > 2 and left < fw[0] + fw[2]:
+            fw[2] -= left - fw[0]
+            fw[0] = left
+            changed = True
+        lw = words[-1]["box"]
+        if lw[0] + lw[2] - right > 2 and right > lw[0]:
+            lw[2] = right - lw[0]
+            changed = True
+        if changed:
+            ln["box"] = [words[0]["box"][0], y, words[-1]["box"][0] + words[-1]["box"][2] - words[0]["box"][0], h]
+            n += 1
+    return n
