@@ -116,6 +116,16 @@ def _paragraph_grid(lines: list, med: float) -> dict:
     if not gaps:
         return {}
     pitch = gaps[len(gaps) // 2]
+    # a taller line that sits at the paragraph's spacing (a first line with a drop cap, whose OCR box
+    # reaches into the next line) belongs to the paragraph too, so it gets the same band
+    tall = [l for l in lines if l.get("box") and 1.5 * med < l["box"][3] <= 2.2 * med]
+    if tall:
+        def c_of(l):
+            return l["box"][1] + l["box"][3] / 2.0
+        add = [t for t in tall if any(0.75 * pitch <= abs(c_of(t) - c) <= 1.35 * pitch for c in centres)]
+        if add:
+            body = sorted(body + add, key=lambda l: l["box"][1])
+            centres = [l["box"][1] + l["box"][3] / 2.0 for l in body]
     runs, cur = [], [0]
     for k in range(1, len(body)):
         g = centres[k] - centres[k - 1]
