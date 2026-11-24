@@ -142,7 +142,14 @@ def run_queue(cfg, queue_path: Path, *, log: Callable[[str], None] = print,
                        reason="no reading window appeared (not owned, not downloaded, or a different title)")
             log(f"{title}: did not open")
             continue
-        state = runner(b)
+        try:
+            state = runner(b)
+        except Exception as e:          # one book's failure must not stop the queue
+            rec.update(outcome="needs attention", state=b.state, reason=f"{type(e).__name__}: {e}"[:300])
+            log(f"{title}: failed ({type(e).__name__}: {e}); continuing with the next book")
+            closer(win)
+            rec["ended"] = now_iso()
+            continue
         why = ""
         if state not in DONE_STATES:
             why = (b.m.get("recovery") or {}).get("reason") or (b.m.get("state_history") or [{}])[-1].get("reason", "")
