@@ -399,3 +399,134 @@ def recover_standalone(ocr: dict, reader_text: list[str], image_path, native_bin
                 break
     ocr["lines"].sort(key=lambda l: (l["box"][1], l["box"][0]))
     return added
+
+
+def _read_band(band, td, tag):
+    """OCR one strip of a page (2-D grey array) on a white margin; Vision's latest model sometimes returns
+    nothing for a line it would read at another size, or in pieces, so try those in turn. Returns
+    [(text, [x, y, w, h] in the strip's pixels, words)] or []."""
+    import numpy as np
+    from pathlib import Path
+    from PIL import Image
+    from . import native
+    m = 60
+
+    def ocr(arr, scale, x_off):
+        im = Image.fromarray(arr)
+        if scale != 1:
+            im = im.resize((max(1, int(im.width * scale)), max(1, int(im.height * scale))), Image.LANCZOS)
+        cv = Image.new("L", (im.width + 2 * m, im.height + 2 * m), 255)
+        cv.paste(im, (m, m))
+        f = Path(td) / f"{tag}_{x_off}_{scale}.png"
+        cv.save(f)
+        try:
+            got = native.call("ocr", str(f), timeout=60).get("lines", [])
+        except Exception:
+            return []
+        back = lambda b: [x_off + (b[0] - m) / scale, (b[1] - m) / scale, b[2] / scale, b[3] / scale]
+        return [(l["text"], back(l["box"]), [{"text": w["text"], "box": back(w["box"])} for w in l.get("words", [])])
+                for l in got if len((l.get("text") or "").strip()) >= 2]
+
+    for scale in (1, 2, 0.5, 0.75, 1.5):
+        got = ocr(band, scale, 0)
+        if got:
+            return got
+    # in pieces, cut at the widest blank columns (word spaces) near even points
+    blank = (band < 140).sum(axis=0) == 0
+    W = band.shape[1]
+    for k in (2, 3):
+        cuts = []
+        for j in range(1, k):
+            target = W * j // k
+            cand = [c for c in range(max(0, target - W // 6), min(W, target + W // 6)) if blank[c]]
+            if not cand:
+                break
+            cuts.append(min(cand, key=lambda c: abs(c - target)))
+        if len(cuts) != k - 1:
+            continue
+        edges = [0] + cuts + [W]
+        parts = []
+        for a, b in zip(edges, edges[1:]):
+            got = []
+            for scale in (1, 2, 0.5):
+                got = ocr(band[:, a:b], scale, a)
+                if got:
+                    break
+            if not got:
+                parts = []
+                break
+            parts.extend(got)
+        if parts:
+            text = " ".join(t for t, _, _ in parts)
+            x0 = min(b[0] for _, b, _ in parts); y0 = min(b[1] for _, b, _ in parts)
+            x1 = max(b[0] + b[2] for _, b, _ in parts); y1 = max(b[1] + b[3] for _, b, _ in parts)
+            return [(text, [x0, y0, x1 - x0, y1 - y0], [w for _, _, ws in parts for w in ws])]
+    return []
+
+
+def recover_missed_lines(ocr: dict, image_path) -> tuple[int, int]:
+    """A whole line of text that OCR skipped (Vision occasionally drops a line of a paragraph, e.g. one
+    full of curly quotes): find bands of ink at text-line height that no OCR line covers, read just that
+    band (the lines around it whited out) and add what it reads, words placed in the band.
+    Returns (added, still_unread)."""
+    import numpy as np
+    import tempfile
+    from PIL import Image
+    lines = [l for l in ocr.get("lines", []) if l.get("box")]
+    if len(lines) < 3:
+        return 0, 0
+    hs = sorted(l["box"][3] for l in lines)
+    ws = sorted(l["box"][2] for l in lines)
+    med_h, med_w = hs[len(hs) // 2], ws[len(ws) // 2]
+    with Image.open(image_path) as im:
+        g = np.asarray(im.convert("L")).copy()
+    sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
+    sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
+    covered = np.zeros(g.shape, dtype=bool)
+    for ln in lines:
+        x, y, w, h = ln["box"]
+        covered[max(0, int((y - 3) * sy)):int((y + h + 3) * sy), max(0, int((x - 6) * sx)):int((x + w + 6) * sx)] = True
+    ink = (g < 140) & ~covered
+    rows = np.where(ink.sum(axis=1) > 2)[0]
+    if not len(rows):
+        return 0, 0
+    bands, start, prev = [], rows[0], rows[0]
+    for r in rows[1:]:
+        if r - prev > 4:
+            bands.append((start, prev + 1)); start = r
+        prev = r
+    bands.append((start, prev + 1))
+    clean = g.copy()
+    clean[covered] = 255
+    added = unread = 0
+    with tempfile.TemporaryDirectory() as td:
+        for y0, y1 in bands:
+            if (y1 - y0) < 0.5 * med_h * sy:
+                continue                                 # specks, underlines, a stray descender
+            cols = np.where(ink[y0:y1].any(axis=0))[0]
+            x0, x1 = int(cols[0]), int(cols[-1]) + 1
+            if (x1 - x0) < 0.25 * med_w * sx:
+                continue                                 # short items are recover_standalone's job
+            pad = 6
+            cy0, cx0 = max(0, y0 - pad), max(0, x0 - pad)
+            got = _read_band(clean[cy0:y1 + pad, cx0:x1 + pad], td, f"l{y0}")
+            if not got:
+                unread += 1
+                continue
+            to_page = lambda b: [(cx0 + b[0]) / sx, (cy0 + b[1]) / sy, b[2] / sx, b[3] / sy]
+            # a line of text, not a logo or ornament read as characters ("0002")
+            got = [g for g in got if len(re.findall(r"[A-Za-z]{2,}", g[0])) >= 2]
+            if not got:
+                unread += 1
+                continue
+            for text, box, words in got:
+                # a re-read line often closes a double quote with a single one ("fuzzy' -> "fuzzy")
+                fixq = lambda t: re.sub(r'("[^"\'\s][^"\']{0,40})\'(?=[\s,.;:!?]|$)', r'\1"', t)
+                text = fixq(text)
+                words = [{**w, "text": fixq(w["text"])} for w in words]
+                ocr["lines"].append({"text": text, "box": to_page(box), "confidence": 0.5, "recovered_missed_line": True,
+                                     "words": [{"text": w["text"], "box": to_page(w["box"])} for w in words]})
+                added += 1
+    if added:
+        ocr["lines"].sort(key=lambda l: (l["box"][1], l["box"][0]))
+    return added, unread
