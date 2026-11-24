@@ -35,7 +35,8 @@ def _label_has(label: str, n: int) -> bool:
 def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None) -> dict:
     """placed: [{"page": 1-based, "text", "target": 1-based page or URL}] from the PDF build;
     pages: the build's page dicts (with "ocr"); labels: PDF page labels by page."""
-    lines = [[_norm_words(l.get("text", "")) for l in (p.get("ocr") or {}).get("lines", [])] for p in pages]
+    lines = [[_norm_words(l.get("text", "")) for l in sorted((p.get("ocr") or {}).get("lines", []) + (p.get("ocr") or {}).get("figure_lines", []),
+                                                             key=lambda l: (l.get("box") or [0, 0])[1])] for p in pages]
     top = [ls[:6] for ls in lines]
     labels = labels or [str(i + 1) for i in range(len(pages))]
     internal = [e for e in placed if isinstance(e["target"], int)]

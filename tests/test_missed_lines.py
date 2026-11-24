@@ -79,6 +79,21 @@ class FigureText(unittest.TestCase):
         # not in the reader's text, but nowhere near a picture: stays searchable
         self.assertIn("Lorem ipsum missing from reader", [l["text"] for l in ocr["lines"]])
 
-    def test_no_reader_text_changes_nothing(self):
-        ocr = {"width": 10, "height": 10, "lines": [{"text": "x y", "box": [0, 0, 5, 5]}]}
-        self.assertEqual(ocrfix.separate_figure_text(ocr, [], "unused.png"), 0)
+    def test_without_reader_text_crisp_type_stays_and_a_picture_page_goes(self):
+        with tempfile.TemporaryDirectory() as td:
+            crisp = Image.new("L", (400, 200), 255)
+            d = ImageDraw.Draw(crisp)
+            for y in (40, 100):
+                d.rectangle((20, y, 380, y + 20), fill=0)
+            p = Path(td) / "crisp.png"
+            crisp.save(p)
+            ocr = {"width": 400, "height": 200, "lines": [{"text": "one line", "box": [15, 35, 370, 30]},
+                                                          {"text": "two line", "box": [15, 95, 370, 30]}]}
+            self.assertEqual(ocrfix.separate_figure_text(ocr, [], p), 0)
+            # the same page scaled down and back up: soft edges, a picture
+            soft = crisp.resize((50, 25)).resize((400, 200), Image.BILINEAR)
+            p2 = Path(td) / "soft.png"
+            soft.save(p2)
+            ocr2 = {"width": 400, "height": 200, "lines": [dict(l) for l in ocr["lines"]]}
+            self.assertEqual(ocrfix.separate_figure_text(ocr2, [], p2), 2)
+            self.assertTrue(ocr2.get("picture_page"))
