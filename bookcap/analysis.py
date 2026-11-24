@@ -417,6 +417,21 @@ def find_figures(arr: np.ndarray, lines: list[dict], W: float, H: float, min_fra
             bw_c, bh_c = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
             area = bw_c * bh_c / (gw * gh)
             if area >= min_frac and bw_c >= 6 and bh_c >= 4:
+                # a shaded panel behind text (a quote box, a grey band) is one flat grey, not a picture
+                ry0, ry1 = min(ys) * cell, (max(ys) + 1) * cell
+                rx0, rx1 = min(xs) * cell, (max(xs) + 1) * cell
+                sub = mask[ry0:ry1, rx0:rx1]
+                vals = arr[ry0:ry1, rx0:rx1][sub]
+                if (vals.size and sub.mean() >= 0.5 and 60 < np.median(vals) < 245
+                        and np.mean(np.abs(vals.astype(np.int16) - int(np.median(vals))) <= 12) >= 0.85):
+                    continue     # mid grey, filling most of its area, all one tone: a panel, not a drawing
+                ys_i, xs_i = np.nonzero(sub)
+                if len(ys_i):
+                    e = 2 * cell
+                    hh, ww = sub.shape
+                    on_edge = ((ys_i < e) | (ys_i >= hh - e) | (xs_i < e) | (xs_i >= ww - e)).mean()
+                    if on_edge >= 0.85:
+                        continue  # only a frame around text (a bordered quote or sidebar box), nothing drawn inside
                 figs.append({
                     "bbox": [round(min(xs) * cell / sx, 1), round(min(ys) * cell / sy, 1),
                              round(bw_c * cell / sx, 1), round(bh_c * cell / sy, 1)],

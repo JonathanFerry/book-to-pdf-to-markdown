@@ -565,6 +565,14 @@ class Pipeline:
             if k:
                 fig_pages.append(e["index"])
         st["figure_text_lines"] = fig
+        # the cover (first page, a picture with no reader text): title and author as printed on it
+        first = next(((e, d) for e, d in zip(todo, datas) if e["index"] == 1 and not e.get("page_text")), None)
+        if first:
+            title, author = self.title_author()
+            cov = ocrfix.cover_meta(first[1], title, author)
+            if cov:
+                b.m["cover"] = cov
+                st["cover"] = cov
         st["figure_text_pages"] = fig_pages
         st["quote_repairs"] = ocrfix.repair_quotes(datas, self.cfg.ocr_languages)
         st["glyph_repairs"] = ocrfix.repair_glyphs(datas)

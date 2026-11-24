@@ -4,7 +4,8 @@ This file is *derived* (local, regenerable) — the permanent artifact is the
 PDF. It exists so the summary framework's step 2 starts from the validated
 source text with stable location markers instead of re-extracting. It never
 invents text: unreadable or uncertain passages carry `⟦issue: …⟧` markers, and
-figures without a reviewed description are marked `figure-not-represented`.
+figures without a reviewed description are marked `figure-not-represented`; ones
+written up as decorative (logos, ornaments, covers, author photos) are left out.
 """
 
 from __future__ import annotations
@@ -331,6 +332,8 @@ def export_full_text(pl) -> Path:
                 paras.append(cur)
         for f in p["figures"]:
             fid = [k for k in reviewed if k.startswith(f"p{n:04d}-figure")]
+            if fid and str(reviewed[fid[0]].get("description", "")).lower().startswith("decorative"):
+                continue        # a logo, ornament, cover or author photo: nothing to summarize
             if fid and reviewed[fid[0]].get("description"):
                 paras.append(f"{{Figure: {reviewed[fid[0]]['description']}}}")
             else:
