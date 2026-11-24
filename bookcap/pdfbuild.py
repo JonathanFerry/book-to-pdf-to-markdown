@@ -247,11 +247,37 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
     return "\n".join(ops) + "\n", nwords
 
 
-def _image_stream(pdf: pikepdf.Pdf, path: Path, jpeg_quality: float) -> tuple[pikepdf.Stream, int, int]:
+# The page number as Apple Books draws it in its footer, measured on 1488x1926 captures (2x): San
+# Francisco at weight 590, small optical size, 22 px, grey #808080, centred, baseline 88 px above the
+# bottom edge. Matches Books' own numbers to within a pixel in width and 4% in ink.
+FOOTER_FONT = "/System/Library/Fonts/SFNS.ttf"
+FOOTER_REF_H = 1926.0
+
+
+def draw_page_number(im: "Image.Image", label: str) -> "Image.Image":
+    from PIL import ImageDraw, ImageFont
+    s = im.height / FOOTER_REF_H
+    try:
+        font = ImageFont.truetype(FOOTER_FONT, max(8, round(22 * s)))
+        font.set_variation_by_axes([100, 17, 400, 590])
+    except Exception:
+        font = ImageFont.load_default()
+    im = im.copy()
+    d = ImageDraw.Draw(im)
+    grey = 128 if im.mode == "L" else (128, 128, 128)
+    tw = d.textlength(label, font=font)
+    d.text(((im.width - tw) / 2.0, im.height - 88 * s), label, fill=grey, font=font, anchor="ls")
+    return im
+
+
+def _image_stream(pdf: pikepdf.Pdf, path: Path, jpeg_quality: float, page_number: str | None = None
+                  ) -> tuple[pikepdf.Stream, int, int]:
     with Image.open(path) as im:
         im.load()
         if im.mode not in ("RGB", "L"):
             im = im.convert("RGB")
+        if page_number:
+            im = draw_page_number(im, page_number)
         if im.mode == "RGB":
             # Store as greyscale when the page carries no colour (smaller, same look).
             small = im.resize((max(1, im.width // 8), max(1, im.height // 8)))
@@ -298,8 +324,15 @@ def build_searchable_pdf(out: Path, pages: list[dict], title: str, author: str, 
     pdf = pikepdf.new()
     font = make_font(pdf)
     report = []
+    # the printed page number drawn in the footer, as the reader shows it (screen captures only; not on a
+    # picture page such as the cover). It is part of the picture, not the searchable text.
+    literal = {}
+    for t in page_labels or []:
+        if len(t) == 4:
+            literal[t[0]] = t[3]
     for i, p in enumerate(pages):
-        img, iw, ih = _image_stream(pdf, Path(p["image"]), jpeg_quality)
+        num = literal.get(i) if (p.get("level") and not (p.get("ocr") or {}).get("picture_page")) else None
+        img, iw, ih = _image_stream(pdf, Path(p["image"]), jpeg_quality, page_number=num)
         dpi = float(p.get("dpi") or 144)
         pw, ph = iw * 72.0 / dpi, ih * 72.0 / dpi
         content = f"q {pw:.3f} 0 0 {ph:.3f} 0 0 cm /Im0 Do Q\n"
