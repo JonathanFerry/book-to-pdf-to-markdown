@@ -545,6 +545,17 @@ class Pipeline:
             if e.get("page_text"):
                 rec += ocrfix.recover_standalone(d, e["page_text"], self.absp(e.get("ocr_image") or e["image"]))
         st["recovered_from_reader_text"] = rec
+        # whole lines OCR skipped (re-read from the band of ink no OCR line covers)
+        missed, unread, missed_pages = 0, 0, []
+        for e, d in zip(todo, datas):
+            a, u = ocrfix.recover_missed_lines(d, self.absp(e.get("ocr_image") or e["image"]))
+            missed += a
+            unread += u
+            if a:
+                missed_pages.append(e["index"])
+        st["missed_lines_recovered"] = missed
+        st["missed_lines_pages"] = missed_pages
+        st["ink_bands_unread"] = unread
         st["quote_repairs"] = ocrfix.repair_quotes(datas, self.cfg.ocr_languages)
         st["glyph_repairs"] = ocrfix.repair_glyphs(datas)
         for e, data in zip(todo, datas):
@@ -555,7 +566,8 @@ class Pipeline:
         st["pages_ocrd"] = len(todo)
         st["engine"] = "apple-vision"
         self.log(f"OCR: {len(todo)} page(s) via Vision, {len(idx['pages']) - len(todo)} from the text layer; "
-                 f"{st['quote_repairs']} garbled quote(s) repaired")
+                 f"{st['quote_repairs']} garbled quote(s) repaired; {missed} skipped line(s) re-read"
+                 + (f" (pages {missed_pages[:10]})" if missed_pages else "") + (f"; {unread} band(s) of ink still unread" if unread else ""))
 
     # ------------------------------------------------------------------ analyze
     def stage_analyze(self, st: dict) -> None:
