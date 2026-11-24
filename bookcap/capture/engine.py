@@ -391,12 +391,13 @@ class CaptureEngine:
             rec["links"] = links
         if links is not None or verified in ("start", "location", "backstep"):
             pfn = getattr(self.d, "print_label", None)
-            if pfn and getattr(self.d, "print_map", False):
+            if pfn:
                 try:
                     lab = pfn()
                 except Exception:
                     lab = None
                 rec["print_label"] = lab
+                rec["label_kind"] = "print" if getattr(self.d, "print_map", False) else "reader"
             fn = getattr(self.d, "page_text", None)
             if fn:
                 try:
@@ -763,6 +764,9 @@ class CaptureEngine:
 
     def end_probe(self, attempts: int) -> dict:
         """'next' changed nothing after retries. Decide: end of book, or a stuck app."""
+        dismiss = getattr(self.d, "dismiss_overlays", None)
+        if dismiss and dismiss():
+            self.book.event("overlay_dismissed", seq=len(self.records), at="end")
         last = self.frame_of(len(self.records))
         self.check_context()
         r = self.turn("prev", last)

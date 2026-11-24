@@ -641,6 +641,39 @@ func cmdMoveCursor(_ args: [String]) {
     emit(["x": Double(p.x), "y": Double(p.y)])
 }
 
+// Press a reader pop-up's Close button (e.g. Apple Books' end-of-book "Keep reading…" card): an
+// AXButton described "Close" whose sibling's description contains --near. Only in the window whose
+// title starts with --window. Never a key event.
+func cmdAXDismiss(_ args: [String]) {
+    guard let pidS = argValue(args, "--pid"), let pid = pid_t(pidS),
+          let near = argValue(args, "--near") else { fail("usage: ax-dismiss --pid PID --near TEXT [--window PREFIX]") }
+    guard AXIsProcessTrusted() else { fail("accessibility permission not granted", code: 3) }
+    let prefix = argValue(args, "--window") ?? ""
+    let app = AXUIElementCreateApplication(pid)
+    var winsRef: CFTypeRef?
+    AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &winsRef)
+    var pressed: [String] = []
+    for w in (winsRef as? [AXUIElement]) ?? [] {
+        if !prefix.isEmpty && !(axString(w, kAXTitleAttribute) ?? "").hasPrefix(prefix) { continue }
+        var q: [(AXUIElement, Int)] = [(w, 0)]
+        var visited = 0
+        while !q.isEmpty && visited < 6000 {
+            let (e, d) = q.removeFirst(); visited += 1
+            var kidsRef: CFTypeRef?
+            guard d < 16, AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &kidsRef) == .success,
+                  let kids = kidsRef as? [AXUIElement] else { continue }
+            let descs = kids.map { (axString($0, kAXRoleAttribute) ?? "", axString($0, kAXDescriptionAttribute) ?? "") }
+            if descs.contains(where: { $0.0 == "AXButton" && $0.1.lowercased().contains(near.lowercased()) }) {
+                for (k, dsc) in zip(kids, descs) where dsc.0 == "AXButton" && dsc.1 == "Close" {
+                    if AXUIElementPerformAction(k, kAXPressAction as CFString) == .success { pressed.append(near) }
+                }
+            }
+            for k in kids { q.append((k, d + 1)) }
+        }
+    }
+    emit(["pressed": pressed.count])
+}
+
 // MARK: - main
 
 let argv = Array(CommandLine.arguments.dropFirst())
@@ -662,6 +695,7 @@ case "activate": cmdActivate(rest)
 case "ax-texts": cmdAXTexts(rest)
 case "ax-links": cmdAXLinks(rest)
 case "cursor": cmdCursor()
+case "ax-dismiss": cmdAXDismiss(rest)
 case "move-cursor": cmdMoveCursor(rest)
 case "spell": cmdSpell(rest)
 case "version": emit(["version": "1.0.0"])

@@ -38,6 +38,7 @@ class Profile:
     portrait_aspect: float | None = None          # window width / height that makes the reader show one page
     font_reset_menu: tuple[str, str] | None = None  # (menu, item) that resets the text size to default
     font_reset_key: int | None = None             # fallback: key code sent with Command (0 = code 29)
+    overlays: tuple = ()                          # reader pop-ups to close before a screenshot (button text)
     view_settings: tuple = ()                     # ((menu, submenu, item), ...) set before capture, e.g. Light theme
     print_pages_menu: tuple[str, str] | None = None  # (menu, item) that switches to print-edition page numbers
     page_size_in: tuple[float, float] | None = None  # PDF page size for this reader's pages (letter for Books)
@@ -51,6 +52,7 @@ PROFILES = {
                      portrait_aspect=8.5 / 11, chrome_top_pt=44, chrome_bottom_pt=64, font_reset_menu=("View", "Reset Font Size to Default"), font_reset_key=29, page_size_in=(8.5, 11.0),
                      print_pages_menu=("View", "Print Edition Page Numbers"),
                      view_settings=(("View", "Theme", "Original"), ("View", "Appearance", "Light")),
+                     overlays=("Keep reading",),
                      note="Apple Books. Right/left arrows turn pages in left-to-right books; use --rtl for right-to-left."),
     "preview": Profile("preview", "Preview", "com.apple.Preview", KEY_RIGHT, KEY_LEFT, (0.0, 0.10, 1.0, 1.0),
                        note="Preview in Single Page view; used for live harness tests with a PDF you own."),
@@ -98,8 +100,10 @@ class MacReaderDriver:
         if not w or not w["bounds"][3]:
             return self._crop
         l, _, r, b = self._crop
-        if self.print_map and self.p.chrome_bottom_pt:
-            b = 1 - self.p.chrome_bottom_pt / w["bounds"][3]     # hide the reader's own page number
+        if self.p.chrome_bottom_pt:
+            # the reader's footer (its page number, "Go back to page N" badge): page numbers come from
+            # the reader itself instead (print labels, or its own numbers when there is no print map)
+            b = 1 - self.p.chrome_bottom_pt / w["bounds"][3]
         return (l, self.p.chrome_top_pt / w["bounds"][3], r, b)
 
     # ------------------------------------------------------------ discovery
@@ -109,8 +113,11 @@ class MacReaderDriver:
         if not wins:
             return None
         if self.expected_title:
-            titled = [w for w in wins if self._title_ok(w["title"])]
-            wins = titled or wins
+            # only the book's own window: never fall back to another (the library window would take
+            # resizes, page turns and screenshots meant for the book)
+            wins = [w for w in wins if self._title_ok(w["title"])]
+            if not wins:
+                return None
         w = max(wins, key=lambda w: w["bounds"][2] * w["bounds"][3])
         self._win = w
         return w
@@ -218,6 +225,13 @@ class MacReaderDriver:
         if not w:
             raise ImageInvalid("reader window not found")
         self._clear_pointer(w)
+        # Reader pop-ups (Books' end-of-book card) can appear a moment after a page turn: look for one
+        # at most every 2 s (each look takes ~0.25 s) and close it before the screenshot.
+        now = self.clock.now()
+        if self.p.overlays and now - getattr(self, "_overlay_checked", -1e9) >= 2.0:
+            self._overlay_checked = now
+            if self.dismiss_overlays():
+                self.overlays_closed = getattr(self, "overlays_closed", 0) + 1
         path.parent.mkdir(parents=True, exist_ok=True)
         res = run(["screencapture", "-x", "-o", "-t", "png", "-l", str(w["id"]), str(path)], timeout=30, check=False)
         if res.returncode != 0 or not path.exists() or path.stat().st_size == 0:
@@ -245,11 +259,31 @@ class MacReaderDriver:
         texts = [t.get("value") or t.get("description") or t.get("title") or "" for t in ax.get("texts", [])]
         return parse_location(texts)
 
+    def dismiss_overlays(self) -> bool:
+        """Close reader pop-ups that sit on the page (Apple Books' end-of-book "Keep reading…" card) by
+        pressing their own Close button. True when one was closed."""
+        if not self.p.overlays:
+            return False
+        w = self._win or self._target()
+        if not w:
+            return False
+        n = 0
+        for near in self.p.overlays:
+            try:
+                n += native.call("ax-dismiss", "--pid", str(w["pid"]), "--near", near,
+                                 "--window", (w.get("title") or "")[:30], timeout=30).get("pressed", 0)
+            except Exception:
+                pass
+        if n:
+            self.clock.sleep(1.0)
+        return bool(n)
+
     def print_label(self) -> str | None:
         """The print-edition page label of the visible screen ("57" or "57-58"): switch the reader to
         print page numbers, read the label, switch back to its own numbers (which prove adjacency)."""
         if not (self.print_map and self.p.print_pages_menu):
-            return None
+            loc = self.location()                    # no print map: the reader's own page number
+            return str(loc.current) if loc and loc.kind == "page" else None
         w = self._win or self._target()
         if not w:
             return None
@@ -329,10 +363,17 @@ class MacReaderDriver:
 
     def restore_bounds(self, bounds) -> bool:
         x, y, wd, ht = bounds
-        # Size first, then position: setting both in one list is refused by System Events (-10003).
+        # The book's own window by name: "front window" can be the library window (minimum width
+        # ~1000 pt), which silently takes the resize instead. Size first, then position: setting both
+        # in one list is refused by System Events (-10003).
+        cur = self._win or self._target()
+        name = (cur or {}).get("title") or ""
+        if not name:
+            return False
+        win = 'window "' + name.replace('\\', '\\\\').replace('"', '\\"') + '"' 
         tell = f'tell application "System Events" to tell process "{self.p.app_name}" to '
-        res = run(["osascript", "-e", tell + f"set size of front window to {{{int(wd)}, {int(ht)}}}",
-                   "-e", tell + f"set position of front window to {{{int(x)}, {int(y)}}}"], timeout=20, check=False)
+        res = run(["osascript", "-e", tell + f"set size of {win} to {{{int(wd)}, {int(ht)}}}",
+                   "-e", tell + f"set position of {win} to {{{int(x)}, {int(y)}}}"], timeout=20, check=False)
         self.clock.sleep(1.0)
         self._win = None
         w = self._target()
