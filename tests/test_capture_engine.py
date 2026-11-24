@@ -364,3 +364,54 @@ class TestGuards(EngineCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestLocationVerify(EngineCase):
+    """verify_mode="location": the reader's page number advancing by one is the adjacency proof,
+    so each screen costs one key press; anything else falls back to the back-step proof."""
+
+    def test_page_numbers_replace_backsteps(self):
+        self.make(location="page")
+        self.engine().run()
+        self.assert_complete()
+        recs = read_jsonl(self.book.captures_journal)
+        self.assertEqual([r["verified"] for r in recs[1:]], ["location"] * (self.N - 1))
+        self.assertLess(self.sim.presses, 2 * self.N)       # every-mode costs ~3 presses per screen
+
+    def test_double_advance_is_caught_by_the_page_number(self):
+        self.make(Faults(double_next={4}), location="page")
+        self.engine().run()
+        self.assert_complete()
+        self.assertIn("multi_advance", self.kinds())
+
+    def test_stale_page_number_falls_back_to_backstep(self):
+        self.make(Faults(stale_location={5, 6}), location="page")
+        self.engine().run()
+        self.assert_complete()
+        verified = [r["verified"] for r in read_jsonl(self.book.captures_journal)]
+        self.assertIn("backstep", verified)
+
+    def test_no_page_numbers_means_backstep_every_screen(self):
+        self.make()
+        self.engine().run()
+        self.assert_complete()
+        recs = read_jsonl(self.book.captures_journal)
+        self.assertEqual({r["verified"] for r in recs[1:]}, {"backstep"})
+
+    def test_fast_rewind_by_page_number(self):
+        """Opened mid-book with page numbers: rewinds by pressing 'previous' (page - 1) times without
+        waiting on each screen, then proves the start as usual."""
+        self.make(location="page", start=9)
+        self.engine().run()
+        self.assert_complete()
+        self.assertTrue(self.book.m["capture"]["start"]["verified"])
+        self.assertEqual(self.book.m["capture"]["start"]["rewound"], 0)   # nothing left for the slow walk
+
+    def test_blank_pages_need_no_backstep_with_page_numbers(self):
+        """Blank pages whose page number advanced by one are accepted with no back-step."""
+        self.make(Faults(), n=16, blanks={4, 5, 6}, location="page")
+        self.engine().run()
+        self.assert_complete([0, 1, 2, 3, 4, 4, 4] + list(range(7, 16)))     # identical blanks share a hash
+        recs = read_jsonl(self.book.captures_journal)
+        self.assertEqual({r["verified"] for r in recs[1:]}, {"location"})
+        self.assertEqual(sum(("blank_page" in r["flags"]) or ("identical_to_previous" in r["flags"]) for r in recs), 3)

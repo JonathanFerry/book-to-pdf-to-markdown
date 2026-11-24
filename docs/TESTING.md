@@ -73,7 +73,7 @@ commits **exactly** the book's screens, once each, in order, with start and end 
 * The book-text leak check samples 1 in 16 ten-word shingles: long passages are caught with
   near certainty, a short quotation may not be.
 
-## Summary production (summary-framework 3.0)
+## Summary production (summary-framework 3.2)
 
 No test calls a model. `tests/prodfix.py` builds an invented two-chapter book (source text, permanent
 "PDF", structure) and a fake `claude` executable that plays writer, validator, corrector and rechecker.
@@ -86,3 +86,9 @@ No test calls a model. `tests/prodfix.py` builds an invented two-chapter book (s
 
 On real books, `tools/pilot.py text` compares the derived source text with a trusted transcription
 (page-level word and character error rates; agreement of the chapter starts).
+
+`test_production_gates.py` (review of PR #1): an agent whose transcript audit is unclean has its outputs
+quarantined and is run again, never adopted; the recheck receives the findings and the chapters it must
+verify; a restored chapter verified under a differently punctuated name passes; a summary over 20% of the
+book blocks until a documented editorial exception is recorded, which a new `write` clears; Drive
+connector-style metadata (`parentId`, `title`, `fileSize`) verifies.

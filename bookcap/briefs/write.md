@@ -15,6 +15,20 @@ Open nothing else on this computer: no other folders, no web, no connectors, no 
 - `frontmatter.yaml`: the summary's front matter. Copy it exactly; fill in only `topics` and `genre`.
 - `check_summary.py`: the mechanical checker.
 
+## Compression and rereadability
+The summary is a **rereadable synthesis of the book's most valuable knowledge**, not an abbreviated reproduction of it. Calibration for this book: **{band}**. These bands guide editorial judgement; they are not quotas, and they never justify losing essential content.
+- **Must stay:** central concepts and arguments; causal mechanisms; important qualifications; each study or example that demonstrates something not shown elsewhere (its design, key number, conclusion and limits, without the surrounding narrative); every meaningful step of each usable framework, stated concisely; the author's conclusions.
+- **Protect first, whatever the length:**
+  - complete frameworks, including conditional steps ("if…, then…"), warning signs and fallbacks;
+  - the book's own names for methods, concepts and sections, in bold and in the index (as aliases if you use another label);
+  - the argument links that hold the book together;
+  - a page citation on each item of a long list.
+- **Compress hard:** several interchangeable illustrations of one point (keep the best one, mention the others in a clause); secondary anecdotes; decorative and biographical detail; repeated explanation; chronological retelling of cases.
+- **One citation can cover a compact block** or a supported paragraph; don't cite every sentence when one citation covers the group.
+- **Don't inflate** Level 1 or 2 to reach their suggested lengths: a straightforward book gets a shorter overview. Levels 1 and 2 must stand alone for a person rereading the book; Level 3 is the reference they, or an LLM, consult selectively.
+- **A framework-dense practical book** (many complete methods and step lists) may need about 15-18%: then give the reason in `writer_report.json` under `length_reason`.
+- **If your first draft is well over the band,** tighten structure and examples before the mechanical check. If the book genuinely needs more (a dense technical reference), say why, with examples, in `writer_report.json` under `length_reason`.
+
 ## Work efficiently, without losing quality
 - Read the book in a few large consecutive reads (for example, 800-1,200 lines at a time), front to back. Don't make many small exploratory reads.
 - Write each file in one or a few writes.

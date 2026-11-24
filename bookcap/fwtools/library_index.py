@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the library index from each summary's front matter (summary-framework 3.0; `bookcap index`).
+"""Build the library index from each summary's front matter (summary-framework 3.2; `bookcap index`).
 
 Usage:  python3 -I library_index.py <workspace books folder> [--out <library folder>]
 Reads:  <books>/*/production/Summary - *.md (front matter only) and each book's uploads.jsonl ledger.

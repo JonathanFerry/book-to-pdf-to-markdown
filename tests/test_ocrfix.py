@@ -94,3 +94,27 @@ class TestSuspectFlags(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGlyphRepairs(unittest.TestCase):
+    def test_digit_and_j_confusions_fixed_only_where_certain(self):
+        from bookcap import ocrfix
+        ocrs = [{"lines": [{"text": "In 201I the Fournal reported I0 cases (pubI53)."},
+                           {"text": "The Journal was cited. I think Fred is right."},
+                           {"text": "The Journal again, Chapter II and I agree."}]}]
+        n = ocrfix.repair_glyphs(ocrs)
+        self.assertEqual(ocrs[0]["lines"][0]["text"], "In 2011 the Journal reported 10 cases (pub153).")
+        self.assertEqual(ocrs[0]["lines"][1]["text"], "The Journal was cited. I think Fred is right.")
+        self.assertIn("Chapter II and I agree", ocrs[0]["lines"][2]["text"])   # roman numerals and the pronoun stay
+        self.assertGreaterEqual(n, 3)
+
+
+class TestSpreads(unittest.TestCase):
+    def test_two_page_spreads_detected_from_the_printed_sequence(self):
+        from bookcap.analysis import pages_per_screen
+        spread = [(i, 2 * i) for i in range(5, 15)]
+        self.assertEqual(pages_per_screen(spread), 2)
+        single = [(i, i - 4) for i in range(5, 40)]
+        self.assertEqual(pages_per_screen(single), 1)
+        single_with_one_gap = single[:10] + [(p, n + 1) for p, n in single[10:]]
+        self.assertEqual(pages_per_screen(single_with_one_gap), 1)   # a real gap is not mistaken for spreads

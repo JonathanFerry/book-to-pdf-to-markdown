@@ -27,7 +27,8 @@ Read the book in large consecutive parts, chapter by chapter. After each chapter
 2. **Arguments and conclusions.** Each argument is reconstructed as steps, not reduced to its conclusion, and mechanisms are the author's causal chains. The thesis, Level 1 and Level 2 are accurate.
 3. **Evidence.** Each load-bearing study, case or statistic is present, with its facts, the order of events, who did what, and its numbers and their referents as the book gives them.
 4. **Qualifications.** Hedges and quantifiers are kept; exceptions and counter-arguments are present with the author's reply.
-5. **Frameworks.** Each one is complete and usable, in one place: every item in order, with its meaning, the reasons and the warnings.
+5. **Frameworks.** Each one is complete and usable, in one place: every item in order, with its meaning, the reasons and the warnings, including conditional steps, warning signs and fallbacks.
+5a. **Retrieval.** The book's own names for methods, concepts and sections are used (bold and indexed). Each item of a long list carries its own page. Report missing names and range-only lists as `citation` or `minor` findings.
 6. **Visual information.** Content-bearing figures and tables are understood and described correctly.
 7. **Citations.** Check every citation in Levels 1-2 and the Closing argument, and at least 60 in Level 3, spread across all chapters. Check more where you find problems.
 8. **Closing argument.**
@@ -40,7 +41,7 @@ Read the book in large consecutive parts, chapter by chapter. After each chapter
     - Level 3 holds useful detail, not filler.
     - The levels don't repeat each other needlessly.
     - Quotations aren't excessive, and nothing is copied near-verbatim without quotation marks.
-    - The whole is substantially shorter than the book.
+    - **Compression.** The whole summary should be about 8-15% of the book's substantive words; a framework-dense practical book may need about 15-18% with a reason; otherwise over 15% needs a reason; over 20% needs an editorial exception (`SUMMARY_POLICY.md` section 8). Name, as `readability` findings with category `compression`, the material that could be compressed without losing understanding: interchangeable examples, retold cases, decorative detail, repeated explanation. Never suggest cutting an L-tier item or a framework step.
 
 **Known error patterns** (invented examples):
 - a target reported as a result ("aimed for 50 sales" became "made 50 sales");

@@ -48,29 +48,74 @@ def _vocab(all_lines: list[str]) -> set[str]:
     return v
 
 
+def _pkey(label: str) -> int:
+    return int(label) if label.isdigit() else -1
+
+
+def _page_map_note(b, page_marks) -> str:
+    pm = b.stage("acquire").get("print_page_map") or {}
+    if page_marks:
+        note = (f"- Printed pages: from the publisher's print page map ({pm.get('source', 'page list')}), "
+                f"pages {'-'.join(map(str, pm.get('arabic') or []))}.")
+        if pm.get("blank_pages"):
+            note += (f" Page(s) {', '.join(map(str, pm['blank_pages']))} are not in the map (blank pages in print); "
+                     "each is marked where the next page begins.")
+        return note + "\n"
+    if pm.get("present"):
+        return f"- The EPUB has a print page map, but it is incomplete ({'; '.join(pm.get('problems', [])[:3])}); paragraph markers are used.\n"
+    return "- The EPUB has no print page map; paragraph markers are used.\n"
+
+
 def export_epub_text(pl, idx: dict) -> Path:
     b = pl.book
     title, author = pl.title_author()
     data = read_json(b.root / "work" / "epub_text.json")
     out = []
+    page_marks = data.get("page_marks")      # set only when the print page map is complete
     for c, blocks in enumerate(data["blocks"], 1):
         n = 0
-        for tag, text in blocks:
+        by_block: dict[int, list] = {}
+        for bi, off, lab in (page_marks[c - 1] if page_marks else []):
+            by_block.setdefault(bi, []).append((off, lab))
+        for bi, (tag, text) in enumerate(blocks):
+            if page_marks:
+                # printed-page scheme: ⟦p. n⟧ where the print page begins, snapped to a word start
+                pre = ""
+                for off, lab in sorted(by_block.get(bi, []), key=lambda x: (x[0], _pkey(x[1])), reverse=True):
+                    if off <= 0:
+                        pre = f"⟦p. {lab.lower()}⟧ " + pre
+                        continue
+                    sp = text.find(" ", off - 1) if off < len(text) else len(text)
+                    sp = len(text) if sp < 0 else sp
+                    text = text[:sp] + f" ⟦p. {lab.lower()}⟧" + text[sp:]
+                if tag in ("h1", "h2", "h3"):
+                    out.append((pre + "\n\n" if pre else "") + f"## {text}")
+                else:
+                    out.append(pre + text)
+                continue
             if tag in ("h1", "h2", "h3"):
                 out.append(f"## {text}")
                 continue
             n += 1
             out.append(f"⟦¶ {c}.{n}⟧ {text}")
     fp = b.m["source"].get("fingerprint", "")
-    fm = "\n".join(["---", "doc_type: book_full_text", f'title: "{title}"', f'author: "{author}"', 'published: ""',
-                    'edition: ""', 'isbn: ""', 'category: ""', 'read: ""',
+    meta = {k: v for k, v in b.m.get("meta", {}).items() if v not in ("", None)}
+    permanent = b.m["artifacts"].get("permanent_source") or b.m["artifacts"].get("searchable_pdf") or {}
+    fm = "\n".join(["---", "doc_type: book_full_text", "derived: true", f'title: "{title}"', f'author: "{author}"',
+                    f'published: "{meta.get("published", "")}"', f'edition: "{meta.get("edition", "")}"',
+                    f'isbn: "{meta.get("isbn", "")}"', f'category: "{meta.get("category", "")}"', f'read: "{meta.get("read", "")}"',
+                    f'book_id: "{b.book_id}"', f'source_file: "{Path(permanent.get("path", "")).name}"',
+                    f'source_sha256: "{permanent.get("sha256", "")}"',
                     f'source: "{Path(b.m["source"].get("path", "")).name} (epub), {fp[:30]}…"', "source_type: epub",
-                    "location_scheme: paragraph", f"extracted: {date.today().isoformat()}",
-                    f'method: "personal-book-capture {__version__}, epub spine via html.parser; machine draft"',
-                    "extraction_status: unverified", "open_issues: 0", 'framework: "summary-framework 2.0"', "---"])
-    body = (f"# {title} by {author}\n\n*Conventions of this machine draft: `⟦¶ c.n⟧` starts paragraph n of spine "
-            "item c of the preserved EPUB; `##` lines are the book's own h1–h3 headings.*\n\n" + "\n\n".join(out) +
-            f"\n\n## Transcription notes\n\n- Source: preserved EPUB, fingerprint {fp}.\n")
+                    f"location_scheme: {'printed_page' if page_marks else 'paragraph'}", f"extracted: {date.today().isoformat()}",
+                    f'method: "personal-book-capture {__version__}, epub spine via html.parser"',
+                    "extraction_status: unverified", "open_issues: 0", 'framework: "summary-framework 3.2"', "---"])
+    conv = ("`⟦p. n⟧` marks where printed page n of the print edition begins, from the publisher's page map "
+            "in the EPUB" if page_marks else
+            "`⟦¶ c.n⟧` starts paragraph n of spine item c of the preserved EPUB (the EPUB has no complete print page map)")
+    body = (f"# {title} by {author}\n\n*Conventions of this machine draft: {conv}; `##` lines are the book's own "
+            "h1–h3 headings.*\n\n" + "\n\n".join(out) +
+            f"\n\n## Transcription notes\n\n- Source: preserved EPUB, fingerprint {fp}.\n" + _page_map_note(b, page_marks))
     dst = b.output_dir / f"Full Text draft - {pl.artifact_name('.md')}"
     atomic_write_text(dst, fm + "\n\n" + body)
     return dst
@@ -258,7 +303,7 @@ def export_full_text(pl) -> Path:
         f'method: "personal-book-capture {__version__}, {route}{"/" + idx.get("mode", "") if idx.get("mode") else ""}"',
         "extraction_status: unverified      # set by the source gate (bookcap produce)",
         f"open_issues: {len(issues)}",
-        'framework: "summary-framework 3.0"',
+        'framework: "summary-framework 3.2"',
         "---",
     ])
     conventions = (

@@ -255,7 +255,7 @@ def cmd_check_pdf(cfg, a):
     return 0
 
 
-# ---------------------------------------------------------------- production (summary-framework 3.0)
+# ---------------------------------------------------------------- production (summary-framework 3.2)
 def cmd_meta(cfg, a):
     """Record bibliographic/reading metadata (from the copyright page and the Book List); regenerates the source text."""
     b = library.resolve(cfg, a.book)
@@ -301,6 +301,13 @@ def cmd_produce(cfg, a):
         _print(record_session_usage(b.root / "production" / "costs.jsonl", stage, int(tokens), float(secs), a.note or "",
                                     Path(a.transcript) if a.transcript else None, b.root / "production" / "tasks" / stage))
         return 0
+    if a.add_findings:
+        r = Producer(cfg, b, a.runner).add_findings(Path(a.add_findings), a.note or "")
+        print(f"queued operator findings as correction round {r}")
+    if a.length_exception:
+        pr = Producer(cfg, b, a.runner)
+        pr.record_length_exception(a.length_exception)
+        pr.redo("decide")
     if a.redo:
         Producer(cfg, b, a.runner).redo(a.redo)
     st = produce(cfg, b, backend=a.runner, until=a.until)
@@ -328,7 +335,9 @@ def cmd_upload(cfg, a):
             _print(upload.prepare_connector(b, cfg, a.i_authorize_upload))
     else:
         with b.locked():
-            _print(upload.record(b, cfg, a.kind, a.drive_id, a.md5, a.size, a.sha256))
+            _print(upload.record(b, cfg, a.kind, a.drive_id, a.md5, a.size, a.sha256,
+                                 downloaded_copy=a.downloaded_copy, remote_parent=a.remote_parent,
+                                 remote_name=a.remote_name))
     return 0
 
 
@@ -385,12 +394,18 @@ def main(argv=None) -> int:
     s.add_argument("--redo", help="reset this production stage and the ones after it first")
     s.add_argument("--record-usage", nargs=3, metavar=("STAGE", "TOKENS", "SECONDS"), help="session runner: log an agent run's usage")
     s.add_argument("--transcript", help="with --record-usage: the agent's transcript (.jsonl), audited for file access")
+    s.add_argument("--add-findings", metavar="FILE", help="queue one targeted correction round from operator/audit findings (JSON), then recheck and re-decide")
+    s.add_argument("--length-exception", metavar="REASON", help="record a documented editorial exception for a summary over 20%% of the book, then re-decide")
     s.add_argument("--note", default=""); s.set_defaults(fn=cmd_produce)
     s = sub.add_parser("approve", help="approve a READY_FOR_APPROVAL book's two files for upload"); s.add_argument("book"); s.add_argument("--note", required=True); s.set_defaults(fn=cmd_approve)
     s = sub.add_parser("upload", help="Drive uploads of an approved book: plan | prepare | record")
     s.add_argument("action", choices=["plan", "prepare", "record"]); s.add_argument("book")
     s.add_argument("--i-authorize-upload", action="store_true"); s.add_argument("--kind", choices=["book", "summary"])
-    s.add_argument("--drive-id"); s.add_argument("--md5"); s.add_argument("--sha256"); s.add_argument("--size", type=int); s.set_defaults(fn=cmd_upload)
+    s.add_argument("--drive-id"); s.add_argument("--md5"); s.add_argument("--sha256"); s.add_argument("--size", type=int)
+    s.add_argument("--downloaded-copy", help="fresh bytes downloaded from this Drive file id for local hashing")
+    s.add_argument("--remote-parent", help="parent ID read from Drive metadata")
+    s.add_argument("--remote-name", help="file name read from Drive metadata")
+    s.set_defaults(fn=cmd_upload)
     s = sub.add_parser("index", help="regenerate library/INDEX.md from the summaries' front matter"); s.add_argument("--out"); s.set_defaults(fn=cmd_index)
     s = sub.add_parser("check-pdf", help="independent text-layer check of any PDF"); s.add_argument("pdf"); s.add_argument("--find", nargs="*"); s.set_defaults(fn=cmd_check_pdf)
     a = p.parse_args(argv)
