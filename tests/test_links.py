@@ -35,24 +35,28 @@ class Links(unittest.TestCase):
                 Image.new("RGB", (850, 1100), "white").save(f)
                 imgs.append(f)
             pages = [
-                {"image": imgs[0], "dpi": 100, "ocr": ocr("Contents", "Chapter Two", "Tell a friend"),
+                {"image": imgs[0], "dpi": 100, "ocr": ocr("Contents", "Chapter Two", "Tell a friend", "http://example.com/more"),
                  "links": [{"text": "Chapter Two", "url": "", "box": [100, 140, 300, 30]},
                            {"text": "Tell a friend", "url": "", "box": [100, 180, 300, 30]},
-                           {"text": "http://example.com", "url": "", "box": [100, 220, 300, 30]}]},
+                           {"text": "http://example.com", "url": "", "box": [260, 222, 300, 30]}]},   # offset sideways
                 {"image": imgs[1], "dpi": 100, "ocr": ocr("Chapter One")},
                 {"image": imgs[2], "dpi": 100, "ocr": ocr("Chapter Two")},
             ]
             out = Path(d, "o.pdf")
             rep = pdfbuild.build_searchable_pdf(out, pages, "T", "A")
-            self.assertEqual(rep["links"], {"web": 1, "internal": 1, "unresolved": ["Tell a friend"]})
+            lk = rep["links"]
+            self.assertEqual((lk["web"], lk["internal"], lk["unresolved"], lk["unplaced"]), (1, 1, ["Tell a friend"], []))
+            # the reader cut the address short; the OCR line completes it
+            self.assertIn({"page": 1, "text": "http://example.com/more", "target": "http://example.com/more"}, lk["placed"])
+            self.assertEqual(pdfbuild.verify_links(out, lk), [])
             with pikepdf.open(out) as pdf:
                 annots = pdf.pages[0].obj.Annots
                 self.assertEqual(len(annots), 2)
                 dest = [a for a in annots if "/Dest" in a][0].Dest
                 self.assertEqual(dest[0].objgen, pdf.pages[2].obj.objgen)
                 rect = [float(v) for v in annots[0].Rect]
-                self.assertAlmostEqual(rect[0], 72.0)                    # 100 px at 100 dpi
-                self.assertAlmostEqual(rect[3], 792 - 140 * 0.72, places=1)
+                self.assertAlmostEqual(rect[0], (100 - 2) * 0.72, places=1)     # snapped to the OCR word box
+                self.assertAlmostEqual(rect[3], 792 - (140 - 2) * 0.72, places=1)
 
 
 if __name__ == "__main__":

@@ -134,6 +134,16 @@ def evaluate(pl) -> dict:
         pdf_rep = verify_preserved_pdf(pl, pdf_path, title, author)
     else:
         pdf_rep = pdfverify.verify_pdf(pdf_path, pl._pdf_pages(), title, author)
+        links = b.stage("pdf").get("links")
+        if links:
+            from .pdfbuild import verify_links
+            lp = verify_links(pdf_path, links)
+            pdf_rep.setdefault("checks", {})["links"] = {
+                "web": links["web"], "internal": links["internal"], "unresolved": len(links["unresolved"]),
+                "unplaced": len(links.get("unplaced", [])), "problems": lp[:20]}
+            if lp:
+                pdf_rep["problems"] = pdf_rep.get("problems", []) + [f"links: {x}" for x in lp[:5]]
+                pdf_rep["ok"] = False
     # Quality gate
     blocking: list[str] = []
     info_only = ROUTE_INFO_ONLY.get(route, set())
