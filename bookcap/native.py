@@ -141,8 +141,11 @@ def activate(pid: int) -> dict:
     return call("activate", "--pid", str(pid), timeout=30)
 
 
-def ax_texts(pid: int, max_n: int = 400) -> dict:
-    return call("ax-texts", "--pid", str(pid), "--max", str(max_n), timeout=30)
+def ax_texts(pid: int, max_n: int = 400, window: str | None = None) -> dict:
+    args = ["ax-texts", "--pid", str(pid), "--max", str(max_n)]
+    if window:
+        args += ["--window", window]
+    return call(*args, timeout=30)
 
 
 def spell_unknown(words: list[str], lang: str = "en") -> set[str]:

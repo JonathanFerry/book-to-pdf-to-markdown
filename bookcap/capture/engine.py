@@ -390,6 +390,14 @@ class CaptureEngine:
         if links:
             rec["links"] = links
         if links is not None or verified in ("start", "location", "backstep"):
+            pfn = getattr(self.d, "print_label", None)
+            if pfn:
+                try:
+                    lab = pfn()
+                except Exception:
+                    lab = None
+                rec["print_label"] = lab
+                rec["label_kind"] = "print" if getattr(self.d, "print_map", False) else "reader"
             fn = getattr(self.d, "page_text", None)
             if fn:
                 try:
@@ -450,8 +458,34 @@ class CaptureEngine:
             p.unlink()
         self.records = valid
 
+    def _jump_to_last_page(self) -> None:
+        """A reopened book can be anywhere: with page numbers, press straight to the last committed
+        page (no waiting per screen), then clear the reader's "back to page N" badge with one turn
+        forward and back. The usual check below then proves the position."""
+        want = (self.records[-1].get("location") or {}).get("current")
+        loc = self.d.location()
+        if not want or not loc or loc.kind != "page" or loc.current == want:
+            return
+        for _ in range(3):
+            diff = want - loc.current
+            if not diff:
+                break
+            for _ in range(abs(diff)):
+                self.press("next" if diff > 0 else "prev")
+                self.clock.sleep(self.L.fast_rewind_gap_s)
+            self.clock.sleep(1.0)
+            loc = self.d.location()
+            if not loc:
+                return
+        self.press("next")
+        self.clock.sleep(1.0)
+        self.press("prev")
+        self.clock.sleep(1.2)
+        self.book.event("resume_jump", to_page=want, reached=loc.current if loc else None)
+
     def locate(self) -> None:
         """Bring the reader to the last committed screen (or prove it is there)."""
+        self._jump_to_last_page()
         last = self.frame_of(len(self.records))
         cur = self.still()
         if same(cur, last):
@@ -625,6 +659,12 @@ class CaptureEngine:
                 r = self._wait_unstable(last, r)
             r = self._resolve_placeholder(r, last)
         cand = r.frame
+        dismiss = getattr(self.d, "dismiss_overlays", None)
+        if dismiss and dismiss():
+            # a reader pop-up was up (Books' "Keep reading" card or a store window): take the screen again
+            self._discard(cand)
+            cand = self.still()
+            self.book.event("overlay_dismissed", seq=len(self.records) + 1)
         self._check_blocked(cand)
         flags: list[str] = []
         if attempts > 1 or forced:
@@ -756,6 +796,9 @@ class CaptureEngine:
 
     def end_probe(self, attempts: int) -> dict:
         """'next' changed nothing after retries. Decide: end of book, or a stuck app."""
+        dismiss = getattr(self.d, "dismiss_overlays", None)
+        if dismiss and dismiss():
+            self.book.event("overlay_dismissed", seq=len(self.records), at="end")
         last = self.frame_of(len(self.records))
         self.check_context()
         r = self.turn("prev", last)

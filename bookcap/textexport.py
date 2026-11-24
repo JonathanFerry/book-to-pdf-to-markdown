@@ -125,6 +125,46 @@ def export_epub_text(pl, idx: dict) -> Path:
     return dst
 
 
+def print_label_starts(labels: list[str | None]) -> list[list[str]]:
+    """The print pages that begin on each screen, from the reader's print labels ("57", "57-58").
+    A page continued from the previous screen isn't repeated; a single skipped number (a blank page in
+    print) begins where the next page does. Page boundaries are known to the screen only."""
+    out, last = [], None
+    for lab in labels:
+        if not lab:
+            out.append([])
+            continue
+        a, _, b = lab.partition("-")
+        b = b or a
+        if a.isdigit() and b.isdigit():
+            a, b = int(a), int(b)
+            lo = a if last is None else max(a, last + 1)
+            if last is not None and a == last + 2:
+                lo = last + 1                       # the blank page between
+            out.append([str(x) for x in range(lo, b + 1)])
+            last = max(b, last or 0)
+        else:                                       # roman front matter: one label per screen, no repeats
+            out.append([] if out and out[-1] == [a.lower()] else [a.lower()])
+    # Screens the reader left unlabelled between two labelled ones (back matter, for example): the
+    # print pages skipped between the labels are on them. Give each such screen the next missing page,
+    # the last one the rest; the numbering stays complete and in order (boundaries inferred).
+    for i, lab in enumerate(labels):
+        if lab or out[i]:
+            continue
+        prev = next((int(x) for j in range(i - 1, -1, -1) for x in reversed(out[j]) if x.isdigit()), None)
+        nxt_i = next((j for j in range(i + 1, len(out)) if out[j] and out[j][0].isdigit()), None)
+        if prev is None or nxt_i is None:
+            continue
+        first_next = int(out[nxt_i][0])
+        if first_next > prev + 1:
+            run_end = next(j for j in range(i, nxt_i + 1) if j == nxt_i or labels[j])
+            if i == run_end - 1:
+                out[i] = [str(x) for x in range(prev + 1, first_next)]
+            else:
+                out[i] = [str(prev + 1)]
+    return out
+
+
 def export_full_text(pl) -> Path:
     b = pl.book
     idx = pl.pages_index()
@@ -154,14 +194,23 @@ def export_full_text(pl) -> Path:
 
     from .structure import infer_printed
     printed_labels, n_inferred = infer_printed([p.get("printed") for p in pages])
-    for e, o, p, printed in zip(idx["pages"], ocrs, pages, printed_labels):
+    starts_here = print_label_starts([e.get("print_label") for e in idx["pages"]]) \
+        if any("print_label" in e for e in idx["pages"]) else None
+    if starts_here is not None:
+        gaps = {}                      # the print edition's own labels replace footer folios
+    for k, (e, o, p, printed) in enumerate(zip(idx["pages"], ocrs, pages, printed_labels)):
         n = e["index"]
+        if starts_here is not None:
+            new = starts_here[k]
+            printed = new[0] if new else None
         if n in gaps:
             g = gaps[n]
             m = f"⟦issue: missing-page: printed page(s) {g['missing_printed'][:5]} between PDF {g['after_page']} and {n}⟧"
             issues.append(m)
             out.append(m + "\n")
         marker = f"⟦PDF {n} · p. {printed}⟧" if printed else f"⟦PDF {n}⟧"
+        if starts_here is not None and len(starts_here[k]) > 1:
+            marker += "".join(f" ⟦p. {x}⟧" for x in starts_here[k][1:])
         roles = {int(k): v for k, v in p["roles"].items()}
         body = [i for i in p["order"] if roles.get(i) in ("body", "heading", "footnote")]
         if not body and not p["figures"]:

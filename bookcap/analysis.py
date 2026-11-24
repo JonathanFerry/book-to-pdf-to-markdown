@@ -228,6 +228,26 @@ def classify_roles_ex(lines: list[dict], W: float, H: float):
     return roles, printed, headings, cands
 
 
+def _looks_like_picture(arr: np.ndarray) -> bool:
+    """True for a page whose ink is a picture (a drawing, a photo), False for text OCR failed to read.
+    Lines of type are bands of ink a line high separated by white gaps; a picture has at least one
+    unbroken band of ink several lines tall, and little ink outside it."""
+    ink = (arr < 160).mean(axis=1) > 0.004
+    rows = np.where(ink)[0]
+    if not len(rows):
+        return False
+    heights, start, prev = [], rows[0], rows[0]
+    for r in rows[1:]:
+        if r - prev > 2:
+            heights.append(prev - start + 1)
+            start = r
+        prev = r
+    heights.append(prev - start + 1)
+    tallest = max(heights)
+    # a tall unbroken band, and not much else: lines of unreadable text beside a picture stay a review item
+    return tallest > 0.06 * arr.shape[0] and sum(heights) - tallest < 0.5 * tallest
+
+
 def dominant_folio_class(pas) -> str | None:
     """Where this book prints its page numbers (e.g. 'top-head-end'), by weighted vote."""
     votes: dict[str, int] = {}
@@ -304,7 +324,11 @@ def analyze_page(page: int, ocr: dict, image: Path | None = None, crop=None,
             st = imaging.stats(arr[py0:py1, px0:px1])
             text_ink_expected = chars > 0
             if not text_ink_expected and st.ink_fraction > 0.01:
-                pa.flag("ink_without_text", "review", f"page has ink ({st.ink_fraction:.3f}) but no OCR text")
+                if _looks_like_picture(arr[py0:py1, px0:px1]):
+                    # a drawing or photo: one solid block of ink, not the stripes of lines of type
+                    pa.flag("picture_page", "info", f"page is a picture (ink {st.ink_fraction:.3f}, no text)")
+                else:
+                    pa.flag("ink_without_text", "review", f"page has ink ({st.ink_fraction:.3f}) but no OCR text")
             elif chars < 40 and st.ink_fraction > 0.03:
                 pa.flag("near_empty_ocr", "review", f"only {chars} characters recognised on an inked page")
             masked = arr.copy()
@@ -315,7 +339,7 @@ def analyze_page(page: int, ocr: dict, image: Path | None = None, crop=None,
                 masked[:, :px0] = bgv
                 masked[:, px1:] = bgv
             figs = find_figures(masked, lines, W, H)
-            if chars < 40 and figs and not any(f["kind"] in ("ink_without_text", "near_empty_ocr") for f in pa.flags):
+            if chars < 40 and figs and not any(f["kind"] in ("ink_without_text", "near_empty_ocr", "picture_page") for f in pa.flags):
                 # OCR found (almost) nothing: the "graphic" may just be unreadable text.
                 pa.flag("ink_without_text" if chars == 0 else "near_empty_ocr", "review",
                         f"OCR recognised {chars} characters but the page carries ink in {len(figs)} region(s)",

@@ -519,16 +519,30 @@ func axString(_ el: AXUIElement, _ attr: String) -> String? {
     return nil
 }
 
+// The window to read: by title prefix (--window) when given, else the app's focused window. Reading the
+// focused window is wrong when several books are open and another one is in front.
+func axWindow(_ app: AXUIElement, _ args: [String]) -> AXUIElement? {
+    if let prefix = argValue(args, "--window"), !prefix.isEmpty {
+        var winsRef: CFTypeRef?
+        AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &winsRef)
+        for w in (winsRef as? [AXUIElement]) ?? [] where (axString(w, kAXTitleAttribute) ?? "").hasPrefix(prefix) {
+            return w
+        }
+        return nil
+    }
+    var winRef: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &winRef) == .success, let win = winRef else { return nil }
+    return (win as! AXUIElement)
+}
+
 func cmdAXTexts(_ args: [String]) {
     guard let pidS = argValue(args, "--pid"), let pid = pid_t(pidS) else { fail("usage: ax-texts --pid PID") }
     guard AXIsProcessTrusted() else { fail("accessibility permission not granted", code: 3) }
     let maxN = Int(argValue(args, "--max") ?? "400") ?? 400
     let app = AXUIElementCreateApplication(pid)
-    var winRef: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &winRef) == .success, let win = winRef else {
+    guard let window = axWindow(app, args) else {
         emit(["window_title": "", "texts": []]); return
     }
-    let window = win as! AXUIElement
     var texts: [[String: Any]] = []
     var queue: [(AXUIElement, Int)] = [(window, 0)]
     var visited = 0
@@ -582,12 +596,11 @@ func cmdAXLinks(_ args: [String]) {
     guard let pidS = argValue(args, "--pid"), let pid = pid_t(pidS) else { fail("usage: ax-links --pid PID") }
     guard AXIsProcessTrusted() else { fail("accessibility permission not granted", code: 3) }
     let app = AXUIElementCreateApplication(pid)
-    var winRef: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &winRef) == .success, let win = winRef else {
+    guard let win = axWindow(app, args) else {
         emit(["links": []]); return
     }
     var links: [[String: Any]] = []
-    var queue: [(AXUIElement, Int)] = [(win as! AXUIElement, 0)]
+    var queue: [(AXUIElement, Int)] = [(win, 0)]
     var visited = 0
     while !queue.isEmpty && visited < 6000 {
         let (el, depth) = queue.removeFirst(); visited += 1
@@ -641,6 +654,39 @@ func cmdMoveCursor(_ args: [String]) {
     emit(["x": Double(p.x), "y": Double(p.y)])
 }
 
+// Press a reader pop-up's Close button (e.g. Apple Books' end-of-book "Keep reading…" card): an
+// AXButton described "Close" whose sibling's description contains --near. Only in the window whose
+// title starts with --window. Never a key event.
+func cmdAXDismiss(_ args: [String]) {
+    guard let pidS = argValue(args, "--pid"), let pid = pid_t(pidS),
+          let near = argValue(args, "--near") else { fail("usage: ax-dismiss --pid PID --near TEXT [--window PREFIX]") }
+    guard AXIsProcessTrusted() else { fail("accessibility permission not granted", code: 3) }
+    let prefix = argValue(args, "--window") ?? ""
+    let app = AXUIElementCreateApplication(pid)
+    var winsRef: CFTypeRef?
+    AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &winsRef)
+    var pressed: [String] = []
+    for w in (winsRef as? [AXUIElement]) ?? [] {
+        if !prefix.isEmpty && !(axString(w, kAXTitleAttribute) ?? "").hasPrefix(prefix) { continue }
+        var q: [(AXUIElement, Int)] = [(w, 0)]
+        var visited = 0
+        while !q.isEmpty && visited < 6000 {
+            let (e, d) = q.removeFirst(); visited += 1
+            var kidsRef: CFTypeRef?
+            guard d < 16, AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &kidsRef) == .success,
+                  let kids = kidsRef as? [AXUIElement] else { continue }
+            let descs = kids.map { (axString($0, kAXRoleAttribute) ?? "", axString($0, kAXDescriptionAttribute) ?? "") }
+            if descs.contains(where: { $0.0 == "AXButton" && $0.1.lowercased().contains(near.lowercased()) }) {
+                for (k, dsc) in zip(kids, descs) where dsc.0 == "AXButton" && dsc.1 == "Close" {
+                    if AXUIElementPerformAction(k, kAXPressAction as CFString) == .success { pressed.append(near) }
+                }
+            }
+            for k in kids { q.append((k, d + 1)) }
+        }
+    }
+    emit(["pressed": pressed.count])
+}
+
 // MARK: - main
 
 let argv = Array(CommandLine.arguments.dropFirst())
@@ -662,6 +708,7 @@ case "activate": cmdActivate(rest)
 case "ax-texts": cmdAXTexts(rest)
 case "ax-links": cmdAXLinks(rest)
 case "cursor": cmdCursor()
+case "ax-dismiss": cmdAXDismiss(rest)
 case "move-cursor": cmdMoveCursor(rest)
 case "spell": cmdSpell(rest)
 case "version": emit(["version": "1.0.0"])

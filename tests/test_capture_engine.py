@@ -9,6 +9,7 @@ model of a reader app; see docs/TESTING.md for what a model cannot show.
 from __future__ import annotations
 
 import hashlib
+import json
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -415,3 +416,18 @@ class TestLocationVerify(EngineCase):
         recs = read_jsonl(self.book.captures_journal)
         self.assertEqual({r["verified"] for r in recs[1:]}, {"location"})
         self.assertEqual(sum(("blank_page" in r["flags"]) or ("identical_to_previous" in r["flags"]) for r in recs), 3)
+
+    def test_resume_after_reopen_jumps_by_page_number(self):
+        """A reopened book is far from where capture stopped: the page number takes it straight back."""
+        self.make(Faults(crash_at_press={12}), location="page")
+        try:
+            self.engine().run()
+        except SimCrash:
+            pass
+        self.sim.faults.crash_at_press = set()
+        self.sim.idx = 2                        # the reader reopened near the start
+        self.sim._transition = None
+        self.engine().run()
+        self.assert_complete()
+        events = [json.loads(l) for l in self.book.events_path.read_text().splitlines()]
+        self.assertTrue(any(e.get("event") == "resume_jump" for e in events))
