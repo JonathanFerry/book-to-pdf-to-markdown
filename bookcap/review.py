@@ -74,6 +74,8 @@ def build_review_queue(pl, ana: dict) -> dict:
                                   "hint": f.get("detail") if kind != "low_confidence_lines" else None,
                                   "ocr_text": line["text"], "confidence": line["confidence"],
                                   "crop": str(out), "est_tokens": w * h // IMAGE_TOKENS_DIV + OUTPUT_TOKENS + PROMPT_TOKENS})
+            elif kind == "figure" and p["page"] == 1 and b.m.get("cover"):
+                continue        # the cover: its title and author are read from its OCR instead
             elif kind in ("figure", "table_suspect", "math_suspect", "near_empty_ocr", "ink_without_text", "low_confidence_page"):
                 box = f.get("bbox") or [0, 0, float(ocr["width"]), float(ocr["height"])]
                 tid = f"p{p['page']:04d}-{kind}-{len([t for t in tasks if t['page'] == p['page']])}"

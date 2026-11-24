@@ -168,8 +168,11 @@ def evaluate(pl) -> dict:
         blocking.insert(0, "PDF verification failed: " + "; ".join(pdf_rep["problems"][:3]))
     queue = build_review_queue(pl, ana)
     decision = "PDF_READY" if not blocking else "NEEDS_REVIEW"
+    cover = b.m.get("cover") or {}
+    if cover and (cover.get("title_matches_record") is False or cover.get("author_matches_record") is False):
+        cover["note"] = "the cover's title or author differs from the record: check the book's details"
     return {"decision": decision, "completeness": comp, "pdf": pdf_rep, "blocking": blocking,
-            "review_queue": queue, "route": route,
+            "review_queue": queue, "route": route, **({"cover": cover} if cover else {}),
             "flag_counts": _counts(all_flags)}
 
 

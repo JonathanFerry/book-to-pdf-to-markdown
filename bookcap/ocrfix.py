@@ -541,7 +541,8 @@ def separate_figure_text(ocr: dict, reader_text: list[str], image_path) -> int:
     `figure_lines` (so the PDF's text layer, the source text and links leave it out; the picture keeps
     it) when
       - its words are not in the reader's text for the page (< 60% found), and
-      - it sits on or next to non-text ink (a photo, the strokes of a diagram, a logo).
+      - it sits on or next to non-text ink (a photo, the strokes of a diagram), or is itself drawn in
+        soft greys with no solid black (words inside a scaled picture such as a logo).
     The second test keeps real text the reader's text happens to lack. Returns the number moved."""
     import numpy as np
     from PIL import Image
@@ -562,19 +563,48 @@ def separate_figure_text(ocr: dict, reader_text: list[str], image_path) -> int:
         found = sum(1 for t in toks if t in vocab or t in letters)
         return found / len(toks) >= 0.6
 
-    out = [l for l in lines if l.get("box") and not in_reader(l)]
-    if not out:
-        return 0
+    rwords = re.findall(r"[a-z0-9]+", joined)
+
+    def phrase_in_reader(line) -> bool:
+        """The line's words, in order, appear in the reader's text (a near match allows OCR slips)."""
+        from difflib import SequenceMatcher
+        lw = re.findall(r"[a-z0-9]+", (line.get("text") or "").translate(_LOOKALIKE).lower())
+        if not lw:
+            return True
+        n = len(lw)
+        for i in range(0, max(1, len(rwords) - n + 1)):
+            if SequenceMatcher(None, lw, rwords[i:i + n]).ratio() >= 0.85:
+                return True
+        return False
+
     with Image.open(image_path) as im:
-        arr = np.asarray(im.convert("L"))
+        rgb = np.asarray(im.convert("RGB")).astype(np.int32)
+    arr = (rgb[..., 0] * 299 + rgb[..., 1] * 587 + rgb[..., 2] * 114) // 1000
+    chroma = rgb.max(axis=2) - rgb.min(axis=2)
     W, H = float(ocr.get("width") or arr.shape[1]), float(ocr.get("height") or arr.shape[0])
-    # non-text ink only: every OCR line's box is masked, so a figure is never made of the words themselves
-    figs = find_figures(arr, lines, W, H, min_frac=0.003)
-    if not figs:
-        return 0
+    sx, sy = arr.shape[1] / W, arr.shape[0] / H
+    figs = None
     moved = []
-    for l in out:
+    for l in lines:
+        if not l.get("box"):
+            continue
         x, y, w, h = l["box"]
+        win = (slice(max(0, int(y * sy)), int((y + h) * sy)), slice(max(0, int(x * sx)), int((x + w) * sx)))
+        r, c = arr[win], chroma[win]
+        inked = r < 215
+        # type drawn by the reader has solid black in its strokes (12-28% of a line's box); words that are
+        # part of a scaled picture (a logo, a photographed cover) are all soft greys. Coloured type (an
+        # orange or blue link) has no black either, so only grey lines count. A soft grey line stays only
+        # if the reader's text has it as a phrase (its words alone may also be in the text nearby).
+        if r.size and inked.any() and (r <= 40).mean() < 0.02 and c[inked].mean() < 25:
+            if not phrase_in_reader(l):
+                moved.append(l)
+            continue
+        if in_reader(l):
+            continue
+        if figs is None:
+            # non-text ink only: every OCR line's box is masked, so a figure is never made of the words
+            figs = find_figures(arr, lines, W, H, min_frac=0.003)
         m = h * 1.5
         for f in figs:
             fx, fy, fw, fh = f["bbox"]
@@ -586,3 +616,43 @@ def separate_figure_text(ocr: dict, reader_text: list[str], image_path) -> int:
         ocr["lines"] = [l for l in lines if id(l) not in ids]
         ocr.setdefault("figure_lines", []).extend(moved)
     return len(moved)
+
+
+def cover_meta(ocr: dict, known_title: str = "", known_author: str = "") -> dict:
+    """Title and author as printed on a cover page (a picture with no reader text), read from its OCR.
+    The title is the cover's lines whose words all belong to the known title (in top-to-bottom order),
+    the author is the line that matches the known author. With nothing on record it lists the cover's
+    lines, largest type first. Also says whether the cover agrees with the title and author on record."""
+    from difflib import SequenceMatcher
+    norm = lambda t: " ".join(re.findall(r"[a-z0-9]+", (t or "").replace("&", " and ").translate(_LOOKALIKE).lower()))
+    title = re.sub(r"\s*\([^)]*\)\s*$", "", known_title or "")        # "(links v3)": a workspace label
+    lines = sorted([l for l in ocr.get("lines", []) if (l.get("text") or "").strip()], key=lambda l: l["box"][1])
+    if not lines:
+        return {}
+    out: dict = {}
+    author_line = None
+    if known_author:
+        best = max(lines, key=lambda l: SequenceMatcher(None, norm(l["text"]), norm(known_author)).ratio())
+        if SequenceMatcher(None, norm(best["text"]), norm(known_author)).ratio() >= 0.8:
+            author_line = best
+    if author_line:
+        out["author"] = author_line["text"].strip()
+    rest = [l for l in lines if l is not author_line]
+    tw = set(norm(title).split())
+    if not tw:
+        # nothing on record to recognise: keep the cover's lines, largest type first, for a person to read
+        out["lines"] = [l["text"].strip() for l in sorted(lines, key=lambda l: -l["box"][3])[:8]]
+        return out
+    t_lines = [l for l in rest if norm(l["text"]) and set(norm(l["text"]).split()) <= tw]
+    if t_lines:
+        out["title"] = " ".join(l["text"].strip() for l in t_lines)
+        last = max(rest.index(l) for l in t_lines)
+        nxt = rest[last + 1] if last + 1 < len(rest) else None
+        if nxt is not None and len(norm(nxt["text"]).split()) >= 3 and not set(norm(nxt["text"]).split()) <= tw:
+            out["subtitle"] = nxt["text"].strip()
+    if title:
+        out["title_matches_record"] = bool(t_lines) and set(norm(out.get("title", "")).split()) >= tw
+    if known_author:
+        out["author_matches_record"] = author_line is not None and \
+            SequenceMatcher(None, norm(out.get("author", "")), norm(known_author)).ratio() >= 0.8
+    return out
