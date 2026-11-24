@@ -556,6 +556,16 @@ class Pipeline:
         st["missed_lines_recovered"] = missed
         st["missed_lines_pages"] = missed_pages
         st["ink_bands_unread"] = unread
+        # words printed inside pictures (covers, diagram labels, logos) leave the searchable text; the
+        # picture keeps them and its description (review queue) stands in for them in the source text
+        fig, fig_pages = 0, []
+        for e, d in zip(todo, datas):
+            k = ocrfix.separate_figure_text(d, e.get("page_text"), self.absp(e.get("ocr_image") or e["image"]))
+            fig += k
+            if k:
+                fig_pages.append(e["index"])
+        st["figure_text_lines"] = fig
+        st["figure_text_pages"] = fig_pages
         st["quote_repairs"] = ocrfix.repair_quotes(datas, self.cfg.ocr_languages)
         st["glyph_repairs"] = ocrfix.repair_glyphs(datas)
         for e, data in zip(todo, datas):
@@ -567,7 +577,8 @@ class Pipeline:
         st["engine"] = "apple-vision"
         self.log(f"OCR: {len(todo)} page(s) via Vision, {len(idx['pages']) - len(todo)} from the text layer; "
                  f"{st['quote_repairs']} garbled quote(s) repaired; {missed} skipped line(s) re-read"
-                 + (f" (pages {missed_pages[:10]})" if missed_pages else "") + (f"; {unread} band(s) of ink still unread" if unread else ""))
+                 + (f" (pages {missed_pages[:10]})" if missed_pages else "") + (f"; {unread} band(s) of ink still unread" if unread else "")
+                 + (f"; {fig} line(s) of picture text left out of the text layer (pages {fig_pages[:10]})" if fig else ""))
 
     # ------------------------------------------------------------------ analyze
     def stage_analyze(self, st: dict) -> None:

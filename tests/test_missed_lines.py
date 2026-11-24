@@ -56,3 +56,29 @@ class MissedLines(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FigureText(unittest.TestCase):
+    def test_picture_words_leave_the_text_but_body_lines_stay(self):
+        im = Image.new("L", (400, 400), 255)
+        d = ImageDraw.Draw(im)
+        d.rectangle((100, 40, 300, 200), fill=90)            # a photo
+        for y in (260, 300):
+            d.rectangle((20, y, 380, y + 18), fill=0)        # two lines of body text
+        ocr = {"width": 400, "height": 400, "lines": [
+            {"text": "BOOK COVER TITLE", "box": [130, 100, 140, 20]},
+            {"text": "The publisher prints quality books", "box": [20, 260, 360, 18]},
+            {"text": "Lorem ipsum missing from reader", "box": [20, 300, 360, 18]}]}
+        reader = ["The publisher prints quality books."]
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "p.png"
+            im.save(p)
+            n = ocrfix.separate_figure_text(ocr, reader, p)
+        self.assertEqual(n, 1)
+        self.assertEqual([l["text"] for l in ocr["figure_lines"]], ["BOOK COVER TITLE"])
+        # not in the reader's text, but nowhere near a picture: stays searchable
+        self.assertIn("Lorem ipsum missing from reader", [l["text"] for l in ocr["lines"]])
+
+    def test_no_reader_text_changes_nothing(self):
+        ocr = {"width": 10, "height": 10, "lines": [{"text": "x y", "box": [0, 0, 5, 5]}]}
+        self.assertEqual(ocrfix.separate_figure_text(ocr, [], "unused.png"), 0)
