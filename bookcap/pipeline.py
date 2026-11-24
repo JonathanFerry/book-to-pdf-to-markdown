@@ -519,7 +519,8 @@ class Pipeline:
             raise NeedsIntervention("view normalization failed: " + "; ".join(problems),
                                     "Leave the book window out of full screen on the larger display, then resume.",
                                     code="geometry")
-        b.event("view_normalized", **{k: facts[k] for k in ("font_reset", "print_page_numbers", "bounds") if k in facts})
+        b.event("view_normalized", **{k: facts[k] for k in ("font_reset", "print_page_numbers", "bounds", "target_bounds",
+                                                         "clamped_to", "display") if k in facts})
         self.log("print page map: " + {"available": "the reader has one (capture verifies with digital page numbers)",
                                        "unavailable": "none for this title; digital page numbers are used"}
                  .get(facts.get("print_page_numbers"), "could not be checked"))
