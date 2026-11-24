@@ -35,24 +35,92 @@ class Links(unittest.TestCase):
                 Image.new("RGB", (850, 1100), "white").save(f)
                 imgs.append(f)
             pages = [
-                {"image": imgs[0], "dpi": 100, "ocr": ocr("Contents", "Chapter Two", "Tell a friend"),
+                {"image": imgs[0], "dpi": 100, "ocr": ocr("Contents", "Chapter Two", "Tell a friend", "http://example.com/more"),
                  "links": [{"text": "Chapter Two", "url": "", "box": [100, 140, 300, 30]},
                            {"text": "Tell a friend", "url": "", "box": [100, 180, 300, 30]},
-                           {"text": "http://example.com", "url": "", "box": [100, 220, 300, 30]}]},
+                           {"text": "http://example.com", "url": "", "box": [260, 222, 300, 30]}]},   # offset sideways
                 {"image": imgs[1], "dpi": 100, "ocr": ocr("Chapter One")},
                 {"image": imgs[2], "dpi": 100, "ocr": ocr("Chapter Two")},
             ]
             out = Path(d, "o.pdf")
             rep = pdfbuild.build_searchable_pdf(out, pages, "T", "A")
-            self.assertEqual(rep["links"], {"web": 1, "internal": 1, "unresolved": ["Tell a friend"]})
+            lk = rep["links"]
+            self.assertEqual((lk["web"], lk["internal"], lk["unresolved"], lk["unplaced"]), (1, 1, ["Tell a friend"], []))
+            # the reader cut the address short; the OCR line completes it
+            self.assertIn({"page": 1, "text": "http://example.com/more", "target": "http://example.com/more"}, lk["placed"])
+            self.assertEqual(pdfbuild.verify_links(out, lk), [])
             with pikepdf.open(out) as pdf:
                 annots = pdf.pages[0].obj.Annots
                 self.assertEqual(len(annots), 2)
                 dest = [a for a in annots if "/Dest" in a][0].Dest
                 self.assertEqual(dest[0].objgen, pdf.pages[2].obj.objgen)
                 rect = [float(v) for v in annots[0].Rect]
-                self.assertAlmostEqual(rect[0], 72.0)                    # 100 px at 100 dpi
-                self.assertAlmostEqual(rect[3], 792 - 140 * 0.72, places=1)
+                self.assertAlmostEqual(rect[0], (100 - 2) * 0.72, places=1)     # snapped to the OCR word box
+                self.assertAlmostEqual(rect[3], 792 - (140 - 2) * 0.72, places=1)
+
+
+def words_line(y, *ws, h=30):
+    x, words = 100, []
+    for t in ws:
+        hh = h if not t.startswith("^") else 14          # ^ marks a small (superscript) word
+        t = t.lstrip("^")
+        words.append({"text": t, "box": [x, y, 20 * len(t), hh]})
+        x += 20 * len(t) + 10
+    return {"text": " ".join(w["text"] for w in words), "box": [100, y, x - 110, h], "words": words}
+
+
+class Notes(unittest.TestCase):
+    def test_references_found_in_order(self):
+        pages = [
+            {"lines": [words_line(100, "Version", "2.0", "shipped"), words_line(140, "says", "it", "all.1", "Then"),
+                       words_line(180, "three", "years", "later", "^2")]},
+            {"lines": [words_line(100, "a", "claim.³"), words_line(140, "and", "more.4")]},
+        ]
+        refs = pdfbuild._ref_candidates([{"ocr": p} for p in pages])
+        self.assertEqual([(r["page"], r["n"]) for r in refs], [(0, 1), (0, 2), (1, 3), (1, 4)])
+        notes = [{"page": 2, "line": i, "n": n} for i, n in enumerate([1, 2, 3, 4])]
+        self.assertEqual(pdfbuild.pair_notes(notes, refs), {0: 0, 1: 1, 2: 2, 3: 3})
+
+    def test_references_from_reader_text_when_ocr_drops_them(self):
+        """OCR reads "all." (superscript lost); the reader's text has "all.1": placed after "all."."""
+        pages = [{"ocr": {"lines": [words_line(100, "pretty", "much", "says", "it"), words_line(140, "all.", "Consider", "this.")]},
+                  "page_text": ["The [book text removed]. Version 2.5 shipped."]},
+                 {"ocr": {"lines": [words_line(100, "[book text removed].")]},
+                  "page_text": ["[book text removed] Then"]}]
+        refs = pdfbuild._ax_ref_candidates(pages)
+        self.assertEqual([(r["n"], r["word"]) for r in refs], [(1, "all."), (5, "300,000.")])
+
+    def test_numbering_restarts_each_chapter(self):
+        refs = [{"page": 0, "line": 0, "n": 1}, {"page": 0, "line": 1, "n": 2}, {"page": 1, "line": 0, "n": 1}]
+        notes = [{"page": 5, "line": 0, "n": 1}, {"page": 5, "line": 1, "n": 2}, {"page": 5, "line": 2, "n": 1}]
+        self.assertEqual(pdfbuild.pair_notes(notes, refs), {0: 0, 1: 1, 2: 2})
+
+    def test_missing_reference_is_unmatched_not_guessed(self):
+        refs = [{"page": 0, "line": 0, "n": 1}, {"page": 1, "line": 0, "n": 3}]
+        notes = [{"page": 5, "line": i, "n": n} for i, n in enumerate([1, 2, 3])]
+        self.assertEqual(pdfbuild.pair_notes(notes, refs), {0: 0, 2: 1})
+
+    def test_notes_linked_both_ways_in_pdf(self):
+        with tempfile.TemporaryDirectory() as d:
+            imgs = []
+            for i in range(2):
+                f = Path(d, f"p{i}.png")
+                Image.new("RGB", (850, 1100), "white").save(f)
+                imgs.append(f)
+            body = {"width": 850, "height": 1100, "lines": [words_line(100, "says", "it", "all.1", "Then")]}
+            notes = {"width": 850, "height": 1100, "lines": [words_line(100, "Notes"), words_line(160, "1.", "Census", "data")]}
+            pages = [{"image": imgs[0], "dpi": 100, "ocr": body},
+                     {"image": imgs[1], "dpi": 100, "ocr": notes,
+                      "links": [{"text": "1", "url": "", "box": [400, 160, 20, 30]}]}]
+            out = Path(d, "n.pdf")
+            rep = pdfbuild.build_searchable_pdf(out, pages, "T", "A")
+            self.assertEqual(rep["links"]["notes"], {"found": 1, "linked": 1, "unmatched": []})
+            with pikepdf.open(out) as pdf:
+                ref = pdf.pages[0].obj.Annots[0]
+                back = pdf.pages[1].obj.Annots[0]
+                self.assertEqual(ref.Dest[0].objgen, pdf.pages[1].obj.objgen)
+                self.assertEqual(back.Dest[0].objgen, pdf.pages[0].obj.objgen)
+            self.assertEqual(pdfbuild.verify_links(out, rep["links"]), [])
 
 
 if __name__ == "__main__":

@@ -257,45 +257,252 @@ def link_target(text: str, url: str, page_index: int, page_lines: list[list[str]
     return ("page", after[0] if after else hits[0])
 
 
+def snap_link(ln: dict, ocr: dict | None):
+    """Place a link on the OCR words it covers. A reader's reported link frame can be offset
+    sideways (Apple Books' paged layout), so the box comes from the page's own words: the run of
+    words on a line near the reported height whose text matches the link text (or extends it, when the
+    reader cut the text short). Returns (box, ocr_text) or None."""
+    import difflib
+    key = _norm_words(ln.get("text", ""))
+    if not key or not ocr:
+        return None
+    x, y, w, h = ln["box"]
+    cy = y + h / 2
+    best = None
+    for line in ocr.get("lines", []):
+        lb = line.get("box") or [0, 0, 0, 0]
+        dy = abs(lb[1] + lb[3] / 2 - cy)
+        if dy > max(2.5 * h, 40):
+            continue
+        words = [wd for wd in (line.get("words") or [{"text": line.get("text", ""), "box": lb}]) if wd.get("text")]
+        toks = [_norm_words(wd["text"]) for wd in words]
+        for i in range(len(words)):
+            acc = ""
+            for j in range(i, len(words)):
+                acc = (acc + " " + toks[j]).strip()
+                if len(acc) > len(key) * 1.6 + 30:
+                    break
+                ratio = difflib.SequenceMatcher(None, key, acc).ratio()
+                if acc.replace(" ", "").startswith(key.replace(" ", "")) and len(key) >= 6:
+                    ratio = max(ratio, 0.9)
+                if ratio < 0.8:
+                    continue
+                score = (ratio, -dy)
+                if best is None or score > best[0]:
+                    bx = [wd["box"] for wd in words[i:j + 1]]
+                    x0 = min(b[0] for b in bx); y0 = min(b[1] for b in bx)
+                    x1 = max(b[0] + b[2] for b in bx); y1 = max(b[1] + b[3] for b in bx)
+                    best = (score, [x0, y0, x1 - x0, y1 - y0], " ".join(wd["text"] for wd in words[i:j + 1]))
+    return (best[1], best[2]) if best else None
+
+
+_SUPERS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
+_NOTE_NUM = re.compile(r"^\d{1,3}$")
+_GLUED_REF = re.compile(r"^(?=(?:.*[A-Za-z]){2}).*[A-Za-z.,;:!?)\]\"'”’](\d{1,3})[.,;:)\]”’\"']?$")  # a word (2+ letters) with a number stuck on
+
+
+_AX_REF = re.compile(r"((?:[A-Za-z][A-Za-z'’]*[A-Za-z][.,;:!?)\]\"'”’]*)|(?:\d{1,3}(?:,\d{3})+[.,;:)\]”’]))(\d{1,3})(?=[\s.,;:)\]\"'”’]|$)")  # word or 1,000-style number
+
+
+def _ax_ref_candidates(pages: list[dict]) -> list[dict]:
+    """References from the reader's own page text (a number stuck to a word), placed on the page
+    through the OCR words just before it, which OCR keeps even when it drops the superscript."""
+    out, seen = [], set()
+    for i, p in enumerate(pages):
+        toks = []                                   # (token, line index, word) in reading order
+        for li, line in enumerate((p.get("ocr") or {}).get("lines", [])):
+            for w in line.get("words") or []:
+                for t in _norm_words(w.get("text", "")).split():
+                    toks.append((t, li, w))
+        norms = [t for t, _, _ in toks]
+        for para in p.get("page_text") or []:
+            for m in _AX_REF.finditer(para):
+                before = _norm_words(para[:m.start(2)]).split()[-3:]
+                key = (int(m.group(2)), " ".join(before), para[m.end():m.end() + 30])
+                if key in seen or not before:
+                    continue
+                for k in range(len(toks) - len(before) + 1):
+                    if norms[k:k + len(before)] == before:
+                        _, li, w = toks[k + len(before) - 1]
+                        x, y, ww, hh = w["box"]
+                        seen.add(key)
+                        # the link covers the word the number is attached to plus the number's space
+                        out.append({"page": i, "line": li, "n": int(m.group(2)), "box": [x, y, ww + hh * 0.6, hh],
+                                    "word": w["text"], "order": (i, li, x)})
+                        break
+    out.sort(key=lambda r: r["order"])
+    return out
+
+
+def _ref_candidates(pages: list[dict]) -> list[dict]:
+    """Note references in reading order: a number stuck to the end of a word ("all.1", "it²"),
+    or a standalone number set noticeably smaller than its line (an OCR-split superscript)."""
+    out = []
+    for i, p in enumerate(pages):
+        for li, line in enumerate((p.get("ocr") or {}).get("lines", [])):
+            words = [w for w in (line.get("words") or []) if w.get("text")]
+            heights = sorted(w["box"][3] for w in words) or [0]
+            med = heights[len(heights) // 2]
+            for wi, w in enumerate(words):
+                t = w["text"].translate(_SUPERS).strip()
+                m = _GLUED_REF.match(t)
+                if m:
+                    out.append({"page": i, "line": li, "n": int(m.group(1)), "box": list(w["box"])})
+                elif _NOTE_NUM.match(t) and wi > 0 and med and w["box"][3] < 0.75 * med:
+                    out.append({"page": i, "line": li, "n": int(t), "box": list(w["box"])})
+    return out
+
+
+def pair_notes(notes: list[dict], refs: list[dict]) -> dict[int, int]:
+    """Match each note (in reading order) to its reference: the next candidate with the same number
+    that comes before the note. Order does the disambiguation: a number like "2.0" or "3 years" is not
+    glued to a word, and a stray match out of sequence is skipped over, never paired twice."""
+    pairs: dict[int, int] = {}
+    cur = 0
+    for k, note in enumerate(notes):
+        for j in range(cur, len(refs)):
+            r = refs[j]
+            if (r["page"], r["line"]) >= (note["page"], note["line"]):
+                break
+            if r["n"] == note["n"]:
+                pairs[k] = j
+                cur = j + 1
+                break
+    return pairs
+
+
+def _rect(box, sx, sy, ph, pad=2):
+    x, y, w, h = box
+    return [round((x - pad) * sx, 2), round(ph - (y + h + pad) * sy, 2),
+            round((x + w + pad) * sx, 2), round(ph - (y - pad) * sy, 2)]
+
+
 def add_links(pdf, pages: list[dict]) -> dict | None:
-    """Link annotations for the links recorded on each page (box in page-image pixels)."""
+    """Link annotations for the links recorded on each page, placed on the OCR words they cover.
+    Numbered links are notes: each is paired with its in-text reference (which a reader like Apple
+    Books does not expose as a link) and the two are linked both ways."""
     if not any(p.get("links") for p in pages):
         return None
     page_lines = []
+    geo = []
     for p in pages:
         ocr = p.get("ocr") or {}
         page_lines.append({_norm_words(ln.get("text", "")) for ln in ocr.get("lines", [])})
+    for i, p in enumerate(pages):
+        mb = [float(v) for v in pdf.pages[i].MediaBox]
+        ocr = p.get("ocr") or {}
+        iw, ih = float(ocr.get("width") or 0), float(ocr.get("height") or 0)
+        if not iw:
+            with Image.open(p["image"]) as im:
+                iw, ih = im.size
+        geo.append((mb[2] / iw, mb[3] / ih, mb[3]))
     web = internal = 0
     unresolved: list[str] = []
-    for i, p in enumerate(pages):
-        if not p.get("links"):
-            continue
-        pg = pdf.pages[i]
-        mb = [float(v) for v in pg.MediaBox]
-        pw, ph = mb[2], mb[3]
-        with Image.open(p["image"]) as im:
-            iw, ih = im.size
-        sx, sy = pw / iw, ph / ih
-        annots = []
-        for ln in p["links"]:
-            tgt = link_target(ln.get("text", ""), ln.get("url", ""), i, page_lines)
-            if not tgt:
-                unresolved.append(ln.get("text", "")[:60])
-                continue
-            x, y, w, h = ln["box"]
-            rect = [round(x * sx, 2), round(ph - (y + h) * sy, 2), round((x + w) * sx, 2), round(ph - y * sy, 2)]
-            a = pikepdf.Dictionary(Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Link, Rect=rect,
-                                   Border=[0, 0, 0])
-            if tgt[0] == "uri":
-                a.A = pikepdf.Dictionary(S=pikepdf.Name.URI, URI=pikepdf.String(tgt[1]))
-                web += 1
+    unplaced: list[str] = []
+    placed: list[dict] = []
+    annots: dict[int, list] = {}
+    notes: list[dict] = []
+
+    def add(i, box, text, tgt, dest_y=None):
+        nonlocal web, internal
+        sx, sy, ph = geo[i]
+        a = pikepdf.Dictionary(Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Link, Rect=_rect(box, sx, sy, ph),
+                               Border=[0, 0, 0])
+        if tgt[0] == "uri":
+            a.A = pikepdf.Dictionary(S=pikepdf.Name.URI, URI=pikepdf.String(tgt[1]))
+            web += 1
+        else:
+            j = tgt[1]
+            if dest_y is None:
+                a.Dest = pikepdf.Array([pdf.pages[j].obj, pikepdf.Name.Fit])
             else:
-                a.Dest = pikepdf.Array([pdf.pages[tgt[1]].obj, pikepdf.Name.Fit])
-                internal += 1
-            annots.append(pdf.make_indirect(a))
-        if annots:
-            pg.obj.Annots = pikepdf.Array(annots)
-    return {"web": web, "internal": internal, "unresolved": unresolved}
+                _, tsy, tph = geo[j]
+                a.Dest = pikepdf.Array([pdf.pages[j].obj, pikepdf.Name.XYZ, None,
+                                        round(tph - max(0, dest_y - 20) * tsy, 2), None])
+            internal += 1
+        annots.setdefault(i, []).append(a)
+        placed.append({"page": i + 1, "text": text, "target": tgt[1] if tgt[0] == "uri" else tgt[1] + 1})
+
+    for i, p in enumerate(pages):
+        ocr = p.get("ocr") or {}
+        lines = ocr.get("lines", [])
+        for ln in p.get("links") or []:
+            snapped = snap_link(ln, ocr)
+            if not snapped:
+                unplaced.append(ln.get("text", "")[:60])
+                continue
+            box, ocr_text = snapped
+            text = ln.get("text", "")
+            if _NOTE_NUM.match(text.strip()):
+                li = min(range(len(lines)), key=lambda k: abs(lines[k]["box"][1] - box[1])) if lines else 0
+                notes.append({"page": i, "line": li, "n": int(text), "box": box})
+                continue
+            if _URL.match(text) and ocr_text.lower().startswith(text.lower()) and len(ocr_text) > len(text):
+                text = text + ocr_text[len(text):]          # the reader cut the address short
+            tgt = link_target(text, ln.get("url", ""), i, page_lines)
+            if not tgt:
+                unresolved.append(text[:60])
+                continue
+            add(i, box, text, tgt)
+
+    notes.sort(key=lambda n: (n["page"], n["line"]))
+    refs = (_ax_ref_candidates(pages) if any(p.get("page_text") for p in pages) else _ref_candidates(pages)) if notes else []
+    pairs = pair_notes(notes, refs)
+    unmatched = []
+    for k, note in enumerate(notes):
+        if k not in pairs:
+            unmatched.append(note["n"])
+            continue
+        r = refs[pairs[k]]
+        add(r["page"], r["box"], r.get("word") or str(r["n"]), ("page", note["page"]), dest_y=note["box"][1])
+        add(note["page"], note["box"], str(note["n"]), ("page", r["page"]), dest_y=r["box"][1])
+    for i, lst in annots.items():
+        pdf.pages[i].obj.Annots = pikepdf.Array([pdf.make_indirect(a) for a in lst])
+    # placed is in page order for verification
+    placed.sort(key=lambda e: e["page"])
+    return {"web": web, "internal": internal, "unresolved": unresolved, "unplaced": unplaced, "placed": placed,
+            "notes": {"found": len(notes), "linked": len(pairs), "unmatched": unmatched[:50]}}
+
+
+def verify_links(pdf_path, expected: dict) -> list[str]:
+    """Read the finished PDF back: every placed link is there, sits on its own words (the PDF's text
+    layer under the link box matches the link text) and points at an existing page or a URL."""
+    import difflib
+    import subprocess
+    problems: list[str] = []
+    placed = expected.get("placed") or []
+    by_page: dict[int, list] = {}
+    for e in placed:
+        by_page.setdefault(e["page"], []).append(e)
+    with pikepdf.open(pdf_path) as pdf:
+        index = {pg.objgen: n + 1 for n, pg in enumerate(pdf.pages)}
+        found = 0
+        for n, pg in enumerate(pdf.pages, 1):
+            annots = [a for a in pg.obj.get("/Annots", []) if a.get("/Subtype") == pikepdf.Name.Link]
+            want = by_page.get(n, [])
+            if len(annots) != len(want):
+                problems.append(f"page {n}: {len(annots)} link(s) in the PDF, {len(want)} expected")
+                continue
+            ph = float(pg.MediaBox[3])
+            for a, e in zip(annots, want):
+                found += 1
+                r = [float(v) for v in a.Rect]
+                res = subprocess.run(["pdftotext", "-f", str(n), "-l", str(n), "-x", str(int(r[0])),
+                                      "-y", str(int(ph - r[3])), "-W", str(int(r[2] - r[0]) + 1),
+                                      "-H", str(int(r[3] - r[1]) + 1), str(pdf_path), "-"],
+                                     capture_output=True, text=True)
+                under = _norm_words(res.stdout)
+                want_t = _norm_words(e["text"])
+                if difflib.SequenceMatcher(None, want_t, under).ratio() < 0.6 and want_t not in under:
+                    problems.append(f"page {n}: link '{e['text'][:40]}' sits on '{res.stdout.strip()[:40]}'")
+                if "/Dest" in a:
+                    if index.get(a.Dest[0].objgen) != e["target"]:
+                        problems.append(f"page {n}: link '{e['text'][:40]}' points to the wrong page")
+                elif "/A" not in a:
+                    problems.append(f"page {n}: link '{e['text'][:40]}' has no target")
+        if found != len(placed):
+            problems.append(f"{len(placed) - found} placed link(s) missing from the PDF")
+    return problems
 
 
 def _finish(pdf, title, author, subject, keywords, page_labels, outline, extra_info, created=None) -> None:
