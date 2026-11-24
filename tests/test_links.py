@@ -90,6 +90,13 @@ class Notes(unittest.TestCase):
         refs = pdfbuild._ax_ref_candidates(pages)
         self.assertEqual([(r["n"], r["word"]) for r in refs], [(1, "all."), (5, "300,000.")])
 
+    def test_references_after_the_same_words_stay_apart(self):
+        pages = [{"ocr": {"lines": [words_line(100, "whom", "I", "am", "well", "pleased."),
+                                    words_line(140, "you", "I", "am", "well", "pleased.")]},
+                  "page_text": ["[book text removed].\u20194 Or take [book text removed].\u20195"]}]
+        refs = pdfbuild._ax_ref_candidates(pages)
+        self.assertEqual([(r["n"], r["line"]) for r in refs], [(4, 0), (5, 1)])
+
     def test_numbering_restarts_each_chapter(self):
         refs = [{"page": 0, "line": 0, "n": 1}, {"page": 0, "line": 1, "n": 2}, {"page": 1, "line": 0, "n": 1}]
         notes = [{"page": 5, "line": 0, "n": 1}, {"page": 5, "line": 1, "n": 2}, {"page": 5, "line": 2, "n": 1}]

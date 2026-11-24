@@ -618,7 +618,8 @@ func cmdAXLinks(_ args: [String]) {
             }
             links.append(["url": url, "attrs": attrs, "text": axAllText(el), "position": axPointSize(el, kAXPositionAttribute) ?? [],
                           "size": axPointSize(el, kAXSizeAttribute) ?? []])
-            continue
+            // no `continue`: Books nests a following link inside the previous one (every other contents
+            // entry was being missed), so links inside a link are collected too
         }
         if depth < 14 {
             var kids: CFTypeRef?
