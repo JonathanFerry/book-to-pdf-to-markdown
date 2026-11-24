@@ -100,7 +100,7 @@ def _hex(text: str) -> str:
     return "<" + "".join(out) + ">"
 
 
-def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FBC") -> tuple[str, int]:
+def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FBC", level: bool = False) -> tuple[str, int]:
     """PDF operators drawing every OCR word invisibly inside its box.
 
     Each OCR line is ONE text run: one text matrix at the line's start (rotated
@@ -114,6 +114,11 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
     ops = ["BT", "3 Tr"]
     nwords = 0
     lift_k = -_DESC / 1000.0
+    # level=True (a screen capture: nothing is ever tilted): every line is drawn level, and body lines get
+    # the page's typical line height, centred on their own, so selection looks even; headings and other
+    # clearly larger or smaller lines keep their own height.
+    heights = sorted(l["box"][3] for l in ocr.get("lines", []) if l.get("box") and l["box"][3] > 0)
+    med = heights[len(heights) // 2] if heights else 0
     for line in ocr.get("lines", []):
         if line.get("exclude_from_text_layer"):
             continue
@@ -123,7 +128,7 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
             continue
         angle = 0.0
         q = line.get("quad")
-        if q and len(q) == 8 and abs(q[4] - q[6]) > 1e-6:
+        if not level and q and len(q) == 8 and abs(q[4] - q[6]) > 1e-6:
             a = -math.atan2((q[5] - q[7]) * sy, (q[4] - q[6]) * sx)
             if abs(a) >= math.radians(1.5):
                 angle = a
@@ -137,9 +142,12 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
             ox, oy = q[6] * sx, page_h - q[7] * sy
             ox, oy = ox - s * lift_k * fs, oy + c * lift_k * fs
         else:
-            fs = max(1.0, lb[3] * sy)
+            top, hgt = lb[1], lb[3]
+            if level and med and 0.7 * med <= hgt <= 1.5 * med:
+                top, hgt = lb[1] + (lb[3] - med) / 2.0, med
+            fs = max(1.0, hgt * sy)
             ox = words[0]["box"][0] * sx
-            oy = page_h - (lb[1] + lb[3]) * sy + lift_k * fs
+            oy = page_h - (top + hgt) * sy + lift_k * fs
             starts = [w["box"][0] * sx - ox for w in words]
             ends = [(w["box"][0] + w["box"][2]) * sx - ox for w in words]
         if any(b < a - 0.5 for a, b in zip(starts, starts[1:])):
@@ -228,7 +236,7 @@ def build_searchable_pdf(out: Path, pages: list[dict], title: str, author: str, 
         if p.get("ocr"):
             ocr = dict(p["ocr"])
             # OCR coordinates are in the OCR image's pixels; it may differ from the stored image size.
-            ops, nwords = text_layer_ops(ocr, pw, ph)
+            ops, nwords = text_layer_ops(ocr, pw, ph, level=bool(p.get("level")))
             content += ops
         page = pikepdf.Dictionary(
             Type=pikepdf.Name.Page, MediaBox=[0, 0, round(pw, 3), round(ph, 3)],
