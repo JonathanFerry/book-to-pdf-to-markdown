@@ -63,7 +63,7 @@ class _Text(HTMLParser):
         self.skip = 0
         self.anchors = anchors or {}          # element id -> print page labels (two for a blank page)
         self.marks: list[list] = []           # [block index, char offset in that block, label]
-        self._pending: list[tuple[int, str]] = []
+        self._page_pending: list[tuple[int, str]] = []
         self.found: set[str] = set()
 
     def _norm_len(self) -> int:
@@ -72,13 +72,13 @@ class _Text(HTMLParser):
     def _flush(self, tag="p"):
         t = re.sub(r"\s+", " ", "".join(self.cur)).strip()
         if t:
-            for off, lab in self._pending:
+            for off, lab in self._page_pending:
                 self.marks.append([len(self.blocks), min(off, len(t)), lab])
-            self._pending = []
+            self._page_pending = []
             self.blocks.append((tag, t))
         # with no text yet, pending page marks carry over to the next block (offset 0)
         else:
-            self._pending = [(0, lab) for _, lab in self._pending]
+            self._page_pending = [(0, lab) for _, lab in self._page_pending]
         self.cur = []
 
     def handle_starttag(self, tag, attrs):
@@ -89,7 +89,7 @@ class _Text(HTMLParser):
                 if tag in BLOCK:
                     self._flush(self.tag_stack[-1] if self.tag_stack else "p")
                 for lab in self.anchors[el_id]:
-                    self._pending.append((self._norm_len(), lab))
+                    self._page_pending.append((self._norm_len(), lab))
         if tag in ("script", "style", "head"):
             self.skip += 1
         if tag in BLOCK:
@@ -113,9 +113,9 @@ class _Text(HTMLParser):
     def close(self):
         super().close()
         self._flush()
-        for _, lab in self._pending:      # a page break after the last text of the file
+        for _, lab in self._page_pending:      # a page break after the last text of the file
             self.marks.append([max(0, len(self.blocks) - 1), len(self.blocks[-1][1]) if self.blocks else 0, lab])
-        self._pending = []
+        self._page_pending = []
 
 
 def inspect_epub(path: Path) -> dict:

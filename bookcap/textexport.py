@@ -77,6 +77,10 @@ def export_epub_text(pl, idx: dict) -> Path:
         by_block: dict[int, list] = {}
         for bi, off, lab in (page_marks[c - 1] if page_marks else []):
             by_block.setdefault(bi, []).append((off, lab))
+        if page_marks:
+            # a page whose file has no text (an image-only title page, a blank last page) keeps its marker
+            for bi in sorted(k for k in by_block if k >= len(blocks)):
+                out.append(" ".join(f"⟦p. {lab.lower()}⟧" for _, lab in sorted(by_block[bi], key=lambda x: _pkey(x[1]))))
         for bi, (tag, text) in enumerate(blocks):
             if page_marks:
                 # printed-page scheme: ⟦p. n⟧ where the print page begins, snapped to a word start

@@ -106,6 +106,14 @@ class TestEpub(TempWorkspace):
         fails = json.loads(out.read_text())["fails"]
         self.assertFalse([f for f in fails if f.startswith("markers")], fails)
 
+    def test_page_break_at_end_of_file(self):
+        """A page anchor after a file's last paragraph (common in publisher EPUBs) is kept."""
+        from bookcap.routes import epub_source
+        p = epub_source._Text({"pgX": ["9"]})
+        p.feed('<p>Last words.</p><span id="pgX"/>')
+        p.close()
+        self.assertEqual(p.marks, [[0, len("Last words."), "9"]])
+
     def test_incomplete_page_map_falls_back_to_paragraphs(self):
         src = self.tmp / "gappy.epub"
         make_epub(src, pages=[1, 2, 3, 4, 5, 9, 10, 11, 12, 13, 14, 15])
