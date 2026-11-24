@@ -230,60 +230,7 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
     return "\n".join(ops) + "\n", nwords
 
 
-def _blank_cuts(im: Image.Image) -> list[int]:
-    """Rows where a page image can be cut without touching anything drawn: the middle of every run of
-    plain white rows that lies between drawn rows."""
-    import numpy as np
-    g = np.asarray(im.convert("L"), dtype=np.int16)
-    blank = (g.min(axis=1) >= 235)
-    cuts, k, n = [], 0, len(blank)
-    while k < n:
-        if blank[k]:
-            j = k
-            while j < n and blank[j]:
-                j += 1
-            if k > 0 and j < n:           # between drawn rows, not the top or bottom margin
-                cuts.append((k + j) // 2)
-            k = j
-        else:
-            k += 1
-    return cuts
-
-
-def _encode_image(pdf: pikepdf.Pdf, im: Image.Image, gray16: bool, jpeg_quality: float) -> pikepdf.Stream:
-    import numpy as np
-    st = None
-    if gray16:
-        q = np.round(np.asarray(im, dtype=np.float32) / 17.0).astype(np.uint8)     # 0..15
-        if q.shape[1] % 2:
-            q = np.pad(q, ((0, 0), (0, 1)))
-        packed = (q[:, 0::2] << 4) | q[:, 1::2]
-        st = pikepdf.Stream(pdf, zlib.compress(packed.tobytes(), 9))
-        st.BitsPerComponent = 4
-        st.Filter = pikepdf.Name.FlateDecode
-    else:
-        buf = io.BytesIO()
-        im.save(buf, format="JPEG", quality=int(round(jpeg_quality * 100)), optimize=True)
-        st = pikepdf.Stream(pdf, buf.getvalue())
-        st.BitsPerComponent = 8
-        st.Filter = pikepdf.Name.DCTDecode
-    st.Type = pikepdf.Name.XObject
-    st.Subtype = pikepdf.Name.Image
-    st.Width, st.Height = im.width, im.height
-    st.ColorSpace = pikepdf.Name.DeviceGray if im.mode == "L" else pikepdf.Name.DeviceRGB
-    return st
-
-
-def _image_stream(pdf: pikepdf.Pdf, path: Path, jpeg_quality: float, strips: bool = False
-                  ) -> tuple[list[tuple[pikepdf.Stream, int, int]], int, int]:
-    """The page image as [(stream, top_px, height_px)], plus its width and height in pixels.
-
-    strips=True (a screen capture) cuts the image into horizontal bands through plain white rows only,
-    so nothing drawn is ever split. macOS Preview runs its own text recognition (Live Text) on every
-    picture in a PDF; on one whole-page picture it reads a list of short lines (a contents page) as a
-    table, draws a box around it on Select All and takes the first click on an entry to select a "cell"
-    instead of following the link. A band per block of lines gives it no table to find; the page looks
-    the same."""
+def _image_stream(pdf: pikepdf.Pdf, path: Path, jpeg_quality: float) -> tuple[pikepdf.Stream, int, int]:
     with Image.open(path) as im:
         im.load()
         if im.mode not in ("RGB", "L"):
@@ -296,16 +243,34 @@ def _image_stream(pdf: pikepdf.Pdf, path: Path, jpeg_quality: float, strips: boo
                 im = im.convert("L")
         import numpy as np
         g = np.asarray(im, dtype=np.float32) if im.mode == "L" else None
-        # Text pages on a white page (a reader capture; not photographed paper, whose grey tones would
-        # band): 16 grey levels, losslessly compressed. A quarter of a high-quality JPEG's size for type,
-        # no ringing around letters, and OCR reads it identically. Pages with real mid-tones (a photo, a
-        # grey figure) stay JPEG.
-        gray16 = g is not None and ((g > 40) & (g < 215)).mean() < 0.06 and (g == 255).mean() > 0.6
-        w, h = im.width, im.height
-        bounds = [0] + (_blank_cuts(im) if strips else []) + [h]
-        parts = [(_encode_image(pdf, im.crop((0, t, w, b)) if (t, b) != (0, h) else im, gray16, jpeg_quality), t, b - t)
-                 for t, b in zip(bounds, bounds[1:]) if b > t]
-    return parts, w, h
+        if g is not None and ((g > 40) & (g < 215)).mean() < 0.06 and (g == 255).mean() > 0.6:
+            # Text pages on a white page (a reader capture; not photographed paper, whose grey tones would
+            # band): 16 grey levels, losslessly
+            # compressed. A quarter of a high-quality JPEG's size for type, no ringing around letters, and
+            # OCR reads it identically. Pages with real mid-tones (a photo, a grey figure) stay JPEG.
+            q = np.round(g / 17.0).astype(np.uint8)     # 0..15
+            if q.shape[1] % 2:
+                q = np.pad(q, ((0, 0), (0, 1)))
+            packed = (q[:, 0::2] << 4) | q[:, 1::2]
+            st = pikepdf.Stream(pdf, zlib.compress(packed.tobytes(), 9))
+            st.Type = pikepdf.Name.XObject
+            st.Subtype = pikepdf.Name.Image
+            st.Width, st.Height = im.width, im.height
+            st.ColorSpace = pikepdf.Name.DeviceGray
+            st.BitsPerComponent = 4
+            st.Filter = pikepdf.Name.FlateDecode
+            return st, im.width, im.height
+        buf = io.BytesIO()
+        im.save(buf, format="JPEG", quality=int(round(jpeg_quality * 100)), optimize=True)
+        w, h, mode = im.width, im.height, im.mode
+    st = pikepdf.Stream(pdf, buf.getvalue())
+    st.Type = pikepdf.Name.XObject
+    st.Subtype = pikepdf.Name.Image
+    st.Width, st.Height = w, h
+    st.ColorSpace = pikepdf.Name.DeviceGray if mode == "L" else pikepdf.Name.DeviceRGB
+    st.BitsPerComponent = 8
+    st.Filter = pikepdf.Name.DCTDecode
+    return st, w, h
 
 
 def build_searchable_pdf(out: Path, pages: list[dict], title: str, author: str, *, subject: str = "",
@@ -317,16 +282,10 @@ def build_searchable_pdf(out: Path, pages: list[dict], title: str, author: str, 
     font = make_font(pdf)
     report = []
     for i, p in enumerate(pages):
-        parts, iw, ih = _image_stream(pdf, Path(p["image"]), jpeg_quality, strips=bool(p.get("level")))
+        img, iw, ih = _image_stream(pdf, Path(p["image"]), jpeg_quality)
         dpi = float(p.get("dpi") or 144)
         pw, ph = iw * 72.0 / dpi, ih * 72.0 / dpi
-        k = ph / ih
-        xobjects = pikepdf.Dictionary()
-        content = ""
-        for n, (st, top, hgt) in enumerate(parts):
-            name = "Im0" if len(parts) == 1 else f"Im{n}"
-            xobjects[f"/{name}"] = st
-            content += f"q {pw:.3f} 0 0 {hgt * k:.4f} 0 {ph - (top + hgt) * k:.4f} cm /{name} Do Q\n"
+        content = f"q {pw:.3f} 0 0 {ph:.3f} 0 0 cm /Im0 Do Q\n"
         nwords = 0
         if p.get("ocr"):
             ocr = dict(p["ocr"])
@@ -335,7 +294,7 @@ def build_searchable_pdf(out: Path, pages: list[dict], title: str, author: str, 
             content += ops
         page = pikepdf.Dictionary(
             Type=pikepdf.Name.Page, MediaBox=[0, 0, round(pw, 3), round(ph, 3)],
-            Resources=pikepdf.Dictionary(XObject=xobjects, Font=pikepdf.Dictionary(FBC=font)),
+            Resources=pikepdf.Dictionary(XObject=pikepdf.Dictionary(Im0=img), Font=pikepdf.Dictionary(FBC=font)),
             Contents=pikepdf.Stream(pdf, content.encode("latin-1")))
         pdf.pages.append(pikepdf.Page(page))
         report.append({"page": i + 1, "words": nwords, "width_pt": round(pw, 2), "height_pt": round(ph, 2)})
