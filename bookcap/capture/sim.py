@@ -177,6 +177,13 @@ class SimReader:
             idx -= 1
         return Location(idx + 1, len(self.screens), self.location_mode, raw="sim")
 
+    def page_has_text(self) -> bool | None:
+        """Like a reader's accessibility text: describes the page navigated to, drawn or not."""
+        if self.location_mode is None:
+            return None
+        idx = self._transition[1] if self._transition else self._shown_index()
+        return bool((self.screens[idx] < 128).any())
+
     def _settle_transition(self) -> None:
         if self._transition:
             frm, to, start, delay, anim = self._transition
