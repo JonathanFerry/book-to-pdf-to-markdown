@@ -404,6 +404,7 @@ class Pipeline:
                                        "box": [round(x * k + offx, 1), round(y * k, 1), round(w * k, 1), round(h * k, 1)]})
             pages.append({"index": r["seq"], "image": self.rel(dst), "dpi": page_dpi, "ocr_kind": "vision",
                           **({"links": page_links} if page_links else {}),
+                          **({"page_text": r["page_text"]} if r.get("page_text") else {}),
                           "source_ref": {"screen": r["file"], "verified": r["verified"],
                                          "location": r.get("location")}})
         if cut:
@@ -443,7 +444,7 @@ class Pipeline:
                                     "Leave the book window out of full screen on the larger display, then resume.",
                                     code="geometry")
         b.event("view_normalized", **{k: facts[k] for k in ("font_reset", "print_page_numbers", "bounds") if k in facts})
-        self.log("print page map: " + {"on": "the reader has one; capturing with print-edition page numbers",
+        self.log("print page map: " + {"available": "the reader has one (capture verifies with digital page numbers)",
                                        "unavailable": "none for this title; digital page numbers are used"}
                  .get(facts.get("print_page_numbers"), "could not be checked"))
 
@@ -562,7 +563,8 @@ class Pipeline:
     # ------------------------------------------------------------------ PDF
     def _pdf_pages(self) -> list[dict]:
         idx = self.pages_index()
-        return [{"image": self.absp(e["image"]), "ocr": self.ocr_for(e), "dpi": e.get("dpi", 144), "links": e.get("links")}
+        return [{"image": self.absp(e["image"]), "ocr": self.ocr_for(e), "dpi": e.get("dpi", 144), "links": e.get("links"),
+                 "page_text": e.get("page_text")}
                 for e in idx["pages"]]
 
     def _place_artifact(self, built: Path, key: str) -> Path:
@@ -635,6 +637,10 @@ class Pipeline:
             lk = rep["links"]
             self.log(f"links: {lk['web']} web/email, {lk['internal']} internal kept; {len(lk['unresolved'])} without a "
                      f"recoverable target; {len(lk['unplaced'])} not found on the page")
+            if lk.get("notes", {}).get("found"):
+                nt = lk["notes"]
+                self.log(f"notes: {nt['linked']} of {nt['found']} linked to their in-text references"
+                         + (f"; unmatched: {nt['unmatched'][:10]}" if nt["unmatched"] else ""))
 
     # ------------------------------------------------------------------ validate
     def stage_validate(self, st: dict) -> None:
