@@ -630,9 +630,11 @@ class Pipeline:
                                             page_labels=labels, created=self.book.m["created"],
                                             extra_info={"BookcapSource": self.src.get("fingerprint", "")[:23]})
         if rep.get("links"):
-            self.book.stage("pdf")["links"] = {**rep["links"], "unresolved": rep["links"]["unresolved"][:50]}
+            self.book.stage("pdf")["links"] = {**rep["links"], "unresolved": rep["links"]["unresolved"][:50],
+                                               "unplaced": rep["links"]["unplaced"][:50]}
             lk = rep["links"]
-            self.log(f"links: {lk['web']} web/email, {lk['internal']} internal kept; {len(lk['unresolved'])} without a recoverable target")
+            self.log(f"links: {lk['web']} web/email, {lk['internal']} internal kept; {len(lk['unresolved'])} without a "
+                     f"recoverable target; {len(lk['unplaced'])} not found on the page")
 
     # ------------------------------------------------------------------ validate
     def stage_validate(self, st: dict) -> None:
