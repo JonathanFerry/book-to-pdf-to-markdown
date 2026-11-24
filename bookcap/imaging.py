@@ -260,6 +260,57 @@ def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tup
     return Image.fromarray(out.astype(np.uint8)), stats
 
 
+# Apple Books draws links in blue and links already followed ("visited") in purple; the purple is a passing
+# state of the reader, not the book, so it is drawn back in the link blue.
+BOOKS_LINK_BLUE = (0, 0, 228)
+BOOKS_VISITED_PURPLE = (79, 31, 134)
+
+
+def recolor_visited_links(im: "Image.Image") -> tuple["Image.Image", int]:
+    """Repaint visited-link purple text (and its anti-aliased edges, which lie between white and the
+    purple) in link blue. Only bands of text height are touched, so a purple picture is left alone.
+    Returns (image, pixels changed)."""
+    rgb = np.asarray(im.convert("RGB")).astype(np.float32)
+    W = np.array([255.0, 255.0, 255.0])
+    P = np.array(BOOKS_VISITED_PURPLE, dtype=np.float32)
+    Bl = np.array(BOOKS_LINK_BLUE, dtype=np.float32)
+    d = W - P
+    diff = W - rgb
+    t = (diff @ d) / float(d @ d)
+    resid = np.linalg.norm(diff - t[..., None] * d, axis=-1)
+    mask = (t > 0.12) & (t < 1.15) & (resid < 20)
+    rows = np.where(mask.sum(axis=1) > 2)[0]
+    if not len(rows):
+        return im, 0
+    bands, start, prev = [], rows[0], rows[0]
+    for r in rows[1:]:
+        if r - prev > 3:
+            bands.append((start, prev + 1)); start = r
+        prev = r
+    bands.append((start, prev + 1))
+    core = (t > 0.75) & (t < 1.15) & (resid < 20)          # solid purple: the body of the letters
+    keep = np.zeros_like(mask)
+    for y0, y1 in bands:
+        if y1 - y0 > 90:                      # taller than a line of text: a picture, left alone
+            continue
+        c = core[y0:y1]
+        if c.sum() < 30:                      # only edge pixels that happen to sit on the purple line
+            continue
+        cols = np.where(c.any(axis=0))[0]
+        near = np.zeros(mask.shape[1], dtype=bool)
+        for x in cols:
+            near[max(0, x - 6):x + 7] = True  # around the purple letters only
+        keep[y0:y1] = mask[y0:y1] & near[None, :]
+    n = int(keep.sum())
+    if not n:
+        return im, 0
+    tt = np.clip(t, 0, 1)[..., None]
+    new = W - tt * (W - Bl)
+    out = rgb.copy()
+    out[keep] = new[keep]
+    return Image.fromarray(out.astype(np.uint8)), n
+
+
 def mask_cuts_text(src, crop, band: int = 4) -> bool:
     """True when ink sits on both sides of the crop's top or bottom edge: a glyph straddles the line,
     so masking the reader's chrome there would cut a line of text."""

@@ -1,0 +1,99 @@
+"""Link audit: does every link in a built PDF go somewhere that makes sense?
+
+`pdfbuild.verify_links` proves each placed link is in the PDF, on its own words and pointing at a real
+page. This module checks the destination's *meaning*, link by link, by kind:
+
+- web/email: a complete address (no dangling hyphen or dot);
+- a contents entry: the page it opens shows that title near the top, or, for front matter without a
+  heading, a page that fits the entry ("About the Author" -> a biography);
+- a heading that links back: it opens a contents page;
+- a chapter reference ("chapter 5"): the page it opens starts chapter 5;
+- a note number or note reference: it opens a different page (pairing is checked when built);
+- an index number: it opens the page whose printed-page label includes that number;
+- anything else: the page it opens contains the link's text.
+
+Returns readable problems ("p. 7: 'Interlude' opens p. 8, which doesn't show that title"). Nothing here
+changes a PDF.
+"""
+
+from __future__ import annotations
+
+import re
+
+from .pdfbuild import _chapter_number, _close, _matter_score, _norm_words, index_pages
+
+_WEB_OK = re.compile(r"^(https?://[^\s]+\.[A-Za-z]{2,}[^\s]*|mailto:[^\s@]+@[^\s@]+\.[A-Za-z]{2,})$")
+
+
+def _label_has(label: str, n: int) -> bool:
+    a, _, b = (label or "").replace("–", "-").partition("-")
+    if not a.isdigit():
+        return False
+    return int(a) <= n <= int(b or a)
+
+
+def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None) -> dict:
+    """placed: [{"page": 1-based, "text", "target": 1-based page or URL}] from the PDF build;
+    pages: the build's page dicts (with "ocr"); labels: PDF page labels by page."""
+    lines = [[_norm_words(l.get("text", "")) for l in sorted((p.get("ocr") or {}).get("lines", []) + (p.get("ocr") or {}).get("figure_lines", []),
+                                                             key=lambda l: (l.get("box") or [0, 0])[1])] for p in pages]
+    top = [ls[:6] for ls in lines]
+    labels = labels or [str(i + 1) for i in range(len(pages))]
+    internal = [e for e in placed if isinstance(e["target"], int)]
+    per_page: dict[int, int] = {}
+    for e in internal:
+        per_page[e["page"]] = per_page.get(e["page"], 0) + 1
+    numeric = lambda t: bool(re.fullmatch(r"\d{1,4}\.?", (t or "").strip()))
+    # a notes page: several numbered links, most pointing back to where the references are (a numbered
+    # contents page points forward)
+    notes_pages = set()
+    for pg in per_page:
+        nums = [e for e in internal if e["page"] == pg and numeric(e["text"])]
+        if len(nums) >= 3 and sum(1 for e in nums if e["target"] < pg) > len(nums) / 2:
+            notes_pages.add(pg)
+    idx = {i + 1 for i in index_pages(pages)}
+    hubs = {pg for pg, n in per_page.items() if n >= 5 and pg not in notes_pages and pg not in idx}
+    problems, kinds = [], {}
+
+    def bad(e, why):
+        problems.append(f"p. {e['page']}: '{(e['text'] or '')[:40]}' {why}")
+
+    for e in placed:
+        t, tgt, src = e.get("meaning") or e.get("text") or "", e["target"], e["page"]
+        key = _norm_words(t)
+        if not isinstance(tgt, int):
+            kinds["web"] = kinds.get("web", 0) + 1
+            if not _WEB_OK.match(str(tgt)) or str(tgt).endswith(("-", ".")):
+                bad(e, f"links to an incomplete address ({tgt})")
+            continue
+        if not 1 <= tgt <= len(pages):
+            bad(e, f"opens page {tgt}, outside the book")
+            continue
+        tl = top[tgt - 1]
+        if src in idx and numeric(t.replace(",", "")):
+            kinds["index"] = kinds.get("index", 0) + 1
+            if not _label_has(labels[tgt - 1], int(t.strip(".,"))):
+                bad(e, f"opens p. {tgt} (labelled {labels[tgt - 1]}), not printed page {t.strip('.,')}")
+        elif (numeric(t) and src not in hubs) or src in notes_pages or tgt in notes_pages:
+            kinds["note"] = kinds.get("note", 0) + 1
+            if tgt == src:
+                bad(e, "points at its own page")
+        elif src in hubs:
+            kinds["contents"] = kinds.get("contents", 0) + 1
+            ok = (any(key and (key == l or key in l or (l and l in key and len(l) > 3) or _close(key, l)) for l in tl)
+                  or _matter_score(key, lines[tgt - 1], lines[0] if lines else []) > 0
+                  or (key == "cover" and tgt == 1))
+            if not ok:
+                bad(e, f"opens p. {tgt}, which doesn't show that title")
+        elif tgt in hubs:
+            kinds["back to contents"] = kinds.get("back to contents", 0) + 1
+        elif _chapter_number(t) is not None:
+            kinds["chapter"] = kinds.get("chapter", 0) + 1
+            n = _chapter_number(t)
+            if n is not None and not any(l in (f"chapter {n}", str(n)) or l.startswith(f"chapter {n} ") for l in tl):
+                bad(e, f"opens p. {tgt}, which doesn't start chapter {n}")
+        else:
+            kinds["other"] = kinds.get("other", 0) + 1
+            if key and not any(key in l or _close(key, l) for l in lines[tgt - 1]):
+                bad(e, f"opens p. {tgt}, which doesn't contain that text")
+    return {"checked": len(placed), "kinds": kinds, "problems": problems}

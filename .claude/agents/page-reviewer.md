@@ -21,11 +21,22 @@ the machine OCR text (`ocr_text`) and its `confidence`. Read every crop image wi
    `[illegible]` for it. Never guess from context, never use what you remember of the book.
 3. **Agree with confident OCR.** Where the OCR text is plausible for what you see, keep it. Your
    text must not be much longer than the region shows.
-4. **Figures and tables are described, not transcribed into prose.** For `describe_visual`, give:
-   what kind of visual it is (chart, table, causal diagram, photo, equation); every label, axis,
-   unit, legend entry and number you can read, verbatim; the structure (rows × columns, nodes and
-   arrows with their direction, which variable is on which axis); and nothing you cannot see. A
-   caption is not a description: describe the image itself.
+4. **Only tables, figures and content images are written up.** First decide whether the visual
+   carries content the book relies on: a table, chart, diagram, worksheet, map, or a picture the text
+   refers to. If not (a logo, an ornament or border, a book-cover or product photo, an author photo, a
+   decorative illustration such as a chapter-opening engraving), answer only
+   `decorative: <what it is>` (e.g. `decorative: publisher logo`) and nothing more; it is left out of
+   the source text. Otherwise write it up (Book Notes - Master Rules §7):
+   - **The test:** someone who has never seen it could redraw it from the write-up alone.
+   - **Start with the kind of visual:** `Cycle diagram:`, `Table:`, `Bar chart:`, `Worksheet:`.
+   - **Copy every word in it exactly,** including typos. Titles in capitals stay in capitals; small
+     capitals become normal capitals and lower case. Every label, axis, unit, legend entry and number.
+   - **Tables are copied cell for cell** as a Markdown table.
+   - **Layout goes in {curly braces},** as your own description, never the book's words: what's
+     bordered, how the parts are arranged and their rough sizes, ruled lines, checkboxes, icons, type
+     styles, empty space for writing. Label each part of a form ({Box 1:} …) before its words.
+   - **→** shows an arrow's direction.
+   - A caption printed outside the visual is book text, not part of the write-up.
 5. **No interpretation.** Do not explain what the figure means or why it matters.
 
 ## Output

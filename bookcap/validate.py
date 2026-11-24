@@ -138,9 +138,16 @@ def evaluate(pl) -> dict:
         if links:
             from .pdfbuild import verify_links
             lp = verify_links(pdf_path, links)
+            from .linkaudit import audit
+            import pikepdf
+            with pikepdf.open(pdf_path) as _pdf:
+                _labels = [str(pikepdf.Page(pg).label) for pg in _pdf.pages]
+            la = audit(links.get("placed") or [], pl._pdf_pages(), _labels)
+            lp += la["problems"]
             pdf_rep.setdefault("checks", {})["links"] = {
                 "web": links["web"], "internal": links["internal"], "unresolved": len(links["unresolved"]),
-                "unplaced": len(links.get("unplaced", [])), "problems": lp[:20]}
+                "unplaced": len(links.get("unplaced", [])), "audit": {"checked": la["checked"], "kinds": la["kinds"]},
+                "problems": lp[:20]}
             if lp:
                 pdf_rep["problems"] = pdf_rep.get("problems", []) + [f"links: {x}" for x in lp[:5]]
                 pdf_rep["ok"] = False
@@ -161,8 +168,11 @@ def evaluate(pl) -> dict:
         blocking.insert(0, "PDF verification failed: " + "; ".join(pdf_rep["problems"][:3]))
     queue = build_review_queue(pl, ana)
     decision = "PDF_READY" if not blocking else "NEEDS_REVIEW"
+    cover = b.m.get("cover") or {}
+    if cover and (cover.get("title_matches_record") is False or cover.get("author_matches_record") is False):
+        cover["note"] = "the cover's title or author differs from the record: check the book's details"
     return {"decision": decision, "completeness": comp, "pdf": pdf_rep, "blocking": blocking,
-            "review_queue": queue, "route": route,
+            "review_queue": queue, "route": route, **({"cover": cover} if cover else {}),
             "flag_counts": _counts(all_flags)}
 
 
@@ -215,8 +225,23 @@ def verify_preserved_pdf(pl, pdf_path: Path, title: str, author: str) -> dict:
     if bad:
         problems.append(f"pdftotext and pypdf extract different content on {len(bad)} page(s): {bad[:10]}")
     # Text exists on every inked page
-    textless = [i + 1 for i, t in enumerate(a) if len(pdfverify.letters(t)) < 10 and not idx["pages"][i].get("blank")]
+    def ocr_letters(e):
+        """Letters OCR found on the page, or None when the page wasn't OCR'd."""
+        try:
+            o = pl.ocr_for(e) if e.get("ocr") else None
+        except Exception:
+            o = None
+        return None if o is None else sum(len(pdfverify.letters(l.get("text", ""))) for l in o.get("lines", []))
+
+    textless, pictures = [], []
+    for i, t in enumerate(a):
+        if len(pdfverify.letters(t)) >= 10 or idx["pages"][i].get("blank"):
+            continue
+        n = ocr_letters(idx["pages"][i])
+        # a picture with no words (a drawing, a photo) has nothing to put in a text layer
+        (pictures if n is not None and n < 10 else textless).append(i + 1)
     checks["inked_pages_without_text"] = textless[:50]
+    checks["picture_pages_without_words"] = pictures[:50]
     if textless:
         problems.append(f"{len(textless)} inked page(s) still have no text layer: {textless[:10]}")
     # PDFKit opens it and finds sampled words on the right pages
