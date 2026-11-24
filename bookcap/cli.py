@@ -120,6 +120,23 @@ def cmd_redo(cfg, a):
     return cmd_run(cfg, a)
 
 
+def cmd_rebuild_pages(cfg, a):
+    """Re-derive a captured book's page images from its saved screens (no reader app), then OCR,
+    PDF and validation again."""
+    from .pipeline import Pipeline
+    b = library.resolve(cfg, a.book)
+    with b.locked():
+        if not b.captures_journal.exists():
+            raise BookcapError("this book has no captured screens")
+        pl = Pipeline(cfg, b, log=print)
+        pl.build_capture_pages(b.stage("acquire"), force=True)
+        b.save()
+        b.reset_stage("ocr")
+        if b.state not in ("PENDING", "CAPTURING", "OCR"):
+            b.transition("OCR", "operator rebuilt page images from the saved screens", force=True)
+    return cmd_run(cfg, a)
+
+
 def cmd_redo_page(cfg, a):
     b = library.resolve(cfg, a.book)
     with b.locked():
@@ -372,6 +389,7 @@ def main(argv=None) -> int:
         s = sub.add_parser(name, help=h); s.add_argument("book"); s.add_argument("--until", default="SUMMARY_PENDING", choices=["PDF_READY", "SUMMARY_PENDING"]); s.set_defaults(fn=fn)
     s = sub.add_parser("redo", help="re-run a stage and those after it (never re-captures)")
     s.add_argument("book"); s.add_argument("--stage", required=True, choices=[x for x in STAGES if x != "summary"]); s.add_argument("--until", default="SUMMARY_PENDING"); s.set_defaults(fn=cmd_redo)
+    s = sub.add_parser("rebuild-pages", help="re-derive a captured book's page images from its saved screens (no reader app)"); s.add_argument("book"); s.add_argument("--until", default="SUMMARY_PENDING"); s.set_defaults(fn=cmd_rebuild_pages)
     s = sub.add_parser("redo-page", help="re-OCR one page and rebuild downstream"); s.add_argument("book"); s.add_argument("page", type=int); s.add_argument("--until", default="SUMMARY_PENDING"); s.set_defaults(fn=cmd_redo_page)
     s = sub.add_parser("recapture", help="discard captured screens from N on and capture again from there"); s.add_argument("book"); s.add_argument("--from", dest="from_screen", type=int, required=True); s.set_defaults(fn=cmd_recapture)
     s = sub.add_parser("accept", help="accept a NEEDS_REVIEW book after checking it"); s.add_argument("book"); s.add_argument("--note", required=True); s.add_argument("--until", default="SUMMARY_PENDING"); s.set_defaults(fn=cmd_accept)

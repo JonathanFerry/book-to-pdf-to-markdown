@@ -366,23 +366,33 @@ class Pipeline:
         if getattr(driver, "pointer_moves", 0):
             st["pointer_moves"] = st.get("pointer_moves", 0) + driver.pointer_moves
             b.event("pointer_moved_off_reader", times=driver.pointer_moves)
+        self.build_capture_pages(st, getattr(driver, "content_crop", None), getattr(driver, "p", None))
+
+    def build_capture_pages(self, st: dict, crop=None, prof=None, force: bool = False) -> None:
+        """Page images (pages/) from the committed screens: chrome masked, letter-shaped, reader
+        highlights removed; links mapped to page pixels. Settings recorded at capture time win, so a
+        rebuild (`bookcap rebuild-pages`) reproduces the capture's geometry without the reader app."""
+        b = self.book
         recs = read_jsonl(b.captures_journal)
         dpi = float(b.m["options"].get("capture_dpi", 144))
-        crop = st.get("content_crop") or getattr(driver, "content_crop", None)
-        prof = getattr(driver, "p", None)
+        crop = st.get("content_crop") or crop
         size_in = st.get("page_size_in") or (list(prof.page_size_in) if prof and getattr(prof, "page_size_in", None) else None)
         st["page_size_in"] = size_in
         aspect = size_in[0] / size_in[1] if size_in else None
         st["content_crop"] = list(crop) if crop else None
         pages = []
         cut = []
+        clean_highlights = self.route == "apple_books" and b.m["options"].get("remove_highlights", True)
+        hl = st["highlights"] = {"cleaned": [], "left": [], "undone": []}
         for r in recs:
             src = b.captures_dir / r["file"]
             dst = b.pages_dir / f"page_{r['seq']:04d}.png"
-            if not dst.exists() or dst.stat().st_mtime < src.stat().st_mtime:
+            if force or not dst.exists() or dst.stat().st_mtime < src.stat().st_mtime:
                 if crop and imaging.mask_cuts_text(src, crop):
                     cut.append(r["seq"])
                 imaging.save_page_from_capture(src, dst, crop, aspect=aspect)
+                if clean_highlights:
+                    self._clean_highlights(dst, r["seq"], hl, r.get("page_text"))
             page_dpi = dpi
             with imaging.Image.open(dst) as im:
                 pw = im.width
@@ -403,15 +413,59 @@ class Pipeline:
                     page_links.append({"text": ln["text"], "url": ln.get("url", ""),
                                        "box": [round(x * k + offx, 1), round(y * k, 1), round(w * k, 1), round(h * k, 1)]})
             pages.append({"index": r["seq"], "image": self.rel(dst), "dpi": page_dpi, "ocr_kind": "vision",
+                          **({"ocr_image": hl["ocr_image"][str(r["seq"])]} if str(r["seq"]) in hl.get("ocr_image", {}) else {}),
                           **({"links": page_links} if page_links else {}),
                           **({"page_text": r["page_text"]} if r.get("page_text") else {}),
                           "source_ref": {"screen": r["file"], "verified": r["verified"],
                                          "location": r.get("location")}})
+        if hl["cleaned"] or hl["left"] or hl["undone"]:
+            self.log(f"highlights: removed on {len(hl['cleaned'])} page(s); left in place on "
+                     f"{len({x['seq'] for x in hl['left']} | set(hl['undone']))} page(s)")
+        if hl["left"] or hl["undone"]:
+            b.suspect("highlight_left_in_place", "info",
+                      f"reader highlights left in place (cleaning was unsafe) on pages "
+                      f"{sorted({x['seq'] for x in hl['left']} | set(hl['undone']))[:30]}", stage="acquire")
         if cut:
             b.suspect("chrome_mask_cuts_text", "review",
                       f"the reader-chrome mask crosses a line of text on {len(cut)} screen(s): {cut[:20]}",
                       stage="acquire")
         atomic_write_json(b.root / "pages.json", {"route": "capture", "pages": pages})
+
+    def _clean_highlights(self, dst: Path, seq: int, hl: dict, reader_text: list[str] | None = None) -> None:
+        """Remove the reader's highlight fill from one page image (imaging.remove_highlight_tint), keeping
+        it only if nothing was lost: OCR of the cleaned page must have the same lines and agree with the
+        original's OCR on >= 98% of characters. The searchable text is read from the original capture
+        (kept in pages/highlighted/), so cleaning changes only the picture."""
+        import difflib
+        with imaging.Image.open(dst) as im:
+            im.load()
+            cleaned, stats = imaging.remove_highlight_tint(im)
+        for x in stats["left"]:
+            hl["left"].append({"seq": seq, **x})
+        if not stats["bands"]:
+            return
+        keep = self.book.d("pages") / "highlighted"
+        keep.mkdir(parents=True, exist_ok=True)
+        orig = keep / dst.name
+        atomic_copy(dst, orig)
+        tmp = dst.with_name(f".{dst.name}.clean.png")
+        cleaned.save(tmp, format="PNG")
+
+        def lines(path):
+            r = native.call("ocr", str(path), timeout=180)
+            return [" ".join(l["text"].split()) for l in r.get("lines", [])]
+        a, c = lines(orig), lines(tmp)
+        agree = difflib.SequenceMatcher(None, " ".join(a), " ".join(c), autojunk=False).ratio()
+        # damage check only: no line or word may disappear (OCR noise flips the odd letter either way, so
+        # wording isn't compared letter by letter; the searchable text comes from the original anyway)
+        ok = len(a) == len(c) and agree >= 0.98
+        if ok:
+            os.replace(tmp, dst)
+            hl["cleaned"].append(seq)
+            hl.setdefault("ocr_image", {})[str(seq)] = self.rel(orig)
+        else:
+            tmp.unlink(missing_ok=True)
+            hl["undone"].append(seq)
 
     MIN_PAGE_PX = 1400   # page image height; Books at default size on a Retina display gives ~1900
 
@@ -456,12 +510,16 @@ class Pipeline:
             st["note"] = "not applicable (EPUB)"
             return
         todo = [e for e in idx["pages"] if e.get("ocr_kind") == "vision"]
-        imgs = [self.absp(e["image"]) for e in todo]
+        # A page whose reader highlights were removed is read from its original capture (same geometry;
+        # OCR reads it as well as any page), so cleaning the picture never changes the searchable text.
+        imgs = [self.absp(e.get("ocr_image") or e["image"]) for e in todo]
         res = ocr_mod.ocr_images(imgs, b.d("ocr") / "cache", self.cfg.ocr_languages, self.cfg.limits.max_ocr_workers)
         datas = []
         for e, img in zip(todo, imgs):
             data = json.loads(json.dumps(res[img]))          # copy: the cache keeps the raw OCR
             data["image_sha256"] = sha256_file(img)
+            if e.get("ocr_image"):
+                data["read_from"] = "original capture (highlights removed from the page image only)"
             datas.append(data)
         st["quote_repairs"] = ocrfix.repair_quotes(datas, self.cfg.ocr_languages)
         st["glyph_repairs"] = ocrfix.repair_glyphs(datas)
