@@ -530,3 +530,59 @@ def recover_missed_lines(ocr: dict, image_path) -> tuple[int, int]:
     if added:
         ocr["lines"].sort(key=lambda l: (l["box"][1], l["box"][0]))
     return added, unread
+
+
+_COMMON = set("a an and are as at be but by for from has have he her his i in is it its me my no not of on or our she so that the their them they this to us was we were what when which who will with you your".split())
+
+
+def separate_figure_text(ocr: dict, reader_text: list[str], image_path) -> int:
+    """Words printed inside a picture (a book cover, a diagram's labels, a logo) are not the book's text:
+    the reader's own text for the page never contains them. An OCR line is moved out of `lines` into
+    `figure_lines` (so the PDF's text layer, the source text and links leave it out; the picture keeps
+    it) when
+      - its words are not in the reader's text for the page (< 60% found), and
+      - it sits on or next to non-text ink (a photo, the strokes of a diagram, a logo).
+    The second test keeps real text the reader's text happens to lack. Returns the number moved."""
+    import numpy as np
+    from PIL import Image
+    from .analysis import find_figures
+    if not reader_text:
+        return 0
+    joined = " ".join(reader_text).translate(_LOOKALIKE).lower()
+    vocab = set(re.findall(r"[a-z0-9]{2,}", joined))
+    letters = re.sub(r"[^a-z0-9]", "", joined)
+    lines = ocr.get("lines", [])
+
+    def in_reader(line) -> bool:
+        toks = re.findall(r"[a-z0-9]{2,}", (line.get("text") or "").translate(_LOOKALIKE).lower())
+        if not toks:
+            return True                          # punctuation, single characters: not for this rule
+        content = [t for t in toks if t not in _COMMON]
+        toks = content or toks                   # "The Freedom Of": "the" and "of" prove nothing
+        found = sum(1 for t in toks if t in vocab or t in letters)
+        return found / len(toks) >= 0.6
+
+    out = [l for l in lines if l.get("box") and not in_reader(l)]
+    if not out:
+        return 0
+    with Image.open(image_path) as im:
+        arr = np.asarray(im.convert("L"))
+    W, H = float(ocr.get("width") or arr.shape[1]), float(ocr.get("height") or arr.shape[0])
+    # non-text ink only: every OCR line's box is masked, so a figure is never made of the words themselves
+    figs = find_figures(arr, lines, W, H, min_frac=0.003)
+    if not figs:
+        return 0
+    moved = []
+    for l in out:
+        x, y, w, h = l["box"]
+        m = h * 1.5
+        for f in figs:
+            fx, fy, fw, fh = f["bbox"]
+            if x < fx + fw + m and fx - m < x + w and y < fy + fh + m and fy - m < y + h:
+                moved.append(l)
+                break
+    if moved:
+        ids = {id(l) for l in moved}
+        ocr["lines"] = [l for l in lines if id(l) not in ids]
+        ocr.setdefault("figure_lines", []).extend(moved)
+    return len(moved)
