@@ -39,7 +39,9 @@ class Limits:
     settle_poll_s: float = 0.25
     settle_stable_frames: int = 2       # consecutive identical frames = settled
     nav_retries: int = 2                # re-sends of a page turn that did not register
-    verify_mode: str = "every"          # every | sample | off   (back-step adjacency proof)
+    fast_rewind_gap_s: float = 0.15     # pause between "previous" presses when rewinding by page number
+    verify_mode: str = "location"       # location | every | sample | off. location: the reader's page number
+                                        # +1 proves adjacency; otherwise the back-step proof runs
     verify_sample_every: int = 10
     same_pixel_delta: int = 2           # grey levels a pixel may change and still be "the same screen"
     same_fraction: float = 0.00002      # share of pixels allowed beyond that (a caret)

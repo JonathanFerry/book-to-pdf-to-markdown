@@ -363,6 +363,9 @@ class Pipeline:
             if awake:
                 awake.terminate()
         st["result"] = {"screens": result["screens"]}
+        if getattr(driver, "pointer_moves", 0):
+            st["pointer_moves"] = st.get("pointer_moves", 0) + driver.pointer_moves
+            b.event("pointer_moved_off_reader", times=driver.pointer_moves)
         recs = read_jsonl(b.captures_journal)
         dpi = float(b.m["options"].get("capture_dpi", 144))
         crop = st.get("content_crop") or getattr(driver, "content_crop", None)
@@ -381,10 +384,26 @@ class Pipeline:
                     cut.append(r["seq"])
                 imaging.save_page_from_capture(src, dst, crop, aspect=aspect)
             page_dpi = dpi
-            if size_in:
-                with imaging.Image.open(dst) as im:
+            with imaging.Image.open(dst) as im:
+                pw = im.width
+                if size_in:
                     page_dpi = round(im.height / size_in[1], 3)   # the image maps onto the page exactly
+            page_links = None
+            win_w = ((b.m.get("capture") or {}).get("baseline") or {}).get("bounds") or [0, 0, 0, 0]
+            if r.get("links") and win_w[2]:
+                with imaging.Image.open(src) as im:
+                    cw, ch = im.size
+                k, offx = cw / win_w[2], max(0, (pw - cw) // 2)      # window points -> page pixels
+                chrome_px = (crop[1] if crop else 0) * ch
+                page_links = []
+                for ln in r["links"]:
+                    x, y, w, h = ln["rect_pt"]
+                    if (y + h) * k <= chrome_px:
+                        continue                                    # inside the masked reader chrome
+                    page_links.append({"text": ln["text"], "url": ln.get("url", ""),
+                                       "box": [round(x * k + offx, 1), round(y * k, 1), round(w * k, 1), round(h * k, 1)]})
             pages.append({"index": r["seq"], "image": self.rel(dst), "dpi": page_dpi, "ocr_kind": "vision",
+                          **({"links": page_links} if page_links else {}),
                           "source_ref": {"screen": r["file"], "verified": r["verified"],
                                          "location": r.get("location")}})
         if cut:
@@ -543,7 +562,8 @@ class Pipeline:
     # ------------------------------------------------------------------ PDF
     def _pdf_pages(self) -> list[dict]:
         idx = self.pages_index()
-        return [{"image": self.absp(e["image"]), "ocr": self.ocr_for(e), "dpi": e.get("dpi", 144)} for e in idx["pages"]]
+        return [{"image": self.absp(e["image"]), "ocr": self.ocr_for(e), "dpi": e.get("dpi", 144), "links": e.get("links")}
+                for e in idx["pages"]]
 
     def _place_artifact(self, built: Path, key: str) -> Path:
         """Move a freshly built file into output/ without overwriting a different previous result."""
@@ -606,9 +626,13 @@ class Pipeline:
         pages = self._pdf_pages()
         printed = [(p.get("printed_num"), p.get("printed_kind")) for p in ana.get("pages", [])]
         labels = pdfbuild.page_labels_from_printed(printed) if any(n for n, _ in printed) else None
-        pdfbuild.build_searchable_pdf(out, pages, title, author, jpeg_quality=self.cfg.limits.pdf_jpeg_quality,
-                                      page_labels=labels, created=self.book.m["created"],
-                                      extra_info={"BookcapSource": self.src.get("fingerprint", "")[:23]})
+        rep = pdfbuild.build_searchable_pdf(out, pages, title, author, jpeg_quality=self.cfg.limits.pdf_jpeg_quality,
+                                            page_labels=labels, created=self.book.m["created"],
+                                            extra_info={"BookcapSource": self.src.get("fingerprint", "")[:23]})
+        if rep.get("links"):
+            self.book.stage("pdf")["links"] = {**rep["links"], "unresolved": rep["links"]["unresolved"][:50]}
+            lk = rep["links"]
+            self.log(f"links: {lk['web']} web/email, {lk['internal']} internal kept; {len(lk['unresolved'])} without a recoverable target")
 
     # ------------------------------------------------------------------ validate
     def stage_validate(self, st: dict) -> None:

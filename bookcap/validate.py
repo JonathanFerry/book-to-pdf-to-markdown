@@ -52,7 +52,10 @@ def capture_completeness(pl) -> dict:
     if unproven:
         problems.append(f"{len(unproven)} screen(s) committed without adjacency proof (verify_mode={cap.get('verify_mode')})")
     else:
-        evidence.append(f"all {len(recs)} adjacencies proven by back-step navigation")
+        by_loc = sum(1 for r in recs if r["verified"] == "location")
+        how = ("back-step navigation" if not by_loc else
+               f"the reader's page number advancing by one ({by_loc}) and back-step navigation ({len(recs) - 1 - by_loc})")
+        evidence.append(f"all {len(recs)} adjacencies proven by {how}")
     end = cap.get("end") or {}
     if end.get("verified"):
         evidence.append(f"end: 'next' changed nothing {end.get('next_noop_presses')}x while 'previous' worked")

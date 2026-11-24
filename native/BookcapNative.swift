@@ -553,6 +553,94 @@ func cmdAXTexts(_ args: [String]) {
     emit(["window_title": axString(window, kAXTitleAttribute) ?? "", "texts": texts])
 }
 
+func axPointSize(_ el: AXUIElement, _ attr: String) -> [Double]? {
+    var v: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(el, attr as CFString, &v) == .success, let val = v,
+          CFGetTypeID(val) == AXValueGetTypeID() else { return nil }
+    let ax = val as! AXValue
+    var pt = CGPoint.zero; var sz = CGSize.zero
+    if AXValueGetValue(ax, .cgPoint, &pt) { return [Double(pt.x), Double(pt.y)] }
+    if AXValueGetValue(ax, .cgSize, &sz) { return [Double(sz.width), Double(sz.height)] }
+    return nil
+}
+
+func axAllText(_ el: AXUIElement, _ depth: Int = 0) -> String {
+    var out = axString(el, kAXValueAttribute) ?? ""
+    if out.isEmpty { out = axString(el, kAXTitleAttribute) ?? "" }
+    if depth < 4 {
+        var kids: CFTypeRef?
+        if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &kids) == .success, let arr = kids as? [AXUIElement] {
+            for k in arr { out += axAllText(k, depth + 1) }
+        }
+    }
+    return out
+}
+
+// Links on the reader's visible page: URL (external, mailto, or the book's own internal href),
+// visible text, and screen frame (global top-left points), for carrying links into the PDF.
+func cmdAXLinks(_ args: [String]) {
+    guard let pidS = argValue(args, "--pid"), let pid = pid_t(pidS) else { fail("usage: ax-links --pid PID") }
+    guard AXIsProcessTrusted() else { fail("accessibility permission not granted", code: 3) }
+    let app = AXUIElementCreateApplication(pid)
+    var winRef: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &winRef) == .success, let win = winRef else {
+        emit(["links": []]); return
+    }
+    var links: [[String: Any]] = []
+    var queue: [(AXUIElement, Int)] = [(win as! AXUIElement, 0)]
+    var visited = 0
+    while !queue.isEmpty && visited < 6000 {
+        let (el, depth) = queue.removeFirst(); visited += 1
+        let role = axString(el, kAXRoleAttribute) ?? ""
+        if role == "AXLink" {
+            var u: CFTypeRef?
+            var url = ""
+            if AXUIElementCopyAttributeValue(el, kAXURLAttribute as CFString, &u) == .success, let uu = u {
+                if let nu = uu as? URL { url = nu.absoluteString } else if let s = uu as? String { url = s }
+            }
+            var names: CFArray?
+            var attrs: [String: String] = [:]
+            if args.contains("--debug"), AXUIElementCopyAttributeNames(el, &names) == .success, let ns = names as? [String] {
+                for n in ns { var v: CFTypeRef?; if AXUIElementCopyAttributeValue(el, n as CFString, &v) == .success, let vv = v { attrs[n] = String(describing: vv).prefix(120).description } }
+            }
+            links.append(["url": url, "attrs": attrs, "text": axAllText(el), "position": axPointSize(el, kAXPositionAttribute) ?? [],
+                          "size": axPointSize(el, kAXSizeAttribute) ?? []])
+            continue
+        }
+        if depth < 14 {
+            var kids: CFTypeRef?
+            if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &kids) == .success, let arr = kids as? [AXUIElement] {
+                for k in arr { queue.append((k, depth + 1)) }
+            }
+        }
+    }
+    emit(["links": links])
+}
+
+// Pointer position in global top-left points (the same space as window bounds).
+func cmdCursor() {
+    let p = CGEvent(source: nil)?.location ?? .zero
+    emit(["x": Double(p.x), "y": Double(p.y)])
+}
+
+func cmdMoveCursor(_ args: [String]) {
+    guard let xs = argValue(args, "--x"), let ys = argValue(args, "--y"), let x = Double(xs), let y = Double(ys) else {
+        fail("usage: move-cursor --x X --y Y")
+    }
+    // A real mouse-moved event (not a silent warp), so the app under the old position sees the
+    // pointer leave and hides its hover toolbar.
+    let pt = CGPoint(x: x, y: y)
+    if let ev = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: .mouseMoved,
+                        mouseCursorPosition: pt, mouseButton: .left) {
+        ev.post(tap: .cghidEventTap)
+    } else {
+        CGWarpMouseCursorPosition(pt)
+    }
+    usleep(50_000)
+    let p = CGEvent(source: nil)?.location ?? .zero
+    emit(["x": Double(p.x), "y": Double(p.y)])
+}
+
 // MARK: - main
 
 let argv = Array(CommandLine.arguments.dropFirst())
@@ -572,6 +660,9 @@ case "screens": cmdScreens()
 case "key": cmdKey(rest)
 case "activate": cmdActivate(rest)
 case "ax-texts": cmdAXTexts(rest)
+case "ax-links": cmdAXLinks(rest)
+case "cursor": cmdCursor()
+case "move-cursor": cmdMoveCursor(rest)
 case "spell": cmdSpell(rest)
 case "version": emit(["version": "1.0.0"])
 default: fail("unknown command \(cmd)")
