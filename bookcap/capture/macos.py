@@ -348,15 +348,19 @@ class MacReaderDriver:
             # Books switches numbering a moment after the click: until the label differs from the
             # screen's own (digital) number it may still be the old one. Accept an equal label only
             # once it has held for the whole wait (a print and a digital number can coincide).
-            waited = 0.0
-            while True:
-                self.clock.sleep(0.25)
-                waited += 0.25
-                labels = read()
+            for attempt in range(2):
+                waited = 0.0
+                while True:
+                    self.clock.sleep(0.25)
+                    waited += 0.25
+                    labels = read()
+                    if labels and (not digital or labels[0] != str(digital.current)):
+                        break
+                    if waited >= (2.0 if attempt == 0 else 3.0):
+                        break
                 if labels and (not digital or labels[0] != str(digital.current)):
                     break
-                if waited >= 2.0:
-                    break
+                click(item)                     # still the reader's own number: switch again, wait longer
         finally:
             click("Digital Book Page Numbers")
             self.clock.sleep(0.4)
