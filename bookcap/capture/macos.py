@@ -519,6 +519,15 @@ class MacReaderDriver:
         if self.p.portrait_aspect:
             target, disp = portrait_rect(w["bounds"], native.screens(), self.p.portrait_aspect)
             facts["display"] = disp
+            # The display may not report its menu bar (an iPad display did not on 11-24), and macOS then
+            # keeps the window lower than asked and clamps a too-tall size unpredictably. So place a
+            # small window at the top first, read where macOS lets it sit, and size from there.
+            vx, vy, vw, vh = disp["visible_top_left"]
+            self.restore_bounds((target[0], target[1], max(200, target[2] // 2), max(260, target[3] // 2)))
+            top = ((self._target() or {}).get("bounds") or [0, vy])[1]
+            ht = int(min(target[3], vy + vh - top - 4))
+            wd = int(round(ht * self.p.portrait_aspect))
+            target = (int(vx + (vw - wd) / 2), int(top), wd, ht)
             facts["target_bounds"] = list(target)
             ok = self.restore_bounds(target)
             got = (self._target() or {}).get("bounds")
