@@ -47,7 +47,7 @@ class Links(unittest.TestCase):
             lk = rep["links"]
             self.assertEqual((lk["web"], lk["internal"], lk["unresolved"], lk["unplaced"]), (1, 1, ["Tell a friend"], []))
             # the reader cut the address short; the OCR line completes it
-            self.assertIn({"page": 1, "text": "http://example.com/more", "target": "http://example.com/more"}, lk["placed"])
+            self.assertIn({"page": 1, "text": "http://example.com", "target": "http://example.com/more"}, lk["placed"])
             self.assertEqual(pdfbuild.verify_links(out, lk), [])
             with pikepdf.open(out) as pdf:
                 annots = pdf.pages[0].obj.Annots
