@@ -34,10 +34,15 @@ class Profile:
     content_crop: tuple[float, float, float, float] | None
     experimental: bool = False
     note: str = ""
+    # Start-of-capture normalization (None = leave the window as the user set it).
+    portrait_aspect: float | None = None          # window width / height that makes the reader show one page
+    font_reset_menu: tuple[str, str] | None = None  # (menu, item) that resets the text size to default
+    font_reset_key: int | None = None             # fallback: key code sent with Command (0 = code 29)
 
 
 PROFILES = {
     "books": Profile("books", "Books", "com.apple.iBooksX", KEY_RIGHT, KEY_LEFT, (0.0, 0.07, 1.0, 1.0),
+                     portrait_aspect=0.69, font_reset_menu=("View", "Reset Font Size to Default"), font_reset_key=29,
                      note="Apple Books. Right/left arrows turn pages in left-to-right books; use --rtl for right-to-left."),
     "preview": Profile("preview", "Preview", "com.apple.Preview", KEY_RIGHT, KEY_LEFT, (0.0, 0.10, 1.0, 1.0),
                        note="Preview in Single Page view; used for live harness tests with a PDF you own."),
@@ -189,12 +194,91 @@ class MacReaderDriver:
 
     def restore_bounds(self, bounds) -> bool:
         x, y, wd, ht = bounds
-        script = (f'tell application "System Events" to tell process "{self.p.app_name}" to '
-                  f'set {{position, size}} of front window to {{{{{int(x)}, {int(y)}}}, {{{int(wd)}, {int(ht)}}}}}')
-        res = run(["osascript", "-e", script], timeout=20, check=False)
+        # Size first, then position: setting both in one list is refused by System Events (-10003).
+        tell = f'tell application "System Events" to tell process "{self.p.app_name}" to '
+        res = run(["osascript", "-e", tell + f"set size of front window to {{{int(wd)}, {int(ht)}}}",
+                   "-e", tell + f"set position of front window to {{{int(x)}, {int(y)}}}"], timeout=20, check=False)
         self.clock.sleep(1.0)
+        self._win = None
         w = self._target()
         return bool(res.returncode == 0 and w and abs(w["bounds"][2] - wd) <= 1 and abs(w["bounds"][3] - ht) <= 1)
+
+    def _reset_font(self, pid: int) -> str:
+        if self.p.font_reset_menu:
+            menu, item = self.p.font_reset_menu
+            script = (f'tell application "System Events" to tell process "{self.p.app_name}" to click menu item '
+                      f'"{item}" of menu 1 of menu bar item "{menu}" of menu bar 1')
+            if run(["osascript", "-e", script], timeout=20, check=False).returncode == 0:
+                return f"menu: {menu} > {item}"
+        if self.p.font_reset_key is not None:
+            native.key(pid, self.p.font_reset_key, cmd=True)
+            return f"key: cmd+{self.p.font_reset_key}"
+        return "none"
+
+    def normalize_view(self) -> dict:
+        """Put the reader in a fixed, repeatable state before a fresh capture: default text size and a
+        portrait window as tall as the display allows, so the reader lays out one page per screen.
+        Returns the facts for the manifest; raises NeedsIntervention when the window can't be set."""
+        facts: dict = {"profile": self.p.key}
+        if not self.p.portrait_aspect and not self.p.font_reset_menu and self.p.font_reset_key is None:
+            facts["skipped"] = "profile has no normalization"
+            return facts
+        w = self._target()
+        if not w:
+            raise NeedsIntervention("reader window not found", "Open the book, then resume.", code="app_gone")
+        if not self.ensure_focus():
+            raise NeedsIntervention("could not bring the reader to the front", "Click the reader window, then resume.", code="focus")
+        facts["font_reset"] = self._reset_font(w["pid"])
+        self.clock.sleep(1.5)
+        if self.p.portrait_aspect:
+            target, disp = portrait_rect(w["bounds"], native.screens(), self.p.portrait_aspect)
+            facts["display"] = disp
+            facts["target_bounds"] = list(target)
+            ok = self.restore_bounds(target)
+            got = (self._target() or {}).get("bounds")
+            if not ok and got and got[2] == target[2] and got[3] < target[3]:
+                # The system clamped the height (a menu bar the visible frame didn't report): keep the
+                # height it allowed and refit the width to the same aspect.
+                target = (got[0], got[1], int(round(got[3] * self.p.portrait_aspect)), got[3])
+                facts["clamped_to"] = list(target)
+                ok = self.restore_bounds(target)
+                got = (self._target() or {}).get("bounds")
+            if not ok:
+                raise NeedsIntervention(f"could not set the reader window to {target[2]}x{target[3]} (got {got})",
+                                        "Make sure the window is not full screen, then resume.", code="geometry")
+            self.clock.sleep(2.0)   # let the reader reflow
+        w = self._target()
+        facts["bounds"] = list(w["bounds"]) if w else None
+        return facts
+
+
+def portrait_rect(win_bounds, screens: list[dict], aspect: float, margin: int = 4):
+    """Largest portrait rectangle (width = aspect x height) inside the visible area of the display
+    that holds the window's centre. Window bounds are in global top-left coordinates; NSScreen frames
+    are bottom-left, flipped against the primary display (the one at origin 0,0)."""
+    primary = next((s for s in screens if s["frame"][0] == 0 and s["frame"][1] == 0), screens[0])
+    ph = primary["frame"][3]
+    cx = win_bounds[0] + win_bounds[2] / 2
+    cy = win_bounds[1] + win_bounds[3] / 2
+
+    def top_left(rect):
+        x, y, w, h = rect
+        return x, ph - (y + h), w, h
+
+    def holds(s):
+        x, y, w, h = top_left(s["frame"])
+        return x <= cx < x + w and y <= cy < y + h
+
+    disp = next((s for s in screens if holds(s)), primary)
+    vx, vy, vw, vh = top_left(disp.get("visible") or disp["frame"])
+    ht = int(vh - 2 * margin)
+    wd = int(round(ht * aspect))
+    if wd > vw - 2 * margin:
+        wd = int(vw - 2 * margin)
+        ht = int(round(wd / aspect))
+    x = int(vx + (vw - wd) / 2)
+    y = int(vy + margin)
+    return (x, y, wd, ht), {"id": disp.get("id"), "scale": disp.get("scale"), "visible_top_left": [vx, vy, vw, vh]}
 
 
 def keep_awake(pid: int) -> subprocess.Popen | None:

@@ -479,7 +479,9 @@ func cmdScreens() {
     var out: [[String: Any]] = []
     for s in NSScreen.screens {
         let num = (s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.intValue ?? 0
-        out.append(["id": num, "frame": [s.frame.origin.x, s.frame.origin.y, s.frame.width, s.frame.height], "scale": s.backingScaleFactor])
+        let v = s.visibleFrame
+        out.append(["id": num, "frame": [s.frame.origin.x, s.frame.origin.y, s.frame.width, s.frame.height],
+                    "visible": [v.origin.x, v.origin.y, v.width, v.height], "scale": s.backingScaleFactor])
     }
     emit(["screens": out])
 }
