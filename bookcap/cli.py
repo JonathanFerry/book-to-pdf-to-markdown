@@ -120,6 +120,16 @@ def cmd_redo(cfg, a):
     return cmd_run(cfg, a)
 
 
+def cmd_books_queue(cfg, a):
+    """Capture every Apple Books title in a queue file, one after another (see books_queue.py)."""
+    from .books_queue import run_queue
+    rep = run_queue(cfg, Path(a.queue))
+    status_mod.write_status(cfg)
+    done = sum(1 for r in rep["results"] if r["outcome"] in ("captured", "already captured"))
+    print(f"queue {rep['queue']}: {done} of {len(rep['results'])} captured; report: {Path(a.queue).with_suffix('')}-report.md")
+    return 0 if done == len(rep["results"]) else 3
+
+
 def cmd_rebuild_pages(cfg, a):
     """Re-derive a captured book's page images from its saved screens (no reader app), then OCR,
     PDF and validation again."""
@@ -389,6 +399,7 @@ def main(argv=None) -> int:
         s = sub.add_parser(name, help=h); s.add_argument("book"); s.add_argument("--until", default="SUMMARY_PENDING", choices=["PDF_READY", "SUMMARY_PENDING"]); s.set_defaults(fn=fn)
     s = sub.add_parser("redo", help="re-run a stage and those after it (never re-captures)")
     s.add_argument("book"); s.add_argument("--stage", required=True, choices=[x for x in STAGES if x != "summary"]); s.add_argument("--until", default="SUMMARY_PENDING"); s.set_defaults(fn=cmd_redo)
+    s = sub.add_parser("books-queue", help="capture several Apple Books titles from a queue file, one after another"); s.add_argument("queue"); s.set_defaults(fn=cmd_books_queue)
     s = sub.add_parser("rebuild-pages", help="re-derive a captured book's page images from its saved screens (no reader app)"); s.add_argument("book"); s.add_argument("--until", default="SUMMARY_PENDING"); s.set_defaults(fn=cmd_rebuild_pages)
     s = sub.add_parser("redo-page", help="re-OCR one page and rebuild downstream"); s.add_argument("book"); s.add_argument("page", type=int); s.add_argument("--until", default="SUMMARY_PENDING"); s.set_defaults(fn=cmd_redo_page)
     s = sub.add_parser("recapture", help="discard captured screens from N on and capture again from there"); s.add_argument("book"); s.add_argument("--from", dest="from_screen", type=int, required=True); s.set_defaults(fn=cmd_recapture)

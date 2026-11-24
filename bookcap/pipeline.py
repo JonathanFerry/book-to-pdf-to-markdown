@@ -421,7 +421,10 @@ class Pipeline:
                           **({"ocr_image": hl["ocr_image"][str(r["seq"])]} if str(r["seq"]) in hl.get("ocr_image", {}) else {}),
                           **({"links": page_links} if page_links else {}),
                           **({"page_text": r["page_text"]} if r.get("page_text") else {}),
-                          **({"print_label": r.get("print_label")} if "print_label" in r else {}),
+                          **({"print_label": r.get("print_label")} if "print_label" in r else
+                             {"print_label": str(r["location"]["current"])}
+                             if self.route == "apple_books" and (r.get("location") or {}).get("kind") == "page"
+                             and not (st.get("normalize") or {}).get("print_page_numbers") == "available" else {}),
                           "source_ref": {"screen": r["file"], "verified": r["verified"],
                                          "location": r.get("location")}})
         if hl["cleaned"] or hl["left"] or hl["undone"]:
