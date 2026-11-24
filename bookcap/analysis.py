@@ -548,6 +548,12 @@ def flag_suspect_words(pages: list[tuple[dict, PageAnalysis]]) -> None:
                         lines=[i], word=frag, suggestion=best.upper())
 
 
+def pages_per_screen(arabic: list[tuple[int, int]]) -> int:
+    """2 when most adjacent images advance the printed number by exactly 2 (a two-page spread per screen), else 1."""
+    steps = [(n2 - n1) / (p2 - p1) for (p1, n1), (p2, n2) in zip(arabic, arabic[1:]) if p2 > p1 and n2 > n1]
+    return 2 if steps and sum(1 for s in steps if s == 2) > 0.6 * len(steps) else 1
+
+
 def analyze_book(pages: list[tuple[dict, PageAnalysis]], route: str) -> dict:
     """Cross-page checks. Returns {"flags": [...], "printed_sequence": {...}, "running_heads": [...]}"""
     filter_to_folio_class([pa for _, pa in pages])
@@ -584,14 +590,17 @@ def analyze_book(pages: list[tuple[dict, PageAnalysis]], route: str) -> dict:
     for p, n in arabic:
         offset_votes[p - n] = offset_votes.get(p - n, 0) + 1
     offset = max(offset_votes, key=offset_votes.get) if offset_votes else None
+    # Two-page spreads (a reader showing two pages per screen): printed numbers advance by 2 per image.
+    # Detected from the book's own sequence: most adjacent images step by exactly 2 per image.
+    ppi = pages_per_screen(arabic)
     for (p1, n1), (p2, n2) in zip(arabic, arabic[1:]):
         if n2 == n1:
             dups.append((p1, p2, n1))
         elif n2 < n1:
             backwards.append((p1, p2, n1, n2))
-        elif (n2 - n1) > (p2 - p1):
+        elif (n2 - n1) > ppi * (p2 - p1) + (ppi - 1):
             gaps.append({"after_page": p1, "before_page": p2, "printed_from": n1, "printed_to": n2,
-                         "missing_printed": list(range(n1 + 1, n2))[:50]})
+                         "missing_printed": list(range(n1 + ppi, n2))[:50]})
         elif (n2 - n1) < (p2 - p1) and route != "pdf":
             flags.append({"kind": "extra_pages", "severity": "review", "page": p2,
                           "detail": f"{p2 - p1} images between printed pages {n1} and {n2}: duplicate or inserted page?"})
@@ -645,6 +654,7 @@ def analyze_book(pages: list[tuple[dict, PageAnalysis]], route: str) -> dict:
             "numbered_pages": len(arabic),
             "offset": offset,
             "gaps": gaps,
+            "pages_per_screen": ppi,
             "repeats": len(dups),
             "backwards": len(backwards),
         },
