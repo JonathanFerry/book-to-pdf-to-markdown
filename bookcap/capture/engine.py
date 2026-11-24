@@ -355,8 +355,18 @@ class CaptureEngine:
                                 self._position_instructions(), code="unexpected_navigation")
 
     # ------------------------------------------------------------------ commit
+    def _links(self) -> list[dict] | None:
+        """Links on the screen the reader is showing now (None when the driver can't tell)."""
+        fn = getattr(self.d, "links", None)
+        if not fn:
+            return None
+        try:
+            return fn()
+        except Exception:
+            return None
+
     def commit(self, f: Frame, verified: str, settle: Settle | None = None, flags: list[str] | None = None,
-               location: Location | None = None) -> dict:
+               location: Location | None = None, links: list[dict] | None = None) -> dict:
         seq = len(self.records) + 1
         name = f"screen_{seq:06d}.png"
         dst = self.book.captures_dir / name
@@ -377,6 +387,8 @@ class CaptureEngine:
             "flags": flags or [],
             "location": vars(location) if location else None,
         }
+        if links:
+            rec["links"] = links
         append_jsonl(self.book.captures_journal, rec)
         self.records.append(rec)
         f.path = dst
@@ -512,6 +524,36 @@ class CaptureEngine:
             "image_shape": list(first.arr.shape),
         }
         self.book.save()
+        # Fast rewind: with the reader's own page number, press "previous" (page - 1) times without
+        # waiting for each screen (nothing is captured on the way back), until it reads page 1.
+        # The proof below is unchanged: one more "previous" must change nothing.
+        loc = self.d.location()
+        if self.start_policy == "beginning" and loc and loc.kind == "page" and loc.current > 1:
+            fast = 0
+            for _ in range(3):
+                n = loc.current - 1
+                for _ in range(n):
+                    self.press("prev")
+                    self.clock.sleep(self.L.fast_rewind_gap_s)
+                fast += n
+                self.clock.sleep(1.0)
+                loc = self.d.location()
+                if not loc or loc.current <= 1:
+                    break
+            if fast:
+                # After a multi-page jump Apple Books shows a "back to page N" badge in the footer of
+                # the page it lands on; one ordinary turn forward and back clears it.
+                self.press("next")
+                self.clock.sleep(1.0)
+                self.press("prev")
+                self.clock.sleep(1.2)
+                self.book.event("fast_rewind", presses=fast, reached=loc.current if loc else None)
+                self.log(f"fast rewind: {fast} presses to page {loc.current if loc else '?'}")
+                self._discard(first)
+                first = self.still()
+                self._check_blocked(first)
+                self.cap["baseline"]["image_shape"] = list(first.arr.shape)
+                self.book.save()
         # Prove we are at the first screen: "previous" must change nothing.
         self.press("prev")
         r = self.settle(first)
@@ -535,7 +577,7 @@ class CaptureEngine:
             self.log(f"rewound {rewound} screens to the beginning")
         self.cap["start"] = {"verified": True, "rewound": rewound, "evidence": "previous-key changed nothing"}
         self._last_loc = self.d.location()
-        self.commit(first, "start", location=self._last_loc)
+        self.commit(first, "start", location=self._last_loc, links=self._links())
 
     def _check_blocked(self, f: Frame) -> None:
         if f.stats.black:
@@ -588,7 +630,18 @@ class CaptureEngine:
             flags.append(suspicious)
         n = len(self.records)
         mode = self.cap.get("verify_mode", "every")
+        # "location": the reader's own page number advancing by exactly one is the adjacency proof;
+        # a missing, repeated, skipped or backwards number falls back to the back-step proof.
+        located = bool(loc and self._last_loc and loc.kind == self._last_loc.kind == "page"
+                       and loc.current == self._last_loc.current + 1)
+        if cand.stats.blank and located and mode == "location" and not forced and not suspicious:
+            # The page number proves the turn: a blank screen here is a blank page. (Validation lists
+            # every page accepted this way, so a mistaken one shows up in review.)
+            self.commit(cand, "location", r, flags + ["blank_page"], location=loc, links=self._links())
+            self._last_loc = loc
+            return None
         verify = (forced or suspicious or mode == "every" or cand.stats.blank
+                  or (mode == "location" and not located)
                   or (mode == "sample" and n % max(1, self.L.verify_sample_every) == 0))
         if verify:
             for _ in range(3):
@@ -610,10 +663,10 @@ class CaptureEngine:
                                   f"one turn advanced {len(res) + 1} screens; {len(res)} skipped screen(s) recovered",
                                   stage="acquire", seq=len(self.records))
             loc = self.d.location() or loc
-            self.commit(cand, "backstep", r, flags, location=loc)
+            self.commit(cand, "backstep", r, flags, location=loc, links=self._links())
         else:
             how = "location" if (loc and self._last_loc and loc.current == self._last_loc.current + 1) else "none"
-            self.commit(cand, how, r, flags, location=loc)
+            self.commit(cand, how, r, flags, location=loc, links=self._links())
         if loc:
             self._last_loc = loc
         return None

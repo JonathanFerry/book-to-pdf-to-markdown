@@ -111,9 +111,11 @@ def prepare_connector(book, cfg, authorized: bool) -> dict:
                      "create_file": {"title": it["name"], "parentId": it["folder"]["id"], "contentMimeType": it["mime"],
                                      "base64Content": f"sha256:{it['sha256']}:{Path(it['path']).resolve()}",
                                      "disableConversionToGoogleType": True},
-                     "then": f"get_file_metadata(fileId) → bookcap upload record {book.book_id} --kind {it['kind']} "
-                             f"--drive-id <id> --size <fileSize> and --md5 <md5Checksum>, or, if the metadata has no md5, "
-                             f"--sha256 <sha256 of the file fetched back with download_file_content>"})
+                     "then": f"get_file_metadata(fileId) and confirm name/parent; download_file_content(fileId) to a "
+                             f"distinct local verification file; bookcap upload record {book.book_id} --kind {it['kind']} "
+                             f"--drive-id <id> --size <fileSize> --remote-parent {it['folder']['id']} "
+                             f"--remote-name <exact expected name> --downloaded-copy <downloaded file> "
+                             f"[--md5 <md5Checksum>] (never pass local source as downloaded copy)"})
         append_jsonl(ledger_path(book), {**it, "status": "planned", "at": now_iso()})
     out = {"book_id": book.book_id, "prepared": now_iso(), "requests": reqs}
     from .util import atomic_write_json
@@ -121,19 +123,39 @@ def prepare_connector(book, cfg, authorized: bool) -> dict:
     return out
 
 
-def record(book, cfg, kind: str, drive_id: str, md5: str | None, size: int, sha256: str | None = None) -> dict:
-    """Verify one uploaded file against the local file and write the ledger. The size must match, and so must
-    Drive's md5Checksum or the sha256 of the file downloaded back from Drive. COMPLETE when both verify."""
+def record(book, cfg, kind: str, drive_id: str, md5: str | None, size: int, sha256: str | None = None,
+           downloaded_copy: str | Path | None = None, remote_parent: str | None = None,
+           remote_name: str | None = None) -> dict:
+    """Record remote verification only after the operator fetches the actual bytes from Drive.
+
+    The supplied checksum and size alone are not evidence. Independently hash the
+    downloaded copy, and require its claimed parent/name to match the upload plan.
+    The operator remains responsible for downloading exactly `drive_id`: the
+    standalone pipeline cannot authenticate against the Drive connector itself.
+    """
     items = {it["kind"]: it for it in plan(book, cfg)}
     if kind not in items:
         raise BookcapError(f"nothing of kind {kind!r} is planned for {book.book_id}")
-    if not md5 and not sha256:
-        raise BookcapError("give --md5 (Drive's md5Checksum) or --sha256 (of the file downloaded back from Drive)")
     it = items[kind]
-    same = (md5 and md5.lower() == it["md5"]) or (sha256 and sha256.lower() == it["sha256"])
-    ok = bool(same) and int(size) == it["bytes"]
-    rec = {**it, "status": "verified" if ok else "failed", "drive_id": drive_id, "remote_md5": md5, "remote_sha256": sha256,
-           "remote_size": int(size), "at": now_iso()}
+    if not drive_id or not downloaded_copy or not remote_parent or not remote_name:
+        raise BookcapError("remote verification requires --drive-id, --downloaded-copy (fetched from that ID), --remote-parent and --remote-name")
+    if remote_parent != it["folder"]["id"] or remote_name != it["name"]:
+        raise BookcapError("remote parent/name do not match the approved upload destination")
+    copy = Path(downloaded_copy).expanduser().resolve()
+    original = Path(it["path"]).resolve()
+    if not copy.is_file() or copy == original:
+        raise BookcapError("verification requires a distinct file downloaded back from Drive")
+    actual_sha, actual_size = sha256_file(copy), copy.stat().st_size
+    if actual_sha != it["sha256"] or actual_size != it["bytes"]:
+        raise BookcapError("downloaded Drive file bytes do not match the approved local file")
+    if sha256 and sha256.lower() != actual_sha:
+        raise BookcapError("supplied remote SHA-256 does not match the downloaded file")
+    if md5 and md5.lower() != md5_file(copy):
+        raise BookcapError("supplied remote MD5 does not match the downloaded file")
+    ok = int(size) == actual_size and actual_sha == it["sha256"]
+    rec = {**it, "status": "verified" if ok else "failed", "drive_id": drive_id, "remote_md5": md5,
+           "remote_sha256": actual_sha, "remote_size": int(size), "remote_parent": remote_parent,
+           "remote_name": remote_name, "verification": "downloaded-byte-sha256", "at": now_iso()}
     append_jsonl(ledger_path(book), rec)
     st = ledger_state(book)
     if ok and all(st.get(x["sha256"], {}).get("status") == "verified" for x in items.values()) and book.state == "APPROVED":
@@ -155,6 +177,22 @@ def ledger_state(book) -> dict[str, dict]:
     return st
 
 
+def _remote_metadata_matches(meta: dict, it: dict, drive_id: str) -> bool:
+    """Verify a Drive metadata response before trusting existing or new files."""
+    if not isinstance(meta, dict):
+        return False
+    parents = meta.get("parents") or meta.get("parentId") or []     # Drive API | Drive connector field names
+    if isinstance(parents, str):
+        parents = [parents]
+    name = meta.get("name", meta.get("title"))
+    size = meta.get("size", meta.get("fileSize"))
+    return (meta.get("id") == drive_id
+            and it["folder"]["id"] in parents
+            and name == it["name"]
+            and meta.get("md5Checksum") == it["md5"]
+            and int(size or -1) == it["bytes"])
+
+
 def execute(book, transport: Transport, cfg, authorized: bool) -> list[dict]:
     """Run planned uploads through `transport`. Refuses unless uploads are enabled
     in config.toml AND the caller passes authorized=True for this run."""
@@ -168,7 +206,11 @@ def execute(book, transport: Transport, cfg, authorized: bool) -> list[dict]:
             continue
         found = transport.find(it["folder"]["id"], it["sha256"], it["md5"])
         if found:
-            rec = {**it, "status": "verified", "drive_id": found["id"], "note": "already present", "at": now_iso()}
+            meta = transport.metadata(found["id"])
+            if not _remote_metadata_matches(meta, it, found["id"]):
+                raise BookcapError("found a possible remote duplicate but its metadata did not verify; manual review required")
+            rec = {**it, "status": "verified", "drive_id": found["id"],
+                   "note": "already present; metadata verified", "at": now_iso()}
             append_jsonl(ledger_path(book), rec)
             out.append(rec)
             continue
@@ -176,7 +218,7 @@ def execute(book, transport: Transport, cfg, authorized: bool) -> list[dict]:
         created = transport.create(it["folder"]["id"], Path(it["path"]), it["name"],
                                    {"bookcap_sha256": it["sha256"], "bookcap_book_id": book.book_id})
         meta = transport.metadata(created["id"])
-        ok = meta.get("md5Checksum") == it["md5"] and int(meta.get("size", -1)) == it["bytes"]
+        ok = _remote_metadata_matches(meta, it, created["id"])
         rec = {**it, "status": "verified" if ok else "failed", "drive_id": created["id"], "at": now_iso(),
                "remote_md5": meta.get("md5Checksum"), "remote_size": meta.get("size")}
         append_jsonl(ledger_path(book), rec)

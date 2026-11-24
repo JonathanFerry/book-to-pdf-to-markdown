@@ -14,11 +14,24 @@ CONTAINER = """<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:na
 <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"""
 
 
-def make_epub(path: Path, chapters: int = 3, extra: dict[str, str] | None = None) -> None:
+def make_epub(path: Path, chapters: int = 3, extra: dict[str, str] | None = None,
+              pages: list[int] | None = None) -> None:
+    """pages: print page numbers to place, one page break before every paragraph in reading order
+    (a number left out of the list is a page the map skips); adds an EPUB 3 nav page-list."""
     items, refs, navs = [], [], []
     files = {}
+    plist, queue = [], list(pages or [])
     for c in range(1, chapters + 1):
-        paras = "".join(f"<p>{PARAGRAPHS[(c + k) % len(PARAGRAPHS)]}</p>" for k in range(4))
+        paras = ""
+        for k in range(4):
+            txt = PARAGRAPHS[(c + k) % len(PARAGRAPHS)]
+            if queue:
+                n = queue.pop(0)
+                words = txt.split(" ")
+                mid = len(words) // 2       # a page break inside the paragraph
+                txt = " ".join(words[:mid]) + f' <span epub:type="pagebreak" id="pg{n}" title="{n}"/>' + " ".join(words[mid:])
+                plist.append(f'<li><a href="ch{c}.xhtml#pg{n}">{n}</a></li>')
+            paras += f"<p>{txt}</p>"
         files[f"OEBPS/ch{c}.xhtml"] = (f'<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml">'
                                        f"<head><title>Chapter {c}</title></head><body><h1>Chapter {c}</h1>{paras}</body></html>")
         items.append(f'<item id="c{c}" href="ch{c}.xhtml" media-type="application/xhtml+xml"/>')
@@ -26,7 +39,9 @@ def make_epub(path: Path, chapters: int = 3, extra: dict[str, str] | None = None
         navs.append(f'<li><a href="ch{c}.xhtml">Chapter {c}</a></li>')
     files["OEBPS/nav.xhtml"] = ('<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" '
                                 'xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>'
-                                + "".join(navs) + "</ol></nav></body></html>")
+                                + "".join(navs) + "</ol></nav>"
+                                + (f'<nav epub:type="page-list" hidden="hidden"><ol>{"".join(plist)}</ol></nav>' if plist else "")
+                                + "</body></html>")
     files["OEBPS/content.opf"] = ('<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" '
                                   'unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
                                   '<dc:title>Test EPUB</dc:title><dc:creator>Ann Author</dc:creator><dc:identifier id="id">x</dc:identifier>'
@@ -64,6 +79,41 @@ class TestEpub(TempWorkspace):
         self.assertEqual(art.read_bytes(), src.read_bytes())
         draft = Path(b.m["artifacts"]["full_text_draft"]["path"]).read_text()
         self.assertIn("⟦¶ 2.3⟧", draft)
+        self.assertIn("location_scheme: paragraph", draft)
+
+    def test_print_page_map_is_the_default_scheme(self):
+        """With a complete print page map the derived text cites printed pages: ⟦p. n⟧ where each page
+        begins (inside paragraphs too), a single skipped number is a blank page at the next page's spot,
+        and the full-text checker passes."""
+        from bookcap.fwtools import check_fulltext
+        src = self.tmp / "paged.epub"
+        make_epub(src, pages=[1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13])   # 6 is a blank page
+        b, st = self.run_epub(src)
+        self.assertEqual(st, "SUMMARY_PENDING", b.m["validation"])
+        pm = b.stage("acquire")["print_page_map"]
+        self.assertTrue(pm["complete"], pm)
+        self.assertEqual(pm["blank_pages"], [6])
+        draft_path = Path(b.m["artifacts"]["full_text_draft"]["path"])
+        draft = draft_path.read_text()
+        self.assertIn("location_scheme: printed_page", draft)
+        self.assertNotIn("⟦¶", draft)
+        self.assertIn("⟦p. 6⟧ ⟦p. 7⟧", draft)
+        self.assertRegex(draft, r"\w ⟦p\. 3⟧ \w")        # mid-paragraph
+        out = self.tmp / "ft.json"
+        import contextlib, io, json
+        with contextlib.redirect_stdout(io.StringIO()):
+            check_fulltext.main(["check_fulltext", str(draft_path), "--json", str(out)])
+        fails = json.loads(out.read_text())["fails"]
+        self.assertFalse([f for f in fails if f.startswith("markers")], fails)
+
+    def test_incomplete_page_map_falls_back_to_paragraphs(self):
+        src = self.tmp / "gappy.epub"
+        make_epub(src, pages=[1, 2, 3, 4, 5, 9, 10, 11, 12, 13, 14, 15])
+        b, st = self.run_epub(src)
+        self.assertEqual(st, "SUMMARY_PENDING")
+        pm = b.stage("acquire")["print_page_map"]
+        self.assertFalse(pm["complete"])
+        draft = Path(b.m["artifacts"]["full_text_draft"]["path"]).read_text()
         self.assertIn("location_scheme: paragraph", draft)
 
     def test_font_obfuscation_only_is_allowed(self):

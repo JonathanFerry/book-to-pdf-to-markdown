@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import io
 import math
+import re
 import zlib
 from datetime import datetime, timezone
 from pathlib import Path
@@ -216,13 +217,85 @@ def build_searchable_pdf(out: Path, pages: list[dict], title: str, author: str, 
             Contents=pikepdf.Stream(pdf, content.encode("latin-1")))
         pdf.pages.append(pikepdf.Page(page))
         report.append({"page": i + 1, "words": nwords, "width_pt": round(pw, 2), "height_pt": round(ph, 2)})
+    link_report = add_links(pdf, pages)
     _finish(pdf, title, author, subject, keywords, page_labels, outline, extra_info, created)
     tmp = out.with_name(f".{out.name}.tmp")
     # Same inputs -> same bytes (fixed dates, deterministic /ID), so reruns are verifiable.
     pdf.save(tmp, compress_streams=True, object_stream_mode=pikepdf.ObjectStreamMode.generate, deterministic_id=True)
     pdf.close()
     tmp.replace(out)
-    return {"pages": report, "bytes": out.stat().st_size}
+    return {"pages": report, "bytes": out.stat().st_size, **({"links": link_report} if link_report else {})}
+
+
+_URL = re.compile(r"^(?:https?://|www\.)[^\s]+$", re.I)
+_EMAIL = re.compile(r"^[\w.+-]+@[\w-]+(?:\.[\w-]+)+$")
+
+
+def _norm_words(t: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", (t or "").lower()))
+
+
+def link_target(text: str, url: str, page_index: int, page_lines: list[list[str]]):
+    """('uri', url) | ('page', index) | None. A reader that hides hrefs (Apple Books) leaves only the link's
+    text: an address-shaped text is its own URL; otherwise the target is the page whose OCR has a line
+    equal to the text (a contents entry and its chapter heading), preferring the first page after the
+    link. Anything else has no recoverable target and is left unlinked rather than guessed."""
+    if url and re.match(r"^(https?|mailto):", url, re.I):
+        return ("uri", url)
+    t = (text or "").strip()
+    if _URL.match(t):
+        return ("uri", t if t.lower().startswith("http") else "http://" + t)
+    if _EMAIL.match(t):
+        return ("uri", "mailto:" + t)
+    key = _norm_words(t)
+    if len(key) < 3:
+        return None
+    hits = [j for j, lines in enumerate(page_lines) if j != page_index and key in lines]
+    if not hits:
+        return None
+    after = [j for j in hits if j > page_index]
+    return ("page", after[0] if after else hits[0])
+
+
+def add_links(pdf, pages: list[dict]) -> dict | None:
+    """Link annotations for the links recorded on each page (box in page-image pixels)."""
+    if not any(p.get("links") for p in pages):
+        return None
+    page_lines = []
+    for p in pages:
+        ocr = p.get("ocr") or {}
+        page_lines.append({_norm_words(ln.get("text", "")) for ln in ocr.get("lines", [])})
+    web = internal = 0
+    unresolved: list[str] = []
+    for i, p in enumerate(pages):
+        if not p.get("links"):
+            continue
+        pg = pdf.pages[i]
+        mb = [float(v) for v in pg.MediaBox]
+        pw, ph = mb[2], mb[3]
+        with Image.open(p["image"]) as im:
+            iw, ih = im.size
+        sx, sy = pw / iw, ph / ih
+        annots = []
+        for ln in p["links"]:
+            tgt = link_target(ln.get("text", ""), ln.get("url", ""), i, page_lines)
+            if not tgt:
+                unresolved.append(ln.get("text", "")[:60])
+                continue
+            x, y, w, h = ln["box"]
+            rect = [round(x * sx, 2), round(ph - (y + h) * sy, 2), round((x + w) * sx, 2), round(ph - y * sy, 2)]
+            a = pikepdf.Dictionary(Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Link, Rect=rect,
+                                   Border=[0, 0, 0])
+            if tgt[0] == "uri":
+                a.A = pikepdf.Dictionary(S=pikepdf.Name.URI, URI=pikepdf.String(tgt[1]))
+                web += 1
+            else:
+                a.Dest = pikepdf.Array([pdf.pages[tgt[1]].obj, pikepdf.Name.Fit])
+                internal += 1
+            annots.append(pdf.make_indirect(a))
+        if annots:
+            pg.obj.Annots = pikepdf.Array(annots)
+    return {"web": web, "internal": internal, "unresolved": unresolved}
 
 
 def _finish(pdf, title, author, subject, keywords, page_labels, outline, extra_info, created=None) -> None:
