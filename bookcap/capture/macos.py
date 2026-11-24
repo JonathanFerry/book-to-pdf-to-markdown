@@ -239,24 +239,6 @@ class MacReaderDriver:
         texts = [t.get("value") or t.get("description") or t.get("title") or "" for t in ax.get("texts", [])]
         return parse_location(texts)
 
-    def page_has_text(self) -> bool | None:
-        """Whether the reader's accessibility tree has words on the visible page (besides the running
-        title and the page-number label). None when it can't be read."""
-        w = self._win or self._target()
-        if not w:
-            return None
-        try:
-            ax = native.ax_texts(w["pid"], 300)
-        except Exception:
-            return None
-        title = (ax.get("window_title") or "").strip()
-        for t in ax.get("texts", []):
-            v = (t.get("value") or "").strip()
-            if not v or v == title or parse_location([v]) or not re.search(r"[A-Za-z]", v):
-                continue
-            return True
-        return False
-
     def links(self) -> list[dict]:
         """Links on the visible page, from the reader's accessibility tree: text, URL when the reader
         exposes one (Books does not), and the box in window points (top-left origin)."""
