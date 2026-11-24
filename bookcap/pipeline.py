@@ -400,6 +400,12 @@ class Pipeline:
                 imaging.save_page_from_capture(src, dst, crop, aspect=aspect)
                 if clean_highlights:
                     self._clean_highlights(dst, r["seq"], hl, r.get("page_text"))
+                    with imaging.Image.open(dst) as im:
+                        im.load()
+                        recolored, nv = imaging.recolor_visited_links(im)
+                    if nv:
+                        recolored.save(dst, format="PNG")
+                        hl.setdefault("visited_links_recolored", []).append(r["seq"])
             page_dpi = dpi
             with imaging.Image.open(dst) as im:
                 pw = im.width
@@ -533,6 +539,7 @@ class Pipeline:
                 data["read_from"] = "original capture (highlights removed from the page image only)"
             datas.append(data)
         st["ornaments_dropped"] = sum(ocrfix.drop_ornaments(d) for d in datas)
+        st["lookalikes_fixed"] = sum(ocrfix.fix_lookalikes(d) for d in datas)
         rec = 0
         for e, d in zip(todo, datas):
             if e.get("page_text"):

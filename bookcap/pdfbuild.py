@@ -137,12 +137,16 @@ def _paragraph_grid(lines: list, med: float) -> dict:
         slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sxx if sxx else pitch
         lefts = sorted(body[k].get("words", [{"box": body[k]["box"]}])[0]["box"][0] for k in run)
         margin = lefts[len(lefts) // 2]
+        # one band height for every line of the run: a little under the line spacing, so there is always
+        # a small, even gap between lines and a larger one at paragraph breaks (what text extractors use
+        # to tell lines from paragraphs)
+        band = min(med, 0.82 * slope) if slope > 0 else med
         for i, k in enumerate(run):
             c = my + slope * (i - mx)
             left = body[k].get("words", [{"box": body[k]["box"]}])[0]["box"][0]
             if abs(left - margin) <= 8:
                 left = margin
-            out[id(body[k])] = (c - med / 2.0, med, left)
+            out[id(body[k])] = (c - band / 2.0, band, left)
     return out
 
 
@@ -679,7 +683,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     annots: dict[int, list] = {}
     notes: list[dict] = []
 
-    def add(i, box, text, tgt, dest_y=None):
+    def add(i, box, text, tgt, dest_y=None, meaning=None):
         nonlocal web, internal
         sx, sy, ph = geo[i]
         a = pikepdf.Dictionary(Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Link, Rect=_rect(box, sx, sy, ph),
@@ -697,7 +701,8 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                                         round(tph - max(0, dest_y - 20) * tsy, 2), None])
             internal += 1
         annots.setdefault(i, []).append(a)
-        placed.append({"page": i + 1, "text": text, "target": tgt[1] if tgt[0] == "uri" else tgt[1] + 1})
+        placed.append({"page": i + 1, "text": text, "target": tgt[1] if tgt[0] == "uri" else tgt[1] + 1,
+                       **({"meaning": meaning} if meaning and meaning != text else {})})
 
     # contents pages: pages carrying many links (the contents, a list of chapters)
     # links the reader didn't report but drew in link blue
@@ -839,7 +844,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         if not tgt:
             unresolved.append(shown[:60])
             continue
-        add(i, box, shown, tgt)
+        add(i, box, shown, tgt, meaning=text)
 
     notes.sort(key=lambda n: (n["page"], n["line"]))
     refs = (_ax_ref_candidates(pages) if any(p.get("page_text") for p in pages) else _ref_candidates(pages)) if notes else []

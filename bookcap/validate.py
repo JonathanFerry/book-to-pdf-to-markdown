@@ -138,9 +138,16 @@ def evaluate(pl) -> dict:
         if links:
             from .pdfbuild import verify_links
             lp = verify_links(pdf_path, links)
+            from .linkaudit import audit
+            import pikepdf
+            with pikepdf.open(pdf_path) as _pdf:
+                _labels = [str(pikepdf.Page(pg).label) for pg in _pdf.pages]
+            la = audit(links.get("placed") or [], pl._pdf_pages(), _labels)
+            lp += la["problems"]
             pdf_rep.setdefault("checks", {})["links"] = {
                 "web": links["web"], "internal": links["internal"], "unresolved": len(links["unresolved"]),
-                "unplaced": len(links.get("unplaced", [])), "problems": lp[:20]}
+                "unplaced": len(links.get("unplaced", [])), "audit": {"checked": la["checked"], "kinds": la["kinds"]},
+                "problems": lp[:20]}
             if lp:
                 pdf_rep["problems"] = pdf_rep.get("problems", []) + [f"links: {x}" for x in lp[:5]]
                 pdf_rep["ok"] = False

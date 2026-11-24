@@ -118,3 +118,13 @@ class TestSpreads(unittest.TestCase):
         self.assertEqual(pages_per_screen(single), 1)
         single_with_one_gap = single[:10] + [(p, n + 1) for p, n in single[10:]]
         self.assertEqual(pages_per_screen(single_with_one_gap), 1)   # a real gap is not mistaken for spreads
+
+
+class Lookalikes(unittest.TestCase):
+    def test_latin_line_fixed_russian_left_alone(self):
+        from bookcap import ocrfix
+        o = {"lines": [{"text": "З Мау 1905", "words": [{"text": "З"}, {"text": "Мау"}, {"text": "1905"}]},
+                       {"text": "Жизнь и судьба", "words": [{"text": "Жизнь"}]}]}
+        self.assertEqual(ocrfix.fix_lookalikes(o), 2)
+        self.assertEqual(o["lines"][0]["text"], "3 May 1905")
+        self.assertEqual(o["lines"][1]["text"], "Жизнь и судьба")

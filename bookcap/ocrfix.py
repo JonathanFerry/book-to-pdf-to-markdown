@@ -286,7 +286,28 @@ def repair_glyphs(ocrs: list[dict]) -> int:
     return n
 
 
-_LOOKALIKE = str.maketrans("АВЕЗКМНОРСТУХаеорсухіІЗ", "ABE3KMHOPCTYXaeopcyxiI3")
+_LOOKALIKE_SRC = "АВЕЗКМНОРСТУХаеорсухіІЗ"
+_LOOKALIKE = str.maketrans(_LOOKALIKE_SRC, "ABE3KMHOPCTYXaeopcyxiI3")
+
+
+def fix_lookalikes(ocr: dict) -> int:
+    """OCR sometimes reads Latin capitals and digits as Cyrillic look-alikes ("З Мау 1905" for "3 May
+    1905"), which breaks search. In a line that is otherwise Latin or digits, look-alike letters are
+    replaced when every Cyrillic letter on the line is a look-alike. Returns words changed."""
+    n = 0
+    for ln in ocr.get("lines", []):
+        t = ln.get("text") or ""
+        cyr = set(re.findall(r"[\u0400-\u04FF]", t))
+        # only when every Cyrillic letter on the line has a Latin twin: genuine Russian always has letters
+        # that don't (Ж, Ы, д, л...), so it is never touched
+        if not cyr or not cyr <= set(_LOOKALIKE_SRC):
+            continue
+        ln["text"] = t.translate(_LOOKALIKE)
+        for w in ln.get("words") or []:
+            if re.search(r"[\u0400-\u04FF]", w.get("text", "")):
+                w["text"] = w["text"].translate(_LOOKALIKE)
+                n += 1
+    return n
 
 
 def drop_ornaments(ocr: dict) -> int:
