@@ -55,20 +55,41 @@ class EpubReader:
 
 
 class _Text(HTMLParser):
-    def __init__(self):
+    def __init__(self, anchors: dict[str, str] | None = None):
         super().__init__(convert_charrefs=True)
         self.blocks: list[tuple[str, str]] = []
         self.cur: list[str] = []
         self.tag_stack: list[str] = []
         self.skip = 0
+        self.anchors = anchors or {}          # element id -> print page labels (two for a blank page)
+        self.marks: list[list] = []           # [block index, char offset in that block, label]
+        self._pending: list[tuple[int, str]] = []
+        self.found: set[str] = set()
+
+    def _norm_len(self) -> int:
+        return len(re.sub(r"\s+", " ", "".join(self.cur)).lstrip())
 
     def _flush(self, tag="p"):
         t = re.sub(r"\s+", " ", "".join(self.cur)).strip()
         if t:
+            for off, lab in self._pending:
+                self.marks.append([len(self.blocks), min(off, len(t)), lab])
+            self._pending = []
             self.blocks.append((tag, t))
+        # with no text yet, pending page marks carry over to the next block (offset 0)
+        else:
+            self._pending = [(0, lab) for _, lab in self._pending]
         self.cur = []
 
     def handle_starttag(self, tag, attrs):
+        if self.anchors:
+            el_id = dict(attrs).get("id")
+            if el_id in self.anchors:
+                self.found.add(el_id)
+                if tag in BLOCK:
+                    self._flush(self.tag_stack[-1] if self.tag_stack else "p")
+                for lab in self.anchors[el_id]:
+                    self._pending.append((self._norm_len(), lab))
         if tag in ("script", "style", "head"):
             self.skip += 1
         if tag in BLOCK:
@@ -92,6 +113,9 @@ class _Text(HTMLParser):
     def close(self):
         super().close()
         self._flush()
+        for _, lab in self._pending:      # a page break after the last text of the file
+            self.marks.append([max(0, len(self.blocks) - 1), len(self.blocks[-1][1]) if self.blocks else 0, lab])
+        self._pending = []
 
 
 def inspect_epub(path: Path) -> dict:
@@ -156,18 +180,104 @@ def _toc_targets(r, opf, manifest, base, names) -> list[str]:
     return out
 
 
-def spine_text(path: Path, spine: list[dict]) -> list[list[tuple[str, str]]]:
+def spine_text(path: Path, spine: list[dict], page_map: dict | None = None):
+    """Block text per spine item. With a print page map, also returns each item's page marks
+    ([block, offset, label]) and the number of map targets found in the files."""
     r = EpubReader(path)
+    by_file: dict[str, dict[str, str]] = {}
+    for t in (page_map or {}).get("targets", []):
+        by_file.setdefault(t["href"], {}).setdefault(t["id"], []).append(t["label"])
     try:
-        out = []
+        out, marks, found = [], [], 0
         for s in spine:
-            p = _Text()
+            p = _Text(by_file.get(s["href"]))
             p.feed(r.read(s["href"]).decode("utf-8", errors="replace"))
             p.close()
             out.append(p.blocks)
-        return out
+            marks.append(p.marks)
+            found += sum(len(by_file[s["href"]][i]) for i in p.found)
+        if page_map is None:
+            return out
+        return out, marks, found
     finally:
         r.close()
+
+
+ROMAN = re.compile(r"^[ivxlcdm]+$", re.I)
+
+
+def print_page_map(path: Path) -> dict:
+    """The publisher's print page map (EPUB 3 nav page-list, or the NCX pageList): one target per
+    printed page, pointing at an anchor in the text. Reports whether it is complete enough to be the
+    book's citation scheme: every target is an anchor in a spine file, and the arabic labels run
+    without gaps or repeats (roman front matter may precede them)."""
+    r = EpubReader(path)
+    try:
+        names = r.names()
+        cont = ET.fromstring(r.read("META-INF/container.xml"))
+        rootfile = cont.find(".//c:rootfile", NS).get("full-path")
+        opf = ET.fromstring(r.read(rootfile))
+        base = posixpath.dirname(rootfile)
+        manifest = {it.get("id"): it for it in opf.find("opf:manifest", NS)}
+        raw: list[tuple[str, str]] = []
+        source = None
+        nav = next((it for it in manifest.values() if "nav" in (it.get("properties") or "").split()), None)
+        if nav is not None:
+            href = posixpath.normpath(posixpath.join(base, nav.get("href")))
+            doc = r.read(href).decode("utf-8", errors="replace")
+            m = re.search(r'<nav\b[^>]*epub:type="[^"]*\bpage-list\b[^"]*"[^>]*>(.*?)</nav>', doc, re.S)
+            if m:
+                source = "nav page-list"
+                for a in re.finditer(r'<a\b[^>]*href="([^"]+)"[^>]*>(.*?)</a>', m.group(1), re.S):
+                    raw.append((posixpath.normpath(posixpath.join(posixpath.dirname(href), a.group(1).split("#")[0]))
+                                + "#" + (a.group(1).split("#", 1)[1] if "#" in a.group(1) else ""),
+                                re.sub(r"<[^>]+>|\s+", "", a.group(2))))
+        if not raw:
+            ncx_id = opf.find("opf:spine", NS).get("toc")
+            if ncx_id and ncx_id in manifest:
+                href = posixpath.normpath(posixpath.join(base, manifest[ncx_id].get("href")))
+                ncx = ET.fromstring(r.read(href))
+                q = "{http://www.daisy.org/z3986/2005/ncx/}"
+                for pt in ncx.iter(q + "pageTarget"):
+                    src = (pt.find(q + "content").get("src") or "") if pt.find(q + "content") is not None else ""
+                    lab = "".join((pt.findtext(f"{q}navLabel/{q}text") or "").split())
+                    raw.append((posixpath.normpath(posixpath.join(posixpath.dirname(href), src.split("#")[0]))
+                                + "#" + (src.split("#", 1)[1] if "#" in src else ""), lab))
+                if raw:
+                    source = "ncx pageList"
+    except (KeyError, ET.ParseError, AttributeError):
+        return {"present": False, "complete": False, "targets": [], "problems": ["page map unreadable"]}
+    finally:
+        r.close()
+    targets, problems = [], []
+    for ref, lab in raw:
+        f, _, frag = ref.partition("#")
+        if f not in names or not frag:
+            problems.append(f"target {lab!r} does not point at an anchor in the book ({ref})")
+            continue
+        targets.append({"href": f, "id": frag, "label": lab})
+    # A single skipped number is a blank printed page (the verso before a chapter): it is given the
+    # same position as the page after it. Anything else is a gap the map cannot account for.
+    blank, filled, last = [], [], None
+    for t in targets:
+        if t["label"].isdigit():
+            n = int(t["label"])
+            if last is not None and n == last + 2:
+                blank.append(n - 1)
+                filled.append({**t, "label": str(n - 1)})
+            elif last is not None and n != last + 1:
+                problems.append(f"page {n} follows page {last}")
+            last = n
+        filled.append(t)
+    targets = filled
+    arabic = [int(t["label"]) for t in targets if t["label"].isdigit()]
+    odd = [t["label"] for t in targets if not t["label"].isdigit() and not ROMAN.match(t["label"])]
+    if odd:
+        problems.append(f"{len(odd)} label(s) are neither arabic nor roman, e.g. {odd[:3]}")
+    complete = bool(len(arabic) >= 10 and not problems)
+    return {"present": bool(raw), "source": source, "complete": complete, "targets": targets,
+            "count": len(raw), "arabic": [arabic[0], arabic[-1]] if arabic else None, "blank_pages": blank,
+            "problems": problems[:20]}
 
 
 def second_extraction(path: Path, spine: list[dict]) -> list[str]:

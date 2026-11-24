@@ -243,13 +243,23 @@ class Pipeline:
             raise BookcapError(f"EPUB spine references missing files: {info['missing'][:5]}")
         orig = b.d("source") / "original.epub"
         epub_source.copy_epub(src, orig)
-        blocks = epub_source.spine_text(orig, info["spine"])
+        pmap = epub_source.print_page_map(orig)
+        blocks, marks, found = epub_source.spine_text(orig, info["spine"], pmap)
+        if pmap["present"] and found != len(pmap["targets"]):
+            pmap["problems"].append(f"only {found} of {len(pmap['targets'])} page anchors were found in the text")
+            pmap["complete"] = False
+        st["print_page_map"] = {k: v for k, v in pmap.items() if k != "targets"} | {"anchors_found": found}
+        self.log("print page map: " + ("complete, printed pages " + "-".join(map(str, pmap["arabic"]))
+                                       if pmap["complete"] else
+                                       ("present but incomplete (" + "; ".join(pmap["problems"][:2]) + ")")
+                                       if pmap["present"] else "none; citations fall back to paragraphs"))
         second = epub_source.second_extraction(orig, info["spine"])
         pages = []
         for i, (sp, bl, sec) in enumerate(zip(info["spine"], blocks, second), 1):
             pages.append({"index": i, "href": sp["href"], "linear": sp["linear"], "blocks": len(bl),
                           "letters": sum(len(re.sub(r"[^A-Za-z]", "", t)) for _, t in bl)})
-        atomic_write_json(b.root / "work" / "epub_text.json", {"blocks": blocks, "second": second})
+        atomic_write_json(b.root / "work" / "epub_text.json", {"blocks": blocks, "second": second,
+                                                               "page_marks": marks if pmap["complete"] else None})
         atomic_write_json(b.root / "pages.json", {"route": "epub", "mode": "preserve-epub", "pages": pages,
                                                   "toc_entries": info["toc_entries"], "toc_unresolved": info["toc_unresolved"],
                                                   "epub": self.rel(orig)})
@@ -355,16 +365,32 @@ class Pipeline:
         st["result"] = {"screens": result["screens"]}
         recs = read_jsonl(b.captures_journal)
         dpi = float(b.m["options"].get("capture_dpi", 144))
-        crop = getattr(driver, "content_crop", None)
+        crop = st.get("content_crop") or getattr(driver, "content_crop", None)
+        prof = getattr(driver, "p", None)
+        size_in = st.get("page_size_in") or (list(prof.page_size_in) if prof and getattr(prof, "page_size_in", None) else None)
+        st["page_size_in"] = size_in
+        aspect = size_in[0] / size_in[1] if size_in else None
+        st["content_crop"] = list(crop) if crop else None
         pages = []
+        cut = []
         for r in recs:
             src = b.captures_dir / r["file"]
             dst = b.pages_dir / f"page_{r['seq']:04d}.png"
             if not dst.exists() or dst.stat().st_mtime < src.stat().st_mtime:
-                imaging.save_page_from_capture(src, dst, crop)
-            pages.append({"index": r["seq"], "image": self.rel(dst), "dpi": dpi, "ocr_kind": "vision",
+                if crop and imaging.mask_cuts_text(src, crop):
+                    cut.append(r["seq"])
+                imaging.save_page_from_capture(src, dst, crop, aspect=aspect)
+            page_dpi = dpi
+            if size_in:
+                with imaging.Image.open(dst) as im:
+                    page_dpi = round(im.height / size_in[1], 3)   # the image maps onto the page exactly
+            pages.append({"index": r["seq"], "image": self.rel(dst), "dpi": page_dpi, "ocr_kind": "vision",
                           "source_ref": {"screen": r["file"], "verified": r["verified"],
                                          "location": r.get("location")}})
+        if cut:
+            b.suspect("chrome_mask_cuts_text", "review",
+                      f"the reader-chrome mask crosses a line of text on {len(cut)} screen(s): {cut[:20]}",
+                      stage="acquire")
         atomic_write_json(b.root / "pages.json", {"route": "capture", "pages": pages})
 
     MIN_PAGE_PX = 1400   # page image height; Books at default size on a Retina display gives ~1900
@@ -397,7 +423,10 @@ class Pipeline:
             raise NeedsIntervention("view normalization failed: " + "; ".join(problems),
                                     "Leave the book window out of full screen on the larger display, then resume.",
                                     code="geometry")
-        b.event("view_normalized", **{k: facts[k] for k in ("font_reset", "bounds") if k in facts})
+        b.event("view_normalized", **{k: facts[k] for k in ("font_reset", "print_page_numbers", "bounds") if k in facts})
+        self.log("print page map: " + {"on": "the reader has one; capturing with print-edition page numbers",
+                                       "unavailable": "none for this title; digital page numbers are used"}
+                 .get(facts.get("print_page_numbers"), "could not be checked"))
 
     # ------------------------------------------------------------------ OCR
     def stage_ocr(self, st: dict) -> None:

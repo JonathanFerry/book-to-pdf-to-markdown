@@ -66,3 +66,27 @@ class Spread(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MaskCut(unittest.TestCase):
+    def test_detects_straddling_line(self):
+        import tempfile, pathlib
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as d:
+            f = pathlib.Path(d, "s.png")
+            a = np.full((1000, 600), 255, np.uint8)
+            a[40:60, 100:500] = 0       # running title
+            a[110:140, 100:500] = 0     # first text line
+            Image.fromarray(a).save(f)
+            self.assertTrue(imaging.mask_cuts_text(f, (0, 0.134, 1, 1)))   # 7% of a tall window
+            self.assertFalse(imaging.mask_cuts_text(f, (0, 0.088, 1, 1)))  # fixed 44 pt at 2x
+
+
+class ChromePoints(unittest.TestCase):
+    def test_top_crop_from_points(self):
+        from bookcap.capture.macos import PROFILES, MacReaderDriver
+        d = MacReaderDriver(PROFILES["books"])
+        d._win = {"bounds": [0, 0, 664, 963]}
+        self.assertAlmostEqual(d.content_crop[1], 44 / 963)
+        d._win = {"bounds": [0, 0, 1024, 768]}
+        self.assertAlmostEqual(d.content_crop[1], 44 / 768)

@@ -135,7 +135,7 @@ def hamming(a: int, b: int) -> int:
     return bin(a ^ b).count("1")
 
 
-def save_page_from_capture(src, dst, crop=None, blank=True) -> None:
+def save_page_from_capture(src, dst, crop=None, blank=True, aspect: float | None = None) -> None:
     """Page image for OCR and the PDF from a window capture: transparent window corners flattened onto
     white, and the reader's chrome outside the profile's content crop removed. With blank=True (the
     default) the chrome is painted white instead of cut off, so the page keeps the reader's own margins
@@ -159,10 +159,30 @@ def save_page_from_capture(src, dst, crop=None, blank=True) -> None:
                         d.rectangle((rect[0], rect[1], rect[2] - 1, rect[3] - 1), fill=(255, 255, 255))
             else:
                 flat = flat.crop(box)
+        if aspect:
+            # Pad with white to an exact page shape (width / height): sideways centred, or at the bottom.
+            w, h = flat.size
+            tw, th = (int(round(h * aspect)), h) if w / h < aspect else (w, int(round(w / aspect)))
+            if (tw, th) != (w, h):
+                canvas = Image.new("RGB", (tw, th), (255, 255, 255))
+                canvas.paste(flat, ((tw - w) // 2, 0))
+                flat = canvas
         dst = Path(dst)
         tmp = dst.with_name(f".{dst.name}.tmp.png")
         flat.save(tmp, format="PNG")
         os.replace(tmp, dst)
+
+
+def mask_cuts_text(src, crop, band: int = 4) -> bool:
+    """True when ink sits on both sides of the crop's top edge: a glyph straddles the line, so masking
+    the chrome would cut a line of text (the running title always ends with a white gap above the edge)."""
+    arr = load_gray(src)
+    h = arr.shape[0]
+    edge = int(crop[1] * h)
+    if edge < band or edge + band > h:
+        return False
+    ink = arr < 128
+    return bool(ink[edge - band:edge].any() and ink[edge:edge + band].any())
 
 
 def spread_evidence(arr: np.ndarray) -> dict:
