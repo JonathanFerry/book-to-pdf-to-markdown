@@ -173,6 +173,93 @@ def save_page_from_capture(src, dst, crop=None, blank=True, aspect: float | None
         os.replace(tmp, dst)
 
 
+# Highlight fill colours as Apple Books draws them on a white page (measured from captures). Only these
+# are cleaned; any other tint is left in place and reported with its colour, so a publisher's own
+# coloured box is never repainted. Add a colour here once it has been seen in a real capture.
+BOOKS_HIGHLIGHTS = {"yellow": (249, 221, 74)}
+
+
+def _runs_longest(mask_rows: np.ndarray) -> list[int]:
+    out = []
+    for row in mask_rows:
+        if not row.any():
+            continue
+        d = np.diff(np.concatenate(([0], row.astype(np.int8), [0])))
+        out.append(int((np.where(d == -1)[0] - np.where(d == 1)[0]).max()))
+    return out
+
+
+def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tuple["Image.Image", dict]:
+    """Paint a reader's highlight fill behind text back to white, leaving the text itself.
+
+    A band of rows is cleaned only when all of these hold; otherwise it is left as it is:
+    - its fill is one of the reader's own highlight colours (`palette`), within a small tolerance;
+    - the fill is a fill: long unbroken runs along the rows (coloured text is thin strokes);
+    - everything else in the band is white, dark text, or thin coloured strokes (a blue link in the
+      highlight); a shaded table, a photo or a figure brings large areas of other colours.
+    Pixels of the fill's hue, including the half-dark edges of letters, become grey by their lightness
+    relative to the fill, so the background turns white and the letters keep their shape. Other
+    colours (a blue link) are not touched."""
+    palette = palette or BOOKS_HIGHLIGHTS
+    rgb = np.asarray(im.convert("RGB")).astype(np.float32)
+    hsv = np.asarray(im.convert("RGB").convert("HSV")).astype(np.int16)
+    hue, sat, val = hsv[..., 0], hsv[..., 1] / 255.0, hsv[..., 2] / 255.0
+    tint = (sat > 0.25) & (val > 0.70)
+    rows = np.where(tint.sum(axis=1) > 6)[0]
+    stats: dict = {"bands": 0, "pixels": 0, "left": []}
+    if not len(rows):
+        return im, stats
+    out = rgb.copy()
+    lum = rgb @ np.array([0.299, 0.587, 0.114], dtype=np.float32)
+    bands, start, prev = [], rows[0], rows[0]
+    for r in rows[1:]:
+        if r - prev > 3:
+            bands.append((start, prev + 1))
+            start = r
+        prev = r
+    bands.append((start, prev + 1))
+    for y0, y1 in bands:
+        y0, y1 = max(0, y0 - 2), min(rgb.shape[0], y1 + 2)
+        t = tint[y0:y1]
+        cols = np.where(t.any(axis=0))[0]
+        x0, x1 = cols.min(), cols.max() + 1
+        h = hue[y0:y1, x0:x1]
+        tb = t[:, x0:x1]
+        main = int(np.median(h[tb]))
+        dh = np.abs(((h - main + 128) % 256) - 128)
+        s, v = sat[y0:y1, x0:x1], val[y0:y1, x0:x1]
+        fill = tb & (dh <= 12)
+        where = {"rows": [int(y0), int(y1)]}
+        if np.percentile(_runs_longest(fill) or [0], 75) < 40:
+            continue                                            # coloured text, not a fill: nothing to do
+                                                                # (a fill has full rows above and below its letters)
+        colour = tuple(int(c) for c in np.median(rgb[y0:y1, x0:x1][fill], axis=0))
+        name = next((k for k, c in palette.items() if max(abs(a - b) for a, b in zip(colour, c)) <= 14), None)
+        if not name:
+            stats["left"].append({**where, "reason": "not a known highlight colour", "rgb": list(colour)})
+            continue
+        family = (dh <= 12) & (s > 0.10)
+        white = (s < 0.10) & (v > 0.85)
+        dark = v < 0.55
+        other = ~(family | white | dark)
+        if other.mean() > 0.15 or (other.mean() > 0.03 and np.percentile(_runs_longest(other) or [0], 90) > 25):
+            stats["left"].append({**where, "reason": "other colours in the band (table shading, image or figure)",
+                                  "rgb": list(colour)})
+            continue
+        bg = np.median(lum[y0:y1, x0:x1][fill])
+        reg = out[y0:y1, x0:x1]
+        g = np.clip(lum[y0:y1, x0:x1] * (255.0 / max(bg, 1.0)), 0, 255)
+        sel = family | ((dh <= 20) & (s > 0.15) & dark)
+        for c in range(3):
+            ch = reg[..., c]
+            ch[sel] = g[sel]
+        stats["bands"] += 1
+        stats["pixels"] += int(sel.sum())
+    if not stats["bands"]:
+        return im, stats
+    return Image.fromarray(out.astype(np.uint8)), stats
+
+
 def mask_cuts_text(src, crop, band: int = 4) -> bool:
     """True when ink sits on both sides of the crop's top edge: a glyph straddles the line, so masking
     the chrome would cut a line of text (the running title always ends with a white gap above the edge)."""
