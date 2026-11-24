@@ -47,7 +47,7 @@ class Links(unittest.TestCase):
             lk = rep["links"]
             self.assertEqual((lk["web"], lk["internal"], lk["unresolved"], lk["unplaced"]), (1, 1, ["Tell a friend"], []))
             # the reader cut the address short; the OCR line completes it
-            self.assertIn({"page": 1, "text": "http://example.com/more", "target": "http://example.com/more"}, lk["placed"])
+            self.assertIn({"page": 1, "text": "http://example.com", "target": "http://example.com/more"}, lk["placed"])
             self.assertEqual(pdfbuild.verify_links(out, lk), [])
             with pikepdf.open(out) as pdf:
                 annots = pdf.pages[0].obj.Annots
@@ -90,6 +90,13 @@ class Notes(unittest.TestCase):
         refs = pdfbuild._ax_ref_candidates(pages)
         self.assertEqual([(r["n"], r["word"]) for r in refs], [(1, "all."), (5, "300,000.")])
 
+    def test_references_after_the_same_words_stay_apart(self):
+        pages = [{"ocr": {"lines": [words_line(100, "whom", "I", "am", "well", "pleased."),
+                                    words_line(140, "you", "I", "am", "well", "pleased.")]},
+                  "page_text": ["[book text removed].\u20194 Or take [book text removed].\u20195"]}]
+        refs = pdfbuild._ax_ref_candidates(pages)
+        self.assertEqual([(r["n"], r["line"]) for r in refs], [(4, 0), (5, 1)])
+
     def test_numbering_restarts_each_chapter(self):
         refs = [{"page": 0, "line": 0, "n": 1}, {"page": 0, "line": 1, "n": 2}, {"page": 1, "line": 0, "n": 1}]
         notes = [{"page": 5, "line": 0, "n": 1}, {"page": 5, "line": 1, "n": 2}, {"page": 5, "line": 2, "n": 1}]
@@ -129,6 +136,8 @@ class PrintLabels(unittest.TestCase):
         self.assertEqual(print_label_starts(["5", "7-8", "8", "9-10", None, "11"]),
                          [["5"], ["6", "7", "8"], [], ["9", "10"], [], ["11"]])
         self.assertEqual(print_label_starts(["iii", "iv", "iv", "1"]), [["iii"], ["iv"], [], ["1"]])
+        # a label that goes backwards (the screen's own number misread as its print label) is dropped
+        self.assertEqual(print_label_starts(["128-129", "63", "134"]), [["128", "129"], ["130", "131", "132", "133"], ["134"]])
         # unlabelled back-matter screens take the pages skipped between the labels
         self.assertEqual(print_label_starts(["200-201", None, None, None, "207"]),
                          [["200", "201"], ["202"], ["203"], ["204", "205", "206"], ["207"]])
@@ -142,7 +151,7 @@ class PrintLabels(unittest.TestCase):
             labels = pdfbuild.page_labels_from_print_labels(["7-8", None, "9"])
             pdfbuild.build_searchable_pdf(out, [{"image": f, "dpi": 10} for f in imgs], "T", "A", page_labels=labels)
             with pikepdf.open(out) as pdf:
-                self.assertEqual([str(pikepdf.Page(p).label) for p in pdf.pages], ["7\u20138", "2", "9"])
+                self.assertEqual([str(pikepdf.Page(p).label) for p in pdf.pages], ["7\u20138", "8", "9"])
 
 
 if __name__ == "__main__":
