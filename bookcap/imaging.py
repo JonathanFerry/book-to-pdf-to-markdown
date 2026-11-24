@@ -261,15 +261,15 @@ def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tup
 
 
 def mask_cuts_text(src, crop, band: int = 4) -> bool:
-    """True when ink sits on both sides of the crop's top edge: a glyph straddles the line, so masking
-    the chrome would cut a line of text (the running title always ends with a white gap above the edge)."""
+    """True when ink sits on both sides of the crop's top or bottom edge: a glyph straddles the line,
+    so masking the reader's chrome there would cut a line of text."""
     arr = load_gray(src)
     h = arr.shape[0]
-    edge = int(crop[1] * h)
-    if edge < band or edge + band > h:
-        return False
     ink = arr < 128
-    return bool(ink[edge - band:edge].any() and ink[edge:edge + band].any())
+    for edge in (int(crop[1] * h), int(crop[3] * h)):
+        if band <= edge <= h - band and ink[edge - band:edge].any() and ink[edge:edge + band].any():
+            return True
+    return False
 
 
 def spread_evidence(arr: np.ndarray) -> dict:

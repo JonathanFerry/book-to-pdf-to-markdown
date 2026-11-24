@@ -123,5 +123,27 @@ class Notes(unittest.TestCase):
             self.assertEqual(pdfbuild.verify_links(out, rep["links"]), [])
 
 
+class PrintLabels(unittest.TestCase):
+    def test_pages_beginning_on_each_screen(self):
+        from bookcap.textexport import print_label_starts
+        self.assertEqual(print_label_starts(["5", "7-8", "8", "9-10", None, "11"]),
+                         [["5"], ["6", "7", "8"], [], ["9", "10"], [], ["11"]])
+        self.assertEqual(print_label_starts(["iii", "iv", "iv", "1"]), [["iii"], ["iv"], [], ["1"]])
+        # unlabelled back-matter screens take the pages skipped between the labels
+        self.assertEqual(print_label_starts(["200-201", None, None, None, "207"]),
+                         [["200", "201"], ["202"], ["203"], ["204", "205", "206"], ["207"]])
+
+    def test_literal_pdf_page_labels(self):
+        with tempfile.TemporaryDirectory() as d:
+            imgs = []
+            for i in range(3):
+                f = Path(d, f"p{i}.png"); Image.new("RGB", (85, 110), "white").save(f); imgs.append(f)
+            out = Path(d, "l.pdf")
+            labels = pdfbuild.page_labels_from_print_labels(["7-8", None, "9"])
+            pdfbuild.build_searchable_pdf(out, [{"image": f, "dpi": 10} for f in imgs], "T", "A", page_labels=labels)
+            with pikepdf.open(out) as pdf:
+                self.assertEqual([str(pikepdf.Page(p).label) for p in pdf.pages], ["7\u20138", "2", "9"])
+
+
 if __name__ == "__main__":
     unittest.main()

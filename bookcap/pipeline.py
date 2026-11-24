@@ -350,6 +350,8 @@ class Pipeline:
                                     "Privacy & Security), then resume.", code="preflight")
         if hasattr(driver, "normalize_view") and not b.captures_journal.exists():
             self._normalize_view(driver, st)
+        if (st.get("normalize") or {}).get("print_page_numbers") == "available" and hasattr(driver, "print_map"):
+            driver.print_map = True        # also on resume, where normalization doesn't run again
         awake = None
         if self.route == "apple_books":
             from .capture.macos import keep_awake
@@ -362,6 +364,9 @@ class Pipeline:
         finally:
             if awake:
                 awake.terminate()
+            before = (st.get("normalize") or {}).get("view_before")
+            if before and hasattr(driver, "restore_view_settings") and b.m.get("capture", {}).get("status") == "ended":
+                driver.restore_view_settings(before)        # put the reader's theme back once the book is done
         st["result"] = {"screens": result["screens"]}
         if getattr(driver, "pointer_moves", 0):
             st["pointer_moves"] = st.get("pointer_moves", 0) + driver.pointer_moves
@@ -416,6 +421,7 @@ class Pipeline:
                           **({"ocr_image": hl["ocr_image"][str(r["seq"])]} if str(r["seq"]) in hl.get("ocr_image", {}) else {}),
                           **({"links": page_links} if page_links else {}),
                           **({"page_text": r["page_text"]} if r.get("page_text") else {}),
+                          **({"print_label": r.get("print_label")} if "print_label" in r else {}),
                           "source_ref": {"screen": r["file"], "verified": r["verified"],
                                          "location": r.get("location")}})
         if hl["cleaned"] or hl["left"] or hl["undone"]:
@@ -684,8 +690,12 @@ class Pipeline:
 
     def _build_from_images(self, out: Path, title: str, author: str, ana: dict) -> None:
         pages = self._pdf_pages()
-        printed = [(p.get("printed_num"), p.get("printed_kind")) for p in ana.get("pages", [])]
-        labels = pdfbuild.page_labels_from_printed(printed) if any(n for n, _ in printed) else None
+        idx = self.pages_index()
+        if any("print_label" in e for e in idx["pages"]):
+            labels = pdfbuild.page_labels_from_print_labels([e.get("print_label") for e in idx["pages"]])
+        else:
+            printed = [(p.get("printed_num"), p.get("printed_kind")) for p in ana.get("pages", [])]
+            labels = pdfbuild.page_labels_from_printed(printed) if any(n for n, _ in printed) else None
         rep = pdfbuild.build_searchable_pdf(out, pages, title, author, jpeg_quality=self.cfg.limits.pdf_jpeg_quality,
                                             page_labels=labels, created=self.book.m["created"],
                                             extra_info={"BookcapSource": self.src.get("fingerprint", "")[:23]})
