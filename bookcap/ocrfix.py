@@ -716,7 +716,7 @@ def trim_to_ink(ocr: dict, image_path) -> int:
             continue
         x, y, w, h = ln["box"]
         x0, x1 = max(0, int(x * sx)), min(g.shape[1], int((x + w) * sx))
-        band = g[max(0, int((y + 0.15 * h) * sy)):int((y + 0.85 * h) * sy), x0:x1]
+        band = g[max(0, int(y * sy)):int((y + h) * sy), x0:x1]
         if band.size == 0:
             continue
         lo, hi = int(band.min()), int(band.max())
@@ -726,6 +726,8 @@ def trim_to_ink(ocr: dict, image_path) -> int:
         if not len(cols):
             continue
         left, right = (x0 + cols[0]) / sx, (x0 + cols[-1] + 1) / sx
+        if right - left < 0.6 * w:
+            continue        # most of the box is "empty": a thin glyph (a "1") or faint ink, not padding
         changed = False
         fw = words[0]["box"]
         if left - fw[0] > 2 and left < fw[0] + fw[2]:

@@ -450,8 +450,8 @@ class Pipeline:
 
     def _clean_highlights(self, dst: Path, seq: int, hl: dict, reader_text: list[str] | None = None) -> None:
         """Remove the reader's highlight fill from one page image (imaging.remove_highlight_tint), keeping
-        it only if nothing was lost: OCR of the cleaned page must have the same lines and agree with the
-        original's OCR on >= 98% of characters. The searchable text is read from the original capture
+        it only if nothing was lost: every line of 3+ words in the original's OCR must be found in the
+        cleaned page's OCR, and the two must agree on >= 98% of characters. The searchable text is read from the original capture
         (kept in pages/highlighted/), so cleaning changes only the picture."""
         import difflib
         with imaging.Image.open(dst) as im:
@@ -475,7 +475,12 @@ class Pipeline:
         agree = difflib.SequenceMatcher(None, " ".join(a), " ".join(c), autojunk=False).ratio()
         # damage check only: no line or word may disappear (OCR noise flips the odd letter either way, so
         # wording isn't compared letter by letter; the searchable text comes from the original anyway)
-        ok = len(a) == len(c) and agree >= 0.98
+        # every real line (3+ words) of the original must still be there; a stray fragment OCR reads on
+        # one version only ("ic.") doesn't count
+        def found(line):
+            return any(difflib.SequenceMatcher(None, line, x, autojunk=False).ratio() >= 0.8 for x in c)
+        missing = [x for x in a if len(x.split()) >= 3 and not found(x)]
+        ok = not missing and agree >= 0.98
         if ok:
             os.replace(tmp, dst)
             hl["cleaned"].append(seq)
