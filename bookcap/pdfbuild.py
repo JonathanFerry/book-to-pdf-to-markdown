@@ -100,6 +100,52 @@ def _hex(text: str) -> str:
     return "<" + "".join(out) + ">"
 
 
+def _paragraph_grid(lines: list, med: float) -> dict:
+    """Even selection for runs of body lines: lines that follow one another at the page's usual
+    spacing are put on a straight, evenly spaced grid (a least-squares fit of their centres), all at the
+    usual line height, with left edges within a few pixels of the run's margin snapped to it (an
+    indented first line keeps its indent). OCR boxes wander with the letters in each line (a line
+    without tall letters is shorter, an italic one taller), which made selection look uneven.
+    Returns {id(line): (top, height, left)}."""
+    body = [l for l in lines if l.get("box") and 0.55 * med <= l["box"][3] <= 1.5 * med]
+    if len(body) < 3:
+        return {}
+    body.sort(key=lambda l: l["box"][1])
+    centres = [l["box"][1] + l["box"][3] / 2.0 for l in body]
+    gaps = sorted(b - a for a, b in zip(centres, centres[1:]) if b > a)
+    if not gaps:
+        return {}
+    pitch = gaps[len(gaps) // 2]
+    runs, cur = [], [0]
+    for k in range(1, len(body)):
+        g = centres[k] - centres[k - 1]
+        if 0.75 * pitch <= g <= 1.35 * pitch:
+            cur.append(k)
+        else:
+            runs.append(cur)
+            cur = [k]
+    runs.append(cur)
+    out = {}
+    for run in runs:
+        if len(run) < 2:
+            continue
+        n = len(run)
+        xs = list(range(n))
+        ys = [centres[k] for k in run]
+        mx, my = sum(xs) / n, sum(ys) / n
+        sxx = sum((x - mx) ** 2 for x in xs)
+        slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sxx if sxx else pitch
+        lefts = sorted(body[k].get("words", [{"box": body[k]["box"]}])[0]["box"][0] for k in run)
+        margin = lefts[len(lefts) // 2]
+        for i, k in enumerate(run):
+            c = my + slope * (i - mx)
+            left = body[k].get("words", [{"box": body[k]["box"]}])[0]["box"][0]
+            if abs(left - margin) <= 8:
+                left = margin
+            out[id(body[k])] = (c - med / 2.0, med, left)
+    return out
+
+
 def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FBC", level: bool = False) -> tuple[str, int]:
     """PDF operators drawing every OCR word invisibly inside its box.
 
@@ -119,6 +165,7 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
     # clearly larger or smaller lines keep their own height.
     heights = sorted(l["box"][3] for l in ocr.get("lines", []) if l.get("box") and l["box"][3] > 0)
     med = heights[len(heights) // 2] if heights else 0
+    grid = _paragraph_grid(ocr.get("lines", []), med) if level and med else {}
     for line in ocr.get("lines", []):
         if line.get("exclude_from_text_layer"):
             continue
@@ -143,10 +190,13 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
             ox, oy = ox - s * lift_k * fs, oy + c * lift_k * fs
         else:
             top, hgt = lb[1], lb[3]
-            if level and med and 0.7 * med <= hgt <= 1.5 * med:
+            left = words[0]["box"][0]
+            if id(line) in grid:
+                top, hgt, left = grid[id(line)]
+            elif level and med and 0.7 * med <= hgt <= 1.5 * med:
                 top, hgt = lb[1] + (lb[3] - med) / 2.0, med
             fs = max(1.0, hgt * sy)
-            ox = words[0]["box"][0] * sx
+            ox = left * sx
             oy = page_h - (top + hgt) * sy + lift_k * fs
             starts = [w["box"][0] * sx - ox for w in words]
             ends = [(w["box"][0] + w["box"][2]) * sx - ox for w in words]
