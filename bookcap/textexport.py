@@ -129,6 +129,19 @@ def print_label_starts(labels: list[str | None]) -> list[list[str]]:
     """The print pages that begin on each screen, from the reader's print labels ("57", "57-58").
     A page continued from the previous screen isn't repeated; a single skipped number (a blank page in
     print) begins where the next page does. Page boundaries are known to the screen only."""
+    # Print pages never go backwards: a label below the highest one already seen is a misread (the
+    # reader's own screen number read before it switched); drop it and let the gap-filling place the
+    # page, as for an unlabelled screen.
+    clean, hi = [], None
+    for lab in labels:
+        a = (lab or "").partition("-")[0]
+        if a.isdigit() and hi is not None and int(a) < hi:
+            clean.append(None)
+            continue
+        if a.isdigit():
+            hi = max(hi or 0, int((lab.partition("-")[2] or a)))
+        clean.append(lab)
+    labels = clean
     out, last = [], None
     for lab in labels:
         if not lab:
