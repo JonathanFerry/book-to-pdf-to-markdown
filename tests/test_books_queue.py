@@ -30,7 +30,7 @@ class Queue(TempWorkspace):
         out = [(r["title"], r["outcome"]) for r in rep["results"]]
         self.assertEqual(out, [("Book 0", "captured"), ("Book 1", "needs attention"), ("Book 2", "did not open"),
                                ("Book 3", "captured")])
-        self.assertEqual(opened, ["100", "101", "102", "103"])
+        self.assertEqual(opened, ["100", "101", "102", "102", "103"])   # a book that does not open is tried twice
         self.assertEqual(closed, ["Book 0", "Book 3"])
         self.assertTrue(Path(str(self.tmp / "q") + "-report.md").exists())
 

@@ -519,16 +519,30 @@ func axString(_ el: AXUIElement, _ attr: String) -> String? {
     return nil
 }
 
+// The window to read: by title prefix (--window) when given, else the app's focused window. Reading the
+// focused window is wrong when several books are open and another one is in front.
+func axWindow(_ app: AXUIElement, _ args: [String]) -> AXUIElement? {
+    if let prefix = argValue(args, "--window"), !prefix.isEmpty {
+        var winsRef: CFTypeRef?
+        AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &winsRef)
+        for w in (winsRef as? [AXUIElement]) ?? [] where (axString(w, kAXTitleAttribute) ?? "").hasPrefix(prefix) {
+            return w
+        }
+        return nil
+    }
+    var winRef: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &winRef) == .success, let win = winRef else { return nil }
+    return (win as! AXUIElement)
+}
+
 func cmdAXTexts(_ args: [String]) {
     guard let pidS = argValue(args, "--pid"), let pid = pid_t(pidS) else { fail("usage: ax-texts --pid PID") }
     guard AXIsProcessTrusted() else { fail("accessibility permission not granted", code: 3) }
     let maxN = Int(argValue(args, "--max") ?? "400") ?? 400
     let app = AXUIElementCreateApplication(pid)
-    var winRef: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &winRef) == .success, let win = winRef else {
+    guard let window = axWindow(app, args) else {
         emit(["window_title": "", "texts": []]); return
     }
-    let window = win as! AXUIElement
     var texts: [[String: Any]] = []
     var queue: [(AXUIElement, Int)] = [(window, 0)]
     var visited = 0
@@ -582,12 +596,11 @@ func cmdAXLinks(_ args: [String]) {
     guard let pidS = argValue(args, "--pid"), let pid = pid_t(pidS) else { fail("usage: ax-links --pid PID") }
     guard AXIsProcessTrusted() else { fail("accessibility permission not granted", code: 3) }
     let app = AXUIElementCreateApplication(pid)
-    var winRef: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &winRef) == .success, let win = winRef else {
+    guard let win = axWindow(app, args) else {
         emit(["links": []]); return
     }
     var links: [[String: Any]] = []
-    var queue: [(AXUIElement, Int)] = [(win as! AXUIElement, 0)]
+    var queue: [(AXUIElement, Int)] = [(win, 0)]
     var visited = 0
     while !queue.isEmpty && visited < 6000 {
         let (el, depth) = queue.removeFirst(); visited += 1

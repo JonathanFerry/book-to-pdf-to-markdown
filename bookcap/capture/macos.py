@@ -39,6 +39,7 @@ class Profile:
     font_reset_menu: tuple[str, str] | None = None  # (menu, item) that resets the text size to default
     font_reset_key: int | None = None             # fallback: key code sent with Command (0 = code 29)
     overlays: tuple = ()                          # reader pop-ups to close before a screenshot (button text)
+    popup_windows: tuple = ()                     # reader windows that pop up and take focus (title prefixes)
     view_settings: tuple = ()                     # ((menu, submenu, item), ...) set before capture, e.g. Light theme
     print_pages_menu: tuple[str, str] | None = None  # (menu, item) that switches to print-edition page numbers
     page_size_in: tuple[float, float] | None = None  # PDF page size for this reader's pages (letter for Books)
@@ -52,7 +53,7 @@ PROFILES = {
                      portrait_aspect=8.5 / 11, chrome_top_pt=44, chrome_bottom_pt=64, font_reset_menu=("View", "Reset Font Size to Default"), font_reset_key=29, page_size_in=(8.5, 11.0),
                      print_pages_menu=("View", "Print Edition Page Numbers"),
                      view_settings=(("View", "Theme", "Original"), ("View", "Appearance", "Light")),
-                     overlays=("Keep reading",),
+                     overlays=("Keep reading", "You finished this book", "Discover more books"), popup_windows=("You Might Like", "Books"),
                      note="Apple Books. Right/left arrows turn pages in left-to-right books; use --rtl for right-to-left."),
     "preview": Profile("preview", "Preview", "com.apple.Preview", KEY_RIGHT, KEY_LEFT, (0.0, 0.10, 1.0, 1.0),
                        note="Preview in Single Page view; used for live harness tests with a PDF you own."),
@@ -133,6 +134,13 @@ class MacReaderDriver:
         return subprocess.run(["pgrep", "-x", "ScreenSaverEngine"], capture_output=True).returncode == 0
 
     # ------------------------------------------------------------ driver interface
+    def remember_windows(self) -> None:
+        """Windows open when capture begins are never treated as pop-ups to close."""
+        try:
+            self.known_window_ids = {w["id"] for w in native.windows(owner=self.p.app_name)}
+        except Exception:
+            self.known_window_ids = None
+
     def preflight(self) -> Preflight:
         problems: list[str] = []
         warnings: list[str] = []
@@ -228,7 +236,7 @@ class MacReaderDriver:
         # Reader pop-ups (Books' end-of-book card) can appear a moment after a page turn: look for one
         # at most every 2 s (each look takes ~0.25 s) and close it before the screenshot.
         now = self.clock.now()
-        if self.p.overlays and now - getattr(self, "_overlay_checked", -1e9) >= 2.0:
+        if (self.p.overlays or self.p.popup_windows) and now - getattr(self, "_overlay_checked", -1e9) >= 2.0:
             self._overlay_checked = now
             if self.dismiss_overlays():
                 self.overlays_closed = getattr(self, "overlays_closed", 0) + 1
@@ -253,25 +261,59 @@ class MacReaderDriver:
         if not w:
             return None
         try:
-            ax = native.ax_texts(w["pid"], 300)
+            ax = native.ax_texts(w["pid"], 300, window=(w.get("title") or "")[:40])
         except Exception:
             return None
         texts = [t.get("value") or t.get("description") or t.get("title") or "" for t in ax.get("texts", [])]
         return parse_location(texts)
 
+    def close_popup_windows(self) -> int:
+        """Close reader windows that pop up and take the keyboard (Apple Books opens "You Might Like…"
+        when a book is finished): File > Close on that window, then the book's window back in front."""
+        n = 0
+        known = getattr(self, "known_window_ids", None)
+        for w in native.windows(owner=self.p.app_name):
+            t = w.get("title") or ""
+            if w["layer"] != 0 or not any(t.startswith(pfx) for pfx in self.p.popup_windows):
+                continue
+            if known is not None and w["id"] in known:
+                continue                        # was already open when capture began (the library window)
+            esc = t.replace("\\", "\\\\").replace('"', '\\"')
+            args = ["osascript"]
+            # Close only if the pop-up really is the active window: File > Close acts on whichever window
+            # is active, and that must never be the book.
+            for line in [f'tell application "System Events" to tell process "{self.p.app_name}"',
+                         f'perform action "AXRaise" of window "{esc}"', "set frontmost to true", "delay 0.5",
+                         'set fw to value of attribute "AXFocusedWindow"',
+                         f'if (name of fw) is "{esc}" then',
+                         'click menu item "Close" of menu 1 of menu bar item "File" of menu bar 1',
+                         'else', 'error "pop-up is not the active window"', 'end if', "end tell"]:
+                args += ["-e", line]
+            if run(args, timeout=30, check=False).returncode == 0:
+                n += 1
+        if n:
+            self.clock.sleep(1.0)
+            book = self._target()
+            if book:
+                esc = book["title"].replace("\\", "\\\\").replace('"', '\\"')
+                run(["osascript", "-e", f'tell application "System Events" to tell process "{self.p.app_name}" to '
+                     f'perform action "AXRaise" of window "{esc}"'], timeout=20, check=False)
+                self.ensure_focus()
+        return n
+
     def dismiss_overlays(self) -> bool:
-        """Close reader pop-ups that sit on the page (Apple Books' end-of-book "Keep reading…" card) by
-        pressing their own Close button. True when one was closed."""
-        if not self.p.overlays:
+        """Close reader pop-ups: windows that take focus ("You Might Like…") and cards that sit on the
+        page (Apple Books' end-of-book "Keep reading…", by its own Close button). True when one closed."""
+        if not (self.p.overlays or self.p.popup_windows):
             return False
+        n = self.close_popup_windows() if self.p.popup_windows else 0
         w = self._win or self._target()
         if not w:
-            return False
-        n = 0
+            return bool(n)
         for near in self.p.overlays:
             try:
                 n += native.call("ax-dismiss", "--pid", str(w["pid"]), "--near", near,
-                                 "--window", (w.get("title") or "")[:30], timeout=30).get("pressed", 0)
+                                 "--window", (w.get("title") or "")[:40], timeout=30).get("pressed", 0)
             except Exception:
                 pass
         if n:
@@ -296,7 +338,7 @@ class MacReaderDriver:
 
         def read() -> list[str]:
             out = []
-            for t in native.ax_texts(w["pid"], 300).get("texts", []):
+            for t in native.ax_texts(w["pid"], 300, window=(w.get("title") or "")[:40]).get("texts", []):
                 m = re.match(r"^\s*pages?\s+([0-9ivxlcdm]+(?:\s*[-–]\s*[0-9ivxlcdm]+)?)\s*$", t.get("description") or "", re.I)
                 if m:
                     out.append(re.sub(r"\s*[-–]\s*", "-", m.group(1)))
@@ -327,7 +369,7 @@ class MacReaderDriver:
         if not w:
             return None
         try:
-            ax = native.ax_texts(w["pid"], 400)
+            ax = native.ax_texts(w["pid"], 400, window=(w.get("title") or "")[:40])
         except Exception:
             return None
         title = (ax.get("window_title") or "").strip()
@@ -345,7 +387,7 @@ class MacReaderDriver:
         if not w:
             return []
         try:
-            res = native.call("ax-links", "--pid", str(w["pid"]), timeout=30)
+            res = native.call("ax-links", "--pid", str(w["pid"]), "--window", (w.get("title") or "")[:40], timeout=30)
         except Exception:
             return []
         x0, y0, ww, hh = w["bounds"]
@@ -374,9 +416,13 @@ class MacReaderDriver:
         tell = f'tell application "System Events" to tell process "{self.p.app_name}" to '
         res = run(["osascript", "-e", tell + f"set size of {win} to {{{int(wd)}, {int(ht)}}}",
                    "-e", tell + f"set position of {win} to {{{int(x)}, {int(y)}}}"], timeout=20, check=False)
-        self.clock.sleep(1.0)
-        self._win = None
-        w = self._target()
+        w = None
+        for _ in range(3):                      # the window can be briefly missing while it redraws
+            self.clock.sleep(1.0)
+            self._win = None
+            w = self._target()
+            if w:
+                break
         return bool(res.returncode == 0 and w and abs(w["bounds"][2] - wd) <= 1 and abs(w["bounds"][3] - ht) <= 1)
 
     def _reset_font(self, pid: int) -> str:

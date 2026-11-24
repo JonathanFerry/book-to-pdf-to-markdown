@@ -48,18 +48,33 @@ def _windows() -> list[dict]:
     return [w for w in native.windows(owner="Books") if w["layer"] == 0 and w["alpha"] > 0]
 
 
-def wait_for_window(title: str, timeout: float = 120.0, sleep=time.sleep) -> str | None:
-    """The title of the Books reading window for `title`, once it is open (None on timeout)."""
+def wait_for_window(title: str, timeout: float = 120.0, sleep=time.sleep, before: dict | None = None) -> str | None:
+    """The title of the Books reading window for `title`, once it is open and stable (None on timeout).
+    A window counts only if it is new since the link was opened (or already had this title), and it
+    still has the title on the next look: Books' library window can show a book's title for a moment
+    while the book opens."""
     from .capture.macos import PROFILES, MacReaderDriver
     d = MacReaderDriver(PROFILES["books"], expected_title=title)
+    before = before or {}
+    seen: dict[int, int] = {}
     waited = 0.0
     while waited <= timeout:
         for w in _windows():
-            if w["title"] and d._title_ok(w["title"]):
-                return w["title"]
+            ok = w["title"] and d._title_ok(w["title"]) and (w["id"] not in before or d._title_ok(before[w["id"]]))
+            if ok:
+                seen[w["id"]] = seen.get(w["id"], 0) + 1
+                if seen[w["id"]] >= 2:
+                    return w["title"]
         sleep(3)
         waited += 3
     return None
+
+
+def window_snapshot() -> dict:
+    try:
+        return {w["id"]: w["title"] for w in _windows()}
+    except Exception:
+        return {}
 
 
 def close_book(window_title: str) -> bool:
@@ -67,7 +82,10 @@ def close_book(window_title: str) -> bool:
     t = window_title.replace('"', '\\"')
     script = ['tell application "System Events" to tell process "Books"',
               f'perform action "AXRaise" of window "{t}"', "set frontmost to true", "delay 0.6",
-              'click menu item "Close" of menu 1 of menu bar item "File" of menu bar 1', "end tell"]
+              'set fw to value of attribute "AXFocusedWindow"',
+              f'if (name of fw) is "{t}" then',
+              'click menu item "Close" of menu 1 of menu bar item "File" of menu bar 1',
+              'else', 'error "the book is not the active window"', 'end if', "end tell"]
     args = ["osascript"]
     for line in script:
         args += ["-e", line]
@@ -100,6 +118,11 @@ def run_queue(cfg, queue_path: Path, *, log: Callable[[str], None] = print,
             rec.update(outcome="already captured", state=b.state)
             log(f"{title}: already captured ({b.state})")
             continue
+        if b.state == "NEEDS_REVIEW":
+            why = (b.m.get("validation") or {}).get("blocking") or []
+            rec.update(outcome="captured, needs review", state=b.state, reason="; ".join(why)[:300])
+            log(f"{title}: captured earlier; waiting for review")
+            continue
         if b.state in ("PAUSED", "FAILED"):
             # resume a book a previous run left on hold (same as `bookcap resume`)
             with b.locked():
@@ -108,8 +131,12 @@ def run_queue(cfg, queue_path: Path, *, log: Callable[[str], None] = print,
                         s["status"] = "pending"
                 b.leave_hold("queue run resumed it")
         log(f"{title}: opening")
+        before = window_snapshot() if opener is open_book else {}
         opener(item["asset_id"])
-        win = waiter(item.get("window_title") or title)
+        win = waiter(item.get("window_title") or title, before=before)
+        if not win:                                 # e.g. the Mac had just woken: one more try
+            opener(item["asset_id"])
+            win = waiter(item.get("window_title") or title, before=before)
         if not win:
             rec.update(outcome="did not open",
                        reason="no reading window appeared (not owned, not downloaded, or a different title)")
@@ -119,11 +146,14 @@ def run_queue(cfg, queue_path: Path, *, log: Callable[[str], None] = print,
         why = ""
         if state not in DONE_STATES:
             why = (b.m.get("recovery") or {}).get("reason") or (b.m.get("state_history") or [{}])[-1].get("reason", "")
-        rec.update(state=state, outcome="captured" if state in DONE_STATES else "needs attention", reason=why)
+        rec.update(state=state, reason=why, outcome="captured" if state in DONE_STATES else
+                   "captured, needs review" if state == "NEEDS_REVIEW" else "needs attention")
+        if state == "NEEDS_REVIEW":
+            rec["reason"] = "; ".join((b.m.get("validation") or {}).get("blocking") or [])[:300]
         log(f"{title}: {state}" + (f" ({why})" if why else ""))
         if state == "PAUSED" and ("locked" in why.lower() or "asleep" in why.lower()):
             stop_reason = "the Mac was locked or asleep; the queue stopped"
-        if state in DONE_STATES:
+        if state in DONE_STATES or state == "NEEDS_REVIEW":
             closer(win)
         rec["ended"] = now_iso()
     report = {"queue": q.get("name") or Path(queue_path).stem, "finished": now_iso(), "results": results,
