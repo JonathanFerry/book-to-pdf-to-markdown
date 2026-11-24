@@ -572,9 +572,19 @@ def _finish(pdf, title, author, subject, keywords, page_labels, outline, extra_i
 
 
 def page_labels_from_print_labels(labels: list[str | None]) -> list[tuple]:
-    """One literal page label per page from the reader's print-edition labels ("57", "57-58");
-    a page without one is labelled by its position."""
-    return [(i, "", i + 1, (lab.replace("-", "–") if lab else str(i + 1))) for i, lab in enumerate(labels)]
+    """One literal page label per page from the reader's print-edition labels, cleaned the same way as
+    the source text's markers (textexport.print_label_starts): the print pages beginning on the screen
+    ("57", "57–58"), or the page it continues; a screen before any print page keeps its position."""
+    from .textexport import print_label_starts
+    out, last = [], None
+    for i, starts in enumerate(print_label_starts(labels)):
+        if starts:
+            lab = starts[0] if len(starts) == 1 else f"{starts[0]}–{starts[-1]}"
+            last = starts[-1]
+        else:
+            lab = last or str(i + 1)
+        out.append((i, "", i + 1, lab))
+    return out
 
 
 def page_labels_from_printed(printed: list[tuple[int | None, str | None]]) -> list[tuple[int, str, int]]:

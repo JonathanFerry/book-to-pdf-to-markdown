@@ -129,6 +129,8 @@ class PrintLabels(unittest.TestCase):
         self.assertEqual(print_label_starts(["5", "7-8", "8", "9-10", None, "11"]),
                          [["5"], ["6", "7", "8"], [], ["9", "10"], [], ["11"]])
         self.assertEqual(print_label_starts(["iii", "iv", "iv", "1"]), [["iii"], ["iv"], [], ["1"]])
+        # a label that goes backwards (the screen's own number misread as its print label) is dropped
+        self.assertEqual(print_label_starts(["128-129", "63", "134"]), [["128", "129"], ["130", "131", "132", "133"], ["134"]])
         # unlabelled back-matter screens take the pages skipped between the labels
         self.assertEqual(print_label_starts(["200-201", None, None, None, "207"]),
                          [["200", "201"], ["202"], ["203"], ["204", "205", "206"], ["207"]])
@@ -142,7 +144,7 @@ class PrintLabels(unittest.TestCase):
             labels = pdfbuild.page_labels_from_print_labels(["7-8", None, "9"])
             pdfbuild.build_searchable_pdf(out, [{"image": f, "dpi": 10} for f in imgs], "T", "A", page_labels=labels)
             with pikepdf.open(out) as pdf:
-                self.assertEqual([str(pikepdf.Page(p).label) for p in pdf.pages], ["7\u20138", "2", "9"])
+                self.assertEqual([str(pikepdf.Page(p).label) for p in pdf.pages], ["7\u20138", "8", "9"])
 
 
 if __name__ == "__main__":
