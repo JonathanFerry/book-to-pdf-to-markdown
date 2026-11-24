@@ -541,6 +541,12 @@ class CaptureEngine:
                 if not loc or loc.current <= 1:
                     break
             if fast:
+                # After a multi-page jump Apple Books shows a "back to page N" badge in the footer of
+                # the page it lands on; one ordinary turn forward and back clears it.
+                self.press("next")
+                self.clock.sleep(1.0)
+                self.press("prev")
+                self.clock.sleep(1.2)
                 self.book.event("fast_rewind", presses=fast, reached=loc.current if loc else None)
                 self.log(f"fast rewind: {fast} presses to page {loc.current if loc else '?'}")
                 self._discard(first)
@@ -628,6 +634,34 @@ class CaptureEngine:
         # a missing, repeated, skipped or backwards number falls back to the back-step proof.
         located = bool(loc and self._last_loc and loc.kind == self._last_loc.kind == "page"
                        and loc.current == self._last_loc.current + 1)
+        has_text = getattr(self.d, "page_has_text", None)
+        if cand.stats.blank and located and mode == "location" and not forced and not suspicious and has_text:
+            # The page number proves the turn. A blank screen is either a blank page or a placeholder
+            # that hasn't drawn yet; the reader's accessibility text tells them apart (it carries the
+            # page's words before they are drawn). Unknown -> the back-step proof below.
+            t = has_text()
+            if t is False:
+                self.clock.sleep(0.5)
+                again = self.still()
+                if same(again, cand) and has_text() is False:
+                    self._discard(again)
+                    self.commit(cand, "location", r, flags + ["blank_page"], location=loc, links=self._links())
+                    self._last_loc = loc
+                    return None
+                self._discard(cand)
+                cand = again
+            elif t is True:
+                for _ in range(int(self.L.settle_timeout_s * 3 / 0.5)):
+                    self.clock.sleep(0.5)
+                    again = self.still()
+                    if not again.stats.blank:
+                        self._discard(cand)
+                        cand = again
+                        self.book.suspect("loading_placeholder", "info",
+                                          "a blank placeholder was replaced by the real screen",
+                                          stage="acquire", seq=len(self.records))
+                        break
+                    self._discard(again)
         verify = (forced or suspicious or mode == "every" or cand.stats.blank
                   or (mode == "location" and not located)
                   or (mode == "sample" and n % max(1, self.L.verify_sample_every) == 0))
