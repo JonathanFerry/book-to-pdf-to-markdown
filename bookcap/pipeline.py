@@ -338,6 +338,8 @@ class Pipeline:
             raise NeedsIntervention("preflight failed: " + "; ".join(pf.problems),
                                     "Fix the listed conditions (open the book, unlock the Mac, grant permissions in System Settings › "
                                     "Privacy & Security), then resume.", code="preflight")
+        if hasattr(driver, "normalize_view") and not b.captures_journal.exists():
+            self._normalize_view(driver, st)
         awake = None
         if self.route == "apple_books":
             from .capture.macos import keep_awake
@@ -364,6 +366,38 @@ class Pipeline:
                           "source_ref": {"screen": r["file"], "verified": r["verified"],
                                          "location": r.get("location")}})
         atomic_write_json(b.root / "pages.json", {"route": "capture", "pages": pages})
+
+    MIN_PAGE_PX = 1400   # page image height; Books at default size on a Retina display gives ~1900
+
+    def _normalize_view(self, driver, st: dict) -> None:
+        """Fresh captures only: reset the text size, set a portrait window, then prove from one probe
+        screenshot that the reader shows a single page at a usable resolution. Resumes keep the
+        geometry recorded in the capture baseline instead."""
+        b = self.book
+        facts = driver.normalize_view()
+        if facts.get("skipped"):
+            st["normalize"] = facts
+            return
+        probe = b.d("work") / "normalize_probe.png"
+        driver.capture(probe)
+        arr = imaging.load_gray(probe, getattr(driver, "content_crop", None))
+        ev = imaging.spread_evidence(arr)
+        facts["probe"] = {"image_px": [int(arr.shape[1]), int(arr.shape[0])], **ev}
+        bw, bh = (facts.get("bounds") or [0, 0, 0, 0])[2:4]
+        st["normalize"] = facts
+        b.save()
+        problems = []
+        if bh and bw / bh > 0.85:
+            problems.append(f"the window is not portrait ({bw:.0f}x{bh:.0f})")
+        if ev["two_pages"]:
+            problems.append("the reader still shows two pages side by side")
+        if arr.shape[0] < self.MIN_PAGE_PX:
+            problems.append(f"page image is {arr.shape[0]} px tall, under {self.MIN_PAGE_PX}")
+        if problems:
+            raise NeedsIntervention("view normalization failed: " + "; ".join(problems),
+                                    "Leave the book window out of full screen on the larger display, then resume.",
+                                    code="geometry")
+        b.event("view_normalized", **{k: facts[k] for k in ("font_reset", "bounds") if k in facts})
 
     # ------------------------------------------------------------------ OCR
     def stage_ocr(self, st: dict) -> None:

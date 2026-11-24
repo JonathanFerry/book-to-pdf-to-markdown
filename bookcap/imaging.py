@@ -135,12 +135,14 @@ def hamming(a: int, b: int) -> int:
     return bin(a ^ b).count("1")
 
 
-def save_page_from_capture(src, dst, crop=None) -> None:
-    """Page image for OCR and the PDF from a window capture: the reader's chrome (toolbars,
-    title bar) cut off by the profile's content crop, transparent window corners flattened
-    onto white. Written atomically."""
+def save_page_from_capture(src, dst, crop=None, blank=True) -> None:
+    """Page image for OCR and the PDF from a window capture: transparent window corners flattened onto
+    white, and the reader's chrome outside the profile's content crop removed. With blank=True (the
+    default) the chrome is painted white instead of cut off, so the page keeps the reader's own margins
+    (the running title above the text becomes top padding, as in the reader). Written atomically."""
     import os
     from pathlib import Path
+    from PIL import ImageDraw
     with Image.open(src) as im:
         im.load()
         rgba = im.convert("RGBA")
@@ -149,11 +151,44 @@ def save_page_from_capture(src, dst, crop=None) -> None:
         if crop:
             w, h = flat.size
             l, t, r, b = crop
-            flat = flat.crop((int(l * w), int(t * h), int(r * w), int(b * h)))
+            box = (int(l * w), int(t * h), int(r * w), int(b * h))
+            if blank:
+                d = ImageDraw.Draw(flat)
+                for rect in ((0, 0, w, box[1]), (0, box[3], w, h), (0, 0, box[0], h), (box[2], 0, w, h)):
+                    if rect[2] > rect[0] and rect[3] > rect[1]:
+                        d.rectangle((rect[0], rect[1], rect[2] - 1, rect[3] - 1), fill=(255, 255, 255))
+            else:
+                flat = flat.crop(box)
         dst = Path(dst)
         tmp = dst.with_name(f".{dst.name}.tmp.png")
         flat.save(tmp, format="PNG")
         os.replace(tmp, dst)
+
+
+def spread_evidence(arr: np.ndarray) -> dict:
+    """Signs that a screen shows two pages side by side: ink on both sides of an empty vertical band
+    near the centre that runs the full height of the text. A single page of prose or centred verse
+    has ink crossing the centre on most text rows."""
+    h, w = arr.shape
+    ink = arr < 128
+    rows = ink.any(axis=1)
+    if rows.sum() < 10:
+        return {"two_pages": False, "reason": "too little text to judge"}
+    cols = ink[rows].mean(axis=0)
+    mid = cols[int(w * 0.40):int(w * 0.60)]
+    empty = mid < 0.002
+    # longest empty run in the middle band, as a share of the width
+    best = run_len = 0
+    for e in empty:
+        run_len = run_len + 1 if e else 0
+        best = max(best, run_len)
+    left = ink[:, :int(w * 0.40)].mean()
+    right = ink[:, int(w * 0.60):].mean()
+    # Ink both sides of a gutter, or a wide empty centre band beside one inked side (a spread whose
+    # left page is blank, such as a contents page facing an empty verso).
+    two = (best / w >= 0.03 and left > 0.002 and right > 0.002) or (best / w >= 0.10 and max(left, right) > 0.002)
+    return {"two_pages": bool(two), "gutter_share": round(best / w, 4),
+            "ink_left": round(float(left), 4), "ink_right": round(float(right), 4)}
 
 
 def page_region(arr: np.ndarray) -> tuple[int, int, int, int]:
