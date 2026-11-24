@@ -47,7 +47,7 @@ class Links(unittest.TestCase):
             lk = rep["links"]
             self.assertEqual((lk["web"], lk["internal"], lk["unresolved"], lk["unplaced"]), (1, 1, ["Tell a friend"], []))
             # the reader cut the address short; the OCR line completes it
-            self.assertIn({"page": 1, "text": "http://example.com", "target": "http://example.com/more"}, lk["placed"])
+            self.assertIn({"page": 1, "text": "http://example.com", "target": "http://example.com/more", "meaning": "http://example.com/more"}, lk["placed"])
             self.assertEqual(pdfbuild.verify_links(out, lk), [])
             with pikepdf.open(out) as pdf:
                 annots = pdf.pages[0].obj.Annots
@@ -156,3 +156,50 @@ class PrintLabels(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Index(unittest.TestCase):
+    def idx_page(self):
+        lines = [("Index", None)] + [(f"term{k}, {10 + k}, {20 + k}–{22 + k}", None) for k in range(7)] + [("zeal, 999", None)]
+        out = []
+        for i, (t, _) in enumerate(lines):
+            x, words = 100, []
+            for wtxt in t.split(" "):
+                words.append({"text": wtxt, "box": [x, 100 + 40 * i, 20 * len(wtxt), 30]})
+                x += 20 * len(wtxt) + 10
+            out.append({"text": t, "box": [100, 100 + 40 * i, x - 110, 30], "words": words})
+        return {"width": 850, "height": 1100, "lines": out}
+
+    def test_detection(self):
+        notes = {"lines": [{"text": f"{k}. Smith, Book Title (Publisher, 2004), 12."} for k in range(1, 10)]}
+        pages = [{"ocr": self.idx_page()}, {"ocr": notes}]
+        self.assertEqual(pdfbuild.index_pages(pages), {0})
+
+    def test_numbers_link_to_the_screens_where_pages_begin(self):
+        labels = ["9-12", "13-17", "18-22", "23-26", "27-30"]           # five screens of print pages 9-30
+        where = pdfbuild.print_page_screens(labels)
+        links = pdfbuild.index_links({"ocr": self.idx_page()}, where)
+        got = {(l["text"], l["target"]) for l in links}
+        self.assertIn(("10", 0), got)        # term0, 10
+        self.assertIn(("20", 2), got)        # 20-22: first end
+        self.assertIn(("22", 2), got)        # second end
+        self.assertIn(("27", 4), got)        # term6, ..., 26-28 -> 28 on screen 4
+        self.assertIn(("999", None), got)    # beyond the book: not linked
+
+    def test_index_pages_build_links_not_notes(self):
+        with tempfile.TemporaryDirectory() as d:
+            imgs = []
+            for i in range(3):
+                f = Path(d, f"p{i}.png"); Image.new("RGB", (850, 1100), "white").save(f); imgs.append(f)
+            pages = [{"image": imgs[0], "dpi": 100, "ocr": ocr("Chapter text"), "print_label": "9-20"},
+                     {"image": imgs[1], "dpi": 100, "ocr": ocr("More text"), "print_label": "21-30"},
+                     {"image": imgs[2], "dpi": 100, "ocr": self.idx_page(), "print_label": "31",
+                      "links": [{"text": "10", "url": "", "box": [300, 140, 40, 30]}]}]
+            out = Path(d, "i.pdf")
+            rep = pdfbuild.build_searchable_pdf(out, pages, "T", "A")
+            lk = rep["links"]
+            self.assertEqual(lk["notes"]["found"], 0)
+            self.assertEqual(lk["index"]["pages"], 1)
+            self.assertEqual(lk["index"]["unlinked_numbers"], 1)       # 999
+            self.assertTrue(all(e["target"] in (1, 2) for e in lk["placed"] if e["page"] == 3))
+            self.assertEqual(pdfbuild.verify_links(out, lk), [])

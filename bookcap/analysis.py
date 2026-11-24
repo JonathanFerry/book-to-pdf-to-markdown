@@ -324,7 +324,7 @@ def analyze_page(page: int, ocr: dict, image: Path | None = None, crop=None,
             st = imaging.stats(arr[py0:py1, px0:px1])
             text_ink_expected = chars > 0
             if not text_ink_expected and st.ink_fraction > 0.01:
-                if _looks_like_picture(arr[py0:py1, px0:px1]):
+                if ocr.get("picture_page") or ocr.get("figure_lines") or _looks_like_picture(arr[py0:py1, px0:px1]):
                     # a drawing or photo: one solid block of ink, not the stripes of lines of type
                     pa.flag("picture_page", "info", f"page is a picture (ink {st.ink_fraction:.3f}, no text)")
                 else:
@@ -339,6 +339,15 @@ def analyze_page(page: int, ocr: dict, image: Path | None = None, crop=None,
                 masked[:, :px0] = bgv
                 masked[:, px1:] = bgv
             figs = find_figures(masked, lines, W, H)
+            picture = bool(ocr.get("picture_page"))
+            if picture and figs:
+                # a page that is one picture (a cover, an image title page, an advertisement): one figure
+                x0 = min(f["bbox"][0] for f in figs); y0 = min(f["bbox"][1] for f in figs)
+                x1 = max(f["bbox"][0] + f["bbox"][2] for f in figs); y1 = max(f["bbox"][1] + f["bbox"][3] for f in figs)
+                figs = [{"bbox": [x0, y0, round(x1 - x0, 1), round(y1 - y0, 1)],
+                         "area_frac": round((x1 - x0) * (y1 - y0) / (W * H), 4)}]
+            if picture and not any(f["kind"] == "picture_page" for f in pa.flags):
+                pa.flag("picture_page", "info", "page is a picture (its words are part of the image)")
             if chars < 40 and figs and not any(f["kind"] in ("ink_without_text", "near_empty_ocr", "picture_page") for f in pa.flags):
                 # OCR found (almost) nothing: the "graphic" may just be unreadable text.
                 pa.flag("ink_without_text" if chars == 0 else "near_empty_ocr", "review",
@@ -417,6 +426,21 @@ def find_figures(arr: np.ndarray, lines: list[dict], W: float, H: float, min_fra
             bw_c, bh_c = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
             area = bw_c * bh_c / (gw * gh)
             if area >= min_frac and bw_c >= 6 and bh_c >= 4:
+                # a shaded panel behind text (a quote box, a grey band) is one flat grey, not a picture
+                ry0, ry1 = min(ys) * cell, (max(ys) + 1) * cell
+                rx0, rx1 = min(xs) * cell, (max(xs) + 1) * cell
+                sub = mask[ry0:ry1, rx0:rx1]
+                vals = arr[ry0:ry1, rx0:rx1][sub]
+                if (vals.size and sub.mean() >= 0.5 and 60 < np.median(vals) < 245
+                        and np.mean(np.abs(vals.astype(np.int16) - int(np.median(vals))) <= 12) >= 0.85):
+                    continue     # mid grey, filling most of its area, all one tone: a panel, not a drawing
+                ys_i, xs_i = np.nonzero(sub)
+                if len(ys_i):
+                    e = 2 * cell
+                    hh, ww = sub.shape
+                    on_edge = ((ys_i < e) | (ys_i >= hh - e) | (xs_i < e) | (xs_i >= ww - e)).mean()
+                    if on_edge >= 0.85:
+                        continue  # only a frame around text (a bordered quote or sidebar box), nothing drawn inside
                 figs.append({
                     "bbox": [round(min(xs) * cell / sx, 1), round(min(ys) * cell / sy, 1),
                              round(bw_c * cell / sx, 1), round(bh_c * cell / sy, 1)],

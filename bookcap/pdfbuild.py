@@ -100,7 +100,74 @@ def _hex(text: str) -> str:
     return "<" + "".join(out) + ">"
 
 
-def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FBC") -> tuple[str, int]:
+def _paragraph_grid(lines: list, med: float) -> dict:
+    """Even selection for runs of body lines: lines that follow one another at the page's usual
+    spacing are put on a straight, evenly spaced grid (a least-squares fit of their centres), all at the
+    usual line height, with left edges within a few pixels of the run's margin snapped to it (an
+    indented first line keeps its indent). OCR boxes wander with the letters in each line (a line
+    without tall letters is shorter, an italic one taller), which made selection look uneven.
+    Returns {id(line): (top, height, left)}."""
+    body = [l for l in lines if l.get("box") and 0.55 * med <= l["box"][3] <= 1.5 * med]
+    if len(body) < 3:
+        return {}
+    body.sort(key=lambda l: l["box"][1])
+    centres = [l["box"][1] + l["box"][3] / 2.0 for l in body]
+    gaps = sorted(b - a for a, b in zip(centres, centres[1:]) if b > a)
+    if not gaps:
+        return {}
+    pitch = gaps[len(gaps) // 2]
+    # a taller line that sits at the paragraph's spacing (a first line with a drop cap, whose OCR box
+    # reaches into the next line) belongs to the paragraph too, so it gets the same band
+    tall = [l for l in lines if l.get("box") and 1.5 * med < l["box"][3] <= 2.2 * med]
+    if tall:
+        def c_of(l):
+            return l["box"][1] + l["box"][3] / 2.0
+        add = [t for t in tall if any(0.75 * pitch <= abs(c_of(t) - c) <= 1.35 * pitch for c in centres)]
+        if add:
+            body = sorted(body + add, key=lambda l: l["box"][1])
+            centres = [l["box"][1] + l["box"][3] / 2.0 for l in body]
+    runs, cur = [], [0]
+    for k in range(1, len(body)):
+        g = centres[k] - centres[k - 1]
+        if 0.75 * pitch <= g <= 1.35 * pitch:
+            cur.append(k)
+        else:
+            runs.append(cur)
+            cur = [k]
+    runs.append(cur)
+    out = {}
+    for run in runs:
+        if len(run) < 4:
+            continue        # a heading or a short block: its own boxes; even spacing is for paragraphs
+        n = len(run)
+        xs = list(range(n))
+        ys = [centres[k] for k in run]
+        mx, my = sum(xs) / n, sum(ys) / n
+        sxx = sum((x - mx) ** 2 for x in xs)
+        slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sxx if sxx else pitch
+        lefts = sorted(body[k].get("words", [{"box": body[k]["box"]}])[0]["box"][0] for k in run)
+        margin = lefts[len(lefts) // 2]
+        # one band height for every line of the run: a little under the line spacing, so there is always
+        # a small, even gap between lines and a larger one at paragraph breaks (what text extractors use
+        # to tell lines from paragraphs)
+        # the run's own line height: a heading set in large type gets a band that fits its letters
+        rh = sorted(body[k]["box"][3] for k in run)
+        run_h = min(rh[len(rh) // 2], 1.5 * med) if len(rh) else med
+        band = min(run_h, 0.82 * slope) if slope > 0 else run_h
+        # lines that aren't evenly spaced (separate short blocks on a display page) would be pulled off
+        # their letters by the fit: leave such a run on its own boxes
+        if max(abs(my + slope * (i - mx) - centres[k]) for i, k in enumerate(run)) > 0.25 * band:
+            continue
+        for i, k in enumerate(run):
+            c = my + slope * (i - mx)
+            left = body[k].get("words", [{"box": body[k]["box"]}])[0]["box"][0]
+            if abs(left - margin) <= 8:
+                left = margin
+            out[id(body[k])] = (c - band / 2.0, band, left)
+    return out
+
+
+def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FBC", level: bool = False) -> tuple[str, int]:
     """PDF operators drawing every OCR word invisibly inside its box.
 
     Each OCR line is ONE text run: one text matrix at the line's start (rotated
@@ -114,6 +181,12 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
     ops = ["BT", "3 Tr"]
     nwords = 0
     lift_k = -_DESC / 1000.0
+    # level=True (a screen capture: nothing is ever tilted): every line is drawn level, and body lines get
+    # the page's typical line height, centred on their own, so selection looks even; headings and other
+    # clearly larger or smaller lines keep their own height.
+    heights = sorted(l["box"][3] for l in ocr.get("lines", []) if l.get("box") and l["box"][3] > 0)
+    med = heights[len(heights) // 2] if heights else 0
+    grid = _paragraph_grid(ocr.get("lines", []), med) if level and med else {}
     for line in ocr.get("lines", []):
         if line.get("exclude_from_text_layer"):
             continue
@@ -123,7 +196,7 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
             continue
         angle = 0.0
         q = line.get("quad")
-        if q and len(q) == 8 and abs(q[4] - q[6]) > 1e-6:
+        if not level and q and len(q) == 8 and abs(q[4] - q[6]) > 1e-6:
             a = -math.atan2((q[5] - q[7]) * sy, (q[4] - q[6]) * sx)
             if abs(a) >= math.radians(1.5):
                 angle = a
@@ -137,9 +210,15 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
             ox, oy = q[6] * sx, page_h - q[7] * sy
             ox, oy = ox - s * lift_k * fs, oy + c * lift_k * fs
         else:
-            fs = max(1.0, lb[3] * sy)
-            ox = words[0]["box"][0] * sx
-            oy = page_h - (lb[1] + lb[3]) * sy + lift_k * fs
+            top, hgt = lb[1], lb[3]
+            left = words[0]["box"][0]
+            if id(line) in grid:
+                top, hgt, left = grid[id(line)]
+            elif level and med and 0.7 * med <= hgt <= 1.5 * med:
+                top, hgt = lb[1] + (lb[3] - med) / 2.0, med
+            fs = max(1.0, hgt * sy)
+            ox = left * sx
+            oy = page_h - (top + hgt) * sy + lift_k * fs
             starts = [w["box"][0] * sx - ox for w in words]
             ends = [(w["box"][0] + w["box"][2]) * sx - ox for w in words]
         if any(b < a - 0.5 for a, b in zip(starts, starts[1:])):
@@ -228,7 +307,7 @@ def build_searchable_pdf(out: Path, pages: list[dict], title: str, author: str, 
         if p.get("ocr"):
             ocr = dict(p["ocr"])
             # OCR coordinates are in the OCR image's pixels; it may differ from the stored image size.
-            ops, nwords = text_layer_ops(ocr, pw, ph)
+            ops, nwords = text_layer_ops(ocr, pw, ph, level=bool(p.get("level")))
             content += ops
         page = pikepdf.Dictionary(
             Type=pikepdf.Name.Page, MediaBox=[0, 0, round(pw, 3), round(ph, 3)],
@@ -534,6 +613,60 @@ def _chapter_number(text: str) -> int | None:
     return int(w) if w.isdigit() else _NUMBER_WORDS.get(w)
 
 
+_IDX_NUM = re.compile(r"(\d{1,4})(?:\s*[\u2013\u2014-]\s*(\d{1,4}))?")
+_IDX_LINE = re.compile(r"^(?:[^\d\W].{0,90}?,\s*|\s*)\d{1,4}(?:\s*[\u2013\u2014-]\s*\d{1,4})?(?:\s*,\s*\d{1,4}(?:\s*[\u2013\u2014-]\s*\d{1,4})?)*[.,;]?$")
+
+
+def index_pages(pages: list[dict]) -> set[int]:
+    """Pages of a back-of-book index: at least six lines shaped "term, 23, 45-47" (or a continuation
+    line of page numbers), with page numbers inside the book's printed range."""
+    out = set()
+    for i, p in enumerate(pages):
+        lines = [l.get("text", "").strip() for l in (p.get("ocr") or {}).get("lines", [])]
+        hits = [t for t in lines if _IDX_LINE.match(t) and "," in t or re.match(r"^\d{1,4}(,\s*\d{1,4})+[.,]?$", t)]
+        if len(hits) >= 6:
+            out.add(i)
+    return out
+
+
+def print_page_screens(labels: list) -> dict[int, int]:
+    """Printed page number -> index of the screen where that page begins (from the reader's print
+    labels, cleaned as for the source text)."""
+    from .textexport import print_label_starts
+    where = {}
+    for i, starts in enumerate(print_label_starts(labels)):
+        for x in starts:
+            if x.isdigit():
+                where.setdefault(int(x), i)
+    return where
+
+
+def index_links(page: dict, where: dict[int, int]) -> list[dict]:
+    """Every page number on an index page as a link to the screen where that printed page begins: a
+    range "45-47" gives one link per end, each on its own digits. Numbers that fall outside the book's
+    printed pages are left out."""
+    out = []
+    for line in (page.get("ocr") or {}).get("lines", []):
+        t = line.get("text", "").strip()
+        if not (_IDX_LINE.match(t) and "," in t or re.match(r"^\d{1,4}(,\s*\d{1,4})+[.,]?$", t)):
+            continue
+        for w in line.get("words") or []:
+            wt = w.get("text", "")
+            if not re.fullmatch(r"\d{1,4}(?:\s*[\u2013\u2014-]\s*\d{1,4})?[.,;]?", wt.strip()):
+                continue                       # a page number or range on its own, never digits inside a term
+            for m in _IDX_NUM.finditer(wt):
+                for g in (1, 2):
+                    if not m.group(g):
+                        continue
+                    n = int(m.group(g))
+                    a, b = m.start(g), m.end(g)
+                    x, y, ww, hh = w["box"]
+                    cw = ww / max(1, len(wt))
+                    box = [x + a * cw, y, (b - a) * cw, hh]
+                    out.append({"text": m.group(g), "box": box, "page": n, "target": where.get(n)})
+    return out
+
+
 def _overlap(a, b) -> float:
     x0, y0 = max(a[0], b[0]), max(a[1], b[1])
     x1, y1 = min(a[0] + a[2], b[0] + b[2]), min(a[1] + a[3], b[1] + b[3])
@@ -551,7 +684,9 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     geo = []
     for p in pages:
         ocr = p.get("ocr") or {}
-        page_lines.append({_norm_words(ln.get("text", "")) for ln in ocr.get("lines", [])})
+        # what a page shows, for finding where a link goes: its picture text counts (a title page that
+        # is an image is still the title page), though it is not part of the searchable text
+        page_lines.append({_norm_words(ln.get("text", "")) for ln in ocr.get("lines", []) + ocr.get("figure_lines", [])})
     for i, p in enumerate(pages):
         mb = [float(v) for v in pdf.pages[i].MediaBox]
         ocr = p.get("ocr") or {}
@@ -567,7 +702,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     annots: dict[int, list] = {}
     notes: list[dict] = []
 
-    def add(i, box, text, tgt, dest_y=None):
+    def add(i, box, text, tgt, dest_y=None, meaning=None):
         nonlocal web, internal
         sx, sy, ph = geo[i]
         a = pikepdf.Dictionary(Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Link, Rect=_rect(box, sx, sy, ph),
@@ -585,7 +720,8 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                                         round(tph - max(0, dest_y - 20) * tsy, 2), None])
             internal += 1
         annots.setdefault(i, []).append(a)
-        placed.append({"page": i + 1, "text": text, "target": tgt[1] if tgt[0] == "uri" else tgt[1] + 1})
+        placed.append({"page": i + 1, "text": text, "target": tgt[1] if tgt[0] == "uri" else tgt[1] + 1,
+                       **({"meaning": meaning} if meaning and meaning != text else {})})
 
     # contents pages: pages carrying many links (the contents, a list of chapters)
     # links the reader didn't report but drew in link blue
@@ -596,9 +732,12 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 extra[i] = blue_runs(p["image"], p.get("ocr"))
             except Exception:
                 extra[i] = []
-    hubs = {i for i, p in enumerate(pages)
-            if max(sum(1 for ln in (p.get("links") or []) if not _NOTE_NUM.match((ln.get("text") or "").strip())),
-                   len(extra.get(i, []))) >= 5}
+    index = index_pages(pages)
+    hubs = {i for i, p in enumerate(pages) if i not in index and
+            max(sum(1 for ln in (p.get("links") or []) if not _NOTE_NUM.match((ln.get("text") or "").strip())),
+                len(extra.get(i, []))) >= 5}
+    where = print_page_screens([p.get("print_label") for p in pages]) if index else {}
+    index_unlinked = 0
     pending: list[list] = []            # [page, box, text, target or None] in reading order
     for i, p in enumerate(pages):
         ocr = p.get("ocr") or {}
@@ -610,6 +749,8 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 continue
             box, ocr_text = snapped
             text = ln.get("text", "")
+            if i in index and re.fullmatch(r"[\d\u2013\u2014,\s-]+", text.strip()):
+                continue                                   # index page numbers: linked below from the page itself
             if _NOTE_NUM.match(text.strip()):
                 li = min(range(len(lines)), key=lambda k: abs(lines[k]["box"][1] - box[1])) if lines else 0
                 notes.append({"page": i, "line": li, "n": int(text), "box": box})
@@ -632,7 +773,17 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 pending.append([i, cont[0], text, tgt, cont[1]])
         # blue runs the reader didn't report, in their place among the page's links (reading order)
         taken = [e[1] for e in pending if e[0] == i] + [n["box"] for n in notes if n["page"] == i]
+        if i in index:
+            # an index: every page number links to the screen where that printed page begins
+            for L in index_links(p, where):
+                if L["target"] is None:
+                    index_unlinked += 1
+                    continue
+                pending.append([i, L["box"], L["text"], ("page", L["target"]), L["text"]])
+                taken.append(L["box"])
         for run in extra.get(i, []):
+            if i in index and re.fullmatch(r"[\d\u2013\u2014,\s.-]+", run["text"].strip()):
+                continue
             if any(_overlap(run["box"], b) > 0.3 for b in taken):
                 continue
             n = _chapter_number(run["text"])
@@ -702,7 +853,8 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         if not tgt or tgt[0] != "page" or tgt[1] in hubs:
             continue
         t, key = tgt[1], _norm_words(pending[k][2])
-        top = ((pages[t].get("ocr") or {}).get("lines") or [])[:4]
+        _o = pages[t].get("ocr") or {}
+        top = sorted((_o.get("lines") or []) + (_o.get("figure_lines") or []), key=lambda l: (l.get("box") or [0, 0])[1])[:4]
         line = next((l for l in top if _norm_words(l.get("text", "")) == key or _close(key, _norm_words(l.get("text", "")))), None)
         if not line or any(e[0] == t and _overlap(e[1], line["box"]) > 0.3 for e in pending):
             continue
@@ -712,7 +864,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         if not tgt:
             unresolved.append(shown[:60])
             continue
-        add(i, box, shown, tgt)
+        add(i, box, shown, tgt, meaning=text)
 
     notes.sort(key=lambda n: (n["page"], n["line"]))
     refs = (_ax_ref_candidates(pages) if any(p.get("page_text") for p in pages) else _ref_candidates(pages)) if notes else []
@@ -730,7 +882,8 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     # placed is in page order for verification
     placed.sort(key=lambda e: e["page"])
     return {"web": web, "internal": internal, "unresolved": unresolved, "unplaced": unplaced, "placed": placed,
-            "notes": {"found": len(notes), "linked": len(pairs), "unmatched": unmatched[:50]}}
+            "notes": {"found": len(notes), "linked": len(pairs), "unmatched": unmatched[:50]},
+            "index": {"pages": len(index), "unlinked_numbers": index_unlinked}}
 
 
 def verify_links(pdf_path, expected: dict) -> list[str]:

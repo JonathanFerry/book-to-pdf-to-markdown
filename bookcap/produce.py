@@ -31,7 +31,7 @@ from .agents import AgentFailed, AwaitingAgent, Task, record_session_usage, run_
 from .util import BookcapError, append_jsonl, atomic_write_json, atomic_write_text, now_iso, read_json, read_jsonl, sha256_file
 
 FW = Path(__file__).resolve().parent / "fwtools"
-BLOCKING_ISSUES = ("missing-page", "order-uncertain", "unreadable")
+BLOCKING_ISSUES = ("missing-page", "order-uncertain", "unreadable", "figure-not-represented")
 MAX_ROUNDS = 2
 
 
@@ -622,6 +622,15 @@ class Producer:
                  f"- Recheck: {[self.pm['stages'][k].get('problems') for k in sorted(self.pm['stages']) if k.startswith('recheck-')] or 'not needed'}",
                  f"- Final mechanical check: {len(final['fails'])} FAIL, {len(final['warns'])} WARN", ""]
         lines += [f"  - WARN {w[:220]}" for w in final["warns"][:25]]
+        # figure write-ups, for spot checks against the PDF page (WORKFLOW 3a)
+        figs, page = [], ""
+        for ln in self.source_text.read_text(encoding="utf-8").splitlines() if self.source_text.exists() else []:
+            for m in re.finditer(r"⟦PDF (\d+)(?: · p\. ([^⟧]+))?⟧|\{Figure: (.+?)\}(?=\s*$|\s*\n|\s*⟦)", ln):
+                if m.group(1):
+                    page = f"PDF {m.group(1)}" + (f" (p. {m.group(2)})" if m.group(2) else "")
+                elif m.group(3):
+                    figs.append(f"- {page}: {m.group(3)[:300]}")
+        lines += ["", "## Figure write-ups (spot-check against the PDF page)", ""] + (figs or ["- none"])
         if open_minor:
             lines += ["", "## Open minor findings from the last recheck (for your decision at approval)", ""]
             lines += [f"- {p.get('id')} ({p.get('severity')}), {p.get('location', '')[:80]}: {p.get('suggested_fix', '')[:240]}" for p in open_minor]

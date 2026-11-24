@@ -400,6 +400,12 @@ class Pipeline:
                 imaging.save_page_from_capture(src, dst, crop, aspect=aspect)
                 if clean_highlights:
                     self._clean_highlights(dst, r["seq"], hl, r.get("page_text"))
+                    with imaging.Image.open(dst) as im:
+                        im.load()
+                        recolored, nv = imaging.recolor_visited_links(im)
+                    if nv:
+                        recolored.save(dst, format="PNG")
+                        hl.setdefault("visited_links_recolored", []).append(r["seq"])
             page_dpi = dpi
             with imaging.Image.open(dst) as im:
                 pw = im.width
@@ -444,8 +450,8 @@ class Pipeline:
 
     def _clean_highlights(self, dst: Path, seq: int, hl: dict, reader_text: list[str] | None = None) -> None:
         """Remove the reader's highlight fill from one page image (imaging.remove_highlight_tint), keeping
-        it only if nothing was lost: OCR of the cleaned page must have the same lines and agree with the
-        original's OCR on >= 98% of characters. The searchable text is read from the original capture
+        it only if nothing was lost: every line of 3+ words in the original's OCR must be found in the
+        cleaned page's OCR, and the two must agree on >= 98% of characters. The searchable text is read from the original capture
         (kept in pages/highlighted/), so cleaning changes only the picture."""
         import difflib
         with imaging.Image.open(dst) as im:
@@ -469,7 +475,12 @@ class Pipeline:
         agree = difflib.SequenceMatcher(None, " ".join(a), " ".join(c), autojunk=False).ratio()
         # damage check only: no line or word may disappear (OCR noise flips the odd letter either way, so
         # wording isn't compared letter by letter; the searchable text comes from the original anyway)
-        ok = len(a) == len(c) and agree >= 0.98
+        # every real line (3+ words) of the original must still be there; a stray fragment OCR reads on
+        # one version only ("ic.") doesn't count
+        def found(line):
+            return any(difflib.SequenceMatcher(None, line, x, autojunk=False).ratio() >= 0.8 for x in c)
+        missing = [x for x in a if len(x.split()) >= 3 and not found(x)]
+        ok = not missing and agree >= 0.98
         if ok:
             os.replace(tmp, dst)
             hl["cleaned"].append(seq)
@@ -532,6 +543,47 @@ class Pipeline:
             if e.get("ocr_image"):
                 data["read_from"] = "original capture (highlights removed from the page image only)"
             datas.append(data)
+        st["ornaments_dropped"] = sum(ocrfix.drop_ornaments(d) for d in datas)
+        st["lookalikes_fixed"] = sum(ocrfix.fix_lookalikes(d) for d in datas)
+        rec = 0
+        for e, d in zip(todo, datas):
+            if e.get("page_text"):
+                rec += ocrfix.recover_standalone(d, e["page_text"], self.absp(e.get("ocr_image") or e["image"]))
+        st["recovered_from_reader_text"] = rec
+        # whole lines OCR skipped (re-read from the band of ink no OCR line covers)
+        missed, unread, missed_pages = 0, 0, []
+        for e, d in zip(todo, datas):
+            a, u = ocrfix.recover_missed_lines(d, self.absp(e.get("ocr_image") or e["image"]))
+            missed += a
+            unread += u
+            if a:
+                missed_pages.append(e["index"])
+        st["missed_lines_recovered"] = missed
+        st["missed_lines_pages"] = missed_pages
+        st["ink_bands_unread"] = unread
+        # words printed inside pictures (covers, diagram labels, logos) leave the searchable text; the
+        # picture keeps them and its description (review queue) stands in for them in the source text
+        fig, fig_pages = 0, []
+        # only for reader captures: their own type is always crisp, so soft-edged words are a picture's
+        # (a scanned or photographed page is soft everywhere)
+        for e, d in zip(todo, datas) if idx["route"] == "capture" else ():
+            k = ocrfix.separate_figure_text(d, e.get("page_text"), self.absp(e.get("ocr_image") or e["image"]))
+            fig += k
+            if k:
+                fig_pages.append(e["index"])
+        st["figure_text_lines"] = fig
+        st["boxes_trimmed_to_ink"] = sum(ocrfix.trim_to_ink(d, self.absp(e.get("ocr_image") or e["image"]))
+                                          for e, d in zip(todo, datas))
+        # the cover (first page, a picture with no reader text): title and author as printed on it
+        first = next(((e, d) for e, d in zip(todo, datas) if e["index"] == 1 and not e.get("page_text")), None)
+        if first:
+            title, author = self.title_author()
+            d1 = first[1]
+            cov = ocrfix.cover_meta({**d1, "lines": d1.get("lines", []) + d1.get("figure_lines", [])}, title, author)
+            if cov:
+                b.m["cover"] = cov
+                st["cover"] = cov
+        st["figure_text_pages"] = fig_pages
         st["quote_repairs"] = ocrfix.repair_quotes(datas, self.cfg.ocr_languages)
         st["glyph_repairs"] = ocrfix.repair_glyphs(datas)
         for e, data in zip(todo, datas):
@@ -542,7 +594,9 @@ class Pipeline:
         st["pages_ocrd"] = len(todo)
         st["engine"] = "apple-vision"
         self.log(f"OCR: {len(todo)} page(s) via Vision, {len(idx['pages']) - len(todo)} from the text layer; "
-                 f"{st['quote_repairs']} garbled quote(s) repaired")
+                 f"{st['quote_repairs']} garbled quote(s) repaired; {missed} skipped line(s) re-read"
+                 + (f" (pages {missed_pages[:10]})" if missed_pages else "") + (f"; {unread} band(s) of ink still unread" if unread else "")
+                 + (f"; {fig} line(s) of picture text left out of the text layer (pages {fig_pages[:10]})" if fig else ""))
 
     # ------------------------------------------------------------------ analyze
     def stage_analyze(self, st: dict) -> None:
@@ -633,7 +687,8 @@ class Pipeline:
     def _pdf_pages(self) -> list[dict]:
         idx = self.pages_index()
         return [{"image": self.absp(e["image"]), "ocr": self.ocr_for(e), "dpi": e.get("dpi", 144), "links": e.get("links"),
-                 "page_text": e.get("page_text")}
+                 "page_text": e.get("page_text"), "print_label": e.get("print_label"),
+                 "level": idx["route"] == "capture"}
                 for e in idx["pages"]]
 
     def _place_artifact(self, built: Path, key: str) -> Path:
