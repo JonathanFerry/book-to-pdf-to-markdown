@@ -51,6 +51,7 @@ class Faults:
     resize_at: set[int] = field(default_factory=set)
     restore_allowed: bool = True
     jump: dict[int, int] = field(default_factory=dict)      # press -> screen index to jump to
+    stale_location: set[int] = field(default_factory=set)   # after this press the reader still reports the old position
     freeze_from: int | None = None                          # press number from which keys are ignored
     freeze_until: int | None = None                         # ... until this press number (None = forever)
     crash_at_press: set[int] = field(default_factory=set)   # raise SimCrash during this press
@@ -171,7 +172,10 @@ class SimReader:
     def location(self) -> Location | None:
         if self.location_mode is None:
             return None
-        return Location(self._shown_index() + 1, len(self.screens), self.location_mode, raw="sim")
+        idx = self._shown_index()
+        if self.presses in self.faults.stale_location and idx > 0:
+            idx -= 1
+        return Location(idx + 1, len(self.screens), self.location_mode, raw="sim")
 
     def _settle_transition(self) -> None:
         if self._transition:

@@ -59,6 +59,7 @@ _LOC_PATTERNS = [
     (re.compile(r"\bpage\s+(\d+)\s+of\s+(\d+)\b", re.I), "page"),
     (re.compile(r"\blocation\s+(\d+)\s+of\s+(\d+)\b", re.I), "screen"),
     (re.compile(r"^\s*(\d+)\s+of\s+(\d+)\s*$", re.I), "page"),
+    (re.compile(r"^\s*page\s+(\d+)\s*$", re.I), "page"),        # Apple Books: "Page 27" (no total)
 ]
 
 
@@ -67,7 +68,8 @@ def parse_location(texts: list[str]) -> Location | None:
         for pat, kind in _LOC_PATTERNS:
             m = pat.search(t)
             if m:
-                return Location(int(m.group(1)), int(m.group(2)), kind, raw=t)
+                total = int(m.group(2)) if (m.lastindex or 0) >= 2 else None
+                return Location(int(m.group(1)), total, kind, raw=t)
     return None
 
 
@@ -178,10 +180,38 @@ class MacReaderDriver:
         self.clock.sleep(1.0)
         return native.frontmost().get("pid") == w["pid"]
 
+    def _clear_pointer(self, w: dict) -> bool:
+        """Hovering over the reader shows its toolbar and link highlights (the pointer itself is not
+        in a window capture). If the pointer is over the window, move it just outside, on the same
+        display, and let the toolbar fade. Returns True when it moved."""
+        try:
+            c = native.call("cursor", timeout=10)
+        except Exception:
+            return False
+        x0, y0, ww, hh = w["bounds"]
+        m = 6
+        if not (x0 - m <= c["x"] <= x0 + ww + m and y0 - m <= c["y"] <= y0 + hh + m):
+            return False
+        try:
+            screens = native.screens()
+        except Exception:
+            screens = []
+        primary_h = next((s["frame"][3] for s in screens if s["frame"][0] == 0 and s["frame"][1] == 0), 0)
+        rects = [(s["frame"][0], primary_h - (s["frame"][1] + s["frame"][3]), s["frame"][2], s["frame"][3]) for s in screens]
+        cy = y0 + hh / 2
+        spots = [(x0 - 40, cy), (x0 + ww + 40, cy), (x0 + ww / 2, y0 + hh + 40), (x0 + ww / 2, max(0, y0 - 40))]
+        on_screen = [p for p in spots if any(rx <= p[0] < rx + rw and ry <= p[1] < ry + rh for rx, ry, rw, rh in rects)]
+        tx, ty = (on_screen or spots)[0]
+        native.call("move-cursor", "--x", str(int(tx)), "--y", str(int(ty)), timeout=10)
+        self.pointer_moves = getattr(self, "pointer_moves", 0) + 1
+        self.clock.sleep(0.8)      # the toolbar fades after the pointer leaves
+        return True
+
     def capture(self, path: Path) -> None:
         w = self._win or self._target()
         if not w:
             raise ImageInvalid("reader window not found")
+        self._clear_pointer(w)
         path.parent.mkdir(parents=True, exist_ok=True)
         res = run(["screencapture", "-x", "-o", "-t", "png", "-l", str(w["id"]), str(path)], timeout=30, check=False)
         if res.returncode != 0 or not path.exists() or path.stat().st_size == 0:
@@ -208,6 +238,29 @@ class MacReaderDriver:
             return None
         texts = [t.get("value") or t.get("description") or t.get("title") or "" for t in ax.get("texts", [])]
         return parse_location(texts)
+
+    def links(self) -> list[dict]:
+        """Links on the visible page, from the reader's accessibility tree: text, URL when the reader
+        exposes one (Books does not), and the box in window points (top-left origin)."""
+        w = self._win or self._target()
+        if not w:
+            return []
+        try:
+            res = native.call("ax-links", "--pid", str(w["pid"]), timeout=30)
+        except Exception:
+            return []
+        x0, y0, ww, hh = w["bounds"]
+        out = []
+        for ln in res.get("links", []):
+            pos, size = ln.get("position") or [], ln.get("size") or []
+            if len(pos) != 2 or len(size) != 2 or size[0] <= 0 or size[1] <= 0:
+                continue
+            x, y = pos
+            if x + size[0] <= x0 or x >= x0 + ww or y + size[1] <= y0 or y >= y0 + hh:
+                continue        # laid out off screen (an adjacent page in the reader's view)
+            out.append({"text": (ln.get("text") or "").strip(), "url": ln.get("url") or "",
+                        "rect_pt": [round(x - x0, 2), round(y - y0, 2), round(size[0], 2), round(size[1], 2)]})
+        return out
 
     def restore_bounds(self, bounds) -> bool:
         x, y, wd, ht = bounds
