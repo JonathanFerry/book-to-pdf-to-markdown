@@ -250,8 +250,12 @@ _URL = re.compile(r"^(?:https?://|www\.)[^\s]+$", re.I)
 _EMAIL = re.compile(r"^[\w.+-]+@[\w-]+(?:\.[\w-]+)+$")
 
 
+# OCR sometimes reads Latin capitals as Cyrillic look-alikes ("З Мау 1905" for "3 May 1905")
+_LOOKALIKE = str.maketrans("АВЕЗКМНОРСТУХаеорсухіІЗ", "ABE3KMHOPCTYXaeopcyxiI3")
+
+
 def _norm_words(t: str) -> str:
-    return " ".join(re.findall(r"[a-z0-9]+", (t or "").lower()))
+    return " ".join(re.findall(r"[a-z0-9]+", (t or "").translate(_LOOKALIKE).lower()))
 
 
 def _close(key: str, line: str) -> bool:
@@ -433,6 +437,29 @@ def _rect(box, sx, sy, ph, pad=2):
 _CHAPTER = re.compile(r"^chapters?\s+(\d{1,3})$", re.I)
 
 
+_MATTER = re.compile(r"^(cover|about the author|(other )?books by .*|also by .*|title page|copyright( page)?|"
+                     r"dedication|epigraph|acknowledg(e)?ments|index|notes|bibliography|(an )?excerpt from .*)$")
+
+
+def _matter_score(key: str, lines, cover_lines) -> int:
+    """How well a page fits a front- or back-matter contents entry that has no heading of its own."""
+    text = " ".join(lines)
+    if any(key in ln for ln in lines):
+        return 3
+    m = re.match(r"^(?:an |read an )?excerpt from (.+)$", key)
+    if m and m.group(1) in text:
+        return 2
+    if re.match(r"^(other )?books by|^also by", key) and any(ln.startswith("also by") or "books by" in ln for ln in lines):
+        return 2
+    if key == "about the author" and re.search(r"\bauthor of\b|\bwas born\b|\blives in\b", text):
+        return 2
+    if key == "title page" and len(lines) <= 10 and sum(1 for ln in lines if ln and ln in cover_lines) >= 2:
+        return 2
+    if key.startswith("copyright") and ("copyright" in text or "all rights reserved" in text):
+        return 2
+    return 0
+
+
 def blue_runs(image_path, ocr: dict | None) -> list[dict]:
     """Runs of link-blue words on a page (a reader draws its links blue). The reader's accessibility
     tree can leave links out (Apple Books lists only every other contents entry), so the picture is the
@@ -612,6 +639,17 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             text = f"chapter {n}" if n is not None else run["text"]
             pending.append([i, run["box"], text, link_target(text, "", i, page_lines, hubs), run.get("shown", run["text"])])
             taken.append(run["box"])
+        # On a contents page every entry is a link, whether or not the reader reported it or drew it blue:
+        # a line that matches a heading elsewhere, or names a usual front- or back-matter part.
+        if i in hubs:
+            for line in (p.get("ocr") or {}).get("lines", []):
+                key = _norm_words(line.get("text", ""))
+                if len(key) < 3 or key in ("contents", "table of contents") or \
+                        any(_overlap(line["box"], b) > 0.3 for b in taken):
+                    continue
+                if any(j not in hubs for j in _line_hits(key, page_lines, i, fuzzy=True)) or _MATTER.match(key):
+                    pending.append([i, list(line["box"]), line["text"], None, line["text"]])
+                    taken.append(line["box"])
         pending[-len(pending):] = sorted(pending, key=lambda e: (e[0], e[1][1], e[1][0]))
     # Contents entries come in reading order: each one points to the first matching page after the
     # previous entry's target (a repeated title like "Interlude" gets the right one), never to a contents
@@ -648,9 +686,28 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         if len(rng) == 1:
             pending[k][3] = ("page", rng[0])
             continue
-        cands = [j for j in rng if any(key in ln for ln in page_lines[j])]
+        scores = {j: _matter_score(key, page_lines[j], page_lines[0]) for j in rng}
+        best = max(scores.values(), default=0)
+        cands = [j for j, v in scores.items() if v == best and v > 0]
         if len(cands) == 1:
             pending[k][3] = ("page", cands[0])
+    # Headings link back: the heading a contents entry points to (near the top of its page) links to the
+    # start of the contents, as the book's own chapter headings do. Not added where the reader already has
+    # a link on that heading.
+    starts = {}
+    for h in sorted(hubs):
+        starts[h] = starts.get(h - 1, h)
+    for k in on_hub:
+        tgt = pending[k][3]
+        if not tgt or tgt[0] != "page" or tgt[1] in hubs:
+            continue
+        t, key = tgt[1], _norm_words(pending[k][2])
+        top = ((pages[t].get("ocr") or {}).get("lines") or [])[:4]
+        line = next((l for l in top if _norm_words(l.get("text", "")) == key or _close(key, _norm_words(l.get("text", "")))), None)
+        if not line or any(e[0] == t and _overlap(e[1], line["box"]) > 0.3 for e in pending):
+            continue
+        pending.append([t, list(line["box"]), line["text"], ("page", starts[pending[k][0]]), line["text"]])
+    pending.sort(key=lambda e: (e[0], e[1][1], e[1][0]))
     for i, box, text, tgt, shown in pending:
         if not tgt:
             unresolved.append(shown[:60])
