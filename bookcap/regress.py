@@ -127,7 +127,8 @@ def _diff(exp: dict, got: dict) -> list[str]:
     s_exp, s_got = exp.get("source_from_pdf") or {}, got.get("source_from_pdf") or {}
     if s_got.get("state") != s_exp.get("state"):
         out.append(f"source from PDF: state was {s_exp.get('state')}, now {s_got.get('state')}")
-    if (s_got.get("word_overlap") or 0) < min(0.98, (s_exp.get("word_overlap") or 0.98) - 0.005):
+    has_overlap = s_got.get("word_overlap") is not None or s_exp.get("word_overlap") is not None
+    if has_overlap and (s_got.get("word_overlap") or 0) < min(0.98, (s_exp.get("word_overlap") or 0.98) - 0.005):
         out.append(f"source from PDF: word overlap {s_got.get('word_overlap')} (was {s_exp.get('word_overlap')})")
     return out
 

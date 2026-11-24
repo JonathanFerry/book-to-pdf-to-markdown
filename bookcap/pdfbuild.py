@@ -137,8 +137,8 @@ def _paragraph_grid(lines: list, med: float) -> dict:
     runs.append(cur)
     out = {}
     for run in runs:
-        if len(run) < 2:
-            continue
+        if len(run) < 4:
+            continue        # a heading or a short block: its own boxes; even spacing is for paragraphs
         n = len(run)
         xs = list(range(n))
         ys = [centres[k] for k in run]
@@ -150,7 +150,14 @@ def _paragraph_grid(lines: list, med: float) -> dict:
         # one band height for every line of the run: a little under the line spacing, so there is always
         # a small, even gap between lines and a larger one at paragraph breaks (what text extractors use
         # to tell lines from paragraphs)
-        band = min(med, 0.82 * slope) if slope > 0 else med
+        # the run's own line height: a heading set in large type gets a band that fits its letters
+        rh = sorted(body[k]["box"][3] for k in run)
+        run_h = min(rh[len(rh) // 2], 1.5 * med) if len(rh) else med
+        band = min(run_h, 0.82 * slope) if slope > 0 else run_h
+        # lines that aren't evenly spaced (separate short blocks on a display page) would be pulled off
+        # their letters by the fit: leave such a run on its own boxes
+        if max(abs(my + slope * (i - mx) - centres[k]) for i, k in enumerate(run)) > 0.25 * band:
+            continue
         for i, k in enumerate(run):
             c = my + slope * (i - mx)
             left = body[k].get("words", [{"box": body[k]["box"]}])[0]["box"][0]
