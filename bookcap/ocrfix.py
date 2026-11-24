@@ -256,3 +256,31 @@ def recover_folio(ocr: dict, image: Path, expected: int, native_exe: Path, bands
                         ocr["lines"].insert(k, line)
                         return True
     return False
+
+
+# ---------------------------------------------------------------- glyph confusions (measured on a live capture)
+# Vision reads this family of book fonts' "1" as "I" (and sometimes "0" as "O") inside numbers, and an initial
+# "J" as "F". Both are repaired only where the result is certain: a token that already contains a digit, or a
+# capitalized word absent from the dictionary and the book whose J-form is present in either.
+DIGIT_TOKEN = re.compile(r"(?<![A-Za-z])(?=[0-9IlO]*[0-9])[0-9IlO]{2,}(?![A-Za-z])")
+DIGIT_SUFFIX = re.compile(r"(?<=[a-z])(?=[0-9IlO]*[0-9])[0-9IlO]{2,}\b")   # "pubI53" (a URL or code)
+J_AS_F = re.compile(r"\bF([a-z]{2,})\b")
+
+
+def repair_glyphs(ocrs: list[dict]) -> int:
+    """Fix digit/letter and J/F confusions in place (line text). Returns the number of tokens changed."""
+    words = dictionary()
+    vocab = book_vocabulary(ocrs)
+    known = lambda w: w.lower() in words or vocab.get(w, 0) >= 2
+    n = 0
+    for o in ocrs:
+        for ln in o.get("lines", []):
+            t = ln.get("text", "")
+            t2 = DIGIT_TOKEN.sub(lambda m: m.group(0).translate(str.maketrans({"I": "1", "l": "1", "O": "0"})), t)
+            t2 = DIGIT_SUFFIX.sub(lambda m: m.group(0).translate(str.maketrans({"I": "1", "l": "1", "O": "0"})), t2)
+            t2 = J_AS_F.sub(lambda m: ("J" + m.group(1)) if not known("F" + m.group(1)) and known("J" + m.group(1)) else m.group(0), t2)
+            if t2 != t:
+                n += sum(1 for a, b in zip(t.split(), t2.split()) if a != b) or 1
+                ln.setdefault("repairs", []).append({"kind": "glyph", "before": t})
+                ln["text"] = t2
+    return n

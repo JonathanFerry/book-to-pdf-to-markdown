@@ -381,6 +381,7 @@ class Pipeline:
             data["image_sha256"] = sha256_file(img)
             datas.append(data)
         st["quote_repairs"] = ocrfix.repair_quotes(datas, self.cfg.ocr_languages)
+        st["glyph_repairs"] = ocrfix.repair_glyphs(datas)
         for e, data in zip(todo, datas):
             out = b.ocr_dir / f"page_{e['index']:04d}.json"
             atomic_write_json(out, data)
