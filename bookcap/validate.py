@@ -56,6 +56,9 @@ def capture_completeness(pl) -> dict:
         how = ("back-step navigation" if not by_loc else
                f"the reader's page number advancing by one ({by_loc}) and back-step navigation ({len(recs) - 1 - by_loc})")
         evidence.append(f"all {len(recs)} adjacencies proven by {how}")
+        blanks = [r["seq"] for r in recs if "blank_page" in (r.get("flags") or [])]
+        if blanks:
+            evidence.append(f"blank page(s) accepted by page number, worth a glance: screens {blanks[:30]}")
     end = cap.get("end") or {}
     if end.get("verified"):
         evidence.append(f"end: 'next' changed nothing {end.get('next_noop_presses')}x while 'previous' worked")

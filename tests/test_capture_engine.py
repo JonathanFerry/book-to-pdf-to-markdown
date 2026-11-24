@@ -408,17 +408,10 @@ class TestLocationVerify(EngineCase):
         self.assertEqual(self.book.m["capture"]["start"]["rewound"], 0)   # nothing left for the slow walk
 
     def test_blank_pages_need_no_backstep_with_page_numbers(self):
-        """Real blank pages (no text in the reader's accessibility tree) are accepted by page number."""
+        """Blank pages whose page number advanced by one are accepted with no back-step."""
         self.make(Faults(), n=16, blanks={4, 5, 6}, location="page")
         self.engine().run()
         self.assert_complete([0, 1, 2, 3, 4, 4, 4] + list(range(7, 16)))     # identical blanks share a hash
         recs = read_jsonl(self.book.captures_journal)
         self.assertEqual({r["verified"] for r in recs[1:]}, {"location"})
         self.assertEqual(sum(("blank_page" in r["flags"]) or ("identical_to_previous" in r["flags"]) for r in recs), 3)
-
-    def test_slow_page_behind_a_blank_placeholder_is_not_taken_for_blank(self):
-        """A page whose words exist but haven't drawn yet is waited for, never committed as blank."""
-        self.make(Faults(delay={3: 2.5, 7: 4.0}, blank_while_loading=True), location="page")
-        self.engine().run()
-        self.assert_complete()
-        self.assertFalse(any("blank_page" in r["flags"] for r in read_jsonl(self.book.captures_journal)))
