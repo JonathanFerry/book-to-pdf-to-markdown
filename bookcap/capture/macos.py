@@ -38,16 +38,19 @@ class Profile:
     portrait_aspect: float | None = None          # window width / height that makes the reader show one page
     font_reset_menu: tuple[str, str] | None = None  # (menu, item) that resets the text size to default
     font_reset_key: int | None = None             # fallback: key code sent with Command (0 = code 29)
+    view_settings: tuple = ()                     # ((menu, submenu, item), ...) set before capture, e.g. Light theme
     print_pages_menu: tuple[str, str] | None = None  # (menu, item) that switches to print-edition page numbers
     page_size_in: tuple[float, float] | None = None  # PDF page size for this reader's pages (letter for Books)
+    chrome_bottom_pt: float | None = None         # footer page number, masked when print labels replace it
     chrome_top_pt: float | None = None            # reader chrome (running title) height in points; overrides
                                                   # content_crop's top so a taller window doesn't eat text
 
 
 PROFILES = {
     "books": Profile("books", "Books", "com.apple.iBooksX", KEY_RIGHT, KEY_LEFT, (0.0, 0.07, 1.0, 1.0),
-                     portrait_aspect=8.5 / 11, chrome_top_pt=44, font_reset_menu=("View", "Reset Font Size to Default"), font_reset_key=29, page_size_in=(8.5, 11.0),
+                     portrait_aspect=8.5 / 11, chrome_top_pt=44, chrome_bottom_pt=64, font_reset_menu=("View", "Reset Font Size to Default"), font_reset_key=29, page_size_in=(8.5, 11.0),
                      print_pages_menu=("View", "Print Edition Page Numbers"),
+                     view_settings=(("View", "Theme", "Original"), ("View", "Appearance", "Light")),
                      note="Apple Books. Right/left arrows turn pages in left-to-right books; use --rtl for right-to-left."),
     "preview": Profile("preview", "Preview", "com.apple.Preview", KEY_RIGHT, KEY_LEFT, (0.0, 0.10, 1.0, 1.0),
                        note="Preview in Single Page view; used for live harness tests with a PDF you own."),
@@ -83,6 +86,7 @@ class MacReaderDriver:
         self._crop = profile.content_crop
         self.next_key, self.prev_key = (profile.prev_key, profile.next_key) if rtl else (profile.next_key, profile.prev_key)
         self._win: dict | None = None
+        self.print_map = False          # set when the reader has a print page map: labels are read per screen
 
     @property
     def content_crop(self):
@@ -94,6 +98,8 @@ class MacReaderDriver:
         if not w or not w["bounds"][3]:
             return self._crop
         l, _, r, b = self._crop
+        if self.print_map and self.p.chrome_bottom_pt:
+            b = 1 - self.p.chrome_bottom_pt / w["bounds"][3]     # hide the reader's own page number
         return (l, self.p.chrome_top_pt / w["bounds"][3], r, b)
 
     # ------------------------------------------------------------ discovery
@@ -239,6 +245,47 @@ class MacReaderDriver:
         texts = [t.get("value") or t.get("description") or t.get("title") or "" for t in ax.get("texts", [])]
         return parse_location(texts)
 
+    def print_label(self) -> str | None:
+        """The print-edition page label of the visible screen ("57" or "57-58"): switch the reader to
+        print page numbers, read the label, switch back to its own numbers (which prove adjacency)."""
+        if not (self.print_map and self.p.print_pages_menu):
+            return None
+        w = self._win or self._target()
+        if not w:
+            return None
+        menu, item = self.p.print_pages_menu
+        tell = f'tell application "System Events" to tell process "{self.p.app_name}" to '
+        click = lambda name: run(["osascript", "-e", tell + f'click menu item "{name}" of menu 1 of menu bar item '
+                                  f'"{menu}" of menu bar 1'], timeout=20, check=False)
+        digital = self.location()
+        click(item)
+
+        def read() -> list[str]:
+            out = []
+            for t in native.ax_texts(w["pid"], 300).get("texts", []):
+                m = re.match(r"^\s*pages?\s+([0-9ivxlcdm]+(?:\s*[-–]\s*[0-9ivxlcdm]+)?)\s*$", t.get("description") or "", re.I)
+                if m:
+                    out.append(re.sub(r"\s*[-–]\s*", "-", m.group(1)))
+            return out
+        labels = []
+        try:
+            # Books switches numbering a moment after the click: until the label differs from the
+            # screen's own (digital) number it may still be the old one. Accept an equal label only
+            # once it has held for the whole wait (a print and a digital number can coincide).
+            waited = 0.0
+            while True:
+                self.clock.sleep(0.25)
+                waited += 0.25
+                labels = read()
+                if labels and (not digital or labels[0] != str(digital.current)):
+                    break
+                if waited >= 2.0:
+                    break
+        finally:
+            click("Digital Book Page Numbers")
+            self.clock.sleep(0.4)
+        return labels[0] if labels else None
+
     def page_text(self) -> list[str] | None:
         """The visible page's text as the reader exposes it (Apple Books keeps note references in it,
         e.g. "all.1", where OCR drops the superscript). Running title and page label left out."""
@@ -323,6 +370,44 @@ class MacReaderDriver:
         self.clock.sleep(0.8)
         return "available"
 
+    def _submenu_state(self, menu: str, sub: str) -> str | None:
+        """The checked item of a submenu (e.g. View > Appearance), or None."""
+        ref = f'menu 1 of menu item "{sub}" of menu 1 of menu bar item "{menu}" of menu bar 1'
+        tell = f'tell application "System Events" to tell process "{self.p.app_name}" to '
+        names = run(["osascript", "-e", tell + f"get name of every menu item of {ref}"], timeout=20, check=False)
+        marks = run(["osascript", "-e", tell + f'get value of attribute "AXMenuItemMarkChar" of every menu item of {ref}'],
+                    timeout=20, check=False)
+        if names.returncode or marks.returncode:
+            return None
+        for n, m in zip(names.stdout.strip().split(", "), marks.stdout.strip().split(", ")):
+            if m.strip() not in ("", "missing value"):
+                return n.strip()
+        return None
+
+    def _click_submenu(self, menu: str, sub: str, item: str) -> bool:
+        ref = f'menu item "{item}" of menu 1 of menu item "{sub}" of menu 1 of menu bar item "{menu}" of menu bar 1'
+        tell = f'tell application "System Events" to tell process "{self.p.app_name}" to '
+        return run(["osascript", "-e", tell + f"click {ref}"], timeout=20, check=False).returncode == 0
+
+    def apply_view_settings(self) -> dict:
+        """Set the reader's page theme for capture (a plain white page), returning what was set before
+        so it can be put back afterwards."""
+        before = {}
+        for menu, sub, item in self.p.view_settings:
+            prev = self._submenu_state(menu, sub)
+            if prev and prev != item:
+                before[sub] = prev
+                self._click_submenu(menu, sub, item)
+                self.clock.sleep(0.8)
+        return before
+
+    def restore_view_settings(self, before: dict) -> None:
+        self.ensure_focus()
+        for menu, sub, _ in self.p.view_settings:
+            if sub in before:
+                self._click_submenu(menu, sub, before[sub])
+                self.clock.sleep(1.0)
+
     def normalize_view(self) -> dict:
         """Put the reader in a fixed, repeatable state before a fresh capture: default text size and a
         portrait window as tall as the display allows, so the reader lays out one page per screen.
@@ -336,6 +421,7 @@ class MacReaderDriver:
             raise NeedsIntervention("reader window not found", "Open the book, then resume.", code="app_gone")
         if not self.ensure_focus():
             raise NeedsIntervention("could not bring the reader to the front", "Click the reader window, then resume.", code="focus")
+        facts["view_before"] = self.apply_view_settings()
         facts["font_reset"] = self._reset_font(w["pid"])
         facts["print_page_numbers"] = self._print_page_numbers()
         self.clock.sleep(1.5)

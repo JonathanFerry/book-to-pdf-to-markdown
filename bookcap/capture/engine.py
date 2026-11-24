@@ -390,6 +390,13 @@ class CaptureEngine:
         if links:
             rec["links"] = links
         if links is not None or verified in ("start", "location", "backstep"):
+            pfn = getattr(self.d, "print_label", None)
+            if pfn and getattr(self.d, "print_map", False):
+                try:
+                    lab = pfn()
+                except Exception:
+                    lab = None
+                rec["print_label"] = lab
             fn = getattr(self.d, "page_text", None)
             if fn:
                 try:

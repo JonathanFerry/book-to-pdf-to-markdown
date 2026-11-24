@@ -176,9 +176,28 @@ def _image_stream(pdf: pikepdf.Pdf, path: Path, jpeg_quality: float) -> tuple[pi
         if im.mode == "RGB":
             # Store as greyscale when the page carries no colour (smaller, same look).
             small = im.resize((max(1, im.width // 8), max(1, im.height // 8)))
-            px = small.getdata()
+            px = small.get_flattened_data() if hasattr(small, "get_flattened_data") else small.getdata()
             if max((max(p) - min(p)) for p in px) < 12:
                 im = im.convert("L")
+        import numpy as np
+        g = np.asarray(im, dtype=np.float32) if im.mode == "L" else None
+        if g is not None and ((g > 40) & (g < 215)).mean() < 0.06 and (g == 255).mean() > 0.6:
+            # Text pages on a white page (a reader capture; not photographed paper, whose grey tones would
+            # band): 16 grey levels, losslessly
+            # compressed. A quarter of a high-quality JPEG's size for type, no ringing around letters, and
+            # OCR reads it identically. Pages with real mid-tones (a photo, a grey figure) stay JPEG.
+            q = np.round(g / 17.0).astype(np.uint8)     # 0..15
+            if q.shape[1] % 2:
+                q = np.pad(q, ((0, 0), (0, 1)))
+            packed = (q[:, 0::2] << 4) | q[:, 1::2]
+            st = pikepdf.Stream(pdf, zlib.compress(packed.tobytes(), 9))
+            st.Type = pikepdf.Name.XObject
+            st.Subtype = pikepdf.Name.Image
+            st.Width, st.Height = im.width, im.height
+            st.ColorSpace = pikepdf.Name.DeviceGray
+            st.BitsPerComponent = 4
+            st.Filter = pikepdf.Name.FlateDecode
+            return st, im.width, im.height
         buf = io.BytesIO()
         im.save(buf, format="JPEG", quality=int(round(jpeg_quality * 100)), optimize=True)
         w, h, mode = im.width, im.height, im.mode
@@ -532,17 +551,27 @@ def _finish(pdf, title, author, subject, keywords, page_labels, outline, extra_i
     pdf.Root.ViewerPreferences = pikepdf.Dictionary(DisplayDocTitle=True)
     if page_labels:
         nums = []
-        for start_index, style, start_number in page_labels:
+        for entry in page_labels:
+            start_index, style, start_number = entry[:3]
             d = pikepdf.Dictionary()
-            if style:
+            if len(entry) > 3 and entry[3]:
+                d.P = pikepdf.String(entry[3])          # a literal label, e.g. "57–58" (print pages on this screen)
+            elif style:
                 d.S = pikepdf.Name(f"/{style}")
-            d.St = start_number
+            if not (len(entry) > 3 and entry[3]):
+                d.St = start_number
             nums += [start_index, d]
         pdf.Root.PageLabels = pikepdf.Dictionary(Nums=nums)
     if outline:
         with pdf.open_outline() as ol:
             for title_text, page_index in outline:
                 ol.root.append(pikepdf.OutlineItem(title_text[:120], page_index))
+
+
+def page_labels_from_print_labels(labels: list[str | None]) -> list[tuple]:
+    """One literal page label per page from the reader's print-edition labels ("57", "57-58");
+    a page without one is labelled by its position."""
+    return [(i, "", i + 1, (lab.replace("-", "–") if lab else str(i + 1))) for i, lab in enumerate(labels)]
 
 
 def page_labels_from_printed(printed: list[tuple[int | None, str | None]]) -> list[tuple[int, str, int]]:
