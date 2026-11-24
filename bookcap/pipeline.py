@@ -469,9 +469,20 @@ class Pipeline:
         cleaned.save(tmp, format="PNG")
 
         def lines(path):
-            r = native.call("ocr", str(path), timeout=180)
-            return [" ".join(l["text"].split()) for l in r.get("lines", [])]
+            for attempt in range(2):             # Vision occasionally hangs on one call: one retry
+                try:
+                    r = native.call("ocr", str(path), timeout=90)
+                    return [" ".join(l["text"].split()) for l in r.get("lines", [])]
+                except Exception:
+                    if attempt:
+                        return None
         a, c = lines(orig), lines(tmp)
+        if a is None or c is None:
+            # the check couldn't run: keep the page as captured (highlight left in) rather than fail the book
+            tmp.unlink(missing_ok=True)
+            hl["undone"].append(seq)
+            hl.setdefault("check_failed", []).append(seq)
+            return
         agree = difflib.SequenceMatcher(None, " ".join(a), " ".join(c), autojunk=False).ratio()
         # damage check only: no line or word may disappear (OCR noise flips the odd letter either way, so
         # wording isn't compared letter by letter; the searchable text comes from the original anyway)
