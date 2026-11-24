@@ -341,6 +341,8 @@ class Pipeline:
             driver = MacReaderDriver(prof, expected_title=self.src.get("window_title") or self.src.get("title"),
                                      rtl=bool(b.m["options"].get("rtl")))
         pf = driver.preflight()
+        if hasattr(driver, "remember_windows"):
+            driver.remember_windows()
         st["preflight"] = {"problems": pf.problems, "warnings": pf.warnings}
         if not pf.ok:
             if any("does not allow screen capture" in p for p in pf.problems):

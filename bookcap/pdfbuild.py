@@ -506,9 +506,12 @@ def verify_links(pdf_path, expected: dict) -> list[str]:
             for a, e in zip(annots, want):
                 found += 1
                 r = [float(v) for v in a.Rect]
-                res = subprocess.run(["pdftotext", "-f", str(n), "-l", str(n), "-x", str(int(r[0])),
-                                      "-y", str(int(ph - r[3])), "-W", str(int(r[2] - r[0]) + 1),
-                                      "-H", str(int(r[3] - r[1]) + 1), str(pdf_path), "-"],
+                # a few points of margin: the invisible text layer draws a word a little taller than the
+                # scanned word the link box was fitted to, and pdftotext only returns words fully inside
+                m = 6
+                res = subprocess.run(["pdftotext", "-f", str(n), "-l", str(n), "-x", str(int(r[0]) - 2),
+                                      "-y", str(int(ph - r[3]) - m), "-W", str(int(r[2] - r[0]) + 5),
+                                      "-H", str(int(r[3] - r[1]) + 1 + 2 * m), str(pdf_path), "-"],
                                      capture_output=True, text=True)
                 under = _norm_words(res.stdout)
                 want_t = _norm_words(e["text"])

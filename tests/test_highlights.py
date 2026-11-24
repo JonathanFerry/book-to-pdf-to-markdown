@@ -76,3 +76,19 @@ class Highlights(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PicturePages(unittest.TestCase):
+    def test_picture_vs_unreadable_text(self):
+        from bookcap.analysis import _looks_like_picture
+        text = np.full((1900, 1400), 255, np.uint8)
+        for y in range(150, 1750, 50):
+            text[y:y + 30, 120:1280] = 0                     # lines of type
+        drawing = np.full((1900, 1400), 255, np.uint8)
+        drawing[300:950, 400:1000] = 40                      # one tall block
+        drawing[250:260, 500:700] = 0                        # a wisp of cloud
+        both = text.copy()
+        both[200:800, 300:1100] = 40                         # text that OCR missed beside a picture
+        self.assertFalse(_looks_like_picture(text))
+        self.assertTrue(_looks_like_picture(drawing))
+        self.assertFalse(_looks_like_picture(both))
