@@ -633,7 +633,7 @@ class Pipeline:
     def _pdf_pages(self) -> list[dict]:
         idx = self.pages_index()
         return [{"image": self.absp(e["image"]), "ocr": self.ocr_for(e), "dpi": e.get("dpi", 144), "links": e.get("links"),
-                 "page_text": e.get("page_text")}
+                 "page_text": e.get("page_text"), "print_label": e.get("print_label")}
                 for e in idx["pages"]]
 
     def _place_artifact(self, built: Path, key: str) -> Path:

@@ -534,6 +534,60 @@ def _chapter_number(text: str) -> int | None:
     return int(w) if w.isdigit() else _NUMBER_WORDS.get(w)
 
 
+_IDX_NUM = re.compile(r"(\d{1,4})(?:\s*[\u2013\u2014-]\s*(\d{1,4}))?")
+_IDX_LINE = re.compile(r"^(?:[^\d\W].{0,90}?,\s*|\s*)\d{1,4}(?:\s*[\u2013\u2014-]\s*\d{1,4})?(?:\s*,\s*\d{1,4}(?:\s*[\u2013\u2014-]\s*\d{1,4})?)*[.,;]?$")
+
+
+def index_pages(pages: list[dict]) -> set[int]:
+    """Pages of a back-of-book index: at least six lines shaped "term, 23, 45-47" (or a continuation
+    line of page numbers), with page numbers inside the book's printed range."""
+    out = set()
+    for i, p in enumerate(pages):
+        lines = [l.get("text", "").strip() for l in (p.get("ocr") or {}).get("lines", [])]
+        hits = [t for t in lines if _IDX_LINE.match(t) and "," in t or re.match(r"^\d{1,4}(,\s*\d{1,4})+[.,]?$", t)]
+        if len(hits) >= 6:
+            out.add(i)
+    return out
+
+
+def print_page_screens(labels: list) -> dict[int, int]:
+    """Printed page number -> index of the screen where that page begins (from the reader's print
+    labels, cleaned as for the source text)."""
+    from .textexport import print_label_starts
+    where = {}
+    for i, starts in enumerate(print_label_starts(labels)):
+        for x in starts:
+            if x.isdigit():
+                where.setdefault(int(x), i)
+    return where
+
+
+def index_links(page: dict, where: dict[int, int]) -> list[dict]:
+    """Every page number on an index page as a link to the screen where that printed page begins: a
+    range "45-47" gives one link per end, each on its own digits. Numbers that fall outside the book's
+    printed pages are left out."""
+    out = []
+    for line in (page.get("ocr") or {}).get("lines", []):
+        t = line.get("text", "").strip()
+        if not (_IDX_LINE.match(t) and "," in t or re.match(r"^\d{1,4}(,\s*\d{1,4})+[.,]?$", t)):
+            continue
+        for w in line.get("words") or []:
+            wt = w.get("text", "")
+            if not re.fullmatch(r"\d{1,4}(?:\s*[\u2013\u2014-]\s*\d{1,4})?[.,;]?", wt.strip()):
+                continue                       # a page number or range on its own, never digits inside a term
+            for m in _IDX_NUM.finditer(wt):
+                for g in (1, 2):
+                    if not m.group(g):
+                        continue
+                    n = int(m.group(g))
+                    a, b = m.start(g), m.end(g)
+                    x, y, ww, hh = w["box"]
+                    cw = ww / max(1, len(wt))
+                    box = [x + a * cw, y, (b - a) * cw, hh]
+                    out.append({"text": m.group(g), "box": box, "page": n, "target": where.get(n)})
+    return out
+
+
 def _overlap(a, b) -> float:
     x0, y0 = max(a[0], b[0]), max(a[1], b[1])
     x1, y1 = min(a[0] + a[2], b[0] + b[2]), min(a[1] + a[3], b[1] + b[3])
@@ -596,9 +650,12 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 extra[i] = blue_runs(p["image"], p.get("ocr"))
             except Exception:
                 extra[i] = []
-    hubs = {i for i, p in enumerate(pages)
-            if max(sum(1 for ln in (p.get("links") or []) if not _NOTE_NUM.match((ln.get("text") or "").strip())),
-                   len(extra.get(i, []))) >= 5}
+    index = index_pages(pages)
+    hubs = {i for i, p in enumerate(pages) if i not in index and
+            max(sum(1 for ln in (p.get("links") or []) if not _NOTE_NUM.match((ln.get("text") or "").strip())),
+                len(extra.get(i, []))) >= 5}
+    where = print_page_screens([p.get("print_label") for p in pages]) if index else {}
+    index_unlinked = 0
     pending: list[list] = []            # [page, box, text, target or None] in reading order
     for i, p in enumerate(pages):
         ocr = p.get("ocr") or {}
@@ -610,6 +667,8 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 continue
             box, ocr_text = snapped
             text = ln.get("text", "")
+            if i in index and re.fullmatch(r"[\d\u2013\u2014,\s-]+", text.strip()):
+                continue                                   # index page numbers: linked below from the page itself
             if _NOTE_NUM.match(text.strip()):
                 li = min(range(len(lines)), key=lambda k: abs(lines[k]["box"][1] - box[1])) if lines else 0
                 notes.append({"page": i, "line": li, "n": int(text), "box": box})
@@ -632,7 +691,17 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 pending.append([i, cont[0], text, tgt, cont[1]])
         # blue runs the reader didn't report, in their place among the page's links (reading order)
         taken = [e[1] for e in pending if e[0] == i] + [n["box"] for n in notes if n["page"] == i]
+        if i in index:
+            # an index: every page number links to the screen where that printed page begins
+            for L in index_links(p, where):
+                if L["target"] is None:
+                    index_unlinked += 1
+                    continue
+                pending.append([i, L["box"], L["text"], ("page", L["target"]), L["text"]])
+                taken.append(L["box"])
         for run in extra.get(i, []):
+            if i in index and re.fullmatch(r"[\d\u2013\u2014,\s.-]+", run["text"].strip()):
+                continue
             if any(_overlap(run["box"], b) > 0.3 for b in taken):
                 continue
             n = _chapter_number(run["text"])
@@ -730,7 +799,8 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     # placed is in page order for verification
     placed.sort(key=lambda e: e["page"])
     return {"web": web, "internal": internal, "unresolved": unresolved, "unplaced": unplaced, "placed": placed,
-            "notes": {"found": len(notes), "linked": len(pairs), "unmatched": unmatched[:50]}}
+            "notes": {"found": len(notes), "linked": len(pairs), "unmatched": unmatched[:50]},
+            "index": {"pages": len(index), "unlinked_numbers": index_unlinked}}
 
 
 def verify_links(pdf_path, expected: dict) -> list[str]:
