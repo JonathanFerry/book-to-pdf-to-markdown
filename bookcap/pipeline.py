@@ -704,12 +704,23 @@ class Pipeline:
         b.save()
 
     # ------------------------------------------------------------------ PDF
+    def has_print_edition(self) -> bool:
+        """The reader showed print-edition page numbers for this book (captures record which kind)."""
+        try:
+            return any(r.get("label_kind") == "print" for r in read_jsonl(self.book.captures_journal))
+        except Exception:
+            return False
+
     def _pdf_pages(self) -> list[dict]:
         idx = self.pages_index()
+        printed = self.has_print_edition() if idx["route"] == "capture" else True
         return [{"image": self.absp(e["image"]), "ocr": self.ocr_for(e), "dpi": e.get("dpi", 144), "links": e.get("links"),
-                 "page_text": e.get("page_text"), "print_label": e.get("print_label"),
+                 "page_text": e.get("page_text"),
+                 # no print edition: the PDF page number itself (page 53 in Preview shows 53)
+                 "print_label": e.get("print_label") if printed else str(n + 1),
+                 "print_edition": printed,
                  "level": idx["route"] == "capture"}
-                for e in idx["pages"]]
+                for n, e in enumerate(idx["pages"])]
 
     def _place_artifact(self, built: Path, key: str) -> Path:
         """Move a freshly built file into output/ without overwriting a different previous result."""
@@ -772,7 +783,7 @@ class Pipeline:
         pages = self._pdf_pages()
         idx = self.pages_index()
         if any("print_label" in e for e in idx["pages"]):
-            labels = pdfbuild.page_labels_from_print_labels([e.get("print_label") for e in idx["pages"]])
+            labels = pdfbuild.page_labels_from_print_labels([p.get("print_label") for p in pages])
         else:
             printed = [(p.get("printed_num"), p.get("printed_kind")) for p in ana.get("pages", [])]
             labels = pdfbuild.page_labels_from_printed(printed) if any(n for n, _ in printed) else None
