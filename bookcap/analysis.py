@@ -329,7 +329,8 @@ def analyze_page(page: int, ocr: dict, image: Path | None = None, crop=None,
                     pa.flag("picture_page", "info", f"page is a picture (ink {st.ink_fraction:.3f}, no text)")
                 else:
                     pa.flag("ink_without_text", "review", f"page has ink ({st.ink_fraction:.3f}) but no OCR text")
-            elif chars < 40 and st.ink_fraction > 0.03:
+            elif chars < 40 and st.ink_fraction > 0.03 and not ocr.get("picture_page"):
+                # (a page that is a picture, such as a worksheet stored as an image, has little text by design)
                 pa.flag("near_empty_ocr", "review", f"only {chars} characters recognised on an inked page")
             masked = arr.copy()
             if (px0, py0, px1, py1) != (0, 0, arr.shape[1], arr.shape[0]):
@@ -348,7 +349,7 @@ def analyze_page(page: int, ocr: dict, image: Path | None = None, crop=None,
                          "area_frac": round((x1 - x0) * (y1 - y0) / (W * H), 4)}]
             if picture and not any(f["kind"] == "picture_page" for f in pa.flags):
                 pa.flag("picture_page", "info", "page is a picture (its words are part of the image)")
-            if chars < 40 and figs and not any(f["kind"] in ("ink_without_text", "near_empty_ocr", "picture_page") for f in pa.flags):
+            if chars < 40 and figs and not picture and not any(f["kind"] in ("ink_without_text", "near_empty_ocr", "picture_page") for f in pa.flags):
                 # OCR found (almost) nothing: the "graphic" may just be unreadable text.
                 pa.flag("ink_without_text" if chars == 0 else "near_empty_ocr", "review",
                         f"OCR recognised {chars} characters but the page carries ink in {len(figs)} region(s)",

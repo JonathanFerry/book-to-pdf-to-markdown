@@ -60,24 +60,25 @@ if __name__ == "__main__":
 
 class FigureText(unittest.TestCase):
     def test_picture_words_leave_the_text_but_body_lines_stay(self):
+        from PIL import ImageFilter
         im = Image.new("L", (400, 400), 255)
         d = ImageDraw.Draw(im)
-        d.rectangle((100, 40, 300, 200), fill=90)            # a photo
+        d.rectangle((100, 40, 300, 200), fill=200)           # a photo ...
+        d.rectangle((130, 100, 270, 120), fill=20)           # ... with words in it
+        im.paste(im.crop((100, 40, 300, 200)).filter(ImageFilter.GaussianBlur(3)), (100, 40))   # scaled: soft
         for y in (260, 300):
-            d.rectangle((20, y, 380, y + 18), fill=0)        # two lines of body text
+            d.rectangle((20, y, 380, y + 18), fill=0)        # two crisp lines of body text
         ocr = {"width": 400, "height": 400, "lines": [
-            {"text": "BOOK COVER TITLE", "box": [130, 100, 140, 20]},
-            {"text": "The publisher prints quality books", "box": [20, 260, 360, 18]},
-            {"text": "Lorem ipsum missing from reader", "box": [20, 300, 360, 18]}]}
-        reader = ["The publisher prints quality books."]
+            {"text": "BOOK COVER TITLE", "box": [125, 95, 150, 30]},
+            {"text": "The publisher prints quality books", "box": [15, 255, 370, 28]},
+            {"text": "A caption next to the photo", "box": [15, 295, 370, 28]}]}
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "p.png"
             im.save(p)
-            n = ocrfix.separate_figure_text(ocr, reader, p)
+            n = ocrfix.separate_figure_text(ocr, [], p)
         self.assertEqual(n, 1)
         self.assertEqual([l["text"] for l in ocr["figure_lines"]], ["BOOK COVER TITLE"])
-        # not in the reader's text, but nowhere near a picture: stays searchable
-        self.assertIn("Lorem ipsum missing from reader", [l["text"] for l in ocr["lines"]])
+        self.assertIn("A caption next to the photo", [l["text"] for l in ocr["lines"]])
 
     def test_without_reader_text_crisp_type_stays_and_a_picture_page_goes(self):
         with tempfile.TemporaryDirectory() as td:

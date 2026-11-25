@@ -270,6 +270,43 @@ def draw_page_number(im: "Image.Image", label: str) -> "Image.Image":
     return im
 
 
+def _palette_text_page(pdf: pikepdf.Pdf, im: "Image.Image"):
+    """A text page with one accent colour (blue link text) on white: 16 colours (10 greys and 6 shades
+    of the accent down to white), 4 bits per pixel, losslessly compressed. A fifth of a colour JPEG's
+    size and identical to the eye. None when the page isn't like that (a photo, several colours), so it
+    stays JPEG."""
+    import numpy as np
+    a = np.asarray(im, dtype=np.int32)
+    lum = (a[..., 0] * 299 + a[..., 1] * 587 + a[..., 2] * 114) // 1000
+    if not (((lum > 40) & (lum < 215)).mean() < 0.06 and (lum >= 250).mean() > 0.6):
+        return None
+    ch = a.max(axis=2) - a.min(axis=2)
+    if ch.max() < 30:
+        return None                                   # no colour at all: the grey route handles it
+    accent = np.median(a[ch >= 0.6 * ch.max()], axis=0)
+    greys = [[v, v, v] for v in np.linspace(0, 255, 10).round().astype(int)]
+    ramp = [list((accent * t + 255 * (1 - t)).round().astype(int)) for t in (1, 0.8, 0.6, 0.42, 0.26, 0.12)]
+    pal = [int(v) for rgb in greys + ramp for v in rgb]
+    p = Image.new("P", (1, 1))
+    p.putpalette(pal + [0] * (768 - len(pal)))
+    q = im.quantize(palette=p, dither=Image.Dither.NONE)
+    idx = np.asarray(q, dtype=np.uint8)
+    back = np.asarray(pal, dtype=np.int32).reshape(16, 3)[idx]
+    colour = ch > 40
+    if colour.any() and np.abs(back[colour] - a[colour]).mean() > 8:
+        return None                                   # a second colour the palette can't hold
+    if idx.shape[1] % 2:
+        idx = np.pad(idx, ((0, 0), (0, 1)))
+    st = pikepdf.Stream(pdf, zlib.compress(((idx[:, 0::2] << 4) | idx[:, 1::2]).tobytes(), 9))
+    st.Type = pikepdf.Name.XObject
+    st.Subtype = pikepdf.Name.Image
+    st.Width, st.Height = im.width, im.height
+    st.ColorSpace = pikepdf.Array([pikepdf.Name.Indexed, pikepdf.Name.DeviceRGB, 15, pikepdf.String(bytes(pal))])
+    st.BitsPerComponent = 4
+    st.Filter = pikepdf.Name.FlateDecode
+    return st
+
+
 def _image_stream(pdf: pikepdf.Pdf, path: Path, jpeg_quality: float, page_number: str | None = None
                   ) -> tuple[pikepdf.Stream, int, int]:
     with Image.open(path) as im:
@@ -285,6 +322,10 @@ def _image_stream(pdf: pikepdf.Pdf, path: Path, jpeg_quality: float, page_number
             if max((max(p) - min(p)) for p in px) < 12:
                 im = im.convert("L")
         import numpy as np
+        if im.mode == "RGB":
+            st = _palette_text_page(pdf, im)
+            if st is not None:
+                return st, im.width, im.height
         g = np.asarray(im, dtype=np.float32) if im.mode == "L" else None
         if g is not None and ((g > 40) & (g < 215)).mean() < 0.06 and (g == 255).mean() > 0.6:
             # Text pages on a white page (a reader capture; not photographed paper, whose grey tones would
@@ -396,6 +437,7 @@ def link_target(text: str, url: str, page_index: int, page_lines: list, hubs: se
         return ("uri", url)
     t = (text or "").strip()
     if _URL.match(t):
+        t = t.rstrip(".,;:!?)\u201d\u2019\"'")    # the sentence's full stop is not part of the address
         return ("uri", t if t.lower().startswith("http") else "http://" + t)
     if _EMAIL.match(t):
         return ("uri", "mailto:" + t)
@@ -428,7 +470,23 @@ def snap_link(ln: dict, ocr: dict | None):
     x, y, w, h = ln["box"]
     cy = y + h / 2
     best = None
-    for line in ocr.get("lines", []):
+    key_digits = re.findall(r"\d+", key)
+    cands = list(ocr.get("lines", []))
+    # a heading broken with a hyphen ("CHAP-" over "TER 5") is also tried as one line spanning both
+    for a in ocr.get("lines", []):
+        ta = (a.get("text") or "").strip()
+        if ta.endswith("-") and len(ta) > 1 and ta[-2].isalpha() and a.get("box"):
+            ax, ay, aw, ah = a["box"]
+            below = [b for b in ocr.get("lines", []) if b.get("box") and ay + ah * 0.5 < b["box"][1] < ay + ah * 2.5
+                     and b["box"][0] < ax + aw and ax < b["box"][0] + b["box"][2]]
+            if below:
+                b = min(below, key=lambda l: l["box"][1])
+                bx0, by0 = min(ax, b["box"][0]), ay
+                bx1 = max(ax + aw, b["box"][0] + b["box"][2]); by1 = b["box"][1] + b["box"][3]
+                box = [bx0, by0, bx1 - bx0, by1 - by0]
+                cands.append({"text": ta[:-1] + (b.get("text") or "").strip(), "box": box,
+                              "words": [{"text": ta[:-1] + (b.get("text") or "").strip(), "box": box}]})
+    for line in cands:
         lb = line.get("box") or [0, 0, 0, 0]
         dy = abs(lb[1] + lb[3] / 2 - cy)
         if dy > max(2.5 * h, 40):
@@ -446,6 +504,8 @@ def snap_link(ln: dict, ocr: dict | None):
                     ratio = max(ratio, 0.9)
                 if ratio < 0.8:
                     continue
+                if key_digits and re.findall(r"\d+", acc) != key_digits:
+                    continue            # "chapter 5" never sits on "chapter. I" or "chapter 6"
                 score = (ratio, -dy)
                 if best is None or score > best[0]:
                     bx = [wd["box"] for wd in words[i:j + 1]]
@@ -714,12 +774,41 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     if not any(p.get("links") for p in pages):
         return None
     page_lines = []
+    page_tops = []      # the top of each page read as one run ("[book text removed] ...")
     geo = []
     for p in pages:
         ocr = p.get("ocr") or {}
         # what a page shows, for finding where a link goes: its picture text counts (a title page that
         # is an image is still the title page), though it is not part of the searchable text
-        page_lines.append({_norm_words(ln.get("text", "")) for ln in ocr.get("lines", []) + ocr.get("figure_lines", [])})
+        shown = sorted(ocr.get("lines", []) + ocr.get("figure_lines", []), key=lambda l: (l.get("box") or [0, 0])[1])
+        keys = {_norm_words(ln.get("text", "")) for ln in shown}
+        # a heading broken across lines with a hyphen ("CHAP-" / "TER 1") also reads as one line
+        for a in shown:
+            ta = (a.get("text") or "").strip()
+            if not (ta.endswith("-") and len(ta) > 1 and ta[-2].isalpha() and a.get("box")):
+                continue
+            ax, ay, aw, ah = a["box"]
+            below = [b for b in shown if b.get("box") and ay + ah * 0.5 < b["box"][1] < ay + ah * 2.5
+                     and b["box"][0] < ax + aw and ax < b["box"][0] + b["box"][2]]
+            if below:
+                b = min(below, key=lambda l: l["box"][1])
+                keys.add(_norm_words(ta[:-1] + (b.get("text") or "").strip()))
+        page_lines.append(keys)
+        run, skip = [], set()
+        for a in shown[:6]:
+            if id(a) in skip:
+                continue
+            ta = (a.get("text") or "").strip()
+            if ta.endswith("-") and len(ta) > 1 and ta[-2].isalpha() and a.get("box"):
+                ax, ay, aw, ah = a["box"]
+                below = [b for b in shown[:8] if b.get("box") and ay + ah * 0.5 < b["box"][1] < ay + ah * 2.5
+                         and b["box"][0] < ax + aw and ax < b["box"][0] + b["box"][2]]
+                if below:
+                    b = min(below, key=lambda l: l["box"][1])
+                    skip.add(id(b))
+                    ta = ta[:-1] + (b.get("text") or "").strip()
+            run.append(_norm_words(ta))
+        page_tops.append(re.sub(r"^(chapter|part|section)\s+", "", " ".join(run).strip()))
     for i, p in enumerate(pages):
         mb = [float(v) for v in pdf.pages[i].MediaBox]
         ocr = p.get("ocr") or {}
@@ -842,6 +931,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     # page; else the one page in that range whose text has the entry.
     on_hub = [k for k, e in enumerate(pending) if e[0] in hubs and (e[3] is None or e[3][0] == "page")]
     prev_t = None
+    entry_hits = {}
     for k in on_hub:
         key = _norm_words(pending[k][2])
         hits = []
@@ -849,9 +939,30 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             exact = _line_hits(key, page_lines, pending[k][0], fuzzy=False)
             close = [j for j, lines in enumerate(page_lines) if j != pending[k][0] and len(key) >= 8 and
                      any(_close(key, ln) for ln in lines)]
-            hits = sorted({j for j in exact + close if j not in hubs})
+            # a chapter opener that prints the number and the title on separate lines matches the entry
+            # read without the word "chapter" against the top of the page as one run
+            bare = re.sub(r"^(chapter|part|section)\s+", "", key)
+            # ... or by its title alone when the opener's big numeral wasn't read
+            title = re.sub(r"^\d{1,3}\s+", "", bare)
+            tops = [j for j, t in enumerate(page_tops) if j != pending[k][0] and (
+                (len(bare.split()) >= 3 and t.startswith(bare)) or (title != bare and len(title.split()) >= 2 and t.startswith(title)))
+            ] if bare != key else []
+            # "Chapter 9 Additional Tools ..." also matches a page whose heading is exactly "Chapter 9"
+            mnum = re.match(r"chapter (\d{1,3})\b", key)
+            numbered = [j for j, lines in enumerate(page_lines) if j != pending[k][0] and mnum
+                        and f"chapter {mnum.group(1)}" in lines] if mnum and key != mnum.group(0) else []
+            hits = sorted({j for j in exact + close + tops + numbered if j not in hubs})
+        entry_hits[k] = hits
+    for pos, k in enumerate(on_hub):
+        hits = entry_hits[k]
         # the same page as the previous entry is allowed (a chapter number and its title both link there)
         later = [j for j in hits if prev_t is None or j >= prev_t]
+        if later:
+            # an entry whose match jumps past where the next entry can go is the odd one out (the second
+            # line of a long title matching some later heading): leave it unlinked, keep the order
+            nxt = next((entry_hits[q] for q in on_hub[pos + 1:] if entry_hits[q]), [])
+            if any((prev_t is None or h >= prev_t) and h < later[0] for h in nxt):
+                later = []
         pending[k][3] = ("page", later[0]) if later else None
         if pending[k][3]:
             prev_t = later[0]
@@ -875,6 +986,26 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         cands = [j for j, v in scores.items() if v == best and v > 0]
         if len(cands) == 1:
             pending[k][3] = ("page", cands[0])
+    # A reference to a chapter in the text ("see Chapter 7") opens where the contents page says that
+    # chapter starts; matching "Chapter 7" on later pages can land on a notes page that lists it.
+    chap_start = {}
+    for k in on_hub:
+        tgt = pending[k][3]
+        if not tgt or tgt[0] != "page":
+            continue
+        # only an entry that says "Chapter N" (not a date like "14 April 1905" or another numbered entry)
+        m = re.match(r"\s*chapter\s+(\d{1,3})\b", pending[k][2], re.I)
+        if m and int(m.group(1)) not in chap_start:
+            chap_start[int(m.group(1))] = tgt[1]
+    for e in pending:
+        m = re.match(r"\s*chapters?\s+(\d{1,3})\b", e[2] or "", re.I)
+        n = int(m.group(1)) if m else None
+        if n is None and re.match(r"\s*chapters?\b", e[2] or "", re.I):
+            n = _chapter_number(e[2])
+        if n is not None and n in chap_start:
+            e[3] = ("page", chap_start[n])
+        elif re.fullmatch(r"\s*chapters?[\s.,;:]*", e[2] or "", re.I):
+            e[3] = None             # "this chapter": no number, nothing to resolve
     # Headings link back: the heading a contents entry points to (near the top of its page) links to the
     # start of the contents, as the book's own chapter headings do. Not added where the reader already has
     # a link on that heading.
