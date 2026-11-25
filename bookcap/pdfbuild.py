@@ -372,7 +372,9 @@ def build_searchable_pdf(out: Path, pages: list[dict], title: str, author: str, 
         if len(t) == 4:
             literal[t[0]] = t[3]
     for i, p in enumerate(pages):
-        num = literal.get(i) if (p.get("level") and not (p.get("ocr") or {}).get("picture_page")) else None
+        o = p.get("ocr") or {}
+        # not on a picture page: one the reader drew as a picture, or one with no text at all (a drawing)
+        num = literal.get(i) if (p.get("level") and not o.get("picture_page") and o.get("lines")) else None
         img, iw, ih = _image_stream(pdf, Path(p["image"]), jpeg_quality, page_number=num)
         dpi = float(p.get("dpi") or 144)
         pw, ph = iw * 72.0 / dpi, ih * 72.0 / dpi
@@ -895,8 +897,9 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 pending.append([i, cont[0], text, tgt, cont[1]])
         # blue runs the reader didn't report, in their place among the page's links (reading order)
         taken = [e[1] for e in pending if e[0] == i] + [n["box"] for n in notes if n["page"] == i]
-        if i in index:
-            # an index: every page number links to the screen where that printed page begins
+        if i in index and p.get("print_edition", True):
+            # an index: every page number links to the screen where that printed page begins (only with
+            # print-edition page numbers: an index cites printed pages, which a book without them can't place)
             for L in index_links(p, where):
                 if L["target"] is None:
                     index_unlinked += 1
@@ -1003,7 +1006,10 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         if n is None and re.match(r"\s*chapters?\b", e[2] or "", re.I):
             n = _chapter_number(e[2])
         if n is not None and n in chap_start:
-            e[3] = ("page", chap_start[n])
+            if chap_start[n] != e[0]:
+                e[3] = ("page", chap_start[n])
+            elif hubs and e[0] not in hubs:
+                e[3] = ("page", min(hubs))   # a chapter's own heading links back to the contents
         elif re.fullmatch(r"\s*chapters?[\s.,;:]*", e[2] or "", re.I):
             e[3] = None             # "this chapter": no number, nothing to resolve
     # Headings link back: the heading a contents entry points to (near the top of its page) links to the
