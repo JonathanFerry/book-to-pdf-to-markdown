@@ -484,17 +484,19 @@ class Pipeline:
             hl["undone"].append(seq)
             hl.setdefault("check_failed", []).append(seq)
             return
-        # nothing lost, extra is fine (removing the yellow can let OCR read more): the share of the
-        # original's characters that reappear in the cleaned page's OCR
-        sm = difflib.SequenceMatcher(None, " ".join(a), " ".join(c), autojunk=False)
-        agree = sum(b.size for b in sm.get_matching_blocks()) / max(1, len(" ".join(a)))
-        # damage check only: no line or word may disappear (OCR noise flips the odd letter either way, so
-        # wording isn't compared letter by letter; the searchable text comes from the original anyway)
-        # every real line (3+ words) of the original must still be there; a stray fragment OCR reads on
-        # one version only ("ic.") doesn't count
+        # nothing lost, extra is fine (removing the yellow can let OCR read more), in any order: each line
+        # of the original, letters and digits only, must be in the cleaned page's text (a line may have
+        # merged with the next one)
+        def letters(t):
+            return re.sub(r"[^a-z0-9]", "", t.lower())
+        whole = letters(" ".join(c))
+        cl = [letters(x) for x in c]
+
         def found(line):
-            return any(line in x or difflib.SequenceMatcher(None, line, x, autojunk=False).ratio() >= 0.8 for x in c)
+            k = letters(line)
+            return not k or k in whole or any(difflib.SequenceMatcher(None, k, y, autojunk=False).ratio() >= 0.8 for y in cl)
         missing = [x for x in a if len(x.split()) >= 3 and not found(x)]
+        agree = sum(len(letters(x)) for x in a if found(x)) / max(1, sum(len(letters(x)) for x in a))
         ok = not missing and agree >= 0.95
         if ok:
             os.replace(tmp, dst)
