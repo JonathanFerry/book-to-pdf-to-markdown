@@ -562,95 +562,29 @@ SOFT_EDGES = 1.3
 _COMMON = set("a an and are as at be but by for from has have he her his i in is it its me my no not of on or our she so that the their them they this to us was we were what when which who will with you your".split())
 
 
-def separate_figure_text(ocr: dict, reader_text: list[str], image_path) -> int:
-    """Words printed inside a picture (a book cover, a diagram's labels, a logo) are not the book's text:
-    the reader's own text for the page never contains them. An OCR line is moved out of `lines` into
-    `figure_lines` (so the PDF's text layer, the source text and links leave it out; the picture keeps
-    it) when
-      - its words are not in the reader's text for the page (< 60% found), and
-      - it sits on or next to non-text ink (a photo, the strokes of a diagram), or is itself drawn in
-        soft greys with no solid black (words inside a scaled picture such as a logo).
-    The second test keeps real text the reader's text happens to lack. Independently of the reader's
-    text, a line whose letters have soft edges (edge_softness) is part of a picture, and a page where
-    most lines do is a picture page (a cover, an image title page, an advertisement): all of its lines
-    move. Returns the number moved."""
+def separate_figure_text(ocr: dict, reader_text: list[str] | None, image_path) -> int:
+    """Words that are part of a picture (a book cover, a worksheet or diagram stored as an image, a logo,
+    an advertisement) are not the book's text. On a reader capture the reader draws its own text crisp,
+    while words inside a picture scaled into the page have soft edges (edge_softness): a line whose letters
+    are soft moves from `lines` to `figure_lines`, so the PDF's text layer, the source text and links
+    leave it out (the picture keeps it, and its write-up stands in for it). A crisp line always stays,
+    even on a page that is mostly a picture (a figure's caption, a heading in a shaded box). A page where
+    most lines are soft is marked `picture_page`. Only for reader captures: a scanned page is soft
+    everywhere. `reader_text` is not needed (kept for callers). Returns the number moved."""
     import numpy as np
     from PIL import Image
-    from .analysis import find_figures
     lines = ocr.get("lines", [])
     with Image.open(image_path) as im:
-        rgb = np.asarray(im.convert("RGB")).astype(np.int32)
-    arr = (rgb[..., 0] * 299 + rgb[..., 1] * 587 + rgb[..., 2] * 114) // 1000
-    chroma = rgb.max(axis=2) - rgb.min(axis=2)
-    W, H = float(ocr.get("width") or arr.shape[1]), float(ocr.get("height") or arr.shape[0])
-    sx, sy = arr.shape[1] / W, arr.shape[0] / H
-    # 1. words drawn as part of a picture have soft edges; a page where most lines do is a picture page
-    soft = {id(l): edge_softness(arr, l["box"], sx, sy) for l in lines if l.get("box")}
+        gray = np.asarray(im.convert("L")).astype(np.int32)
+    W, H = float(ocr.get("width") or gray.shape[1]), float(ocr.get("height") or gray.shape[0])
+    sx, sy = gray.shape[1] / W, gray.shape[0] / H
+    soft = {id(l): edge_softness(gray, l["box"], sx, sy) for l in lines if l.get("box")}
     measured = [v for v in soft.values() if v is not None]
     picture_page = bool(measured) and sorted(measured)[len(measured) // 2] >= SOFT_EDGES
-    moved = [l for l in lines if l.get("box") and (picture_page or (soft.get(id(l)) or 0) >= SOFT_EDGES)]
     if picture_page:
         ocr["picture_page"] = True
-    if not reader_text:
-        if moved:
-            ids = {id(l) for l in moved}
-            ocr["lines"] = [l for l in lines if id(l) not in ids]
-            ocr.setdefault("figure_lines", []).extend(moved)
-        return len(moved)
-    joined = " ".join(reader_text).translate(_LOOKALIKE).lower()
-    vocab = set(re.findall(r"[a-z0-9]{2,}", joined))
-    letters = re.sub(r"[^a-z0-9]", "", joined)
-
-    def in_reader(line) -> bool:
-        toks = re.findall(r"[a-z0-9]{2,}", (line.get("text") or "").translate(_LOOKALIKE).lower())
-        if not toks:
-            return True                          # punctuation, single characters: not for this rule
-        content = [t for t in toks if t not in _COMMON]
-        toks = content or toks                   # "The Freedom Of": "the" and "of" prove nothing
-        found = sum(1 for t in toks if t in vocab or t in letters)
-        return found / len(toks) >= 0.6
-
-    rwords = re.findall(r"[a-z0-9]+", joined)
-
-    def phrase_in_reader(line) -> bool:
-        """The line's words, in order, appear in the reader's text (a near match allows OCR slips)."""
-        from difflib import SequenceMatcher
-        lw = re.findall(r"[a-z0-9]+", (line.get("text") or "").translate(_LOOKALIKE).lower())
-        if not lw:
-            return True
-        n = len(lw)
-        for i in range(0, max(1, len(rwords) - n + 1)):
-            if SequenceMatcher(None, lw, rwords[i:i + n]).ratio() >= 0.85:
-                return True
-        return False
-
-    figs = None
-    for l in lines:
-        if not l.get("box") or any(l is m for m in moved):
-            continue
-        x, y, w, h = l["box"]
-        win = (slice(max(0, int(y * sy)), int((y + h) * sy)), slice(max(0, int(x * sx)), int((x + w) * sx)))
-        r, c = arr[win], chroma[win]
-        inked = r < 215
-        # type drawn by the reader has solid black in its strokes (12-28% of a line's box); words that are
-        # part of a scaled picture (a logo, a photographed cover) are all soft greys. Coloured type (an
-        # orange or blue link) has no black either, so only grey lines count. A soft grey line stays only
-        # if the reader's text has it as a phrase (its words alone may also be in the text nearby).
-        if r.size and inked.any() and (r <= 40).mean() < 0.02 and c[inked].mean() < 25:
-            if not phrase_in_reader(l):
-                moved.append(l)
-            continue
-        if in_reader(l):
-            continue
-        if figs is None:
-            # non-text ink only: every OCR line's box is masked, so a figure is never made of the words
-            figs = find_figures(arr, lines, W, H, min_frac=0.003)
-        m = h * 1.5
-        for f in figs:
-            fx, fy, fw, fh = f["bbox"]
-            if x < fx + fw + m and fx - m < x + w and y < fy + fh + m and fy - m < y + h:
-                moved.append(l)
-                break
+    moved = [l for l in lines if l.get("box") and (
+        (soft.get(id(l)) or 0) >= SOFT_EDGES or (picture_page and soft.get(id(l)) is None))]
     if moved:
         ids = {id(l) for l in moved}
         ocr["lines"] = [l for l in lines if id(l) not in ids]

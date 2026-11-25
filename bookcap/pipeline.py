@@ -451,7 +451,8 @@ class Pipeline:
     def _clean_highlights(self, dst: Path, seq: int, hl: dict, reader_text: list[str] | None = None) -> None:
         """Remove the reader's highlight fill from one page image (imaging.remove_highlight_tint), keeping
         it only if nothing was lost: every line of 3+ words in the original's OCR must be found in the
-        cleaned page's OCR, and the two must agree on >= 98% of characters. The searchable text is read from the original capture
+        cleaned page's OCR (possibly inside a longer line), and >= 95% of the original's characters must
+        reappear; text the cleaned page adds (once the yellow is gone) is fine. The searchable text is read from the original capture
         (kept in pages/highlighted/), so cleaning changes only the picture."""
         import difflib
         with imaging.Image.open(dst) as im:
@@ -483,19 +484,24 @@ class Pipeline:
             hl["undone"].append(seq)
             hl.setdefault("check_failed", []).append(seq)
             return
-        agree = difflib.SequenceMatcher(None, " ".join(a), " ".join(c), autojunk=False).ratio()
+        # nothing lost, extra is fine (removing the yellow can let OCR read more): the share of the
+        # original's characters that reappear in the cleaned page's OCR
+        sm = difflib.SequenceMatcher(None, " ".join(a), " ".join(c), autojunk=False)
+        agree = sum(b.size for b in sm.get_matching_blocks()) / max(1, len(" ".join(a)))
         # damage check only: no line or word may disappear (OCR noise flips the odd letter either way, so
         # wording isn't compared letter by letter; the searchable text comes from the original anyway)
         # every real line (3+ words) of the original must still be there; a stray fragment OCR reads on
         # one version only ("ic.") doesn't count
         def found(line):
-            return any(difflib.SequenceMatcher(None, line, x, autojunk=False).ratio() >= 0.8 for x in c)
+            return any(line in x or difflib.SequenceMatcher(None, line, x, autojunk=False).ratio() >= 0.8 for x in c)
         missing = [x for x in a if len(x.split()) >= 3 and not found(x)]
-        ok = not missing and agree >= 0.98
+        ok = not missing and agree >= 0.95
         if ok:
             os.replace(tmp, dst)
             hl["cleaned"].append(seq)
-            hl.setdefault("ocr_image", {})[str(seq)] = self.rel(orig)
+            # the cleaned page passed the check (it reads everything the original did, often more: the
+            # yellow can hide words from OCR), so the searchable text is read from it; the original stays
+            # in pages/highlighted/
         else:
             tmp.unlink(missing_ok=True)
             hl["undone"].append(seq)
