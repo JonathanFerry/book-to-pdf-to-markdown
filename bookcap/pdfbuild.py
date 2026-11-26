@@ -769,6 +769,63 @@ def _overlap(a, b) -> float:
     return inter / max(1.0, min(a[2] * a[3], b[2] * b[3]))
 
 
+_LABEL = re.compile(r"^\s*(figure|worksheet|table|form|exhibit|box)s?\s+((?:\d{1,3}|[IVX]{1,4})(?:\.\d{1,3})?)\b(.*)$", re.I)
+
+
+def caption_pages(pages: list[dict]) -> dict:
+    """(kind, number) -> (page index, line box) of a numbered item's caption: a line that is just
+    "Worksheet 1.1", or "Table 2.1" followed by a capitalised title. A sentence that starts with the label
+    ("[book text removed] ...) is") is a reference, not a caption."""
+    out = {}
+    for i, p in enumerate(pages):
+        ocr = p.get("ocr") or {}
+        for line in sorted(ocr.get("lines", []) + ocr.get("figure_lines", []), key=lambda l: (l.get("box") or [0, 0])[1]):
+            m = _LABEL.match(line.get("text") or "")
+            if not m or not line.get("box"):
+                continue
+            rest = m.group(3).strip()
+            words = re.findall(r"[A-Za-z][\w'-]*", rest)
+            small = {"a", "an", "and", "the", "of", "for", "to", "in", "on", "or", "with", "your", "my", "vs"}
+            titled = rest[:1].isupper() and all(w[0].isupper() or w.lower() in small for w in words)
+            # "FIGURE 1.1. Perceived causes ...": a label set in capitals is a caption whatever follows
+            shouty = m.group(1).isupper() and len(m.group(1)) > 1 and (not rest or rest[:1] in ".:" or rest[:1].isupper())
+            if (not rest or titled or shouty) and (m.group(1).lower(), m.group(2).upper()) not in out:
+                out[(m.group(1).lower(), m.group(2).upper())] = (i, list(line["box"]))
+    return out
+
+
+def label_targets(pending: list, captions: dict) -> None:
+    """A reference to a numbered worksheet, figure or table opens its caption's page at the caption, the
+    same page included. Also read: a run broken at a line end ("Work-" / "sheet 2.4", "Table" / "2.1") and
+    a bare number after a labelled run on the same line ("Worksheets 2.1 - 2.3": the 2.3 is Worksheet 2.3)."""
+    last = None             # (page, y, kind) of the previous labelled reference
+    k = 0
+    while k < len(pending):
+        e = pending[k]
+        t = (e[2] or "").strip().lstrip("(").rstrip(".,;:)")
+        group = [e]
+        m = _LABEL.match(t)
+        nxt = pending[k + 1] if k + 1 < len(pending) and pending[k + 1][0] == e[0] else None
+        if not m and nxt is not None and re.fullmatch(r"[A-Za-z]+-?", t):
+            joined = (t[:-1] if t.endswith("-") else t + " ") + (nxt[2] or "").strip().lstrip("(").rstrip(".,;:)")
+            m = _LABEL.match(joined)
+            if m:
+                group.append(nxt)
+        kind = num = None
+        if m:
+            kind, num = m.group(1).lower(), m.group(2).upper()
+        elif re.fullmatch(r"\d{1,3}\.\d{1,3}", t) and last and last[0] == e[0] and abs(e[1][1] - last[1]) < 3 * max(e[1][3], 1):
+            kind, num = last[2], t
+        if kind:
+            last = (e[0], e[1][1], kind)
+            # OCR drops the dot now and then ("Figure 71" for Figure 7.1)
+            hit = captions.get((kind, num)) or captions.get((kind, num.replace(".", "")))
+            if hit and not (hit[0] == e[0] and _overlap(e[1], hit[1]) > 0.3):
+                for g in group:
+                    g[3] = ("page", hit[0], hit[1][1])
+        k += len(group)
+
+
 def add_links(pdf, pages: list[dict]) -> dict | None:
     """Link annotations for the links recorded on each page, placed on the OCR words they cover.
     Numbered links are notes: each is paired with its in-text reference (which a reader like Apple
@@ -857,9 +914,14 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             except Exception:
                 extra[i] = []
     index = index_pages(pages)
+    def _entry_like(t: str) -> bool:
+        # a contents entry, not a note number, a "see Worksheet 2.1" / "chapter 5" reference or an address
+        t = (t or "").strip()
+        return not (_NOTE_NUM.match(t) or _LABEL.match(t) or _chapter_number(t.rstrip(".,;:)")) is not None
+                    or re.fullmatch(r"[\d.,;:()\s\u2013-]+", t) or _URL.match(t) or _EMAIL.match(t))
     hubs = {i for i, p in enumerate(pages) if i not in index and
-            max(sum(1 for ln in (p.get("links") or []) if not _NOTE_NUM.match((ln.get("text") or "").strip())),
-                len(extra.get(i, []))) >= 5}
+            max(sum(1 for ln in (p.get("links") or []) if _entry_like(ln.get("text"))),
+                sum(1 for r in extra.get(i, []) if _entry_like(r["text"]))) >= 5}
     where = print_page_screens([p.get("print_label") for p in pages]) if index else {}
     index_unlinked = 0
     pending: list[list] = []            # [page, box, text, target or None] in reading order
@@ -1012,6 +1074,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 e[3] = ("page", min(hubs))   # a chapter's own heading links back to the contents
         elif re.fullmatch(r"\s*chapters?[\s.,;:]*", e[2] or "", re.I):
             e[3] = None             # "this chapter": no number, nothing to resolve
+    label_targets(pending, caption_pages(pages))
     # Headings link back: the heading a contents entry points to (near the top of its page) links to the
     # start of the contents, as the book's own chapter headings do. Not added where the reader already has
     # a link on that heading.
@@ -1034,7 +1097,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         if not tgt:
             unresolved.append(shown[:60])
             continue
-        add(i, box, shown, tgt, meaning=text)
+        add(i, box, shown, tgt[:2], dest_y=tgt[2] if len(tgt) > 2 else None, meaning=text)
 
     notes.sort(key=lambda n: (n["page"], n["line"]))
     refs = (_ax_ref_candidates(pages) if any(p.get("page_text") for p in pages) else _ref_candidates(pages)) if notes else []
