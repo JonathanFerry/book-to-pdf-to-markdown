@@ -77,6 +77,22 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
         if m and isinstance(e["target"], int) and e["page"] in hubs:
             toc_chapter.setdefault(int(m.group(1)), e["target"])
 
+    # numbered worksheets, figures and tables: the caption each one opens ("Worksheet 1.1", "FIGURE 2.4. ...")
+    from .pdfbuild import caption_pages, _LABEL
+    cap_at: dict[int, set] = {}
+    for (kind, num), (pi, _box) in caption_pages(pages).items():
+        cap_at.setdefault(pi + 1, set()).update({(kind, num), (None, num)})
+
+    def labelled(t):
+        """(kind, number) a reference names, kind None for the bare "2.3" of "Worksheets 2.1 - 2.3"."""
+        t = (t or "").strip().lstrip("(").rstrip(".,;:)")
+        m = _LABEL.match(t)
+        if m:
+            return m.group(1).lower(), m.group(2).upper()
+        if re.fullmatch(r"\d{1,3}\.\d{1,3}", t):
+            return None, t
+        return None
+
     def bad(e, why):
         problems.append(f"p. {e['page']}: '{(e['text'] or '')[:40]}' {why}")
 
@@ -100,6 +116,12 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
             kinds["note"] = kinds.get("note", 0) + 1
             if tgt == src:
                 bad(e, "points at its own page")
+        elif labelled(t) and (labelled(t)[0] or any((None, labelled(t)[1]) in v for v in cap_at.values())):
+            kinds["figure/table"] = kinds.get("figure/table", 0) + 1
+            kind, num = labelled(t)
+            have = cap_at.get(tgt, set())
+            if (kind, num) not in have and (kind, num.replace(".", "")) not in have:
+                bad(e, f"opens p. {tgt}, which doesn't show {(kind or '').title()} {num}".replace("  ", " "))
         elif src in hubs:
             kinds["contents"] = kinds.get("contents", 0) + 1
             mm = re.match(r"\s*chapters?\s+(\d{1,3})\b", t, re.I)
