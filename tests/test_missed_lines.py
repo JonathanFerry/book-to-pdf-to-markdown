@@ -80,6 +80,30 @@ class FigureText(unittest.TestCase):
         self.assertEqual([l["text"] for l in ocr["figure_lines"]], ["BOOK COVER TITLE"])
         self.assertIn("A caption next to the photo", [l["text"] for l in ocr["lines"]])
 
+    def test_crisp_words_on_a_cover_panel_go_with_the_picture(self):
+        from PIL import ImageFilter
+        im = Image.new("L", (400, 400), 255)
+        d = ImageDraw.Draw(im)
+        d.rectangle((20, 20, 380, 380), fill=110)            # a cover filling the page ...
+        for y in (60, 120, 180):
+            d.rectangle((40, y, 360, y + 20), fill=10)       # ... its title and author, scaled: soft
+        im = im.filter(ImageFilter.GaussianBlur(3))
+        d = ImageDraw.Draw(im)
+        d.rectangle((40, 250, 300, 262), fill=210)           # a small crisp subtitle on the panel
+        d.rectangle((40, 392, 300, 399), fill=0)             # a crisp line on the paper
+        ocr = {"width": 400, "height": 400, "lines": [
+            {"text": "TITLE", "box": [35, 55, 330, 30]}, {"text": "SUBTITLE", "box": [35, 115, 330, 30]},
+            {"text": "AUTHOR", "box": [35, 175, 330, 30]},
+            {"text": "A Cognitive-Behavioral Approach", "box": [35, 245, 270, 22]},
+            {"text": "on the paper", "box": [35, 386, 270, 14]}]}
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "p.png"
+            im.save(p)
+            ocrfix.separate_figure_text(ocr, [], p)
+        self.assertTrue(ocr.get("picture_page"))
+        self.assertIn("A Cognitive-Behavioral Approach", [l["text"] for l in ocr["figure_lines"]])
+        self.assertEqual([l["text"] for l in ocr["lines"]], ["on the paper"])
+
     def test_without_reader_text_crisp_type_stays_and_a_picture_page_goes(self):
         with tempfile.TemporaryDirectory() as td:
             crisp = Image.new("L", (400, 200), 255)

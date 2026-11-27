@@ -580,6 +580,9 @@ class Pipeline:
                 missed_pages.append(e["index"])
         st["missed_lines_recovered"] = missed
         st["missed_lines_pages"] = missed_pages
+        # list numbers, bullets and blanks OCR left off the start of a line
+        st["line_starts_attached"] = sum(ocrfix.attach_line_starts(d, self.absp(e.get("ocr_image") or e["image"]))
+                                         for e, d in zip(todo, datas))
         st["ink_bands_unread"] = unread
         # words printed inside pictures (covers, diagram labels, logos) leave the searchable text; the
         # picture keeps them and its description (review queue) stands in for them in the source text
