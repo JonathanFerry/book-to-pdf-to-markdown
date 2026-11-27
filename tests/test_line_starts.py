@@ -81,7 +81,8 @@ class Baselines(unittest.TestCase):
     def test_baseline_from_ink_not_box(self):
         im = Image.new("L", (600, 200), 255)
         d = ImageDraw.Draw(im)
-        d.rectangle((20, 60, 400, 80), fill=0)            # small letters: x-height 20, baseline at 80
+        for x in range(20, 400, 12):
+            d.rectangle((x, 60, x + 5, 80), fill=0)       # small letters: x-height 20, baseline at 80
         for x in range(30, 390, 40):
             d.rectangle((x, 45, x + 3, 60), fill=0)       # ascenders
         d.rectangle((200, 80, 204, 90), fill=0)           # one descender
@@ -92,3 +93,35 @@ class Baselines(unittest.TestCase):
             self.assertEqual(ocrfix.measure_baselines(ocr, p), 1)
         self.assertAlmostEqual(ocr["lines"][0]["baseline"], 81, delta=1.5)
         self.assertAlmostEqual(ocr["lines"][0]["x_height"], 21, delta=2)
+
+
+class Blanks(unittest.TestCase):
+    def test_blank_in_running_text_and_a_scale(self):
+        im = Image.new("L", (800, 400), 255)
+        d = ImageDraw.Draw(im)
+        def word(x, y, w):
+            for xx in range(x, x + w, 9):
+                d.rectangle((xx, y, xx + 4, y + 20), fill=0)
+        lines = []
+        for i, y in enumerate((40, 100, 160)):
+            ws = []
+            for j, x in enumerate((40, 140, 240)):
+                word(x, y, 80); ws.append({"text": f"w{i}{j}", "box": [x, y - 8, 80, 30]})
+            lines.append({"text": " ".join(w["text"] for w in ws), "box": [40, y - 8, 280, 30], "words": ws,
+                          "baseline": y + 21, "x_height": 20})
+        d.rectangle((330, 159 + 20, 480, 161 + 20), fill=0)          # a blank after the second row's words
+        for k, x in enumerate((60, 160, 260, 360)):                    # a scale: four bars with ticks
+            d.rectangle((x, 248, x + 90, 250), fill=0)
+            d.line((x + 95, 250, x + 100, 238), fill=0, width=2)
+        ocr = {"width": 800, "height": 400, "lines": lines + [
+            {"text": "a long line of running words here for context", "box": [40, 292, 600, 30],
+             "words": [{"text": t, "box": [40 + 70 * i, 292, 60, 30]} for i, t in
+                       enumerate("a long line of running words here".split())]}]}
+        word(40, 300, 600)
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "p.png"
+            im.save(p)
+            n = ocrfix.attach_blanks(ocr, p)
+        texts = [l["text"] for l in ocr["lines"]]
+        self.assertTrue(any(t.startswith("w20 w21 w22 __") for t in texts), texts)
+        self.assertTrue(any(t.count("/") == 3 and set(t) <= {"_", "/"} for t in texts), texts)
