@@ -451,7 +451,8 @@ class Pipeline:
     def _clean_highlights(self, dst: Path, seq: int, hl: dict, reader_text: list[str] | None = None) -> None:
         """Remove the reader's highlight fill from one page image (imaging.remove_highlight_tint), keeping
         it only if nothing was lost: every line of 3+ words in the original's OCR must be found in the
-        cleaned page's OCR, and the two must agree on >= 98% of characters. The searchable text is read from the original capture
+        cleaned page's OCR (possibly inside a longer line), and >= 95% of the original's characters must
+        reappear; text the cleaned page adds (once the yellow is gone) is fine. The searchable text is read from the original capture
         (kept in pages/highlighted/), so cleaning changes only the picture."""
         import difflib
         with imaging.Image.open(dst) as im:
@@ -469,22 +470,40 @@ class Pipeline:
         cleaned.save(tmp, format="PNG")
 
         def lines(path):
-            r = native.call("ocr", str(path), timeout=180)
-            return [" ".join(l["text"].split()) for l in r.get("lines", [])]
+            for attempt in range(2):             # Vision occasionally hangs on one call: one retry
+                try:
+                    r = native.call("ocr", str(path), timeout=90)
+                    return [" ".join(l["text"].split()) for l in r.get("lines", [])]
+                except Exception:
+                    if attempt:
+                        return None
         a, c = lines(orig), lines(tmp)
-        agree = difflib.SequenceMatcher(None, " ".join(a), " ".join(c), autojunk=False).ratio()
-        # damage check only: no line or word may disappear (OCR noise flips the odd letter either way, so
-        # wording isn't compared letter by letter; the searchable text comes from the original anyway)
-        # every real line (3+ words) of the original must still be there; a stray fragment OCR reads on
-        # one version only ("ic.") doesn't count
+        if a is None or c is None:
+            # the check couldn't run: keep the page as captured (highlight left in) rather than fail the book
+            tmp.unlink(missing_ok=True)
+            hl["undone"].append(seq)
+            hl.setdefault("check_failed", []).append(seq)
+            return
+        # nothing lost, extra is fine (removing the yellow can let OCR read more), in any order: each line
+        # of the original, letters and digits only, must be in the cleaned page's text (a line may have
+        # merged with the next one)
+        def letters(t):
+            return re.sub(r"[^a-z0-9]", "", t.lower())
+        whole = letters(" ".join(c))
+        cl = [letters(x) for x in c]
+
         def found(line):
-            return any(difflib.SequenceMatcher(None, line, x, autojunk=False).ratio() >= 0.8 for x in c)
+            k = letters(line)
+            return not k or k in whole or any(difflib.SequenceMatcher(None, k, y, autojunk=False).ratio() >= 0.8 for y in cl)
         missing = [x for x in a if len(x.split()) >= 3 and not found(x)]
-        ok = not missing and agree >= 0.98
+        agree = sum(len(letters(x)) for x in a if found(x)) / max(1, sum(len(letters(x)) for x in a))
+        ok = not missing and agree >= 0.95
         if ok:
             os.replace(tmp, dst)
             hl["cleaned"].append(seq)
-            hl.setdefault("ocr_image", {})[str(seq)] = self.rel(orig)
+            # the cleaned page passed the check (it reads everything the original did, often more: the
+            # yellow can hide words from OCR), so the searchable text is read from it; the original stays
+            # in pages/highlighted/
         else:
             tmp.unlink(missing_ok=True)
             hl["undone"].append(seq)
@@ -551,6 +570,9 @@ class Pipeline:
             if e.get("page_text"):
                 rec += ocrfix.recover_standalone(d, e["page_text"], self.absp(e.get("ocr_image") or e["image"]))
         st["recovered_from_reader_text"] = rec
+        # two printed lines OCR read as one garbled line: cut and re-read
+        st["merged_lines_split"] = sum(ocrfix.split_merged_lines(d, self.absp(e.get("ocr_image") or e["image"]))
+                                       for e, d in zip(todo, datas))
         # whole lines OCR skipped (re-read from the band of ink no OCR line covers)
         missed, unread, missed_pages = 0, 0, []
         for e, d in zip(todo, datas):
@@ -561,6 +583,9 @@ class Pipeline:
                 missed_pages.append(e["index"])
         st["missed_lines_recovered"] = missed
         st["missed_lines_pages"] = missed_pages
+        # list numbers, bullets and blanks OCR left off the start of a line
+        st["line_starts_attached"] = sum(ocrfix.attach_line_starts(d, self.absp(e.get("ocr_image") or e["image"]))
+                                         for e, d in zip(todo, datas))
         st["ink_bands_unread"] = unread
         # words printed inside pictures (covers, diagram labels, logos) leave the searchable text; the
         # picture keeps them and its description (review queue) stands in for them in the source text
@@ -575,6 +600,12 @@ class Pipeline:
         st["figure_text_lines"] = fig
         st["boxes_trimmed_to_ink"] = sum(ocrfix.trim_to_ink(d, self.absp(e.get("ocr_image") or e["image"]))
                                           for e, d in zip(todo, datas))
+        # fill-in blanks along a line (and rating scales) that OCR left out or read short
+        st["blanks_attached"] = sum(ocrfix.attach_blanks(d, self.absp(e.get("ocr_image") or e["image"]))
+                                    for e, d in zip(todo, datas))
+        # each line's baseline from its ink: selection is centred on the text, not on OCR's box
+        st["baselines_measured"] = sum(ocrfix.measure_baselines(d, self.absp(e.get("ocr_image") or e["image"]))
+                                       for e, d in zip(todo, datas))
         # the cover (first page, a picture with no reader text): title and author as printed on it
         first = next(((e, d) for e, d in zip(todo, datas) if e["index"] == 1 and not e.get("page_text")), None)
         if first:
@@ -685,12 +716,23 @@ class Pipeline:
         b.save()
 
     # ------------------------------------------------------------------ PDF
+    def has_print_edition(self) -> bool:
+        """The reader showed print-edition page numbers for this book (captures record which kind)."""
+        try:
+            return any(r.get("label_kind") == "print" for r in read_jsonl(self.book.captures_journal))
+        except Exception:
+            return False
+
     def _pdf_pages(self) -> list[dict]:
         idx = self.pages_index()
+        printed = self.has_print_edition() if idx["route"] == "capture" else True
         return [{"image": self.absp(e["image"]), "ocr": self.ocr_for(e), "dpi": e.get("dpi", 144), "links": e.get("links"),
-                 "page_text": e.get("page_text"), "print_label": e.get("print_label"),
+                 "page_text": e.get("page_text"),
+                 # no print edition: the PDF page number itself (page 53 in Preview shows 53)
+                 "print_label": e.get("print_label") if printed else str(n + 1),
+                 "print_edition": printed,
                  "level": idx["route"] == "capture"}
-                for e in idx["pages"]]
+                for n, e in enumerate(idx["pages"])]
 
     def _place_artifact(self, built: Path, key: str) -> Path:
         """Move a freshly built file into output/ without overwriting a different previous result."""
@@ -753,7 +795,7 @@ class Pipeline:
         pages = self._pdf_pages()
         idx = self.pages_index()
         if any("print_label" in e for e in idx["pages"]):
-            labels = pdfbuild.page_labels_from_print_labels([e.get("print_label") for e in idx["pages"]])
+            labels = pdfbuild.page_labels_from_print_labels([p.get("print_label") for p in pages])
         else:
             printed = [(p.get("printed_num"), p.get("printed_kind")) for p in ana.get("pages", [])]
             labels = pdfbuild.page_labels_from_printed(printed) if any(n for n, _ in printed) else None

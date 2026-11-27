@@ -61,11 +61,16 @@ class Highlights(unittest.TestCase):
         self.assertIn("other colours", st["left"][0]["reason"])
         self.assertTrue((out == a).all())
 
-    def test_shaded_table_under_highlight_left_alone(self):
+    def test_grey_shading_under_highlight_comes_back_grey(self):
+        # a grey-shaded table cell under the highlight is the grey times the highlight colour: it is
+        # divided back out, and the shading returns as an even grey (not white, not left yellow)
         a = page(); fill(a, 100, 60, 600, YELLOW); fill(a, 100, 300, 600, (200, 180, 60))   # shading x highlight
         text_line(a, 100, 60, 600)
         out, st = self.clean(a)
-        self.assertEqual(st["bands"], 0)
+        self.assertEqual(st["bands"], 1)
+        cell = out[110, 400].astype(int)
+        self.assertLess(cell.max() - cell.min(), 6)
+        self.assertTrue(195 < cell.mean() < 215)
 
     def test_blue_heading_is_not_a_highlight(self):
         a = page(); text_line(a, 40, 200, 700, (30, 60, 240))
