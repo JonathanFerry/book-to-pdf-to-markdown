@@ -570,6 +570,9 @@ class Pipeline:
             if e.get("page_text"):
                 rec += ocrfix.recover_standalone(d, e["page_text"], self.absp(e.get("ocr_image") or e["image"]))
         st["recovered_from_reader_text"] = rec
+        # two printed lines OCR read as one garbled line: cut and re-read
+        st["merged_lines_split"] = sum(ocrfix.split_merged_lines(d, self.absp(e.get("ocr_image") or e["image"]))
+                                       for e, d in zip(todo, datas))
         # whole lines OCR skipped (re-read from the band of ink no OCR line covers)
         missed, unread, missed_pages = 0, 0, []
         for e, d in zip(todo, datas):
@@ -597,6 +600,9 @@ class Pipeline:
         st["figure_text_lines"] = fig
         st["boxes_trimmed_to_ink"] = sum(ocrfix.trim_to_ink(d, self.absp(e.get("ocr_image") or e["image"]))
                                           for e, d in zip(todo, datas))
+        # fill-in blanks along a line (and rating scales) that OCR left out or read short
+        st["blanks_attached"] = sum(ocrfix.attach_blanks(d, self.absp(e.get("ocr_image") or e["image"]))
+                                    for e, d in zip(todo, datas))
         # each line's baseline from its ink: selection is centred on the text, not on OCR's box
         st["baselines_measured"] = sum(ocrfix.measure_baselines(d, self.absp(e.get("ocr_image") or e["image"]))
                                        for e, d in zip(todo, datas))
