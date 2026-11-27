@@ -100,6 +100,15 @@ def _hex(text: str) -> str:
     return "<" + "".join(out) + ">"
 
 
+def _text_centre(l: dict) -> float:
+    """The middle of a line's letters, from the tops of its capitals to the bottoms of its descenders:
+    half an x-height above the measured baseline (capitals stand about 1.45 x-heights above it, descenders
+    reach about 0.45 below). Without a measured baseline, the middle of the OCR box."""
+    if l.get("baseline") is not None and l.get("x_height"):
+        return l["baseline"] - 0.5 * l["x_height"]
+    return l["box"][1] + l["box"][3] / 2.0
+
+
 def _paragraph_grid(lines: list, med: float) -> dict:
     """Even selection for runs of body lines: lines that follow one another at the page's usual
     spacing are put on a straight, evenly spaced grid (a least-squares fit of their centres), all at the
@@ -111,7 +120,7 @@ def _paragraph_grid(lines: list, med: float) -> dict:
     if len(body) < 3:
         return {}
     body.sort(key=lambda l: l["box"][1])
-    centres = [l["box"][1] + l["box"][3] / 2.0 for l in body]
+    centres = [_text_centre(l) for l in body]
     gaps = sorted(b - a for a, b in zip(centres, centres[1:]) if b > a)
     if not gaps:
         return {}
@@ -120,12 +129,10 @@ def _paragraph_grid(lines: list, med: float) -> dict:
     # reaches into the next line) belongs to the paragraph too, so it gets the same band
     tall = [l for l in lines if l.get("box") and 1.5 * med < l["box"][3] <= 2.2 * med]
     if tall:
-        def c_of(l):
-            return l["box"][1] + l["box"][3] / 2.0
-        add = [t for t in tall if any(0.75 * pitch <= abs(c_of(t) - c) <= 1.35 * pitch for c in centres)]
+        add = [t for t in tall if any(0.75 * pitch <= abs(_text_centre(t) - c) <= 1.35 * pitch for c in centres)]
         if add:
             body = sorted(body + add, key=lambda l: l["box"][1])
-            centres = [l["box"][1] + l["box"][3] / 2.0 for l in body]
+            centres = [_text_centre(l) for l in body]
     runs, cur = [], [0]
     for k in range(1, len(body)):
         g = centres[k] - centres[k - 1]
@@ -215,7 +222,9 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
             if id(line) in grid:
                 top, hgt, left = grid[id(line)]
             elif level and med and 0.7 * med <= hgt <= 1.5 * med:
-                top, hgt = lb[1] + (lb[3] - med) / 2.0, med
+                top, hgt = _text_centre(line) - med / 2.0, med
+            elif level and line.get("baseline") is not None:
+                top = _text_centre(line) - hgt / 2.0
             fs = max(1.0, hgt * sy)
             ox = left * sx
             oy = page_h - (top + hgt) * sy + lift_k * fs
@@ -247,11 +256,74 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
     return "\n".join(ops) + "\n", nwords
 
 
-def _image_stream(pdf: pikepdf.Pdf, path: Path, jpeg_quality: float) -> tuple[pikepdf.Stream, int, int]:
+# The page number as Apple Books draws it in its footer, measured on 1488x1926 captures (2x): San
+# Francisco at weight 590, small optical size, 22 px, grey #808080, centred, baseline 88 px above the
+# bottom edge. Matches Books' own numbers to within a pixel in width and 4% in ink.
+FOOTER_FONT = "/System/Library/Fonts/SFNS.ttf"
+FOOTER_REF_H = 1926.0
+
+
+def draw_page_number(im: "Image.Image", label: str) -> "Image.Image":
+    from PIL import ImageDraw, ImageFont
+    s = im.height / FOOTER_REF_H
+    try:
+        font = ImageFont.truetype(FOOTER_FONT, max(8, round(22 * s)))
+        font.set_variation_by_axes([100, 17, 400, 590])
+    except Exception:
+        font = ImageFont.load_default()
+    im = im.copy()
+    d = ImageDraw.Draw(im)
+    grey = 128 if im.mode == "L" else (128, 128, 128)
+    tw = d.textlength(label, font=font)
+    d.text(((im.width - tw) / 2.0, im.height - 88 * s), label, fill=grey, font=font, anchor="ls")
+    return im
+
+
+def _palette_text_page(pdf: pikepdf.Pdf, im: "Image.Image"):
+    """A text page with one accent colour (blue link text) on white: 16 colours (10 greys and 6 shades
+    of the accent down to white), 4 bits per pixel, losslessly compressed. A fifth of a colour JPEG's
+    size and identical to the eye. None when the page isn't like that (a photo, several colours), so it
+    stays JPEG."""
+    import numpy as np
+    a = np.asarray(im, dtype=np.int32)
+    lum = (a[..., 0] * 299 + a[..., 1] * 587 + a[..., 2] * 114) // 1000
+    if not (((lum > 40) & (lum < 215)).mean() < 0.06 and (lum >= 250).mean() > 0.6):
+        return None
+    ch = a.max(axis=2) - a.min(axis=2)
+    if ch.max() < 30:
+        return None                                   # no colour at all: the grey route handles it
+    accent = np.median(a[ch >= 0.6 * ch.max()], axis=0)
+    greys = [[v, v, v] for v in np.linspace(0, 255, 10).round().astype(int)]
+    ramp = [list((accent * t + 255 * (1 - t)).round().astype(int)) for t in (1, 0.8, 0.6, 0.42, 0.26, 0.12)]
+    pal = [int(v) for rgb in greys + ramp for v in rgb]
+    p = Image.new("P", (1, 1))
+    p.putpalette(pal + [0] * (768 - len(pal)))
+    q = im.quantize(palette=p, dither=Image.Dither.NONE)
+    idx = np.asarray(q, dtype=np.uint8)
+    back = np.asarray(pal, dtype=np.int32).reshape(16, 3)[idx]
+    colour = ch > 40
+    if colour.any() and np.abs(back[colour] - a[colour]).mean() > 8:
+        return None                                   # a second colour the palette can't hold
+    if idx.shape[1] % 2:
+        idx = np.pad(idx, ((0, 0), (0, 1)))
+    st = pikepdf.Stream(pdf, zlib.compress(((idx[:, 0::2] << 4) | idx[:, 1::2]).tobytes(), 9))
+    st.Type = pikepdf.Name.XObject
+    st.Subtype = pikepdf.Name.Image
+    st.Width, st.Height = im.width, im.height
+    st.ColorSpace = pikepdf.Array([pikepdf.Name.Indexed, pikepdf.Name.DeviceRGB, 15, pikepdf.String(bytes(pal))])
+    st.BitsPerComponent = 4
+    st.Filter = pikepdf.Name.FlateDecode
+    return st
+
+
+def _image_stream(pdf: pikepdf.Pdf, path: Path, jpeg_quality: float, page_number: str | None = None
+                  ) -> tuple[pikepdf.Stream, int, int]:
     with Image.open(path) as im:
         im.load()
         if im.mode not in ("RGB", "L"):
             im = im.convert("RGB")
+        if page_number:
+            im = draw_page_number(im, page_number)
         if im.mode == "RGB":
             # Store as greyscale when the page carries no colour (smaller, same look).
             small = im.resize((max(1, im.width // 8), max(1, im.height // 8)))
@@ -259,6 +331,10 @@ def _image_stream(pdf: pikepdf.Pdf, path: Path, jpeg_quality: float) -> tuple[pi
             if max((max(p) - min(p)) for p in px) < 12:
                 im = im.convert("L")
         import numpy as np
+        if im.mode == "RGB":
+            st = _palette_text_page(pdf, im)
+            if st is not None:
+                return st, im.width, im.height
         g = np.asarray(im, dtype=np.float32) if im.mode == "L" else None
         if g is not None and ((g > 40) & (g < 215)).mean() < 0.06 and (g == 255).mean() > 0.6:
             # Text pages on a white page (a reader capture; not photographed paper, whose grey tones would
@@ -298,8 +374,17 @@ def build_searchable_pdf(out: Path, pages: list[dict], title: str, author: str, 
     pdf = pikepdf.new()
     font = make_font(pdf)
     report = []
+    # the printed page number drawn in the footer, as the reader shows it (screen captures only; not on a
+    # picture page such as the cover). It is part of the picture, not the searchable text.
+    literal = {}
+    for t in page_labels or []:
+        if len(t) == 4:
+            literal[t[0]] = t[3]
     for i, p in enumerate(pages):
-        img, iw, ih = _image_stream(pdf, Path(p["image"]), jpeg_quality)
+        o = p.get("ocr") or {}
+        # not on a picture page: one the reader drew as a picture, or one with no text at all (a drawing)
+        num = literal.get(i) if (p.get("level") and not o.get("picture_page") and o.get("lines")) else None
+        img, iw, ih = _image_stream(pdf, Path(p["image"]), jpeg_quality, page_number=num)
         dpi = float(p.get("dpi") or 144)
         pw, ph = iw * 72.0 / dpi, ih * 72.0 / dpi
         content = f"q {pw:.3f} 0 0 {ph:.3f} 0 0 cm /Im0 Do Q\n"
@@ -363,6 +448,7 @@ def link_target(text: str, url: str, page_index: int, page_lines: list, hubs: se
         return ("uri", url)
     t = (text or "").strip()
     if _URL.match(t):
+        t = t.rstrip(".,;:!?)\u201d\u2019\"'")    # the sentence's full stop is not part of the address
         return ("uri", t if t.lower().startswith("http") else "http://" + t)
     if _EMAIL.match(t):
         return ("uri", "mailto:" + t)
@@ -395,7 +481,23 @@ def snap_link(ln: dict, ocr: dict | None):
     x, y, w, h = ln["box"]
     cy = y + h / 2
     best = None
-    for line in ocr.get("lines", []):
+    key_digits = re.findall(r"\d+", key)
+    cands = list(ocr.get("lines", []))
+    # a heading broken with a hyphen ("CHAP-" over "TER 5") is also tried as one line spanning both
+    for a in ocr.get("lines", []):
+        ta = (a.get("text") or "").strip()
+        if ta.endswith("-") and len(ta) > 1 and ta[-2].isalpha() and a.get("box"):
+            ax, ay, aw, ah = a["box"]
+            below = [b for b in ocr.get("lines", []) if b.get("box") and ay + ah * 0.5 < b["box"][1] < ay + ah * 2.5
+                     and b["box"][0] < ax + aw and ax < b["box"][0] + b["box"][2]]
+            if below:
+                b = min(below, key=lambda l: l["box"][1])
+                bx0, by0 = min(ax, b["box"][0]), ay
+                bx1 = max(ax + aw, b["box"][0] + b["box"][2]); by1 = b["box"][1] + b["box"][3]
+                box = [bx0, by0, bx1 - bx0, by1 - by0]
+                cands.append({"text": ta[:-1] + (b.get("text") or "").strip(), "box": box,
+                              "words": [{"text": ta[:-1] + (b.get("text") or "").strip(), "box": box}]})
+    for line in cands:
         lb = line.get("box") or [0, 0, 0, 0]
         dy = abs(lb[1] + lb[3] / 2 - cy)
         if dy > max(2.5 * h, 40):
@@ -413,6 +515,8 @@ def snap_link(ln: dict, ocr: dict | None):
                     ratio = max(ratio, 0.9)
                 if ratio < 0.8:
                     continue
+                if key_digits and re.findall(r"\d+", acc) != key_digits:
+                    continue            # "chapter 5" never sits on "chapter. I" or "chapter 6"
                 score = (ratio, -dy)
                 if best is None or score > best[0]:
                     bx = [wd["box"] for wd in words[i:j + 1]]
@@ -674,6 +778,63 @@ def _overlap(a, b) -> float:
     return inter / max(1.0, min(a[2] * a[3], b[2] * b[3]))
 
 
+_LABEL = re.compile(r"^\s*(figure|worksheet|table|form|exhibit|box)s?\s+((?:\d{1,3}|[IVX]{1,4})(?:\.\d{1,3})?)\b(.*)$", re.I)
+
+
+def caption_pages(pages: list[dict]) -> dict:
+    """(kind, number) -> (page index, line box) of a numbered item's caption: a line that is just
+    "Worksheet 1.1", or "Table 2.1" followed by a capitalised title. A sentence that starts with the label
+    ("[book text removed] ...) is") is a reference, not a caption."""
+    out = {}
+    for i, p in enumerate(pages):
+        ocr = p.get("ocr") or {}
+        for line in sorted(ocr.get("lines", []) + ocr.get("figure_lines", []), key=lambda l: (l.get("box") or [0, 0])[1]):
+            m = _LABEL.match(line.get("text") or "")
+            if not m or not line.get("box"):
+                continue
+            rest = m.group(3).strip()
+            words = re.findall(r"[A-Za-z][\w'-]*", rest)
+            small = {"a", "an", "and", "the", "of", "for", "to", "in", "on", "or", "with", "your", "my", "vs"}
+            titled = rest[:1].isupper() and all(w[0].isupper() or w.lower() in small for w in words)
+            # "FIGURE 1.1. Perceived causes ...": a label set in capitals is a caption whatever follows
+            shouty = m.group(1).isupper() and len(m.group(1)) > 1 and (not rest or rest[:1] in ".:" or rest[:1].isupper())
+            if (not rest or titled or shouty) and (m.group(1).lower(), m.group(2).upper()) not in out:
+                out[(m.group(1).lower(), m.group(2).upper())] = (i, list(line["box"]))
+    return out
+
+
+def label_targets(pending: list, captions: dict) -> None:
+    """A reference to a numbered worksheet, figure or table opens its caption's page at the caption, the
+    same page included. Also read: a run broken at a line end ("Work-" / "sheet 2.4", "Table" / "2.1") and
+    a bare number after a labelled run on the same line ("Worksheets 2.1 - 2.3": the 2.3 is Worksheet 2.3)."""
+    last = None             # (page, y, kind) of the previous labelled reference
+    k = 0
+    while k < len(pending):
+        e = pending[k]
+        t = (e[2] or "").strip().lstrip("(").rstrip(".,;:)")
+        group = [e]
+        m = _LABEL.match(t)
+        nxt = pending[k + 1] if k + 1 < len(pending) and pending[k + 1][0] == e[0] else None
+        if not m and nxt is not None and re.fullmatch(r"[A-Za-z]+-?", t):
+            joined = (t[:-1] if t.endswith("-") else t + " ") + (nxt[2] or "").strip().lstrip("(").rstrip(".,;:)")
+            m = _LABEL.match(joined)
+            if m:
+                group.append(nxt)
+        kind = num = None
+        if m:
+            kind, num = m.group(1).lower(), m.group(2).upper()
+        elif re.fullmatch(r"\d{1,3}\.\d{1,3}", t) and last and last[0] == e[0] and abs(e[1][1] - last[1]) < 3 * max(e[1][3], 1):
+            kind, num = last[2], t
+        if kind:
+            last = (e[0], e[1][1], kind)
+            # OCR drops the dot now and then ("Figure 71" for Figure 7.1)
+            hit = captions.get((kind, num)) or captions.get((kind, num.replace(".", "")))
+            if hit and not (hit[0] == e[0] and _overlap(e[1], hit[1]) > 0.3):
+                for g in group:
+                    g[3] = ("page", hit[0], hit[1][1])
+        k += len(group)
+
+
 def add_links(pdf, pages: list[dict]) -> dict | None:
     """Link annotations for the links recorded on each page, placed on the OCR words they cover.
     Numbered links are notes: each is paired with its in-text reference (which a reader like Apple
@@ -681,12 +842,41 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     if not any(p.get("links") for p in pages):
         return None
     page_lines = []
+    page_tops = []      # the top of each page read as one run ("[book text removed] ...")
     geo = []
     for p in pages:
         ocr = p.get("ocr") or {}
         # what a page shows, for finding where a link goes: its picture text counts (a title page that
         # is an image is still the title page), though it is not part of the searchable text
-        page_lines.append({_norm_words(ln.get("text", "")) for ln in ocr.get("lines", []) + ocr.get("figure_lines", [])})
+        shown = sorted(ocr.get("lines", []) + ocr.get("figure_lines", []), key=lambda l: (l.get("box") or [0, 0])[1])
+        keys = {_norm_words(ln.get("text", "")) for ln in shown}
+        # a heading broken across lines with a hyphen ("CHAP-" / "TER 1") also reads as one line
+        for a in shown:
+            ta = (a.get("text") or "").strip()
+            if not (ta.endswith("-") and len(ta) > 1 and ta[-2].isalpha() and a.get("box")):
+                continue
+            ax, ay, aw, ah = a["box"]
+            below = [b for b in shown if b.get("box") and ay + ah * 0.5 < b["box"][1] < ay + ah * 2.5
+                     and b["box"][0] < ax + aw and ax < b["box"][0] + b["box"][2]]
+            if below:
+                b = min(below, key=lambda l: l["box"][1])
+                keys.add(_norm_words(ta[:-1] + (b.get("text") or "").strip()))
+        page_lines.append(keys)
+        run, skip = [], set()
+        for a in shown[:6]:
+            if id(a) in skip:
+                continue
+            ta = (a.get("text") or "").strip()
+            if ta.endswith("-") and len(ta) > 1 and ta[-2].isalpha() and a.get("box"):
+                ax, ay, aw, ah = a["box"]
+                below = [b for b in shown[:8] if b.get("box") and ay + ah * 0.5 < b["box"][1] < ay + ah * 2.5
+                         and b["box"][0] < ax + aw and ax < b["box"][0] + b["box"][2]]
+                if below:
+                    b = min(below, key=lambda l: l["box"][1])
+                    skip.add(id(b))
+                    ta = ta[:-1] + (b.get("text") or "").strip()
+            run.append(_norm_words(ta))
+        page_tops.append(re.sub(r"^(chapter|part|section)\s+", "", " ".join(run).strip()))
     for i, p in enumerate(pages):
         mb = [float(v) for v in pdf.pages[i].MediaBox]
         ocr = p.get("ocr") or {}
@@ -733,9 +923,14 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             except Exception:
                 extra[i] = []
     index = index_pages(pages)
+    def _entry_like(t: str) -> bool:
+        # a contents entry, not a note number, a "see Worksheet 2.1" / "chapter 5" reference or an address
+        t = (t or "").strip()
+        return not (_NOTE_NUM.match(t) or _LABEL.match(t) or _chapter_number(t.rstrip(".,;:)")) is not None
+                    or re.fullmatch(r"[\d.,;:()\s\u2013-]+", t) or _URL.match(t) or _EMAIL.match(t))
     hubs = {i for i, p in enumerate(pages) if i not in index and
-            max(sum(1 for ln in (p.get("links") or []) if not _NOTE_NUM.match((ln.get("text") or "").strip())),
-                len(extra.get(i, []))) >= 5}
+            max(sum(1 for ln in (p.get("links") or []) if _entry_like(ln.get("text"))),
+                sum(1 for r in extra.get(i, []) if _entry_like(r["text"]))) >= 5}
     where = print_page_screens([p.get("print_label") for p in pages]) if index else {}
     index_unlinked = 0
     pending: list[list] = []            # [page, box, text, target or None] in reading order
@@ -773,8 +968,9 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 pending.append([i, cont[0], text, tgt, cont[1]])
         # blue runs the reader didn't report, in their place among the page's links (reading order)
         taken = [e[1] for e in pending if e[0] == i] + [n["box"] for n in notes if n["page"] == i]
-        if i in index:
-            # an index: every page number links to the screen where that printed page begins
+        if i in index and p.get("print_edition", True):
+            # an index: every page number links to the screen where that printed page begins (only with
+            # print-edition page numbers: an index cites printed pages, which a book without them can't place)
             for L in index_links(p, where):
                 if L["target"] is None:
                     index_unlinked += 1
@@ -809,6 +1005,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     # page; else the one page in that range whose text has the entry.
     on_hub = [k for k, e in enumerate(pending) if e[0] in hubs and (e[3] is None or e[3][0] == "page")]
     prev_t = None
+    entry_hits = {}
     for k in on_hub:
         key = _norm_words(pending[k][2])
         hits = []
@@ -816,9 +1013,30 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             exact = _line_hits(key, page_lines, pending[k][0], fuzzy=False)
             close = [j for j, lines in enumerate(page_lines) if j != pending[k][0] and len(key) >= 8 and
                      any(_close(key, ln) for ln in lines)]
-            hits = sorted({j for j in exact + close if j not in hubs})
+            # a chapter opener that prints the number and the title on separate lines matches the entry
+            # read without the word "chapter" against the top of the page as one run
+            bare = re.sub(r"^(chapter|part|section)\s+", "", key)
+            # ... or by its title alone when the opener's big numeral wasn't read
+            title = re.sub(r"^\d{1,3}\s+", "", bare)
+            tops = [j for j, t in enumerate(page_tops) if j != pending[k][0] and (
+                (len(bare.split()) >= 3 and t.startswith(bare)) or (title != bare and len(title.split()) >= 2 and t.startswith(title)))
+            ] if bare != key else []
+            # "Chapter 9 Additional Tools ..." also matches a page whose heading is exactly "Chapter 9"
+            mnum = re.match(r"chapter (\d{1,3})\b", key)
+            numbered = [j for j, lines in enumerate(page_lines) if j != pending[k][0] and mnum
+                        and f"chapter {mnum.group(1)}" in lines] if mnum and key != mnum.group(0) else []
+            hits = sorted({j for j in exact + close + tops + numbered if j not in hubs})
+        entry_hits[k] = hits
+    for pos, k in enumerate(on_hub):
+        hits = entry_hits[k]
         # the same page as the previous entry is allowed (a chapter number and its title both link there)
         later = [j for j in hits if prev_t is None or j >= prev_t]
+        if later:
+            # an entry whose match jumps past where the next entry can go is the odd one out (the second
+            # line of a long title matching some later heading): leave it unlinked, keep the order
+            nxt = next((entry_hits[q] for q in on_hub[pos + 1:] if entry_hits[q]), [])
+            if any((prev_t is None or h >= prev_t) and h < later[0] for h in nxt):
+                later = []
         pending[k][3] = ("page", later[0]) if later else None
         if pending[k][3]:
             prev_t = later[0]
@@ -842,6 +1060,30 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         cands = [j for j, v in scores.items() if v == best and v > 0]
         if len(cands) == 1:
             pending[k][3] = ("page", cands[0])
+    # A reference to a chapter in the text ("see Chapter 7") opens where the contents page says that
+    # chapter starts; matching "Chapter 7" on later pages can land on a notes page that lists it.
+    chap_start = {}
+    for k in on_hub:
+        tgt = pending[k][3]
+        if not tgt or tgt[0] != "page":
+            continue
+        # only an entry that says "Chapter N" (not a date like "14 April 1905" or another numbered entry)
+        m = re.match(r"\s*chapter\s+(\d{1,3})\b", pending[k][2], re.I)
+        if m and int(m.group(1)) not in chap_start:
+            chap_start[int(m.group(1))] = tgt[1]
+    for e in pending:
+        m = re.match(r"\s*chapters?\s+(\d{1,3})\b", e[2] or "", re.I)
+        n = int(m.group(1)) if m else None
+        if n is None and re.match(r"\s*chapters?\b", e[2] or "", re.I):
+            n = _chapter_number(e[2])
+        if n is not None and n in chap_start:
+            if chap_start[n] != e[0]:
+                e[3] = ("page", chap_start[n])
+            elif hubs and e[0] not in hubs:
+                e[3] = ("page", min(hubs))   # a chapter's own heading links back to the contents
+        elif re.fullmatch(r"\s*chapters?[\s.,;:]*", e[2] or "", re.I):
+            e[3] = None             # "this chapter": no number, nothing to resolve
+    label_targets(pending, caption_pages(pages))
     # Headings link back: the heading a contents entry points to (near the top of its page) links to the
     # start of the contents, as the book's own chapter headings do. Not added where the reader already has
     # a link on that heading.
@@ -864,7 +1106,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         if not tgt:
             unresolved.append(shown[:60])
             continue
-        add(i, box, shown, tgt, meaning=text)
+        add(i, box, shown, tgt[:2], dest_y=tgt[2] if len(tgt) > 2 else None, meaning=text)
 
     notes.sort(key=lambda n: (n["page"], n["line"]))
     refs = (_ax_ref_candidates(pages) if any(p.get("page_text") for p in pages) else _ref_candidates(pages)) if notes else []

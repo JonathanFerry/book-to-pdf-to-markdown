@@ -464,6 +464,437 @@ def _read_band(band, td, tag):
     return []
 
 
+_MARKER = re.compile(r"^(?:\d{1,3}[.)]|[a-zA-Z][.)]|[\u2022\u25aa\u25a0\u25a1\u25cf\u25cb\u2610\u2023\u25e6*\u2013-]|_{2,})$")
+
+
+def attach_line_starts(ocr: dict, image_path) -> int:
+    """What OCR leaves off the start of a line: a list's number or bullet ("1.", "\u2022") and a fill-in
+    blank ("____ happened"). OCR reads them unevenly (the 1. dropped, the 2. as a line of its own, the 3.
+    joined to its text), so a page's selection and copied text lose them here and there. A marker read as
+    a line of its own joins the line to its right; ink just left of a line that no word covers is read:
+    a solid dot or square is a bullet, a thin bar a blank, anything else is OCR'd alone and kept only if
+    it reads as a number or letter marker. Returns the number of lines changed."""
+    import numpy as np
+    import tempfile
+    from PIL import Image
+    lines = [l for l in ocr.get("lines", []) if l.get("box")]
+    if len(lines) < 3:
+        return 0
+    changed = 0
+
+    def prepend(line, text, box):
+        nonlocal changed
+        ws = line.get("words") or []
+        if text.startswith("_") and ws and set(ws[0].get("text", "")) == {"_"}:
+            # "____ _": the blank OCR read in part is one blank
+            first = ws[0]
+            fx, fy, fw, fh = first["box"]
+            x0, x1 = min(fx, box[0]), max(fx + fw, box[0] + box[2])
+            first["box"] = [x0, fy, x1 - x0, fh]
+            first["text"] = text + first["text"]
+            line["text"] = text + (line.get("text") or "")
+            x, y, w, h = line["box"]
+            nx = min(x, box[0])
+            line["box"] = [nx, y, x + w - nx, h]
+            changed += 1
+            return
+        x, y, w, h = line["box"]
+        x0, y0 = min(x, box[0]), min(y, box[1])
+        x1, y1 = max(x + w, box[0] + box[2]), max(y + h, box[1] + box[3])
+        line["box"] = [x0, y0, x1 - x0, y1 - y0]
+        line["text"] = text + " " + (line.get("text") or "")
+        line["words"] = [{"text": text, "box": list(box)}] + list(line.get("words") or [])
+        changed += 1
+
+    # a marker read as its own line joins the text line beside it
+    for m in [l for l in lines if _MARKER.match((l.get("text") or "").strip())]:
+        mx, my, mw, mh = m["box"]
+        right = [l for l in lines if l is not m and l["box"][0] > mx + mw * 0.5
+                 and l["box"][0] - (mx + mw) < 4 * mh
+                 and min(my + mh, l["box"][1] + l["box"][3]) - max(my, l["box"][1]) > 0.5 * min(mh, l["box"][3])]
+        if right:
+            tgt = min(right, key=lambda l: l["box"][0])
+            prepend(tgt, (m.get("text") or "").strip(), m["box"])
+            lines.remove(m)
+    ocr["lines"] = [l for l in ocr.get("lines", []) if l in lines or not l.get("box")]
+
+    with Image.open(image_path) as im:
+        g = np.asarray(im.convert("L"))
+    sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
+    sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
+    covered = np.zeros(g.shape, dtype=bool)
+    for l in ocr.get("lines", []) + ocr.get("figure_lines", []):
+        if l.get("box"):
+            x, y, w, h = l["box"]
+            covered[max(0, int((y - 2) * sy)):int((y + h + 2) * sy), max(0, int((x - 3) * sx)):int((x + w + 3) * sx)] = True
+    with tempfile.TemporaryDirectory() as td:
+        for k, line in enumerate(lines):
+            if _MARKER.match((line.get("text") or "").split(" ")[0]):
+                continue
+            x, y, w, h = line["box"]
+            y0, y1 = int(y * sy), int((y + h) * sy)
+            xa, xb = max(0, int((x - 4.5 * h) * sx)), int((x - 2) * sx)
+            if xb - xa < 4 or y1 <= y0:
+                continue
+            ink = (g[y0:y1, xa:xb] < 140) & ~covered[y0:y1, xa:xb]
+            cols = np.where(ink.any(axis=0))[0]
+            if not len(cols):
+                continue
+            # the blob nearest the line: columns back from its right end until a gap of half a line height
+            right, left = cols[-1], cols[-1]
+            for c in cols[::-1]:
+                if left - c > 0.5 * h * sx:
+                    break
+                left = c
+            blob = ink[:, left:right + 1]
+            if (ink[:, :left].any() and left - np.where(ink[:, :left].any(axis=0))[0][-1] < 0.5 * h * sx):
+                continue
+            rows = np.where(blob.any(axis=1))[0]
+            bh, bw = rows[-1] - rows[0] + 1, right - left + 1
+            if bw > 4 * h * sx:
+                continue
+            box = [(xa + left) / sx, (y0 + rows[0]) / sy, bw / sx, bh / sy]
+            fill = blob[rows[0]:rows[-1] + 1].mean()
+            text = None
+            if bh <= 0.15 * (y1 - y0) and bw >= 1.2 * bh * 4 and rows[-1] >= 0.7 * (y1 - y0):
+                text = "_" * max(2, int(round(bw / (0.5 * (y1 - y0)))))          # a blank to fill in (on the baseline; a dash sits higher)
+            elif fill > 0.6 and 0.6 < bw / max(1, bh) < 1.7 and bh < 0.6 * (y1 - y0):
+                text = "\u2022"                                                  # a bullet
+            elif (0.7 < bw / max(1, bh) < 1.4 and bh < 0.7 * (y1 - y0) and bh >= max(6, 0.3 * (y1 - y0))
+                  and not blob[rows[0]:rows[-1] + 1][bh // 3:bh - bh // 3, bw // 3:bw - bw // 3].any()
+                  and blob[rows[0]:rows[-1] + 1][:, 0].mean() > 0.6 and blob[rows[0]:rows[-1] + 1][:, -1].mean() > 0.6):
+                text = "\u25a1"                                                  # a check box to tick
+            else:
+                band = np.full((y1 - y0, bw + 8), 255, dtype=g.dtype)
+                band[:, 4:4 + bw] = np.where(blob, g[y0:y1, xa + left:xa + right + 1], 255)
+                got = _read_band(band, td, f"m{k}")
+                t = got[0][0].strip() if got else ""
+                if re.fullmatch(r"\d{1,3}[.)]|[a-zA-Z][.)]", t):
+                    text = t
+            if text:
+                prepend(line, text, box)
+    # a bullet OCR did read is named by its shape too, so one list's markers all read the same
+    for line in lines:
+        w0 = (line.get("words") or [None])[0]
+        if not w0 or w0.get("text") not in ("\u2022", "\u25a0", "\u25aa", "\u25cf", "\u25a1", "\u25cb", "\u2610", "\u53e3"):
+            continue
+        x, y, w, h = w0["box"]
+        m = 0.3 * h                                     # OCR's box can clip the marker's sides
+        reg = g[max(0, int((y - m) * sy)):int((y + h + m) * sy), max(0, int((x - m) * sx)):int((x + w + m) * sx)] < 140
+        if not reg.any():
+            continue
+        # the shape at the marker's own place (not a sliver of the next letter): flood fill from the
+        # ink pixel nearest the marker's centre
+        cy, cx = reg.shape[0] // 2, int(round((m + w / 2) * sx))
+        ys, xs = np.nonzero(reg)
+        j = int(np.argmin((ys - cy) ** 2 + (xs - cx) ** 2))
+        part = np.zeros_like(reg)
+        stack = [(int(ys[j]), int(xs[j]))]
+        while stack:
+            a, c = stack.pop()
+            if part[a, c]:
+                continue
+            part[a, c] = True
+            for da in (-1, 0, 1):
+                for dc in (-1, 0, 1):
+                    na, nc = a + da, c + dc
+                    if 0 <= na < reg.shape[0] and 0 <= nc < reg.shape[1] and reg[na, nc] and not part[na, nc]:
+                        stack.append((na, nc))
+        rr, cc = np.where(part.any(axis=1))[0], np.where(part.any(axis=0))[0]
+        b = part[rr[0]:rr[-1] + 1, cc[0]:cc[-1] + 1]
+        bh, bw = b.shape
+        if not 0.7 < bw / max(1, bh) < 1.4 or bh < 6:
+            continue
+        if bh < 0.3 * line["box"][3] * sy:              # a small dot is a solid bullet whatever OCR saw
+            hollow = False
+        else:
+            hollow = None
+        if hollow is None:
+            hollow = not b[bh // 3:bh - bh // 3, bw // 3:bw - bw // 3].any()
+        new = ("\u25a1" if b[:, 0].mean() > 0.6 and b[:, -1].mean() > 0.6 else "\u25cb") if hollow else "\u2022"
+        if new != w0["text"]:
+            line["text"] = new + (line.get("text") or "")[len(w0["text"]):]
+            w0["text"] = new
+            changed += 1
+    return changed
+
+
+def split_merged_lines(ocr: dict, image_path) -> int:
+    """Two printed lines OCR read as one (it returns a garbled line twice the usual height, e.g. "g in
+    stadent pas parenthe stud" for two lines about a student's parents): a line about twice the page's
+    usual height whose ink shows two bodies of small letters, one above the other at about a line's
+    spacing, is cut between them and each half read on its own. A large heading or a first line with a
+    drop cap has one body of small letters and is left alone. Returns the number of lines split."""
+    import numpy as np
+    import tempfile
+    from PIL import Image
+    lines = [l for l in ocr.get("lines", []) if l.get("box")]
+    if len(lines) < 5:
+        return 0
+    # the usual height of the page's running text (wide lines: a picture's small labels don't count)
+    widest = max(l["box"][2] for l in lines)
+    hs = sorted(l["box"][3] for l in lines if l["box"][2] >= 0.5 * widest) or sorted(l["box"][3] for l in lines)
+    med = hs[len(hs) // 2]
+    tall = [l for l in lines if 1.6 * med <= l["box"][3] <= 2.6 * med]
+    if not tall:
+        return 0
+    with Image.open(image_path) as im:
+        g = np.asarray(im.convert("L"))
+    sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
+    sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
+    n = 0
+    with tempfile.TemporaryDirectory() as td:
+        for k, line in enumerate(tall):
+            x, y, w, h = line["box"]
+            r0, r1 = max(0, int(y * sy)), min(g.shape[0], int((y + h) * sy))
+            c0, c1 = max(0, int(x * sx)), min(g.shape[1], int((x + w) * sx))
+            reg = g[r0:r1, c0:c1]
+            cnt = (reg < 150).sum(axis=1)
+            if cnt.max() < 5:
+                continue
+            hot = cnt >= 0.45 * cnt.max()
+            runs, st = [], None
+            for i, v in enumerate(hot):
+                if v and st is None:
+                    st = i
+                elif not v and st is not None:
+                    runs.append((st, i)); st = None
+            if st is not None:
+                runs.append((st, len(hot)))
+            body = [r for r in runs if (r[1] - r[0]) >= 0.25 * med * sy]
+            if len(body) != 2:
+                continue
+            (a0, a1), (b0, b1) = body
+            if not (0.6 * med * sy <= b1 - a1 <= 1.6 * med * sy) or abs((a1 - a0) - (b1 - b0)) > 0.35 * (b1 - b0):
+                continue
+            cut = (a1 + b0) // 2 + int(0.15 * (b1 - b0))          # below the upper line's descenders' middle
+            halves = []
+            for tag, (h0, h1) in (("t", (0, cut)), ("b", (cut, reg.shape[0]))):
+                got = _read_band(reg[h0:h1], td, f"s{k}{tag}")
+                if not got or len(re.findall(r"[A-Za-z]{2,}", got[0][0])) < 2:
+                    halves = []
+                    break
+                text, box, words = got[0]
+                to_page = lambda b, h0=h0: [(c0 + b[0]) / sx, (r0 + h0 + b[1]) / sy, b[2] / sx, b[3] / sy]
+                halves.append({"text": text, "box": to_page(box), "confidence": 0.5, "split_from_merged_line": True,
+                               "words": [{"text": wd["text"], "box": to_page(wd["box"])} for wd in words]})
+            if len(halves) == 2:
+                i = ocr["lines"].index(line)
+                ocr["lines"][i:i + 1] = halves
+                n += 1
+    return n
+
+
+def _bars(mask, min_len: int, max_thick: int) -> list[tuple[int, int, int, int]]:
+    """Thin horizontal bars in a boolean mask: (x0, x1, y0, y1) of each run of columns whose ink is a
+    stroke no thicker than max_thick and that runs at least min_len columns."""
+    import numpy as np
+    if not mask.any():
+        return []
+    rows_any = mask.any(axis=0).copy()
+    # underscores set side by side leave hairline gaps between glyphs: one bar
+    gap = max(2, min_len // 8)
+    xs = np.where(rows_any)[0]
+    for a, b in zip(xs, xs[1:]):
+        if 1 < b - a <= gap:
+            rows_any[a:b] = True
+    out, x = [], 0
+    W = mask.shape[1]
+    while x < W:
+        if not rows_any[x]:
+            x += 1
+            continue
+        x0 = x
+        while x < W and rows_any[x]:
+            x += 1
+        seg = mask[:, x0:x]
+        rr = np.where(seg.any(axis=1))[0]
+        cols = seg.sum(axis=0)
+        thick = np.median(cols[cols > 0]) if (cols > 0).any() else 0
+        if x - x0 >= min_len and thick <= max_thick:
+            out.append((x0, x, int(rr[0]), int(rr[-1]) + 1))
+    return out
+
+
+def _trim_left_fragment(words, px0, med, rebuild) -> None:
+    """The word just left of a placed blank that OCR glued the blank's first stroke onto ("is_."): back to
+    its letters."""
+    left = [(l, w) for l, w in words if -0.3 * med <= px0 - (w["box"][0] + w["box"][2]) <= 0.4 * med]
+    for l, w in left:
+        mm = re.match(r"^(.*[A-Za-z0-9])_+[^\w]*$", w.get("text") or "")
+        if mm:
+            w["text"] = mm.group(1)
+            rebuild(l)
+
+
+def attach_blanks(ocr: dict, image_path) -> int:
+    """Fill-in blanks ("It is OK to ________", "If ______ happens", "is__________,") that OCR left out or
+    read as one underscore: thin bars on a line's baseline that no word with letters stands over become
+    underscores in their place in the line. A line of blanks and tick marks with no letters (a rating
+    scale "_/______/_____/__") becomes a line of its own. A single long rule (a table border, a separator)
+    and an underline under words are left alone. Returns the number of blanks added."""
+    import numpy as np
+    from PIL import Image
+    if ocr.get("picture_page"):
+        return 0
+    lines = [l for l in ocr.get("lines", []) if l.get("box")]
+    if len(lines) < 3:
+        return 0
+    hs = sorted(l["box"][3] for l in lines)
+    med = hs[len(hs) // 2]
+    with Image.open(image_path) as im:
+        g = np.asarray(im.convert("L"))
+    sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
+    sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
+    ink = g < 140
+    col0 = min(l["box"][0] for l in lines) - 0.5 * med
+    col1 = max(l["box"][0] + l["box"][2] for l in lines) + 0.5 * med
+    c0, c1 = max(0, int(col0 * sx)), min(g.shape[1], int(col1 * sx))
+    lettered = lambda t: bool(re.search(r"[A-Za-z0-9]", re.sub(r"_+", "", t or "")))
+    added = 0
+
+    def rebuild(line):
+        ws = sorted(line["words"], key=lambda w: w["box"][0])
+        line["words"] = ws
+        line["text"] = " ".join(w["text"] for w in ws)
+        x0 = min(w["box"][0] for w in ws); y0 = min(w["box"][1] for w in ws + [line])  if False else line["box"][1]
+        x1 = max(w["box"][0] + w["box"][2] for w in ws)
+        line["box"] = [min(line["box"][0], x0), line["box"][1], max(line["box"][0] + line["box"][2], x1) - min(line["box"][0], x0), line["box"][3]]
+
+    # rows of text: lines that share a baseline
+    rows = []
+    for l in sorted(lines, key=lambda l: l["box"][1]):
+        for r in rows:
+            a = r[0]["box"]
+            if min(a[1] + a[3], l["box"][1] + l["box"][3]) - max(a[1], l["box"][1]) > 0.5 * min(a[3], l["box"][3]):
+                r.append(l)
+                break
+        else:
+            rows.append([l])
+    covered = np.zeros(g.shape, dtype=bool)
+    for l in ocr.get("lines", []) + ocr.get("figure_lines", []):
+        if not l.get("box"):
+            continue
+        for w in (l.get("words") or [{"text": l.get("text", ""), "box": l["box"]}]):
+            if lettered(w.get("text")):
+                x, y, ww, hh = w["box"]
+                covered[max(0, int(y * sy)):int((y + hh) * sy), max(0, int((x - 2) * sx)):int((x + ww + 2) * sx)] = True
+    for row in rows:
+        if not all(l.get("words") for l in row):
+            continue
+        top = min(l["box"][1] for l in row)
+        h = max(l["box"][1] + l["box"][3] for l in row) - top
+        if h > 1.6 * med or sorted(l["box"][3] for l in row)[len(row) // 2] > 1.3 * med:
+            continue                                             # a display heading (a chapter opener's rule)
+        base = [l.get("baseline") for l in row if l.get("baseline") is not None]
+        bl = (sum(base) / len(base)) if base else top + 0.75 * h
+        z0, z1 = int((bl - 0.35 * med) * sy), int((bl + 0.3 * med) * sy)
+        m = ink[z0:z1, c0:c1] & ~covered[z0:z1, c0:c1]
+        for x0, x1, y0, y1 in _bars(m, int(0.9 * med * sx), max(2, int(0.18 * med * sy))):
+            if (y0 + y1) / 2 < 0.35 * (z1 - z0):
+                continue                                         # above the baseline: a dash, not a blank
+            # a blank is drawn on the paper; an edge of a shaded panel or tab is not a blank
+            ya, yb = z0 + y0, z0 + y1
+            pad = max(2, int(0.25 * med * sy))
+            around = np.concatenate([g[max(0, ya - pad):ya - 1, c0 + x0:c0 + x1].ravel(),
+                                     g[yb + 1:yb + pad, c0 + x0:c0 + x1].ravel()])
+            if around.size and (around > 200).mean() < 0.85:
+                continue
+            px0, px1 = (c0 + x0) / sx, (c0 + x1) / sx
+            # in running text only: a row of at least three words, one of them right beside the blank
+            # (a diagram's arrow next to a one- or two-word label is not a blank)
+            rw = [w for l in row for w in l["words"] if lettered(w.get("text"))]
+            if len(rw) < 3 or not any(-0.3 * med <= px0 - (w["box"][0] + w["box"][2]) <= 1.0 * med
+                                      or -0.3 * med <= w["box"][0] - px1 <= 1.0 * med for w in rw):
+                continue
+            if any(re.fullmatch(r"[^\w_]+", w.get("text") or "") and
+                   (abs(px0 - (w["box"][0] + w["box"][2])) <= 0.15 * med or abs(w["box"][0] - px1) <= 0.15 * med)
+                   for l in row for w in l["words"]):
+                continue                                         # part of a symbol drawn with a dash ("—|")
+            k = max(2, int(round((px1 - px0) / (0.5 * med))))
+            box = [px0, bl - 0.75 * med, px1 - px0, 0.95 * med]
+            words = [(l, w) for l in row for w in l["words"]]
+            over = [(l, w) for l, w in words if min(px1, w["box"][0] + w["box"][2]) - max(px0, w["box"][0]) > 0.3 * min(w["box"][2], px1 - px0)]
+            if over and not all("_" in w["text"] for _, w in over if not lettered(w["text"])):
+                continue                                         # a dash or symbol OCR read as such ("—|")
+            if over and all(not lettered(w["text"]) for _, w in over):
+                # a blank OCR read short ("_"): the first such word becomes the whole blank
+                l, w = over[0]
+                tail = re.sub(r"^[_\s]+", "", w["text"])
+                w["text"] = "_" * k + tail
+                w["box"] = [min(px0, w["box"][0]), w["box"][1], max(px1, w["box"][0] + w["box"][2]) - min(px0, w["box"][0]), w["box"][3]]
+                for l2, w2 in over[1:]:
+                    l2["words"].remove(w2)
+                rebuild(l)
+                _trim_left_fragment(words, px0, med, rebuild)
+                added += 1
+                continue
+            if over:
+                continue
+            # a word that ends in a short blank right before this one ("is_.") takes the rest of it
+            left = [(l, w) for l, w in words if 0 <= px0 - (w["box"][0] + w["box"][2]) <= 0.4 * med]
+            if left:
+                l, w = max(left, key=lambda lw: lw[1]["box"][0])
+                mm = re.match(r"^(.*?)_+([^\w]*)$", w["text"])
+                if mm and mm.group(1):
+                    w["text"] = mm.group(1) + "_" * k + mm.group(2)
+                    w["box"] = [w["box"][0], w["box"][1], px1 - w["box"][0], w["box"][3]]
+                    rebuild(l)
+                    added += 1
+                    continue
+            # otherwise a new word in the line it sits in (or beside)
+            l = min(row, key=lambda l: 0 if l["box"][0] <= px0 <= l["box"][0] + l["box"][2] else
+                    min(abs(px0 - (l["box"][0] + l["box"][2])), abs(l["box"][0] - px1)))
+            l["words"].append({"text": "_" * k, "box": box})
+            rebuild(l)
+            _trim_left_fragment(words, px0, med, rebuild)
+            added += 1
+    # a rating scale: three or more blanks in a row with tick marks between, and no letters
+    occupied = np.zeros(g.shape[0], dtype=bool)
+    for l in ocr.get("lines", []) + ocr.get("figure_lines", []):
+        if l.get("box"):
+            occupied[max(0, int((l["box"][1] - 0.2 * med) * sy)):int((l["box"][1] + l["box"][3] + 0.2 * med) * sy)] = True
+    free = ink[:, c0:c1] & ~occupied[:, None]
+    rr = np.where(free.any(axis=1))[0]
+    bands, st, pv = [], None, None
+    for r in rr:
+        if st is None:
+            st = pv = r
+        elif r - pv > 2:
+            bands.append((st, pv + 1)); st = r
+        pv = r
+    if st is not None:
+        bands.append((st, pv + 1))
+    for b0, b1 in bands:
+        if (b1 - b0) > 1.2 * med * sy:
+            continue
+        lo = max(b0, b1 - max(3, int(0.2 * med * sy)))
+        bars = _bars(free[lo:b1], int(0.4 * med * sx), max(2, int(0.18 * med * sy)))
+        if len(bars) < 4:
+            continue                                             # a scale has several marks; an ornament few
+        gaps = [bars[i + 1][0] - bars[i][1] for i in range(len(bars) - 1)]
+        if max(gaps) > 0.8 * med * sx:
+            continue
+        # among running text (a scale in a paragraph's flow), not inside a diagram
+        if not any(len(re.findall(r"[A-Za-z]{2,}", l.get("text") or "")) >= 5 and
+                   abs((l["box"][1] + l["box"][3] / 2) - (b1 / sy)) <= 4 * med for l in lines):
+            continue
+        words = []
+        for i, (x0, x1, _, _) in enumerate(bars):
+            t = "_" * max(2, int(round((x1 - x0) / sx / (0.5 * med))))
+            words.append({"text": t + ("/" if i < len(bars) - 1 else ""),
+                          "box": [(c0 + x0) / sx, b1 / sy - 0.8 * med, (x1 - x0) / sx, 0.95 * med]})
+        text = "".join(w["text"] for w in words)
+        x0 = words[0]["box"][0]; x1 = words[-1]["box"][0] + words[-1]["box"][2]
+        ocr["lines"].append({"text": text, "box": [x0, b1 / sy - 0.8 * med, x1 - x0, 0.95 * med],
+                             "words": [{"text": text, "box": [x0, b1 / sy - 0.8 * med, x1 - x0, 0.95 * med]}],
+                             "confidence": 0.5, "blank_scale": True})
+        added += 1
+    if added:
+        ocr["lines"].sort(key=lambda l: ((l.get("box") or [0, 0])[1], (l.get("box") or [0])[0]))
+    return added
+
+
 def recover_missed_lines(ocr: dict, image_path) -> tuple[int, int]:
     """A whole line of text that OCR skipped (Vision occasionally drops a line of a paragraph, e.g. one
     full of curly quotes): find bands of ink at text-line height that no OCR line covers, read just that
@@ -482,6 +913,10 @@ def recover_missed_lines(ocr: dict, image_path) -> tuple[int, int]:
         g = np.asarray(im.convert("L")).copy()
     sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
     sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
+    # one-word lines that occur at least twice on the page (labels, not stray marks read as letters)
+    from collections import Counter
+    _cnt = Counter(re.sub(r"\W", "", (ln.get("text") or "").lower()) for ln in lines)
+    page_words = {t for t, c in _cnt.items() if c >= 2 and " " not in t and len(t) >= 3}
     covered = np.zeros(g.shape, dtype=bool)
     for ln in lines:
         x, y, w, h = ln["box"]
@@ -505,8 +940,11 @@ def recover_missed_lines(ocr: dict, image_path) -> tuple[int, int]:
                 continue                                 # specks, underlines, a stray descender
             cols = np.where(ink[y0:y1].any(axis=0))[0]
             x0, x1 = int(cols[0]), int(cols[-1]) + 1
-            if (x1 - x0) < 0.25 * med_w * sx:
-                continue                                 # short items are recover_standalone's job
+            # short items are recover_standalone's job, except a word the page already shows (a repeated
+            # speaker label "Kay:" in a dialogue column)
+            short = (x1 - x0) < 0.25 * med_w * sx
+            if short and not page_words:
+                continue
             pad = 6
             cy0, cx0 = max(0, y0 - pad), max(0, x0 - pad)
             got = _read_band(clean[cy0:y1 + pad, cx0:x1 + pad], td, f"l{y0}")
@@ -515,7 +953,8 @@ def recover_missed_lines(ocr: dict, image_path) -> tuple[int, int]:
                 continue
             to_page = lambda b: [(cx0 + b[0]) / sx, (cy0 + b[1]) / sy, b[2] / sx, b[3] / sy]
             # a line of text, not a logo or ornament read as characters ("0002")
-            got = [g for g in got if len(re.findall(r"[A-Za-z]{2,}", g[0])) >= 2]
+            got = [g for g in got if ((re.sub(r"\W", "", g[0].lower()) in page_words) if short
+                                      else len(re.findall(r"[A-Za-z]{2,}", g[0])) >= 2)]
             if not got:
                 unread += 1
                 continue
@@ -562,95 +1001,37 @@ SOFT_EDGES = 1.3
 _COMMON = set("a an and are as at be but by for from has have he her his i in is it its me my no not of on or our she so that the their them they this to us was we were what when which who will with you your".split())
 
 
-def separate_figure_text(ocr: dict, reader_text: list[str], image_path) -> int:
-    """Words printed inside a picture (a book cover, a diagram's labels, a logo) are not the book's text:
-    the reader's own text for the page never contains them. An OCR line is moved out of `lines` into
-    `figure_lines` (so the PDF's text layer, the source text and links leave it out; the picture keeps
-    it) when
-      - its words are not in the reader's text for the page (< 60% found), and
-      - it sits on or next to non-text ink (a photo, the strokes of a diagram), or is itself drawn in
-        soft greys with no solid black (words inside a scaled picture such as a logo).
-    The second test keeps real text the reader's text happens to lack. Independently of the reader's
-    text, a line whose letters have soft edges (edge_softness) is part of a picture, and a page where
-    most lines do is a picture page (a cover, an image title page, an advertisement): all of its lines
-    move. Returns the number moved."""
+def separate_figure_text(ocr: dict, reader_text: list[str] | None, image_path) -> int:
+    """Words that are part of a picture (a book cover, a worksheet or diagram stored as an image, a logo,
+    an advertisement) are not the book's text. On a reader capture the reader draws its own text crisp,
+    while words inside a picture scaled into the page have soft edges (edge_softness): a line whose letters
+    are soft moves from `lines` to `figure_lines`, so the PDF's text layer, the source text and links
+    leave it out (the picture keeps it, and its write-up stands in for it). A crisp line on the paper stays,
+    even on a page that is mostly a picture (a figure's caption, a heading in a shaded box). A page where
+    most lines are soft is marked `picture_page`. Only for reader captures: a scanned page is soft
+    everywhere. `reader_text` is not needed (kept for callers). Returns the number moved."""
     import numpy as np
     from PIL import Image
-    from .analysis import find_figures
     lines = ocr.get("lines", [])
     with Image.open(image_path) as im:
-        rgb = np.asarray(im.convert("RGB")).astype(np.int32)
-    arr = (rgb[..., 0] * 299 + rgb[..., 1] * 587 + rgb[..., 2] * 114) // 1000
-    chroma = rgb.max(axis=2) - rgb.min(axis=2)
-    W, H = float(ocr.get("width") or arr.shape[1]), float(ocr.get("height") or arr.shape[0])
-    sx, sy = arr.shape[1] / W, arr.shape[0] / H
-    # 1. words drawn as part of a picture have soft edges; a page where most lines do is a picture page
-    soft = {id(l): edge_softness(arr, l["box"], sx, sy) for l in lines if l.get("box")}
+        gray = np.asarray(im.convert("L")).astype(np.int32)
+    W, H = float(ocr.get("width") or gray.shape[1]), float(ocr.get("height") or gray.shape[0])
+    sx, sy = gray.shape[1] / W, gray.shape[0] / H
+    soft = {id(l): edge_softness(gray, l["box"], sx, sy) for l in lines if l.get("box")}
     measured = [v for v in soft.values() if v is not None]
     picture_page = bool(measured) and sorted(measured)[len(measured) // 2] >= SOFT_EDGES
-    moved = [l for l in lines if l.get("box") and (picture_page or (soft.get(id(l)) or 0) >= SOFT_EDGES)]
     if picture_page:
         ocr["picture_page"] = True
-    if not reader_text:
-        if moved:
-            ids = {id(l) for l in moved}
-            ocr["lines"] = [l for l in lines if id(l) not in ids]
-            ocr.setdefault("figure_lines", []).extend(moved)
-        return len(moved)
-    joined = " ".join(reader_text).translate(_LOOKALIKE).lower()
-    vocab = set(re.findall(r"[a-z0-9]{2,}", joined))
-    letters = re.sub(r"[^a-z0-9]", "", joined)
+    # on a picture page, crisp words that don't sit on the page's paper are printed inside the picture
+    # (a cover's subtitle on its coloured panel); captions and text beside the picture sit on the paper
+    paper = int(np.percentile(gray, 99))
 
-    def in_reader(line) -> bool:
-        toks = re.findall(r"[a-z0-9]{2,}", (line.get("text") or "").translate(_LOOKALIKE).lower())
-        if not toks:
-            return True                          # punctuation, single characters: not for this rule
-        content = [t for t in toks if t not in _COMMON]
-        toks = content or toks                   # "The Freedom Of": "the" and "of" prove nothing
-        found = sum(1 for t in toks if t in vocab or t in letters)
-        return found / len(toks) >= 0.6
-
-    rwords = re.findall(r"[a-z0-9]+", joined)
-
-    def phrase_in_reader(line) -> bool:
-        """The line's words, in order, appear in the reader's text (a near match allows OCR slips)."""
-        from difflib import SequenceMatcher
-        lw = re.findall(r"[a-z0-9]+", (line.get("text") or "").translate(_LOOKALIKE).lower())
-        if not lw:
-            return True
-        n = len(lw)
-        for i in range(0, max(1, len(rwords) - n + 1)):
-            if SequenceMatcher(None, lw, rwords[i:i + n]).ratio() >= 0.85:
-                return True
-        return False
-
-    figs = None
-    for l in lines:
-        if not l.get("box") or any(l is m for m in moved):
-            continue
+    def off_paper(l) -> bool:
         x, y, w, h = l["box"]
-        win = (slice(max(0, int(y * sy)), int((y + h) * sy)), slice(max(0, int(x * sx)), int((x + w) * sx)))
-        r, c = arr[win], chroma[win]
-        inked = r < 215
-        # type drawn by the reader has solid black in its strokes (12-28% of a line's box); words that are
-        # part of a scaled picture (a logo, a photographed cover) are all soft greys. Coloured type (an
-        # orange or blue link) has no black either, so only grey lines count. A soft grey line stays only
-        # if the reader's text has it as a phrase (its words alone may also be in the text nearby).
-        if r.size and inked.any() and (r <= 40).mean() < 0.02 and c[inked].mean() < 25:
-            if not phrase_in_reader(l):
-                moved.append(l)
-            continue
-        if in_reader(l):
-            continue
-        if figs is None:
-            # non-text ink only: every OCR line's box is masked, so a figure is never made of the words
-            figs = find_figures(arr, lines, W, H, min_frac=0.003)
-        m = h * 1.5
-        for f in figs:
-            fx, fy, fw, fh = f["bbox"]
-            if x < fx + fw + m and fx - m < x + w and y < fy + fh + m and fy - m < y + h:
-                moved.append(l)
-                break
+        r = gray[max(0, int(y * sy)):int((y + h) * sy), max(0, int(x * sx)):int((x + w) * sx)]
+        return r.size > 0 and float(np.percentile(r, 90)) < paper - 25
+    moved = [l for l in lines if l.get("box") and (
+        (soft.get(id(l)) or 0) >= SOFT_EDGES or (picture_page and (soft.get(id(l)) is None or off_paper(l))))]
     if moved:
         ids = {id(l) for l in moved}
         ocr["lines"] = [l for l in lines if id(l) not in ids]
@@ -696,6 +1077,58 @@ def cover_meta(ocr: dict, known_title: str = "", known_author: str = "") -> dict
         out["author_matches_record"] = author_line is not None and \
             SequenceMatcher(None, norm(out.get("author", "")), norm(known_author)).ratio() >= 0.8
     return out
+
+
+def measure_baselines(ocr: dict, image_path) -> int:
+    """Each line's baseline and x-height, read from its ink: the densest run of rows in the line's box is
+    the body of its small letters, which ends on the baseline. OCR boxes move with the letters (a line
+    with descenders reaches lower, a box can take in the next line's ascenders), so a selection band
+    placed by the box sits higher or lower on the text from line to line; the baseline doesn't move.
+    Stores line["baseline"] and line["x_height"] (page units). Returns the number of lines measured."""
+    import numpy as np
+    from PIL import Image
+    with Image.open(image_path) as im:
+        g = np.asarray(im.convert("L"))
+    sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
+    sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
+    n = 0
+    for ln in ocr.get("lines", []):
+        if not ln.get("box"):
+            continue
+        x, y, w, h = ln["box"]
+        r0, r1 = max(0, int((y - 0.15 * h) * sy)), min(g.shape[0], int((y + 1.1 * h) * sy))
+        c0, c1 = max(0, int(x * sx)), min(g.shape[1], int((x + w) * sx))
+        if r1 - r0 < 4 or c1 - c0 < 4:
+            continue
+        reg = g[r0:r1, c0:c1].astype(np.int16)
+        bg = int(np.median(reg))
+        # ink is what stands out from the line's own background: dark letters on paper, or light letters
+        # on a dark panel (a heading reversed out of a grey tab)
+        dark, light = reg < min(150, bg - 70), reg > bg + 70
+        ink = dark if dark.sum() >= light.sum() else light
+        cnt = ink.sum(axis=1)
+        # a row that is mostly another background (the paper past the edge of a tab) is not letters
+        cnt[(np.abs(reg - bg) <= 40).mean(axis=1) < 0.15] = 0
+        pk = cnt.max()
+        if pk < 3:
+            continue
+        hot = cnt >= 0.45 * pk
+        runs, st = [], None
+        for i, v in enumerate(hot):
+            if v and st is None:
+                st = i
+            elif not v and st is not None:
+                runs.append((st, i)); st = None
+        if st is not None:
+            runs.append((st, len(hot)))
+        a, b = max(runs, key=lambda r: r[1] - r[0])
+        xh = (b - a) / sy
+        if xh < 0.2 * h or xh > 0.8 * h:
+            continue                                    # no clear body of small letters (a rule, digits only)
+        ln["baseline"] = (r0 + b) / sy
+        ln["x_height"] = xh
+        n += 1
+    return n
 
 
 def trim_to_ink(ocr: dict, image_path) -> int:

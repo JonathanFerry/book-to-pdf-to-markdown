@@ -37,7 +37,22 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
     pages: the build's page dicts (with "ocr"); labels: PDF page labels by page."""
     lines = [[_norm_words(l.get("text", "")) for l in sorted((p.get("ocr") or {}).get("lines", []) + (p.get("ocr") or {}).get("figure_lines", []),
                                                              key=lambda l: (l.get("box") or [0, 0])[1])] for p in pages]
-    top = [ls[:6] for ls in lines]
+    def joined(p):
+        """The page's lines top to bottom, plus each hyphen-broken heading read whole ("CHAP-" / "TER 2")."""
+        o = p.get("ocr") or {}
+        ls = sorted(o.get("lines", []) + o.get("figure_lines", []), key=lambda l: (l.get("box") or [0, 0])[1])
+        out = []
+        for a in ls:
+            ta = (a.get("text") or "").strip()
+            if ta.endswith("-") and len(ta) > 1 and ta[-2].isalpha() and a.get("box"):
+                ax, ay, aw, ah = a["box"]
+                below = [b for b in ls if b.get("box") and ay + ah * 0.5 < b["box"][1] < ay + ah * 2.5
+                         and b["box"][0] < ax + aw and ax < b["box"][0] + b["box"][2]]
+                if below:
+                    out.append(_norm_words(ta[:-1] + (min(below, key=lambda l: l["box"][1]).get("text") or "")))
+        return out
+
+    top = [ls[:6] + joined(p)[:2] for ls, p in zip(lines, pages)]
     labels = labels or [str(i + 1) for i in range(len(pages))]
     internal = [e for e in placed if isinstance(e["target"], int)]
     per_page: dict[int, int] = {}
@@ -54,6 +69,29 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
     idx = {i + 1 for i in index_pages(pages)}
     hubs = {pg for pg, n in per_page.items() if n >= 5 and pg not in notes_pages and pg not in idx}
     problems, kinds = [], {}
+    # where the contents page says each chapter starts ("CHAPTER 7 Beyond Adjustment" -> its page): a
+    # chapter reference opening that page is right even when the opener's numeral isn't in the text
+    toc_chapter = {}
+    for e in placed:
+        m = re.match(r"\s*chapter\s+(\d{1,3})\b", e.get("text") or "", re.I)
+        if m and isinstance(e["target"], int) and e["page"] in hubs:
+            toc_chapter.setdefault(int(m.group(1)), e["target"])
+
+    # numbered worksheets, figures and tables: the caption each one opens ("Worksheet 1.1", "FIGURE 2.4. ...")
+    from .pdfbuild import caption_pages, _LABEL
+    cap_at: dict[int, set] = {}
+    for (kind, num), (pi, _box) in caption_pages(pages).items():
+        cap_at.setdefault(pi + 1, set()).update({(kind, num), (None, num)})
+
+    def labelled(t):
+        """(kind, number) a reference names, kind None for the bare "2.3" of "Worksheets 2.1 - 2.3"."""
+        t = (t or "").strip().lstrip("(").rstrip(".,;:)")
+        m = _LABEL.match(t)
+        if m:
+            return m.group(1).lower(), m.group(2).upper()
+        if re.fullmatch(r"\d{1,3}\.\d{1,3}", t):
+            return None, t
+        return None
 
     def bad(e, why):
         problems.append(f"p. {e['page']}: '{(e['text'] or '')[:40]}' {why}")
@@ -78,19 +116,31 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
             kinds["note"] = kinds.get("note", 0) + 1
             if tgt == src:
                 bad(e, "points at its own page")
+        elif labelled(t) and (labelled(t)[0] or any((None, labelled(t)[1]) in v for v in cap_at.values())):
+            kinds["figure/table"] = kinds.get("figure/table", 0) + 1
+            kind, num = labelled(t)
+            have = cap_at.get(tgt, set())
+            if (kind, num) not in have and (kind, num.replace(".", "")) not in have:
+                bad(e, f"opens p. {tgt}, which doesn't show {(kind or '').title()} {num}".replace("  ", " "))
         elif src in hubs:
             kinds["contents"] = kinds.get("contents", 0) + 1
-            ok = (any(key and (key == l or key in l or (l and l in key and len(l) > 3) or _close(key, l)) for l in tl)
+            mm = re.match(r"\s*chapters?\s+(\d{1,3})\b", t, re.I)
+            ok = ((mm and len(key.split()) <= 3 and toc_chapter.get(int(mm.group(1))) == tgt)
+                  or (mm and any(l == f"chapter {mm.group(1)}" for l in tl))
+                  or any(key and (key == l or key in l or (l and l in key and len(l) > 3) or _close(key, l)) for l in tl)
                   or _matter_score(key, lines[tgt - 1], lines[0] if lines else []) > 0
                   or (key == "cover" and tgt == 1))
             if not ok:
                 bad(e, f"opens p. {tgt}, which doesn't show that title")
         elif tgt in hubs:
             kinds["back to contents"] = kinds.get("back to contents", 0) + 1
-        elif _chapter_number(t) is not None:
+        elif _chapter_number(t) is not None or re.match(r"\s*chapters?\s+\d{1,3}\b", t, re.I):
             kinds["chapter"] = kinds.get("chapter", 0) + 1
-            n = _chapter_number(t)
-            if n is not None and not any(l in (f"chapter {n}", str(n)) or l.startswith(f"chapter {n} ") for l in tl):
+            mm = re.match(r"\s*chapters?\s+(\d{1,3})\b", t, re.I)
+            n = int(mm.group(1)) if mm else _chapter_number(t)
+            if n is not None and toc_chapter.get(n) == tgt:
+                pass
+            elif n is not None and not any(l in (f"chapter {n}", str(n)) or l.startswith(f"chapter {n} ") for l in tl):
                 bad(e, f"opens p. {tgt}, which doesn't start chapter {n}")
         else:
             kinds["other"] = kinds.get("other", 0) + 1
