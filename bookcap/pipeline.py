@@ -597,6 +597,9 @@ class Pipeline:
         st["figure_text_lines"] = fig
         st["boxes_trimmed_to_ink"] = sum(ocrfix.trim_to_ink(d, self.absp(e.get("ocr_image") or e["image"]))
                                           for e, d in zip(todo, datas))
+        # each line's baseline from its ink: selection is centred on the text, not on OCR's box
+        st["baselines_measured"] = sum(ocrfix.measure_baselines(d, self.absp(e.get("ocr_image") or e["image"]))
+                                       for e, d in zip(todo, datas))
         # the cover (first page, a picture with no reader text): title and author as printed on it
         first = next(((e, d) for e, d in zip(todo, datas) if e["index"] == 1 and not e.get("page_text")), None)
         if first:

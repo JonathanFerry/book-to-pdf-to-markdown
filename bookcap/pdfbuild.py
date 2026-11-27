@@ -100,6 +100,15 @@ def _hex(text: str) -> str:
     return "<" + "".join(out) + ">"
 
 
+def _text_centre(l: dict) -> float:
+    """The middle of a line's letters, from the tops of its capitals to the bottoms of its descenders:
+    half an x-height above the measured baseline (capitals stand about 1.45 x-heights above it, descenders
+    reach about 0.45 below). Without a measured baseline, the middle of the OCR box."""
+    if l.get("baseline") is not None and l.get("x_height"):
+        return l["baseline"] - 0.5 * l["x_height"]
+    return l["box"][1] + l["box"][3] / 2.0
+
+
 def _paragraph_grid(lines: list, med: float) -> dict:
     """Even selection for runs of body lines: lines that follow one another at the page's usual
     spacing are put on a straight, evenly spaced grid (a least-squares fit of their centres), all at the
@@ -111,7 +120,7 @@ def _paragraph_grid(lines: list, med: float) -> dict:
     if len(body) < 3:
         return {}
     body.sort(key=lambda l: l["box"][1])
-    centres = [l["box"][1] + l["box"][3] / 2.0 for l in body]
+    centres = [_text_centre(l) for l in body]
     gaps = sorted(b - a for a, b in zip(centres, centres[1:]) if b > a)
     if not gaps:
         return {}
@@ -120,12 +129,10 @@ def _paragraph_grid(lines: list, med: float) -> dict:
     # reaches into the next line) belongs to the paragraph too, so it gets the same band
     tall = [l for l in lines if l.get("box") and 1.5 * med < l["box"][3] <= 2.2 * med]
     if tall:
-        def c_of(l):
-            return l["box"][1] + l["box"][3] / 2.0
-        add = [t for t in tall if any(0.75 * pitch <= abs(c_of(t) - c) <= 1.35 * pitch for c in centres)]
+        add = [t for t in tall if any(0.75 * pitch <= abs(_text_centre(t) - c) <= 1.35 * pitch for c in centres)]
         if add:
             body = sorted(body + add, key=lambda l: l["box"][1])
-            centres = [l["box"][1] + l["box"][3] / 2.0 for l in body]
+            centres = [_text_centre(l) for l in body]
     runs, cur = [], [0]
     for k in range(1, len(body)):
         g = centres[k] - centres[k - 1]
@@ -215,7 +222,9 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
             if id(line) in grid:
                 top, hgt, left = grid[id(line)]
             elif level and med and 0.7 * med <= hgt <= 1.5 * med:
-                top, hgt = lb[1] + (lb[3] - med) / 2.0, med
+                top, hgt = _text_centre(line) - med / 2.0, med
+            elif level and line.get("baseline") is not None:
+                top = _text_centre(line) - hgt / 2.0
             fs = max(1.0, hgt * sy)
             ox = left * sx
             oy = page_h - (top + hgt) * sy + lift_k * fs

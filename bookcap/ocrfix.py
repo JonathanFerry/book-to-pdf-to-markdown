@@ -803,6 +803,50 @@ def cover_meta(ocr: dict, known_title: str = "", known_author: str = "") -> dict
     return out
 
 
+def measure_baselines(ocr: dict, image_path) -> int:
+    """Each line's baseline and x-height, read from its ink: the densest run of rows in the line's box is
+    the body of its small letters, which ends on the baseline. OCR boxes move with the letters (a line
+    with descenders reaches lower, a box can take in the next line's ascenders), so a selection band
+    placed by the box sits higher or lower on the text from line to line; the baseline doesn't move.
+    Stores line["baseline"] and line["x_height"] (page units). Returns the number of lines measured."""
+    import numpy as np
+    from PIL import Image
+    with Image.open(image_path) as im:
+        g = np.asarray(im.convert("L"))
+    sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
+    sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
+    n = 0
+    for ln in ocr.get("lines", []):
+        if not ln.get("box"):
+            continue
+        x, y, w, h = ln["box"]
+        r0, r1 = max(0, int((y - 0.15 * h) * sy)), min(g.shape[0], int((y + 1.1 * h) * sy))
+        c0, c1 = max(0, int(x * sx)), min(g.shape[1], int((x + w) * sx))
+        if r1 - r0 < 4 or c1 - c0 < 4:
+            continue
+        cnt = (g[r0:r1, c0:c1] < 150).sum(axis=1)
+        pk = cnt.max()
+        if pk < 3:
+            continue
+        hot = cnt >= 0.45 * pk
+        runs, st = [], None
+        for i, v in enumerate(hot):
+            if v and st is None:
+                st = i
+            elif not v and st is not None:
+                runs.append((st, i)); st = None
+        if st is not None:
+            runs.append((st, len(hot)))
+        a, b = max(runs, key=lambda r: r[1] - r[0])
+        xh = (b - a) / sy
+        if xh < 0.2 * h or xh > 0.8 * h:
+            continue                                    # no clear body of small letters (a rule, digits only)
+        ln["baseline"] = (r0 + b) / sy
+        ln["x_height"] = xh
+        n += 1
+    return n
+
+
 def trim_to_ink(ocr: dict, image_path) -> int:
     """Vision sometimes pads a line's box with blank space before the first letter or after the last
     (seen on centred headings: 17-26 px), so selecting the line starts in empty space. Trim the line's
