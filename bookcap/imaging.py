@@ -189,6 +189,30 @@ def _runs_longest(mask_rows: np.ndarray) -> list[int]:
     return out
 
 
+def _undo_multiply(rgb, out, y0, y1, x0, x1, colours, white, stats) -> bool:
+    """A highlight over a black-and-white picture (a worksheet stored as an image) multiplies its greys by
+    the highlight colour: dividing by the colour gives the grey back, and the three channels agreeing is
+    the proof it was grey. Applied only when that holds for nearly all non-white pixels of the band."""
+    judged = ~white
+    if not judged.any():
+        return False
+    for col in colours:
+        hc = np.array(col, dtype=np.float32)
+        rec = rgb[y0:y1, x0:x1] / hc * 255.0
+        spread = rec.max(axis=-1) - rec.min(axis=-1)
+        grey_under = (spread <= 12) & (rec.max(axis=-1) <= 262)
+        if grey_under[judged].mean() >= 0.97 and grey_under.mean() >= 0.5:
+            reg = out[y0:y1, x0:x1]
+            g2 = np.clip(rec.mean(axis=-1), 0, 255)
+            for c in range(3):
+                ch = reg[..., c]
+                ch[grey_under] = g2[grey_under]
+            stats["bands"] += 1
+            stats["pixels"] += int(grey_under.sum())
+            return True
+    return False
+
+
 def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tuple["Image.Image", dict]:
     """Paint a reader's highlight fill behind text back to white, leaving the text itself.
 
@@ -236,6 +260,8 @@ def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tup
         colour = tuple(int(c) for c in np.median(rgb[y0:y1, x0:x1][fill], axis=0))
         name = next((k for k, c in palette.items() if max(abs(a - b) for a, b in zip(colour, c)) <= 14), None)
         if not name:
+            if _undo_multiply(rgb, out, y0, y1, x0, x1, list(palette.values()), (s < 0.10) & (v > 0.85), stats):
+                continue
             stats["left"].append({**where, "reason": "not a known highlight colour", "rgb": list(colour)})
             continue
         family = (dh <= 12) & (s > 0.10)
@@ -243,6 +269,8 @@ def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tup
         dark = v < 0.55
         other = ~(family | white | dark)
         if other.mean() > 0.15 or (other.mean() > 0.03 and np.percentile(_runs_longest(other) or [0], 90) > 25):
+            if _undo_multiply(rgb, out, y0, y1, x0, x1, [palette[name]], white, stats):
+                continue
             stats["left"].append({**where, "reason": "other colours in the band (table shading, image or figure)",
                                   "rgb": list(colour)})
             continue
