@@ -75,3 +75,20 @@ class HighlightOverPicture(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Baselines(unittest.TestCase):
+    def test_baseline_from_ink_not_box(self):
+        im = Image.new("L", (600, 200), 255)
+        d = ImageDraw.Draw(im)
+        d.rectangle((20, 60, 400, 80), fill=0)            # small letters: x-height 20, baseline at 80
+        for x in range(30, 390, 40):
+            d.rectangle((x, 45, x + 3, 60), fill=0)       # ascenders
+        d.rectangle((200, 80, 204, 90), fill=0)           # one descender
+        ocr = {"width": 600, "height": 200, "lines": [{"text": "x", "box": [20, 40, 380, 70]}]}   # a box too tall
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "p.png"
+            im.save(p)
+            self.assertEqual(ocrfix.measure_baselines(ocr, p), 1)
+        self.assertAlmostEqual(ocr["lines"][0]["baseline"], 81, delta=1.5)
+        self.assertAlmostEqual(ocr["lines"][0]["x_height"], 21, delta=2)
