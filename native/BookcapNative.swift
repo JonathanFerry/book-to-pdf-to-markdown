@@ -410,6 +410,32 @@ func cmdPDFCheck(_ args: [String]) {
     ])
 }
 
+// MARK: - Selection lines (what Preview selects: one rect per line, as PDFKit reports it)
+
+func cmdPDFLines(_ args: [String]) {
+    // pdflines <pdf> <out.json>: for every page, its size and PDFKit's selection lines (top-left
+    // origin, points) with their text. Written to a file: a whole book is too large for one stdout line.
+    guard args.count >= 2, let doc = PDFDocument(url: URL(fileURLWithPath: args[0])) else { fail("PDFKit cannot open the file") }
+    var pages: [[String: Any]] = []
+    for i in 0..<doc.pageCount {
+        guard let page = doc.page(at: i) else { pages.append(["w": 0, "h": 0, "lines": []]); continue }
+        let mb = page.bounds(for: .mediaBox)
+        var lines: [[String: Any]] = []
+        if let sel = page.selection(for: mb) {
+            for l in sel.selectionsByLine() {
+                let b = l.bounds(for: page)
+                if b.width <= 0 || b.height <= 0 { continue }
+                lines.append(["x": Double(b.minX - mb.minX), "y": Double(mb.maxY - b.maxY),
+                              "w": Double(b.width), "h": Double(b.height), "text": l.string ?? ""])
+            }
+        }
+        pages.append(["w": Double(mb.width), "h": Double(mb.height), "lines": lines])
+    }
+    let data = try! JSONSerialization.data(withJSONObject: ["pages": pages], options: [])
+    try! data.write(to: URL(fileURLWithPath: args[1]))
+    emit(["pages": doc.pageCount])
+}
+
 // MARK: - Spelling (flags only; never used to change text)
 
 func cmdSpell(_ args: [String]) {
@@ -700,6 +726,7 @@ case "normalize": cmdNormalize(rest)
 case "exif": cmdExif(rest)
 case "pdf": cmdPDF(rest)
 case "pdfcheck": cmdPDFCheck(rest)
+case "pdflines": cmdPDFLines(rest)
 case "windows": cmdWindows(rest)
 case "frontmost": cmdFrontmost()
 case "session": cmdSession()

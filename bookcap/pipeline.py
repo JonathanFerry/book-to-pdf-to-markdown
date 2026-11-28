@@ -39,6 +39,21 @@ from .util import (
 )
 
 
+def _garbled(line: str) -> bool:
+    """Mostly words the macOS spell checker doesn't know (an OCR misreading), lower-case words only."""
+    ws = [w for w in re.findall(r"\b[a-z][a-z']+\b", line) if len(w) >= 3]
+    if len(ws) < 4:
+        return False
+    try:
+        import subprocess
+        res = subprocess.run([str(native.ensure_built()), "spell"], input="\n".join(ws), capture_output=True,
+                             text=True, timeout=60)
+        unknown = set(json.loads(res.stdout.strip().split("\n")[-1]).get("unknown", []))
+    except Exception:
+        return False
+    return sum(1 for w in ws if w in unknown) >= 0.5 * len(ws)
+
+
 class Pipeline:
     def __init__(self, cfg: Config, book: Book, log: Callable[[str], None] | None = None,
                  driver_factory: Callable[[Book], object] | None = None):
@@ -495,9 +510,20 @@ class Pipeline:
         def found(line):
             k = letters(line)
             return not k or k in whole or any(difflib.SequenceMatcher(None, k, y, autojunk=False).ratio() >= 0.8 for y in cl)
+        # a line the original misread into garble (the yellow can merge two lines into nonsense) is not
+        # text the cleaning could lose
+        a = [x for x in a if not _garbled(x)]
         missing = [x for x in a if len(x.split()) >= 3 and not found(x)]
         agree = sum(len(letters(x)) for x in a if found(x)) / max(1, sum(len(letters(x)) for x in a))
         ok = not missing and agree >= 0.95
+        if not ok and not getattr(self, "_hl_retry", False):
+            # Vision reads a line differently now and then: one more look before keeping the yellow
+            self._hl_retry = True
+            try:
+                tmp.unlink(missing_ok=True)
+                return self._clean_highlights(dst, seq, hl, reader_text)
+            finally:
+                self._hl_retry = False
         if ok:
             os.replace(tmp, dst)
             hl["cleaned"].append(seq)
@@ -575,8 +601,9 @@ class Pipeline:
                                        for e, d in zip(todo, datas))
         # whole lines OCR skipped (re-read from the band of ink no OCR line covers)
         missed, unread, missed_pages = 0, 0, []
+        labels = ocrfix.book_labels(datas)
         for e, d in zip(todo, datas):
-            a, u = ocrfix.recover_missed_lines(d, self.absp(e.get("ocr_image") or e["image"]))
+            a, u = ocrfix.recover_missed_lines(d, self.absp(e.get("ocr_image") or e["image"]), labels)
             missed += a
             unread += u
             if a:
@@ -603,6 +630,10 @@ class Pipeline:
         # fill-in blanks along a line (and rating scales) that OCR left out or read short
         st["blanks_attached"] = sum(ocrfix.attach_blanks(d, self.absp(e.get("ocr_image") or e["image"]))
                                     for e, d in zip(todo, datas))
+        # a blank placed at a line's start can have a word and a bullet before it ("■ If ____ happens")
+        for _ in range(2):
+            st["line_starts_attached"] += sum(ocrfix.attach_line_starts(d, self.absp(e.get("ocr_image") or e["image"]))
+                                              for e, d in zip(todo, datas))
         # each line's baseline from its ink: selection is centred on the text, not on OCR's box
         st["baselines_measured"] = sum(ocrfix.measure_baselines(d, self.absp(e.get("ocr_image") or e["image"]))
                                        for e, d in zip(todo, datas))
@@ -643,6 +674,18 @@ class Pipeline:
         if repaired:
             st["folio_repairs"] = repaired
             results, book_level = self._analyze_pages(idx)
+        # words inside figures (a diagram's labels) leave the text, crisp or not; re-analyse if any moved
+        if idx["route"] == "capture":
+            moved = 0
+            for e, (o, pa) in zip(idx["pages"], results):
+                if e.get("ocr_kind") == "vision" and e.get("image") and pa.figures:
+                    k = ocrfix.figure_text_out(o, [f["bbox"] for f in pa.figures], self.absp(e["image"]))
+                    if k:
+                        atomic_write_json(self.absp(e["ocr"]), o)
+                        moved += k
+            if moved:
+                st["figure_text_moved"] = moved
+                results, book_level = self._analyze_pages(idx)
         page_records = []
         for _, pa in results:
             page_records.append({
