@@ -120,6 +120,26 @@ def cmd_redo(cfg, a):
     return cmd_run(cfg, a)
 
 
+def cmd_qa(cfg, a):
+    """Check every page of a built book against its page images; write the review file."""
+    from . import qa
+    b = library.resolve(cfg, a.book)
+    pdf = Path(b.m.get("pdf", {}).get("path") or "")
+    if not pdf.exists():
+        raise BookcapError("no built PDF for this book yet")
+    if a.accept:
+        pages = [int(x) for x in a.accept.replace(",", " ").split()]
+        print(f"accepted {qa.accept(b, pages, a.note or '')} problem(s) on pages {pages}")
+        return 0
+    out = Path(a.out).expanduser() if a.out else None
+    r = qa.run(b, pdf, out, sample=a.sample)
+    kinds = ", ".join(f"{k} {v}" for k, v in sorted(r["kinds"].items())) or "none"
+    print(f"{r['pages']} pages, {r['flagged']} flagged ({kinds}); sample {r['sample']}")
+    if out:
+        print(f"review: {out}")
+    return 0
+
+
 def cmd_regress(cfg, a):
     """Rebuild the reviewed books from their saved screens and compare with the answer key."""
     from . import regress
@@ -454,6 +474,10 @@ def main(argv=None) -> int:
     s.add_argument("--remote-name", help="file name read from Drive metadata")
     s.set_defaults(fn=cmd_upload)
     s = sub.add_parser("index", help="regenerate library/INDEX.md from the summaries' front matter"); s.add_argument("--out"); s.set_defaults(fn=cmd_index)
+    s = sub.add_parser("qa", help="check every page of a built book; write a review file of flagged pages")
+    s.add_argument("book"); s.add_argument("--out"); s.add_argument("--sample", type=int, default=8)
+    s.add_argument("--accept", help="pages whose current problems Jonathan passed (e.g. '188 263')"); s.add_argument("--note")
+    s.set_defaults(fn=cmd_qa)
     s = sub.add_parser("check-pdf", help="independent text-layer check of any PDF"); s.add_argument("pdf"); s.add_argument("--find", nargs="*"); s.set_defaults(fn=cmd_check_pdf)
     a = p.parse_args(argv)
     cfg = load_config()
