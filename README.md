@@ -54,6 +54,8 @@ bin/bookcap add-epub ~/Books/Some.epub --title "Some Title" --author "A. Author"
 bin/bookcap add-photos ~/Pictures/Book --title "Print Book" --author "B" --expected-range 1 320
 bin/bookcap add-books --title "Title in Books" --author "C" --authorized "why this capture is permitted"
 bin/bookcap run <book>              # source stages (resumes automatically)
+bin/bookcap qa <book> --out "~/Downloads/Book capture review/QA - <title>.html"   # page-by-page check; review file of flagged pages
+bin/bookcap qa <book> --accept "188 263" --note "…"   # record passed flags so later runs leave them out
 bin/bookcap meta <book> --set category=Productivity read=2021-03-22
 bin/bookcap produce <book> --runner cli   # summary + quality control → READY_FOR_APPROVAL
 bin/bookcap approve <book> --note "…"     # after reading production/REVIEW.md
