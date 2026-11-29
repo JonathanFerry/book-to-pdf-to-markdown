@@ -205,8 +205,8 @@ def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figur
         if len(ws) >= 5 and sum(1 for x_ in ws if x_ in unknown) >= 0.4 * len(ws):
             add("garbled text", (x, y, w, h), f'"{t[:50]}" reads as mostly unknown words')
 
-    # highlight left on the page
-    for name, c in BOOKS_HIGHLIGHTS.items():
+    # highlight left on the page (not on a page that is a picture: a cover's artwork can share the colour)
+    for name, c in ({} if picture else BOOKS_HIGHLIGHTS).items():
         near = (np.abs(rgb - np.array(c)).max(axis=-1) <= 14)
         if near.sum() > 1500:
             ys, xs = np.nonzero(near)
