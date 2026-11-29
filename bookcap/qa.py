@@ -36,9 +36,8 @@ OFF_CENTRE = 0.10            # a selection more than a tenth of its height off i
                              # 2026-11-29: typical lines are 1.5% off, 99 in 100 within 4-9%)
 _FOREIGN = set("et est sed non quod ad cum ut atque enim vel nec etiam qui quae sunt esse "
                "und der die das ist nicht kann du ich wir mit von zu "
-               "che il la le lo gli non per si sono pur muove "
-               "de des du les une est pas que qui "
-               "yoter mehem mikulam".split())
+               "che il la le lo gli non per si sono "
+               "de des du les une est pas que qui".split())
 
 
 def _groups(mask: np.ndarray, cell: int = CELL) -> list[tuple[int, int, int, int]]:
