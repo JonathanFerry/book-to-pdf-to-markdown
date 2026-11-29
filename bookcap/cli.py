@@ -56,7 +56,8 @@ def _register(cfg, src, opts, auth) -> int:
 
 
 def cmd_add_pdf(cfg, a):
-    return _register(cfg, {"type": "pdf", "path": a.path, "title": a.title, "author": a.author}, {}, None)
+    return _register(cfg, {"type": "pdf", "path": a.path, "title": a.title, "author": a.author},
+                     {"rescan": True} if getattr(a, "rescan", False) else {}, None)
 
 
 def cmd_add_epub(cfg, a):
@@ -418,7 +419,7 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="bookcap", description="Reliable, resumable book capture → searchable PDF")
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("doctor", help="check prerequisites and macOS permissions"); s.set_defaults(fn=cmd_doctor)
-    s = sub.add_parser("add-pdf", help="register an existing PDF"); s.add_argument("path"); s.add_argument("--title", required=True); s.add_argument("--author", default=""); s.set_defaults(fn=cmd_add_pdf)
+    s = sub.add_parser("add-pdf", help="register an existing PDF"); s.add_argument("path"); s.add_argument("--title", required=True); s.add_argument("--author", default=""); s.add_argument("--rescan", action="store_true", help="render every page and process it like a captured book (OCR, figures, even selection)"); s.set_defaults(fn=cmd_add_pdf)
     s = sub.add_parser("add-epub", help="register a DRM-free EPUB (file or unpacked folder); it is preserved as is")
     s.add_argument("path"); s.add_argument("--title", required=True); s.add_argument("--author", default=""); s.set_defaults(fn=cmd_add_epub)
     s = sub.add_parser("add-photos", help="register a folder of page photos")

@@ -217,6 +217,27 @@ class TestPDFRoute(TempWorkspace):
             self.assertTrue(any(str(a.Subtype) == "/Link" for p in pdf.pages for a in (p.obj.get("/Annots") or [])))
         self.assertEqual(info["content_hashes"], pdf_source.inspect_pdf(src)["content_hashes"])
 
+    def test_rescan_renders_every_page_through_the_capture_process(self):
+        """A rescanned PDF is its own book beside the preserved copy: every page rendered once (reader
+        markup hidden), OCR'd like a capture, completeness by page count."""
+        from bookcap import library
+        from bookcap.pipeline import Pipeline
+        texts = [f"Page {i + 1}. " + " ".join(PARAGRAPHS[i:i + 3]) for i in range(3)]
+        src = self.tmp / "rescan.pdf"
+        make_text_pdf(src, texts, markup_on={1})
+        kept, _ = self.register_and_run(src)
+        b, created = library.register(self.cfg, {"type": "pdf", "path": str(src), "title": "Synthetic rescan",
+                                                 "author": "Tester"}, {"rescan": True})
+        self.assertTrue(created)
+        self.assertNotEqual(b.book_id, kept.book_id)
+        st = Pipeline(self.cfg, b, log=lambda s: None).run()
+        self.assertEqual(st, "SUMMARY_PENDING", b.m["validation"])
+        idx = json.loads((b.root / "pages.json").read_text())
+        self.assertEqual(idx["route"], "capture")
+        self.assertEqual(len(idx["pages"]), 3)
+        out = Path(b.m["artifacts"]["searchable_pdf"]["path"])
+        self.assertLess(cer(" ".join(wrap(texts[0], 58)), pdfverify.pdftotext_pages(out)[0]), 0.05)
+
     def test_repair_image_only_pages(self):
         """Route A: pages that are images without text get an invisible OCR layer on a copy; text
         pages are not touched."""
