@@ -123,6 +123,12 @@ def evaluate(pl) -> dict:
         n_src = b.m["stages"]["acquire"].get("pdf_info", {}).get("pages")
         comp = {"status": "verified" if n_src == len(idx["pages"]) else "failed",
                 "evidence": [f"source PDF pages preserved: {n_src}"], "problems": [] if n_src == len(idx["pages"]) else ["page count mismatch"]}
+    elif route == "capture" and pl.route == "pdf":
+        # a PDF rescanned through the capture process: every source page rendered once
+        n_src = b.m["stages"]["acquire"].get("pdf_info", {}).get("pages")
+        ok = n_src == len(idx["pages"])
+        comp = {"status": "verified" if ok else "failed", "evidence": [f"every source PDF page rendered: {n_src}"],
+                "problems": [] if ok else ["page count mismatch"]}
     elif route == "photos":
         comp = photo_completeness(pl, ana)
     else:
