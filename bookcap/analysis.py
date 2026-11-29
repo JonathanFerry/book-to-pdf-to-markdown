@@ -673,8 +673,16 @@ def analyze_book(pages: list[tuple[dict, PageAnalysis]], route: str) -> dict:
             continue
         hsh = hashlib.sha1(k.encode()).hexdigest()
         if hsh in by_hash:
-            flags.append({"kind": "duplicate_page", "severity": "review", "page": pa.page,
-                          "detail": f"same text as page {by_hash[hsh]}"})
+            first = by_hash[hsh]
+            n = len(pages)
+            # a publisher's page printed at the front and again at the back (a mailing-list ad, a notice):
+            # the book really has it twice
+            if first <= max(8, 0.05 * n) and pa.page >= n - max(15, 0.1 * n):
+                flags.append({"kind": "repeated_publisher_page", "severity": "info", "page": pa.page,
+                              "detail": f"same text as page {first} (front and back matter)"})
+            else:
+                flags.append({"kind": "duplicate_page", "severity": "review", "page": pa.page,
+                              "detail": f"same text as page {first}"})
         else:
             by_hash[hsh] = pa.page
     sh = [shingles(k) for k in keys]

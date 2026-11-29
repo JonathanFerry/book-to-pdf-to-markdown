@@ -717,9 +717,18 @@ class Pipeline:
                     k = ocrfix.figure_text_out(o, [f["bbox"] for f in pa.figures], self.absp(e["image"]), bw)
                     if i + 1 < len(ocrs):
                         k += ocrfix.facing_figure_out(o, ocrs[i + 1], bw)
+                    if i == 0 and self.route == "pdf" and o.get("lines") and not ocrfix._body_lines(o["lines"], bw):
+                        # a rescanned PDF's cover is a picture (a Books capture finds this by soft edges)
+                        o["picture_page"] = True
+                        o.setdefault("figure_lines", []).extend(o["lines"])
+                        k += len(o["lines"])
+                        o["lines"] = []
                     if k:
                         atomic_write_json(self.absp(e["ocr"]), o)
                         moved += k
+            for i in ocrfix.mark_running_heads(ocrs):
+                atomic_write_json(self.absp(idx["pages"][i]["ocr"]), ocrs[i])
+                moved += 1
             if moved:
                 st["figure_text_moved"] = moved
                 results, book_level = self._analyze_pages(idx)
@@ -806,6 +815,8 @@ class Pipeline:
     def _pdf_pages(self) -> list[dict]:
         idx = self.pages_index()
         printed = self.has_print_edition() if idx["route"] == "capture" else True
+        if printed and idx["route"] == "capture" and not any(e.get("print_label") for e in idx["pages"]):
+            printed = False         # the reader offers print numbers but shows none (an empty map): page numbers
         if (self.book.m["stages"].get("acquire") or {}).get("rescan", {}).get("labels"):
             printed = True                                       # a rescanned PDF's own page labels
         return [{"image": self.absp(e["image"]), "ocr": self.ocr_for(e), "dpi": e.get("dpi", 144), "links": e.get("links"),

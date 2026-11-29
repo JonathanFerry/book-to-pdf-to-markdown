@@ -418,7 +418,10 @@ class MacReaderDriver:
             return False
         win = 'window "' + name.replace('\\', '\\\\').replace('"', '\\"') + '"' 
         tell = f'tell application "System Events" to tell process "{self.p.app_name}" to '
-        res = run(["osascript", "-e", tell + f"set size of {win} to {{{int(wd)}, {int(ht)}}}",
+        # move first, then size, then place again: sized on a shorter display first (the Mac's own, when
+        # Books opened there), the height is clipped before the window ever reaches the capture display
+        res = run(["osascript", "-e", tell + f"set position of {win} to {{{int(x)}, {int(y)}}}",
+                   "-e", tell + f"set size of {win} to {{{int(wd)}, {int(ht)}}}",
                    "-e", tell + f"set position of {win} to {{{int(x)}, {int(y)}}}"], timeout=20, check=False)
         w = None
         for _ in range(3):                      # the window can be briefly missing while it redraws
@@ -517,7 +520,18 @@ class MacReaderDriver:
         facts["print_page_numbers"] = self._print_page_numbers()
         self.clock.sleep(1.5)
         if self.p.portrait_aspect:
-            target, disp = portrait_rect(w["bounds"], native.screens(), self.p.portrait_aspect)
+            screens = native.screens()
+            if CAPTURE_DISPLAY == "secondary":
+                # every capture on the same display (Jonathan's iPad, a second display), so every book's
+                # pages come out the same size: the window moves there whatever display Books opened on
+                second = capture_display(screens)
+                if second is None:
+                    raise NeedsIntervention("the capture display (the iPad) is not connected",
+                                            "Connect the iPad as a display (Sidecar), then resume.", code="geometry")
+                screens = [second] + [s_ for s_ in screens if s_ is not second]
+                fx, fy, fw, fh = _top_left_frame(second, screens)
+                w = dict(w, bounds=[fx + fw // 4, fy + fh // 4, fw // 4, fh // 4])   # aim at that display
+            target, disp = portrait_rect(w["bounds"], screens, self.p.portrait_aspect)
             facts["display"] = disp
             # The display may not report its menu bar (an iPad display did not on 11-24), and macOS then
             # keeps the window lower than asked and clamps a too-tall size unpredictably. So place a
@@ -545,6 +559,23 @@ class MacReaderDriver:
         w = self._target()
         facts["bounds"] = list(w["bounds"]) if w else None
         return facts
+
+
+import os as _os
+CAPTURE_DISPLAY = _os.environ.get("BOOKCAP_CAPTURE_DISPLAY", "secondary")   # "secondary" | "any"
+
+
+def capture_display(screens: list[dict]) -> dict | None:
+    """The display captures run on: a second display (the iPad over Sidecar), the tallest if several.
+    None when only the Mac's own display is connected."""
+    others = [s for s in screens if not (s["frame"][0] == 0 and s["frame"][1] == 0)]
+    return max(others, key=lambda s: (s.get("visible") or s["frame"])[3]) if others else None
+
+
+def _top_left_frame(s: dict, screens: list[dict]):
+    primary = next((x for x in screens if x["frame"][0] == 0 and x["frame"][1] == 0), screens[0])
+    x, y, w, h = s["frame"]
+    return x, primary["frame"][3] - (y + h), w, h
 
 
 def portrait_rect(win_bounds, screens: list[dict], aspect: float, margin: int = 4):
