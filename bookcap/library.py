@@ -87,7 +87,10 @@ def register(cfg: Config, source: dict, options: dict | None = None, authorizati
             raise BookcapError(f"source not found: {src['path']}")
     fp = fingerprint(src)
     src["fingerprint"] = fp
-    existing = find_by_fingerprint(cfg, fp)
+    # a rescan of a PDF is its own book, beside the preserved copy of the same file
+    rescan = bool((options or {}).get("rescan"))
+    existing = next((b for b in all_books(cfg) if b.m["source"].get("fingerprint") == fp
+                     and bool((b.m.get("options") or {}).get("rescan")) == rescan), None)
     if existing:
         return existing, False
     if src["type"] == "apple_books" and not (authorization and authorization.get("note")):

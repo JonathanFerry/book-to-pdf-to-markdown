@@ -28,6 +28,7 @@ from .util import (
     TransientError,
     atomic_copy,
     atomic_write_json,
+    run,
     dir_size,
     file_lock,
     free_disk_bytes,
@@ -52,6 +53,9 @@ def _garbled(line: str) -> bool:
     except Exception:
         return False
     return sum(1 for w in ws if w in unknown) >= 0.5 * len(ws)
+
+
+RESCAN_DPI = 200            # a rescanned PDF page: about the size of a Books capture
 
 
 class Pipeline:
@@ -177,6 +181,29 @@ class Pipeline:
             raise Skip(f"source type '{self.route}' is not supported yet")
         fn(st)
 
+    def _acquire_pdf_rescan(self, st: dict, base: Path) -> None:
+        """Normalise a PDF through the same process as a captured book (Jonathan, 2026-11-29): every page
+        is rendered as an image (reader markup already removed, annotations hidden) and goes through Vision
+        OCR, figure handling and the even text layer, as if the reader had shown it. Completeness is the
+        source's page count."""
+        b = self.book
+        n = st["pdf_info"]["pages"]
+        labels = pdf_source.page_labels(base) or {}
+        out = b.d("pages")
+        pages = []
+        for i in range(1, n + 1):
+            dst = out / f"page_{i:04d}.png"
+            if not dst.exists():
+                prefix = out / f"page_{i:04d}"
+                run(["pdftoppm", "-hide-annotations", "-r", str(RESCAN_DPI), "-f", str(i), "-l", str(i), "-png",
+                     "-singlefile", str(base), str(prefix)], timeout=600)
+            lab = labels.get(i) if isinstance(labels, dict) else (labels[i - 1] if i - 1 < len(labels) else None)
+            pages.append({"index": i, "image": self.rel(dst), "dpi": RESCAN_DPI, "ocr_kind": "vision",
+                          **({"print_label": str(lab)} if lab else {}),
+                          "source_ref": {"pdf_page": i, "verified": True}})
+        st["rescan"] = {"pages": n, "dpi": RESCAN_DPI, "labels": bool(labels)}
+        atomic_write_json(b.root / "pages.json", {"route": "capture", "pages": pages})
+
     def _acquire_pdf(self, st: dict) -> None:
         b = self.book
         src = Path(self.src["path"])
@@ -198,6 +225,8 @@ class Pipeline:
                       f"({', '.join(f'{k[1:]}: {v}' for k, v in info['markup'].items())}); page content unchanged",
                       stage="acquire")
             base = clean
+        if b.m.get("options", {}).get("rescan"):
+            return self._acquire_pdf_rescan(st, base)
         work = b.d("work")
         with tempfile.TemporaryDirectory(dir=work) as td:
             per_page = pdf_source.page_text_and_ink(base, Path(td))
@@ -777,6 +806,8 @@ class Pipeline:
     def _pdf_pages(self) -> list[dict]:
         idx = self.pages_index()
         printed = self.has_print_edition() if idx["route"] == "capture" else True
+        if (self.book.m["stages"].get("acquire") or {}).get("rescan", {}).get("labels"):
+            printed = True                                       # a rescanned PDF's own page labels
         return [{"image": self.absp(e["image"]), "ocr": self.ocr_for(e), "dpi": e.get("dpi", 144), "links": e.get("links"),
                  "page_text": e.get("page_text"),
                  # no print edition: the PDF page number itself (page 53 in Preview shows 53)
