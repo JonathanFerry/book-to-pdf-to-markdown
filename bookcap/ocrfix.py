@@ -1119,6 +1119,11 @@ def _attach_drop_cap(ocr: dict, crop, td, tag, box, got) -> bool:
     if not right:
         return False
     line = min(right, key=lambda l: l["box"][1])
+    lh = line["box"][3]
+    if any(o is not line and o.get("box") and 0 < line["box"][1] - o["box"][1] <= 1.6 * lh
+           and o["box"][0] < line["box"][0] + line["box"][2] and line["box"][0] < o["box"][0] + o["box"][2]
+           for o in ocr.get("lines", [])):
+        return False            # not a paragraph's first line: the lower half of a drop cap already read
     reads = [t for t, _, _ in got]
     for sc in (0.5, 0.35):
         im = Image.fromarray(crop)
@@ -1465,9 +1470,16 @@ def mark_running_heads(ocrs) -> list[int]:
             continue                        # the first line of the text, not a head set apart above it
         tops[i] = (row, re.sub(r"[^a-z ]", "", txt.lower()).strip())
     seen = Counter(k for _, k in tops.values() if k)
+    # a running head recurs on pages close together (a chapter's run of pages); a chapter opener's
+    # "CHAPTER 2" recurs once per chapter, far apart, and is the chapter's heading, not a running head
+    pages_of: dict = {}
+    for i, (_, k) in tops.items():
+        pages_of.setdefault(k, []).append(i)
+    near = {k for k, ps in pages_of.items() if sum(1 for a, b in zip(ps, ps[1:]) if b - a <= 2) >= 2}
+    generic = re.compile(r"^(chapter|part|section|book|lesson|step|day|week)( [a-z]+)?$")
     out = []
     for i, (row, k) in tops.items():
-        if k and seen[k] >= 3 and not any(l.get("exclude_from_text_layer") for l in row):
+        if k and seen[k] >= 3 and k in near and not generic.match(k) and not any(l.get("exclude_from_text_layer") for l in row):
             for l in row:
                 l["exclude_from_text_layer"] = True
                 l["running_head"] = True
