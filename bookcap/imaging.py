@@ -372,7 +372,9 @@ def spread_evidence(arr: np.ndarray) -> dict:
     right = ink[:, int(w * 0.60):].mean()
     # Ink both sides of a gutter, or a wide empty centre band beside one inked side (a spread whose
     # left page is blank, such as a contents page facing an empty verso).
-    two = (best / w >= 0.03 and left > 0.002 and right > 0.002) or (best / w >= 0.10 and max(left, right) > 0.002)
+    # (only a blank LEFT page: a single page with a few short lines is inked on the left and empty to
+    # the right, which is not a spread)
+    two = (best / w >= 0.03 and left > 0.002 and right > 0.002) or (best / w >= 0.10 and right > 0.002 and left <= 0.002)
     return {"two_pages": bool(two), "gutter_share": round(best / w, 4),
             "ink_left": round(float(left), 4), "ink_right": round(float(right), 4)}
 

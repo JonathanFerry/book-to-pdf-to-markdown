@@ -111,6 +111,20 @@ class TextLayer(unittest.TestCase):
         self.assertAlmostEqual(tops[1] - tops[0], 30, delta=1.0)
 
 
+class SpreadEvidence(unittest.TestCase):
+    def test_short_left_aligned_page_is_not_a_spread(self):
+        import numpy as np
+        from bookcap import imaging
+        a = np.full((900, 700), 255, dtype=np.uint8)
+        for i in range(3):
+            a[100 + 40 * i:120 + 40 * i, 60:280] = 0             # three short lines on the left, nothing right
+        self.assertFalse(imaging.spread_evidence(a)["two_pages"])
+        b = np.full((900, 700), 255, dtype=np.uint8)
+        for i in range(12):
+            b[100 + 40 * i:120 + 40 * i, 420:660] = 0            # a blank left page facing a printed right page
+        self.assertTrue(imaging.spread_evidence(b)["two_pages"])
+
+
 class QAFalseFlags(unittest.TestCase):
     def test_hyphen_halves_and_reference_lists_are_not_garbled(self):
         im = Image.new("L", (800, 400), 255)
