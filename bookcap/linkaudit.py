@@ -25,6 +25,12 @@ from .pdfbuild import _chapter_number, _close, _matter_score, _norm_words, index
 _WEB_OK = re.compile(r"^(https?://[^\s]+\.[A-Za-z]{2,}[^\s]*|mailto:[^\s@]+@[^\s@]+\.[A-Za-z]{2,})$")
 
 
+def _notes_page(lines: list[str]) -> bool:
+    """A page of notes: lines that start with a note number or mark ("1 This method of travel ...")."""
+    return sum(1 for l in lines if re.match(r"^(\d{1,3}|[*\u2020\u2021])\s+\w", l)) >= 1 and \
+        any(re.match(r"^(\d{1,3}|[*\u2020\u2021])\s+\w", l) for l in lines[:3])
+
+
 def _label_has(label: str, n: int) -> bool:
     a, _, b = (label or "").replace("–", "-").partition("-")
     if not a.isdigit():
@@ -142,6 +148,10 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
                 pass
             elif n is not None and not any(l in (f"chapter {n}", str(n)) or l.startswith(f"chapter {n} ") for l in tl):
                 bad(e, f"opens p. {tgt}, which doesn't start chapter {n}")
+        elif len(key.split()) <= 2 and _notes_page(lines[tgt - 1]):
+            kinds["note"] = kinds.get("note", 0) + 1      # a word carrying a note mark opens its note
+            if tgt == src:
+                bad(e, "points at its own page")
         else:
             kinds["other"] = kinds.get("other", 0) + 1
             if key and not any(key in l or _close(key, l) for l in lines[tgt - 1]):

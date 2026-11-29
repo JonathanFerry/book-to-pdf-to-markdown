@@ -32,6 +32,12 @@ from .imaging import BOOKS_HIGHLIGHTS
 
 FOOTER_FRAC = 0.075          # the drawn page number lives in the bottom 7.5% of the page
 CELL = 6                     # px: grid for grouping missed ink
+OFF_CENTRE = 0.10            # a selection more than a tenth of its height off its letters' centre (measured
+                             # 2026-11-29: typical lines are 1.5% off, 99 in 100 within 4-9%)
+_FOREIGN = set("et est sed non quod ad cum ut atque enim vel nec etiam qui quae sunt esse "
+               "und der die das ist nicht kann du ich wir mit von zu "
+               "che il la le lo gli non per si sono "
+               "de des du les une est pas que qui".split())
 
 
 def _groups(mask: np.ndarray, cell: int = CELL) -> list[tuple[int, int, int, int]]:
@@ -172,7 +178,7 @@ def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figur
         a_, b_ = max(runs, key=lambda r: r[1] - r[0])
         expect = b_ - 0.5 * (b_ - a_)
         off = (expect - (y1 - y0) / 2.0) / max(1.0, h)
-        if abs(off) > 0.2 and len(t.split()) >= 3 and b_ < (y1 - y0) and re.search(r"[a-z]{3}", t):
+        if abs(off) > OFF_CENTRE and len(t.split()) >= 3 and b_ < (y1 - y0) and re.search(r"[a-z]{3}", t):
             add("off-centre", (x, y, w, h), f'"{t[:40]}" selection is {abs(off) * 100:.0f}% of its height '
                                            f'{"above" if off > 0 else "below"} the letters')
         words = len(re.findall(r"[A-Za-z]{2,}", t))
@@ -191,11 +197,16 @@ def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figur
         if above and max(above, key=lambda r: r[1])[4].rstrip().endswith("-"):
             t = re.sub(r"^\W*[A-Za-z]+", "", t)
         ws = [x_ for x_ in re.findall(r"\b[a-z][a-z']+\b", t) if len(x_) >= 3]   # names don't count
+        unk = [x_ for x_ in re.findall(r"\b[a-z][a-z']*\b", t.lower()) if x_ in unknown or x_ in _FOREIGN]
+        if sum(1 for x_ in unk if x_ in _FOREIGN) >= 2 or (len(unk) >= 3 and all(
+                0.25 <= sum(c in "aeiou" for c in x_) / len(x_) <= 0.75 for x_ in unk if len(x_) >= 4)
+                and re.search(r"[\"\u201c\u2018']", t)):
+            continue                        # a quotation in another language, read correctly
         if len(ws) >= 5 and sum(1 for x_ in ws if x_ in unknown) >= 0.4 * len(ws):
             add("garbled text", (x, y, w, h), f'"{t[:50]}" reads as mostly unknown words')
 
-    # highlight left on the page
-    for name, c in BOOKS_HIGHLIGHTS.items():
+    # highlight left on the page (not on a page that is a picture: a cover's artwork can share the colour)
+    for name, c in ({} if picture else BOOKS_HIGHLIGHTS).items():
         near = (np.abs(rgb - np.array(c)).max(axis=-1) <= 14)
         if near.sum() > 1500:
             ys, xs = np.nonzero(near)
@@ -212,7 +223,8 @@ def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figur
             cov[max(0, int(y - m)):int(y + h + m), max(0, int(x - m)):int(x + w + m)] = True
         for fx, fy, fw, fh in figs:
             cov[max(0, int(fy)):int(fy + fh), max(0, int(fx)):int(fx + fw)] = True
-        for fl in ocr.get("figure_lines", []):                    # picture words, kept out on purpose
+        for fl in ocr.get("figure_lines", []) + [l for l in ocr.get("lines", []) if l.get("exclude_from_text_layer")]:
+            # picture words and running heads, kept out on purpose
             if fl.get("box"):
                 fx, fy, fw, fh = (v * k for v in fl["box"])
                 m = max(4.0, 0.3 * fh)                               # a logo's letters reach past OCR's box
@@ -227,6 +239,19 @@ def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figur
             rr, cc = np.where(sub.any(axis=1))[0], np.where(sub.any(axis=0))[0]
             if len(rr):
                 groups.append((bx0 + cc[0], by0 + rr[0], bx0 + cc[-1] + 1, by0 + rr[-1] + 1))
+        # section-break ornaments: marks on a row of their own (no selection beside them), together
+        # narrow and centred in the column (a flourish, "* * *", three squares): decoration, not text
+        col_x0 = min((r[0] for r in col), default=0); col_x1 = max((r[0] + r[2] for r in col), default=W)
+        col_mid = (col_x0 + col_x1) / 2.0
+        free = [b for b in groups if not any(r[1] < b[3] and b[1] < r[1] + r[3] for r in rects)
+                and (b[3] - b[1]) <= 1.5 * med]
+        ornament = set()
+        for b in free:
+            row = [c for c in free if c[1] < b[3] and b[1] < c[3]]
+            x0_, x1_ = min(c[0] for c in row), max(c[2] for c in row)
+            if x1_ - x0_ <= 0.35 * cw and abs((x0_ + x1_) / 2.0 - col_mid) <= 0.06 * cw:
+                ornament.update(row)
+        groups = [b for b in groups if b not in ornament]
         # line art: big, sparse groups (arrows, connectors, curves)
         art = [b for b in groups if max(b[2] - b[0], b[3] - b[1]) > 1.3 * med
                and left[b[1]:b[3], b[0]:b[2]].sum() < 0.15 * (b[2] - b[0]) * (b[3] - b[1])]
