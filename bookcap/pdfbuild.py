@@ -104,26 +104,9 @@ def _text_centre(l: dict) -> float:
     """The middle of a line's letters, from the tops of its capitals to the bottoms of its descenders:
     half an x-height above the measured baseline (capitals stand about 1.45 x-heights above it, descenders
     reach about 0.45 below). Without a measured baseline, the middle of the OCR box."""
-    if l.get("baseline") is not None and (l.get("x_height_page") or l.get("x_height")):
-        return l["baseline"] - 0.5 * (l.get("x_height_page") or l["x_height"])
+    if l.get("baseline") is not None and l.get("x_height"):
+        return l["baseline"] - 0.5 * l["x_height"]
     return l["box"][1] + l["box"][3] / 2.0
-
-
-def _steady_x_heights(lines: list) -> None:
-    """Body lines on a page share one x-height: a line whose own measurement is far from the page's
-    (a line with few small letters, an odd glyph) uses the page's instead, so its band isn't pulled off
-    its letters. Only lines of body size (their box near the usual height)."""
-    xs = sorted(l["x_height"] for l in lines if l.get("x_height") and l.get("baseline") is not None)
-    hs = sorted(l["box"][3] for l in lines if l.get("box"))
-    if len(xs) < 5 or not hs:
-        return
-    mx, mh = xs[len(xs) // 2], hs[len(hs) // 2]
-    for l in lines:
-        l.pop("x_height_page", None)
-        if l.get("baseline") is None or not l.get("box") or not (0.8 * mh <= l["box"][3] <= 1.3 * mh):
-            continue
-        if not (0.75 * mx <= (l.get("x_height") or 0) <= 1.33 * mx):
-            l["x_height_page"] = mx
 
 
 def _paragraph_grid(lines: list, med: float) -> dict:
@@ -165,16 +148,13 @@ def _paragraph_grid(lines: list, med: float) -> dict:
     def fit(idx):
         # fitted on the lines whose baseline was measured (a line without one has only its OCR box,
         # which moves with descenders); every line of the run is then placed on the fit
-        pts = [(i, centres[k]) for i, k in enumerate(idx) if body[k].get("baseline") is not None]
-        if len(pts) < 3:
-            pts = [(i, centres[k]) for i, k in enumerate(idx)]
+        pts = [(i, centres[k]) for i, k in enumerate(idx)]
         n_ = len(pts)
         mx = sum(i for i, _ in pts) / n_
         my = sum(c for _, c in pts) / n_
         sxx = sum((i - mx) ** 2 for i, _ in pts)
         slope = sum((i - mx) * (c - my) for i, c in pts) / sxx if sxx else pitch
-        res = [abs(my + slope * (i - mx) - centres[k]) if body[k].get("baseline") is not None else 0.0
-               for i, k in enumerate(idx)]
+        res = [abs(my + slope * (i - mx) - centres[k]) for i, k in enumerate(idx)]
         return mx, my, slope, res
 
     def band_of(idx, slope):
@@ -261,8 +241,6 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
     # clearly larger or smaller lines keep their own height.
     heights = sorted(l["box"][3] for l in ocr.get("lines", []) if l.get("box") and l["box"][3] > 0)
     med = heights[len(heights) // 2] if heights else 0
-    if level:
-        _steady_x_heights(ocr.get("lines", []))
     grid = _paragraph_grid(ocr.get("lines", []), med) if level and med else {}
     items = []
     for line in ocr.get("lines", []):
