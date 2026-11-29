@@ -102,13 +102,22 @@ class TextLayer(unittest.TestCase):
         top = lambda r: bottom(r) + r[1]
         self.assertLessEqual(min(top(tab), top(title)) - max(bottom(tab), bottom(title)), 0.01 * 36)
 
-    def test_outlier_line_snapped_to_the_paragraph_grid(self):
-        lines = [dict(L(BODY, 40, 100 + 30 * i, 500, 22), baseline=118 + 30 * i, x_height=10) for i in range(8)]
-        lines[0]["baseline"] += 12                               # a measurement clearly off (half a line)
-        g = pdfbuild._paragraph_grid(lines, 22)
-        self.assertEqual(len(g), 8)
-        tops = [g[id(l)][0] for l in lines]
-        self.assertAlmostEqual(tops[1] - tops[0], 30, delta=1.0)
+    def test_grid_keeps_each_line_on_its_letters_when_spacing_is_uneven(self):
+        # notes set tighter within an entry (41) than between entries (49): one band height for all, each
+        # band centred on its own line's letters, not on a fitted straight line
+        ys, y = [], 100
+        for i in range(10):
+            ys.append(y)
+            y += 49 if i % 2 else 41
+        lines = [dict(L(BODY, 40, yy, 500, 30), baseline=yy + 24, x_height=12) for yy in ys]
+        g = pdfbuild._paragraph_grid(lines, 30)
+        self.assertGreaterEqual(len(g), 8)
+        heights = {round(v[1], 3) for v in g.values()}
+        self.assertEqual(len(heights), 1)
+        for l in lines:
+            if id(l) in g:
+                top, band, _ = g[id(l)]
+                self.assertAlmostEqual(top + band / 2, pdfbuild._text_centre(l), delta=0.5)
 
 
 class SpreadEvidence(unittest.TestCase):
