@@ -60,21 +60,21 @@ class LineEdges(unittest.TestCase):
         for x in range(100, 400, 12):
             d.rectangle((x, 50, x + 8, 75), fill=0)              # "For example" letters, baseline 75
         d.rectangle((401, 70, 403, 82), fill=0)                  # a comma: below the baseline
-        d.rectangle((600, 160, 640, 163), fill=0)                # a dash before CHOICE
+        d.rectangle((600, 160, 640, 163), fill=0)                # a dash before a source name
         d.rectangle((660, 145, 800, 170), fill=0)
         d.line((52, 270, 58, 278), fill=0, width=3)              # a tick: short arm down, long arm up
         d.line((58, 278, 72, 250), fill=0, width=3)
         d.rectangle((80, 252, 200, 278), fill=0)
         lines = [dict(L("For example", 100, 50, 300), baseline=75, x_height=14),
-                 dict(L("CHOICE", 660, 140, 140), baseline=170, x_height=16),
-                 dict(L("- Nature", 600, 200, 200), baseline=230, x_height=16),
-                 dict(L("/ TREATMENTS", 50, 248, 150))]
+                 dict(L("REVIEWER", 660, 140, 140), baseline=170, x_height=16),
+                 dict(L("- Gazette", 600, 200, 200), baseline=230, x_height=16),
+                 dict(L("/ FIELD NOTES", 50, 248, 150))]
         lines[0]["words"][-1]["box"][2] = 397 - lines[0]["words"][-1]["box"][0]   # OCR's box ends at the ink
         lines[3]["words"][0]["box"] = [50, 248, 25, 32]
         ocr = {"width": 1000, "height": 400, "lines": lines}
         run(ocrfix.fix_line_edges, im, ocr)
         self.assertEqual([l["text"] for l in ocr["lines"]],
-                         ["For example,", "—CHOICE", "—Nature", "✓ TREATMENTS"])
+                         ["For example,", "—REVIEWER", "—Gazette", "✓ FIELD NOTES"])
 
 
 class TextLayer(unittest.TestCase):
@@ -87,8 +87,8 @@ class TextLayer(unittest.TestCase):
 
     def test_tab_label_and_title_get_separate_bands(self):
         ocr = {"width": 600, "height": 800, "lines": [
-            dict(L("CHAPTER 7", 40, 230, 120, 24), baseline=252, x_height=16),
-            dict(L("Getting Into the Pool", 200, 200, 300, 36), baseline=228, x_height=18)] +
+            dict(L("PART 7", 40, 230, 120, 24), baseline=252, x_height=16),
+            dict(L("A Walk in the Park", 200, 200, 300, 36), baseline=228, x_height=18)] +
             [dict(L(BODY, 40, 300 + 30 * i, 500, 20), baseline=316 + 30 * i, x_height=8) for i in range(6)]}
         rows = []
         for ln in pdfbuild.text_layer_ops(ocr, 600, 800, level=True)[0].splitlines():
