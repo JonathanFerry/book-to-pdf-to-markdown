@@ -193,9 +193,10 @@ def _run_items(cfg, q, queue_path, note, runner, opener, waiter, closer, log, re
                 bring_books_forward()
             state = runner(b)
             why0 = (b.m.get("recovery") or {}).get("reason") or ""
-            if state == "PAUSED" and "came to the front" in why0 and opener is open_book:
-                # another app took the front (a notification, an app finishing): bring Books back, once
-                log(f"{title}: another app came to the front; bringing Books back and resuming")
+            if state == "PAUSED" and ("came to the front" in why0 or "not reversible" in why0) and opener is open_book:
+                # another app took the front (a notification, an app finishing), or Books jumped on the last
+                # page (its end-of-book card; a resume proves the end properly): bring Books back, resume once
+                log(f"{title}: paused ({why0[:60]}); bringing Books back and resuming once")
                 with b.locked():
                     for s_ in b.m["stages"].values():
                         if s_.get("status") in ("running", "failed"):
