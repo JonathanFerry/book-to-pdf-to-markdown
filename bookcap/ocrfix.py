@@ -1711,20 +1711,6 @@ def measure_baselines(ocr: dict, image_path) -> int:
             runs.append((st, len(hot)))
         a, b = max(runs, key=lambda r: r[1] - r[0])
         xh = (b - a) / sy
-        if xh < 0.2 * h:
-            # thin, light display type (a pull quote): only the strokes' ends are dense; the body of the
-            # small letters is the run of rows with any real ink, small gaps bridged
-            lit = np.where(cnt >= 0.12 * pk)[0]
-            if len(lit):
-                runs2, st2, prev = [], lit[0], lit[0]
-                for r_ in lit[1:]:
-                    if r_ - prev > 3:
-                        runs2.append((st2, prev + 1)); st2 = r_
-                    prev = r_
-                runs2.append((st2, prev + 1))
-                a, b = max(runs2, key=lambda r: r[1] - r[0])
-                # that run takes in capitals and ascenders too: the baseline is its foot
-                xh = 0.55 * (b - a) / sy
         if xh < 0.2 * h or xh > 0.8 * h:
             continue                                    # no clear body of small letters (a rule, digits only)
         ln["baseline"] = (r0 + b) / sy
