@@ -555,7 +555,7 @@ def link_target(text: str, url: str, page_index: int, page_lines: list, hubs: se
             before = [j for j in back if j < page_index]
             return ("page", before[-1] if before else back[0])
         # no contents page to go back to: only the same words elsewhere, never a close match
-        # ("CHAPTER ONE" is not "CHAPTER NINE")
+        # ("PART ONE" is not "PART NINE")
         hits = _line_hits(key, page_lines, page_index, fuzzy=False)
         if not hits:
             return None
