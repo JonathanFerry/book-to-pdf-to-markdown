@@ -1108,6 +1108,56 @@ def read_arrow_formula(band, td, tag):
     return [(" ".join(text), [x0, float(rows[0]), x1 - x0, float(rows[-1] + 1 - rows[0])], words)]
 
 
+def _attach_drop_cap(ocr: dict, crop, td, tag, box, got) -> bool:
+    """Read a drop cap (a single large letter) and join it to the first word of the line beside it, whose
+    top it shares: "O" + "NCE UPON" -> "ONCE UPON". True when attached."""
+    import numpy as np
+    from PIL import Image
+    x, y, w, h = box
+    right = [l for l in ocr.get("lines", []) if l.get("box") and l.get("words")
+             and -0.3 * h <= l["box"][0] - (x + w) <= 0.6 * h and abs(l["box"][1] - y) <= 0.35 * h]
+    if not right:
+        return False
+    line = min(right, key=lambda l: l["box"][1])
+    reads = [t for t, _, _ in got]
+    for sc in (0.5, 0.35):
+        im = Image.fromarray(crop)
+        small = np.asarray(im.resize((max(8, int(im.width * sc)), max(8, int(im.height * sc))), Image.LANCZOS))
+        padded = np.full((small.shape[0] + 40, small.shape[1] + 80), 255, dtype=small.dtype)
+        padded[20:-20, 40:-40] = small
+        reads += [t for t, _, _ in _read_band(padded, td, f"{tag}{sc}")]
+    letter = None
+    for t in reads:
+        t = t.strip().replace("0", "O").replace("|", "I").replace("1", "I")
+        if re.fullmatch(r"[A-Z]", t):
+            letter = t
+            break
+    if not letter:
+        # by shape, for the two letters OCR can't read on their own: a closed round ring is an O, a tall
+        # solid bar an I
+        ink = crop < 140
+        rr, cc = np.where(ink.any(axis=1))[0], np.where(ink.any(axis=0))[0]
+        if len(rr) and len(cc):
+            m = ink[rr[0]:rr[-1] + 1, cc[0]:cc[-1] + 1]
+            hh, ww = m.shape
+            if hh >= 3 * ww and m.mean() > 0.6:
+                letter = "I"
+            elif 0.8 <= hh / max(1, ww) <= 1.25 and not m[hh // 3:hh - hh // 3, ww // 3:ww - ww // 3].any() \
+                    and m[hh // 2].sum() >= 2 and m[:, ww // 2].sum() >= 2 and m[0].any() and m[-1].any():
+                letter = "O"
+    first = line["words"][0]
+    if not letter or not re.match(r"^[A-Z]", first.get("text") or ""):
+        return False
+    first["text"] = letter + first["text"]
+    fx = min(first["box"][0], x)
+    first["box"] = [fx, first["box"][1], first["box"][0] + first["box"][2] - fx, first["box"][3]]
+    line["text"] = " ".join(w_["text"] for w_ in line["words"])
+    lx = min(line["box"][0], x)
+    line["box"] = [lx, line["box"][1], line["box"][0] + line["box"][2] - lx, line["box"][3]]
+    line["drop_cap"] = letter
+    return True
+
+
 def recover_missed_lines(ocr: dict, image_path, labels: set | None = None) -> tuple[int, int]:
     """A whole line of text that OCR skipped (Vision occasionally drops a line of a paragraph, e.g. one
     full of curly quotes): find bands of ink at text-line height that no OCR line covers, read just that
@@ -1131,7 +1181,7 @@ def recover_missed_lines(ocr: dict, image_path, labels: set | None = None) -> tu
     _cnt = Counter(re.sub(r"\W", "", (ln.get("text") or "").lower()) for ln in lines)
     page_words = {t for t, c in _cnt.items() if c >= 2 and " " not in t and len(t) >= 3} | set(labels or ())
     # a list page (an index, a word list): most lines are a few words, so a short skipped entry is a real
-    # one ("Africa", "Level 4"), not a stray mark read as letters
+    # one ("Harbours", "Route 9"), not a stray mark read as letters
     shorts = [ln for ln in lines if len((ln.get("text") or "").split()) <= 4]
     listy = len(lines) >= 12 and len(shorts) >= 0.6 * len(lines)
     covered = np.zeros(g.shape, dtype=bool)
@@ -1163,9 +1213,17 @@ def recover_missed_lines(ocr: dict, image_path, labels: set | None = None) -> tu
             pad = 6
             cy0, cx0 = max(0, y0 - pad), max(0, x0 - pad)
             got = _read_band(clean[cy0:y1 + pad, cx0:x1 + pad], td, f"l{y0}")
+            if short and (y1 - y0) >= 1.8 * med_h * sy and (x1 - x0) <= 3.2 * med_h * sx:
+                # a drop cap: one large letter beside the first lines of a paragraph ("O" + "NCE UPON")
+                if _attach_drop_cap(ocr, clean[cy0:y1 + pad, cx0:x1 + pad], td, f"d{y0}",
+                                    [x0 / sx, y0 / sy, (x1 - x0) / sx, (y1 - y0) / sy], got):
+                    added += 1
+                    continue
             if not got:
                 unread += 1
                 continue
+            # a stray mark beside a short item ("- 3"): the item is what counts
+            got = [(re.sub(r"^[\-\u2013\u2014\u2022\u00b7.,'\s]+", "", t_) or t_, b_, w_) for t_, b_, w_ in got] if short else got
             to_page = lambda b: [(cx0 + b[0]) / sx, (cy0 + b[1]) / sy, b[2] / sx, b[3] / sy]
             # a line of text, not a logo or ornament read as characters ("0002")
             # a short item is kept when the page or book repeats it (a speaker label) or it is a number on
@@ -1272,8 +1330,8 @@ def _body_lines(lines: list, body_w: float) -> set:
         x, y, w, h = l["box"]
         if _CAPTION.match(l.get("text") or ""):
             continue
-        if w >= 0.75 * body_w:
-            body.add(id(l))
+        if w >= 0.75 * body_w and len(re.findall(r"[A-Za-z]{2,}", l.get("text") or "")) >= 6:
+            body.add(id(l))             # (a display title set wide, "FIELD GUIDE TO BIRDS", is not)
             continue
         above = [a for a in lines if id(a) in body and -0.5 * h <= y - (a["box"][1] + a["box"][3]) <= 0.8 * h
                  and a["box"][1] < y - 0.5 * h]
@@ -1321,7 +1379,7 @@ def figure_text_out(ocr: dict, figures: list, image_path, body_w: float = 0.0) -
     widest = max((l["box"][2] for l in lines if l.get("box")), default=0)
     body_w = body_w or widest
     regions = caption_regions(ocr, body_w)
-    if not figures and not regions:
+    if not figures and not regions and len(ocr.get("figure_lines", [])) < 3:
         return 0
     with Image.open(image_path) as im:
         g = np.asarray(im.convert("L")).astype(np.int16)
@@ -1329,6 +1387,23 @@ def figure_text_out(ocr: dict, figures: list, image_path, body_w: float = 0.0) -
     sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
     body = _body_lines(lines, body_w)
     running = [l for l in lines if id(l) in body]
+    hs_ = sorted(l["box"][3] for l in lines if l.get("box"))
+    med_h = hs_[len(hs_) // 2] if hs_ else 0
+    giant = [l for l in lines if l.get("box") and med_h and l["box"][3] > 4 * med_h and len((l.get("text") or "").split()) <= 2]
+    if giant and not running:
+        ids_ = {id(l) for l in giant}       # a logo's huge letters ("XY") over a title page: picture
+        ocr["lines"] = [l for l in lines if id(l) not in ids_]
+        ocr.setdefault("figure_lines", []).extend(giant)
+        lines = ocr["lines"]
+    # an illustrated page with no running text (a page of drawings with their headings and captions):
+    # the whole page is the picture, its title and headings included
+    if not running and (len(ocr.get("figure_lines", [])) >= 3 or len(figures) >= 2):
+        keep = [l for l in lines if not l.get("box") or _CAPTION.match(l.get("text") or "")]
+        moved_all = [l for l in lines if l not in keep]
+        if moved_all:
+            ocr["lines"] = keep
+            ocr.setdefault("figure_lines", []).extend(moved_all)
+            return len(moved_all)
     moved = []
     for l in lines:
         if not l.get("box") or id(l) in body or _CAPTION.match(l.get("text") or ""):
@@ -1363,6 +1438,41 @@ def figure_text_out(ocr: dict, figures: list, image_path, body_w: float = 0.0) -
         ocr["lines"] = [l for l in lines if id(l) not in ids]
         ocr.setdefault("figure_lines", []).extend(moved)
     return len(moved)
+
+
+def mark_running_heads(ocrs) -> list[int]:
+    """A printed book's running heads ("RIVERS AND TIDES 47", "148 A SAMPLE TITLE"): the top line of a page,
+    a few words with a page number at one end, whose words recur at the top of other pages. Like the page
+    footer they stay on the page but leave the text layer (they would break into sentences when copied).
+    Returns the indexes of pages changed."""
+    from collections import Counter
+    tops = {}
+    for i, o in enumerate(ocrs):
+        ls = [l for l in o.get("lines", []) if l.get("box")]
+        if len(ls) < 4:
+            continue
+        H = float(o.get("height") or 0) or max(l["box"][1] + l["box"][3] for l in ls)
+        t = min(ls, key=lambda l: l["box"][1])
+        c = t["box"][1] + t["box"][3] / 2.0
+        row = sorted([l for l in ls if abs(l["box"][1] + l["box"][3] / 2.0 - c) <= 0.5 * t["box"][3]],
+                     key=lambda l: l["box"][0])            # the number and the title can be read apart
+        txt = " ".join((l.get("text") or "").strip() for l in row)
+        if t["box"][1] > 0.1 * H or len(txt.split()) > 8 or not re.search(r"(^\d{1,4}\b|\b\d{1,4}$)", txt):
+            continue
+        rest = sorted((l for l in ls if l not in row), key=lambda l: l["box"][1])
+        bottom = max(l["box"][1] + l["box"][3] for l in row)
+        if rest and rest[0]["box"][1] - bottom < 0.8 * t["box"][3]:
+            continue                        # the first line of the text, not a head set apart above it
+        tops[i] = (row, re.sub(r"[^a-z ]", "", txt.lower()).strip())
+    seen = Counter(k for _, k in tops.values() if k)
+    out = []
+    for i, (row, k) in tops.items():
+        if k and seen[k] >= 3 and not any(l.get("exclude_from_text_layer") for l in row):
+            for l in row:
+                l["exclude_from_text_layer"] = True
+                l["running_head"] = True
+            out.append(i)
+    return out
 
 
 def body_width(ocrs) -> float:
@@ -1589,6 +1699,20 @@ def measure_baselines(ocr: dict, image_path) -> int:
             runs.append((st, len(hot)))
         a, b = max(runs, key=lambda r: r[1] - r[0])
         xh = (b - a) / sy
+        if xh < 0.2 * h:
+            # thin, light display type (a pull quote): only the strokes' ends are dense; the body of the
+            # small letters is the run of rows with any real ink, small gaps bridged
+            lit = np.where(cnt >= 0.12 * pk)[0]
+            if len(lit):
+                runs2, st2, prev = [], lit[0], lit[0]
+                for r_ in lit[1:]:
+                    if r_ - prev > 3:
+                        runs2.append((st2, prev + 1)); st2 = r_
+                    prev = r_
+                runs2.append((st2, prev + 1))
+                a, b = max(runs2, key=lambda r: r[1] - r[0])
+                # that run takes in capitals and ascenders too: the baseline is its foot
+                xh = 0.55 * (b - a) / sy
         if xh < 0.2 * h or xh > 0.8 * h:
             continue                                    # no clear body of small letters (a rule, digits only)
         ln["baseline"] = (r0 + b) / sy

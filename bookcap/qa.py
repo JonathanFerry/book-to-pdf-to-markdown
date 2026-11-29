@@ -224,7 +224,8 @@ def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figur
             cov[max(0, int(y - m)):int(y + h + m), max(0, int(x - m)):int(x + w + m)] = True
         for fx, fy, fw, fh in figs:
             cov[max(0, int(fy)):int(fy + fh), max(0, int(fx)):int(fx + fw)] = True
-        for fl in ocr.get("figure_lines", []):                    # picture words, kept out on purpose
+        for fl in ocr.get("figure_lines", []) + [l for l in ocr.get("lines", []) if l.get("exclude_from_text_layer")]:
+            # picture words and running heads, kept out on purpose
             if fl.get("box"):
                 fx, fy, fw, fh = (v * k for v in fl["box"])
                 m = max(4.0, 0.3 * fh)                               # a logo's letters reach past OCR's box
