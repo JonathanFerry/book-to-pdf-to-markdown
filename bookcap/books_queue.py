@@ -101,6 +101,45 @@ def run_queue(cfg, queue_path: Path, *, log: Callable[[str], None] = print,
     runner = runner or (lambda b: Pipeline(cfg, b, log=log).run(until="SUMMARY_PENDING"))
     results = []
     stop_reason = None
+    # keep the Mac awake for the whole run, not only while a book is being captured: between captures (a
+    # book's OCR takes 10-15 minutes) the display slept and locked, and the next capture couldn't run
+    # (2026-11-29 03:29). The heartbeat also counts as user activity, so no screen saver or lock comes up.
+    awake = _stay_awake() if runner_is_live(runner, opener) else None
+    try:
+        return _run_items(cfg, q, queue_path, note, runner, opener, waiter, closer, log, results)
+    finally:
+        if awake:
+            awake.set()
+
+
+def runner_is_live(runner, opener) -> bool:
+    return opener is open_book
+
+
+def _stay_awake():
+    """caffeinate for this process's lifetime, plus a once-a-minute user-activity heartbeat. Returns an
+    Event that stops the heartbeat."""
+    import os
+    import threading
+    from .capture.macos import keep_awake
+    keep_awake(os.getpid())
+    stop = threading.Event()
+
+    def beat():
+        while not stop.wait(60):
+            run(["caffeinate", "-u", "-t", "1"], timeout=10, check=False)
+    threading.Thread(target=beat, daemon=True).start()
+    return stop
+
+
+def bring_books_forward() -> None:
+    """Books in front before a capture starts (an app left in front paused the first title, 2026-11-29)."""
+    run(["osascript", "-e", 'tell application "Books" to activate'], timeout=15, check=False)
+    time.sleep(1.5)
+
+
+def _run_items(cfg, q, queue_path, note, runner, opener, waiter, closer, log, results) -> dict:
+    stop_reason = None
     for item in q["books"]:
         title, author = item["title"], item.get("author", "")
         rec = {"title": title, "author": author, "asset_id": item.get("asset_id"), "started": now_iso()}
@@ -130,6 +169,13 @@ def run_queue(cfg, queue_path: Path, *, log: Callable[[str], None] = print,
                     if s.get("status") in ("running", "failed"):
                         s["status"] = "pending"
                 b.leave_hold("queue run resumed it")
+        elif any(s.get("status") == "running" for s in b.m["stages"].values()):
+            # a run that was killed mid-stage (the session ended): that stage starts again
+            with b.locked():
+                for s in b.m["stages"].values():
+                    if s.get("status") == "running":
+                        s["status"] = "pending"
+                b.save()
         log(f"{title}: opening")
         before = window_snapshot() if opener is open_book else {}
         opener(item["asset_id"])
@@ -143,7 +189,20 @@ def run_queue(cfg, queue_path: Path, *, log: Callable[[str], None] = print,
             log(f"{title}: did not open")
             continue
         try:
+            if opener is open_book:
+                bring_books_forward()
             state = runner(b)
+            why0 = (b.m.get("recovery") or {}).get("reason") or ""
+            if state == "PAUSED" and "came to the front" in why0 and opener is open_book:
+                # another app took the front (a notification, an app finishing): bring Books back, once
+                log(f"{title}: another app came to the front; bringing Books back and resuming")
+                with b.locked():
+                    for s_ in b.m["stages"].values():
+                        if s_.get("status") in ("running", "failed"):
+                            s_["status"] = "pending"
+                    b.leave_hold("queue resumed it after another app came to the front")
+                bring_books_forward()
+                state = runner(b)
         except Exception as e:          # one book's failure must not stop the queue
             rec.update(outcome="needs attention", state=b.state, reason=f"{type(e).__name__}: {e}"[:300])
             log(f"{title}: failed ({type(e).__name__}: {e}); continuing with the next book")
