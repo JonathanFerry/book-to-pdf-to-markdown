@@ -207,6 +207,11 @@ def _paragraph_grid(lines: list, med: float) -> dict:
                 if res[i] > 0.6 * band:
                     continue                                     # not this paragraph's line after all
                 c = my + slope * (i - mx)
+                if body[k].get("baseline") is not None and abs(centres[k] - c) <= 0.25 * band:
+                    # the line's own measured centre: spacing in a block isn't always even (notes are set
+                    # tighter within an entry than between entries), and the fit would pull lines off
+                    # their letters; the fit only stands in for a measurement that is clearly off
+                    c = centres[k]
                 left = body[k].get("words", [{"box": body[k]["box"]}])[0]["box"][0]
                 if abs(left - margin) <= 8:
                     left = margin

@@ -104,7 +104,7 @@ class TextLayer(unittest.TestCase):
 
     def test_outlier_line_snapped_to_the_paragraph_grid(self):
         lines = [dict(L(BODY, 40, 100 + 30 * i, 500, 22), baseline=118 + 30 * i, x_height=10) for i in range(8)]
-        lines[0]["baseline"] += 6                                # a bold first line measured low
+        lines[0]["baseline"] += 12                               # a measurement clearly off (half a line)
         g = pdfbuild._paragraph_grid(lines, 22)
         self.assertEqual(len(g), 8)
         tops = [g[id(l)][0] for l in lines]
