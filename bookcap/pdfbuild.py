@@ -136,41 +136,81 @@ def _paragraph_grid(lines: list, med: float) -> dict:
     runs, cur = [], [0]
     for k in range(1, len(body)):
         g = centres[k] - centres[k - 1]
-        if 0.75 * pitch <= g <= 1.35 * pitch:
+        # (a paragraph break with extra space starts a new run: fitted across it, the next paragraph's
+        # first line was pulled up off its letters)
+        if 0.8 * pitch <= g <= 1.2 * pitch:
             cur.append(k)
         else:
             runs.append(cur)
             cur = [k]
     runs.append(cur)
+
+    def fit(idx):
+        n_ = len(idx)
+        mx = (n_ - 1) / 2.0
+        my = sum(centres[k] for k in idx) / n_
+        sxx = sum((i - mx) ** 2 for i in range(n_))
+        slope = sum((i - mx) * (centres[k] - my) for i, k in enumerate(idx)) / sxx if sxx else pitch
+        res = [abs(my + slope * (i - mx) - centres[k]) for i, k in enumerate(idx)]
+        return mx, my, slope, res
+
+    def band_of(idx, slope):
+        rh = sorted(body[k]["box"][3] for k in idx)
+        run_h = min(rh[len(rh) // 2], 1.5 * med) if rh else med
+        return min(run_h, 0.82 * slope) if slope > 0 else run_h
+
+    def pieces(idx):
+        """Split a run where its line spacing changes (a list item set tighter or looser than the
+        paragraph after it): one straight grid can't fit both."""
+        mx, my, slope, res = fit(idx)
+        band = band_of(idx, slope)
+        if max(res) <= 0.12 * band or len(idx) < 8:
+            return [idx]
+        best = None
+        for cut in range(4, len(idx) - 3):
+            l_, r_ = idx[:cut], idx[cut:]
+            e = max(max(fit(l_)[3]), max(fit(r_)[3]))
+            if best is None or e < best[0]:
+                best = (e, cut)
+        if best and best[0] < 0.5 * max(res):
+            return pieces(idx[:best[1]]) + pieces(idx[best[1]:])
+        return [idx]
+
     out = {}
-    for run in runs:
-        if len(run) < 4:
+    for run0 in runs:
+        if len(run0) < 4:
             continue        # a heading or a short block: its own boxes; even spacing is for paragraphs
-        n = len(run)
-        xs = list(range(n))
-        ys = [centres[k] for k in run]
-        mx, my = sum(xs) / n, sum(ys) / n
-        sxx = sum((x - mx) ** 2 for x in xs)
-        slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sxx if sxx else pitch
-        lefts = sorted(body[k].get("words", [{"box": body[k]["box"]}])[0]["box"][0] for k in run)
-        margin = lefts[len(lefts) // 2]
-        # one band height for every line of the run: a little under the line spacing, so there is always
-        # a small, even gap between lines and a larger one at paragraph breaks (what text extractors use
-        # to tell lines from paragraphs)
-        # the run's own line height: a heading set in large type gets a band that fits its letters
-        rh = sorted(body[k]["box"][3] for k in run)
-        run_h = min(rh[len(rh) // 2], 1.5 * med) if len(rh) else med
-        band = min(run_h, 0.82 * slope) if slope > 0 else run_h
-        # lines that aren't evenly spaced (separate short blocks on a display page) would be pulled off
-        # their letters by the fit: leave such a run on its own boxes
-        if max(abs(my + slope * (i - mx) - centres[k]) for i, k in enumerate(run)) > 0.25 * band:
-            continue
-        for i, k in enumerate(run):
-            c = my + slope * (i - mx)
-            left = body[k].get("words", [{"box": body[k]["box"]}])[0]["box"][0]
-            if abs(left - margin) <= 8:
-                left = margin
-            out[id(body[k])] = (c - band / 2.0, band, left)
+        for run in pieces(run0):
+            mx, my, slope, res = fit(run)
+            band = band_of(run, slope)
+            # a line whose measured centre is off (a bold or italic first line) is snapped onto the grid
+            # with the rest: refit without it, at most one line in ten
+            keep = list(range(len(run)))
+            while max(res[i] for i in keep) > 0.25 * band and len(run) - len(keep) < max(1, len(run) // 10):
+                keep.remove(max(keep, key=lambda i: res[i]))
+                kk = [run[i] for i in keep]
+                n_ = len(kk)
+                xs = keep
+                mx_, my = sum(xs) / n_, sum(centres[k] for k in kk) / n_
+                sxx = sum((x - mx_) ** 2 for x in xs)
+                slope = sum((x - mx_) * (centres[run[x]] - my) for x in xs) / sxx if sxx else pitch
+                mx = mx_
+                res = [abs(my + slope * (i - mx) - centres[k]) for i, k in enumerate(run)]
+                band = band_of(run, slope)
+            # lines that aren't evenly spaced (separate short blocks on a display page) would be pulled off
+            # their letters by the fit: leave such a run on its own boxes
+            if max(res[i] for i in keep) > 0.25 * band:
+                continue
+            lefts = sorted(body[k].get("words", [{"box": body[k]["box"]}])[0]["box"][0] for k in run)
+            margin = lefts[len(lefts) // 2]
+            for i, k in enumerate(run):
+                if res[i] > 0.6 * band:
+                    continue                                     # not this paragraph's line after all
+                c = my + slope * (i - mx)
+                left = body[k].get("words", [{"box": body[k]["box"]}])[0]["box"][0]
+                if abs(left - margin) <= 8:
+                    left = margin
+                out[id(body[k])] = (c - band / 2.0, band, left)
     return out
 
 
@@ -194,6 +234,7 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
     heights = sorted(l["box"][3] for l in ocr.get("lines", []) if l.get("box") and l["box"][3] > 0)
     med = heights[len(heights) // 2] if heights else 0
     grid = _paragraph_grid(ocr.get("lines", []), med) if level and med else {}
+    items = []
     for line in ocr.get("lines", []):
         if line.get("exclude_from_text_layer"):
             continue
@@ -207,6 +248,58 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
             a = -math.atan2((q[5] - q[7]) * sy, (q[4] - q[6]) * sx)
             if abs(a) >= math.radians(1.5):
                 angle = a
+        it = {"line": line, "words": words, "angle": angle, "q": q}
+        if not angle:
+            top, hgt = lb[1], lb[3]
+            left = words[0]["box"][0]
+            if id(line) in grid:
+                top, hgt, left = grid[id(line)]
+            elif level and med and 0.7 * med <= hgt <= 1.5 * med:
+                top, hgt = _text_centre(line) - med / 2.0, med
+            elif level and line.get("baseline") is not None:
+                top = _text_centre(line) - hgt / 2.0
+            it.update(top=top, hgt=hgt, left=left, right=max(w["box"][0] + w["box"][2] for w in words))
+        items.append(it)
+    flat = [it for it in items if not it["angle"]]
+    if level and med:
+        # side by side at different heights (a chapter opener's tab label beside its title): split the
+        # overlap between their bands, or a reader joins the two into one line
+        for a in flat:
+            for b in flat:
+                if a is b or not (a["right"] <= b["left"]):
+                    continue
+                ca, cb = a["top"] + a["hgt"] / 2.0, b["top"] + b["hgt"] / 2.0
+                if abs(ca - cb) <= 0.3 * min(a["hgt"], b["hgt"]):
+                    continue                                     # the same row (a speaker's label and its line)
+                if max(a["hgt"], b["hgt"]) <= 1.2 * med and min(a["hgt"], b["hgt"]) >= 0.8 * med:
+                    continue                                     # two columns of body text
+                up, dn = (a, b) if ca < cb else (b, a)
+                if up["top"] + up["hgt"] <= dn["top"]:
+                    continue
+                m = ((up["top"] + up["hgt"] / 2.0) + (dn["top"] + dn["hgt"] / 2.0)) / 2.0
+                m = min(max(m, dn["top"]), up["top"] + up["hgt"])
+                up["hgt"] = max(1.0, m - up["top"])
+                dn["hgt"] = max(1.0, dn["top"] + dn["hgt"] - m)
+                dn["top"] = m
+        # lines sharing a row are drawn left to right with a space between them: drawn out of order (a
+        # speaker's label after its line), PDFKit measured the line from the wrong end
+        rows: list[list] = []
+        for it in sorted(flat, key=lambda i: i["top"] + i["hgt"] / 2.0):
+            c = it["top"] + it["hgt"] / 2.0
+            if rows and abs(c - rows[-1][0]) <= 0.5 * min(it["hgt"], rows[-1][1]["hgt"]):
+                rows[-1][2].append(it)
+            else:
+                rows.append([c, it, [it]])
+        rank = {}
+        for r, (_, _, mem) in enumerate(rows):
+            mem.sort(key=lambda i: i["left"])
+            for j, it in enumerate(mem):
+                rank[id(it)] = (r, j)
+                it["space_after"] = j < len(mem) - 1
+        items = sorted(items, key=lambda i: rank.get(id(i), (-1, 0)) if not i["angle"] else
+                       (min((r for r, _ in rank.values()), default=0), -1))
+    for it in items:
+        line, words, angle, q = it["line"], it["words"], it["angle"], it["q"]
         c, s = math.cos(angle), math.sin(angle)
         if angle:
             fs = max(1.0, math.hypot((q[0] - q[6]) * sx, (q[1] - q[7]) * sy))
@@ -217,14 +310,7 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
             ox, oy = q[6] * sx, page_h - q[7] * sy
             ox, oy = ox - s * lift_k * fs, oy + c * lift_k * fs
         else:
-            top, hgt = lb[1], lb[3]
-            left = words[0]["box"][0]
-            if id(line) in grid:
-                top, hgt, left = grid[id(line)]
-            elif level and med and 0.7 * med <= hgt <= 1.5 * med:
-                top, hgt = _text_centre(line) - med / 2.0, med
-            elif level and line.get("baseline") is not None:
-                top = _text_centre(line) - hgt / 2.0
+            top, hgt, left = it["top"], it["hgt"], it["left"]
             fs = max(1.0, hgt * sy)
             ox = left * sx
             oy = page_h - (top + hgt) * sy + lift_k * fs
@@ -251,6 +337,10 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
             parts.append(f"{tz:.3f} Tz [{adj:.2f} {_hex(text)}] TJ")
             pen = start + span
             nwords += 1
+        if it.get("space_after"):
+            # the space to the next line of the row, drawn after the last word (not squeezed into it)
+            sp = 0.25 * fs
+            parts.append(f"{100.0 * sp / (_ADV / 1000.0 * fs):.3f} Tz [{_hex(' ')}] TJ")
         ops.append(" ".join(parts))
     ops.append("ET")
     return "\n".join(ops) + "\n", nwords

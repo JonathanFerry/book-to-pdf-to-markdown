@@ -637,6 +637,10 @@ class Pipeline:
         # each line's baseline from its ink: selection is centred on the text, not on OCR's box
         st["baselines_measured"] = sum(ocrfix.measure_baselines(d, self.absp(e.get("ocr_image") or e["image"]))
                                        for e, d in zip(todo, datas))
+        # marks at a line's ends that OCR drops or misreads (a tick read as "/", a comma at the margin, the
+        # dash before a quotation's source)
+        st["line_edges_fixed"] = sum(ocrfix.fix_line_edges(d, self.absp(e.get("ocr_image") or e["image"]))
+                                     for e, d in zip(todo, datas))
         # the cover (first page, a picture with no reader text): title and author as printed on it
         first = next(((e, d) for e, d in zip(todo, datas) if e["index"] == 1 and not e.get("page_text")), None)
         if first:
@@ -677,9 +681,13 @@ class Pipeline:
         # words inside figures (a diagram's labels) leave the text, crisp or not; re-analyse if any moved
         if idx["route"] == "capture":
             moved = 0
-            for e, (o, pa) in zip(idx["pages"], results):
-                if e.get("ocr_kind") == "vision" and e.get("image") and pa.figures:
-                    k = ocrfix.figure_text_out(o, [f["bbox"] for f in pa.figures], self.absp(e["image"]))
+            ocrs = [o for o, _ in results]
+            bw = ocrfix.body_width(ocrs)
+            for i, (e, (o, pa)) in enumerate(zip(idx["pages"], results)):
+                if e.get("ocr_kind") == "vision" and e.get("image"):
+                    k = ocrfix.figure_text_out(o, [f["bbox"] for f in pa.figures], self.absp(e["image"]), bw)
+                    if i + 1 < len(ocrs):
+                        k += ocrfix.facing_figure_out(o, ocrs[i + 1], bw)
                     if k:
                         atomic_write_json(self.absp(e["ocr"]), o)
                         moved += k

@@ -179,10 +179,17 @@ def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figur
         if h > 1.7 * med and words >= 8 and _two_bodies(ink):
             add("merged line", (x, y, w, h), f'"{t[:40]}" is {h / med:.1f}x the usual line height')
 
-    # garbled text
-    for x, y, w, h, t in rects:
+    # garbled text (a reference list is names, titles and other languages: the spell check can't judge it)
+    biblio = sum(1 for r in rects if re.search(r"\((1[5-9]|20)\d\d[a-z]?\)|\b(1[5-9]|20)\d\d[a-z]?\)?\.\s", r[4])) >= 3
+    for x, y, w, h, t in ([] if biblio else rects):
         if re.search(r"https?://|www\.|@", t):
             continue
+        # half-words at a line break ("sta-" / "tisticians") are not unknown words
+        t = re.sub(r"[A-Za-z]+-$", "", t.strip())
+        above = [r for r in rects if r[1] + r[3] <= y + 0.3 * h and y - (r[1] + r[3]) <= 1.2 * h
+                 and min(x + w, r[0] + r[2]) - max(x, r[0]) > 0]
+        if above and max(above, key=lambda r: r[1])[4].rstrip().endswith("-"):
+            t = re.sub(r"^\W*[A-Za-z]+", "", t)
         ws = [x_ for x_ in re.findall(r"\b[a-z][a-z']+\b", t) if len(x_) >= 3]   # names don't count
         if len(ws) >= 5 and sum(1 for x_ in ws if x_ in unknown) >= 0.4 * len(ws):
             add("garbled text", (x, y, w, h), f'"{t[:50]}" reads as mostly unknown words')
@@ -195,8 +202,10 @@ def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figur
             add("highlight left", (xs.min(), ys.min(), xs.max() - xs.min(), ys.max() - ys.min()),
                 f"{int(near.sum())} px of {name} highlight")
 
-    # missed ink: marks on the paper that no selection covers
-    if not picture:
+    # missed ink: marks on the paper that no selection covers (not on a page that is all picture: no
+    # selectable text, and most of the page in tone or every word OCR read kept out as a picture's)
+    photo = not rects and ((g < 230).mean() > 0.25 or bool(ocr.get("figure_lines")))
+    if not picture and not photo:
         cov = np.zeros((H, W), dtype=bool)
         for x, y, w, h, _ in rects:
             m = 0.15 * h
@@ -206,7 +215,8 @@ def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figur
         for fl in ocr.get("figure_lines", []):                    # picture words, kept out on purpose
             if fl.get("box"):
                 fx, fy, fw, fh = (v * k for v in fl["box"])
-                cov[max(0, int(fy - 4)):int(fy + fh + 4), max(0, int(fx - 4)):int(fx + fw + 4)] = True
+                m = max(4.0, 0.3 * fh)                               # a logo's letters reach past OCR's box
+                cov[max(0, int(fy - m)):int(fy + fh + m), max(0, int(fx - m)):int(fx + fw + m)] = True
         cov[int(H * (1 - FOOTER_FRAC)):, :] = True
         left = _ink(g) & ~cov
         col = [r for r in rects if len(r[4].split()) >= 4]
