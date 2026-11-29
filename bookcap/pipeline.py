@@ -806,6 +806,8 @@ class Pipeline:
     def _pdf_pages(self) -> list[dict]:
         idx = self.pages_index()
         printed = self.has_print_edition() if idx["route"] == "capture" else True
+        if printed and idx["route"] == "capture" and not any(e.get("print_label") for e in idx["pages"]):
+            printed = False         # the reader offers print numbers but shows none (an empty map): page numbers
         if (self.book.m["stages"].get("acquire") or {}).get("rescan", {}).get("labels"):
             printed = True                                       # a rescanned PDF's own page labels
         return [{"image": self.absp(e["image"]), "ocr": self.ocr_for(e), "dpi": e.get("dpi", 144), "links": e.get("links"),

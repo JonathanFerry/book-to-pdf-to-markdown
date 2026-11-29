@@ -506,8 +506,13 @@ def attach_line_starts(ocr: dict, image_path) -> int:
         line["words"] = [{"text": text, "box": list(box)}] + list(line.get("words") or [])
         changed += 1
 
-    # a marker read as its own line joins the text line beside it
-    for m in [l for l in lines if _MARKER.match((l.get("text") or "").strip())]:
+    # a marker read as its own line joins the text line beside it; a bare number too when it continues
+    # the page's numbered list (OCR dropped the full stop of note "4." between "3." and "5.")
+    numbered = {int(mm.group(1)) for l in lines for mm in [re.match(r"^(\d{1,3})[.)]\s", (l.get("text") or "") + " ")] if mm}
+    bare = lambda t: re.fullmatch(r"\d{1,3}", t) and (int(t) - 1 in numbered or int(t) + 1 in numbered)
+    for m in [l for l in lines if _MARKER.match((l.get("text") or "").strip()) or bare((l.get("text") or "").strip())]:
+        if bare((m.get("text") or "").strip()):
+            m["text"] = m["text"].strip() + "."
         mx, my, mw, mh = m["box"]
         right = [l for l in lines if l is not m and l["box"][0] > mx + mw * 0.5
                  and l["box"][0] - (mx + mw) < 4 * mh
@@ -551,17 +556,37 @@ def attach_line_starts(ocr: dict, image_path) -> int:
             if (ink[:, :left].any() and left - np.where(ink[:, :left].any(axis=0))[0][-1] < 0.5 * h * sx):
                 continue
             rows = np.where(blob.any(axis=1))[0]
+            top_px = y0
+            if rows[0] == 0 and rows[-1] - rows[0] >= 0.4 * blob.shape[0]:
+                # the mark reaches past the line's box (a check box set a little higher than its text):
+                # take it whole, from a band a third of a line taller each way
+                ext = int(0.35 * h * sy)
+                ya0, ya1 = max(0, y0 - ext), min(g.shape[0], y1 + ext)
+                full = (g[ya0:ya1, xa + left:xa + right + 1] < 140) & ~covered[ya0:ya1, xa + left:xa + right + 1]
+                fr = np.where(full.any(axis=1))[0]
+                if len(fr):
+                    # only the run of rows connected to the line's own band
+                    runs, st = [], fr[0]
+                    for a_, b_ in zip(fr, fr[1:]):
+                        if b_ - a_ > 1:
+                            runs.append((st, a_)); st = b_
+                    runs.append((st, fr[-1]))
+                    r0, r1 = next(((a_, b_) for a_, b_ in runs if a_ <= (y1 - ya0) and b_ >= (y0 - ya0)), (None, None))
+                    if r0 is not None and (r1 - r0 + 1) <= 1.2 * (y1 - y0):
+                        blob = full[r0:r1 + 1]
+                        rows = np.arange(blob.shape[0])
+                        top_px = ya0 + r0                # the mark's own top (used for its box below)
             bh, bw = rows[-1] - rows[0] + 1, right - left + 1
             if bw > 4 * h * sx:
                 continue
-            box = [(xa + left) / sx, (y0 + rows[0]) / sy, bw / sx, bh / sy]
+            box = [(xa + left) / sx, (top_px + rows[0]) / sy, bw / sx, bh / sy]
             fill = blob[rows[0]:rows[-1] + 1].mean()
             text = None
             if bh <= 0.15 * (y1 - y0) and bw >= 1.2 * bh * 4 and rows[-1] >= 0.7 * (y1 - y0):
                 text = "_" * max(2, int(round(bw / (0.5 * (y1 - y0)))))          # a blank to fill in (on the baseline; a dash sits higher)
             elif fill > 0.6 and 0.6 < bw / max(1, bh) < 1.7 and bh < 0.6 * (y1 - y0):
                 text = "\u2022"                                                  # a bullet
-            elif (0.7 < bw / max(1, bh) < 1.4 and bh < 0.7 * (y1 - y0) and bh >= max(6, 0.3 * (y1 - y0))
+            elif (0.7 < bw / max(1, bh) < 1.4 and bh < 1.15 * (y1 - y0) and bh >= max(6, 0.3 * (y1 - y0))
                   and not blob[rows[0]:rows[-1] + 1][bh // 3:bh - bh // 3, bw // 3:bw - bw // 3].any()
                   and blob[rows[0]:rows[-1] + 1][:, 0].mean() > 0.6 and blob[rows[0]:rows[-1] + 1][:, -1].mean() > 0.6):
                 text = "\u25a1"                                                  # a check box to tick
@@ -644,6 +669,18 @@ def split_merged_lines(ocr: dict, image_path) -> int:
     hs = sorted(l["box"][3] for l in lines if l["box"][2] >= 0.5 * widest) or sorted(l["box"][3] for l in lines)
     med = hs[len(hs) // 2]
     tall = [l for l in lines if 1.6 * med <= l["box"][3] <= 2.6 * med]
+    # also in smaller type (notes at a page's foot): a line about twice the height of the lines around it
+    by_y = sorted(lines, key=lambda l: l["box"][1])
+    local: dict = {}
+    for i, l in enumerate(by_y):
+        if l in tall:
+            continue
+        near = [o["box"][3] for o in by_y[max(0, i - 3):i] + by_y[i + 1:i + 4] if o["box"][2] >= 0.3 * widest]
+        if len(near) >= 3:
+            loc = sorted(near)[len(near) // 2]
+            if loc < 0.85 * med and 1.6 * loc <= l["box"][3] <= 2.6 * loc:
+                tall.append(l)
+                local[id(l)] = loc
     if not tall:
         return 0
     with Image.open(image_path) as im:
@@ -654,6 +691,7 @@ def split_merged_lines(ocr: dict, image_path) -> int:
     with tempfile.TemporaryDirectory() as td:
         for k, line in enumerate(tall):
             x, y, w, h = line["box"]
+            m_ = local.get(id(line), med)
             r0, r1 = max(0, int(y * sy)), min(g.shape[0], int((y + h) * sy))
             c0, c1 = max(0, int(x * sx)), min(g.shape[1], int((x + w) * sx))
             reg = g[r0:r1, c0:c1]
@@ -669,11 +707,11 @@ def split_merged_lines(ocr: dict, image_path) -> int:
                     runs.append((st, i)); st = None
             if st is not None:
                 runs.append((st, len(hot)))
-            body = [r for r in runs if (r[1] - r[0]) >= 0.25 * med * sy]
+            body = [r for r in runs if (r[1] - r[0]) >= 0.25 * m_ * sy]
             if len(body) != 2:
                 continue
             (a0, a1), (b0, b1) = body
-            if not (0.6 * med * sy <= b1 - a1 <= 1.6 * med * sy) or abs((a1 - a0) - (b1 - b0)) > 0.35 * (b1 - b0):
+            if not (0.6 * m_ * sy <= b1 - a1 <= 1.6 * m_ * sy) or abs((a1 - a0) - (b1 - b0)) > 0.35 * (b1 - b0):
                 continue
             cut = (a1 + b0) // 2 + int(0.15 * (b1 - b0))          # below the upper line's descenders' middle
             halves = []
@@ -1092,6 +1130,10 @@ def recover_missed_lines(ocr: dict, image_path, labels: set | None = None) -> tu
     from collections import Counter
     _cnt = Counter(re.sub(r"\W", "", (ln.get("text") or "").lower()) for ln in lines)
     page_words = {t for t, c in _cnt.items() if c >= 2 and " " not in t and len(t) >= 3} | set(labels or ())
+    # a list page (an index, a word list): most lines are a few words, so a short skipped entry is a real
+    # one ("Africa", "Level 4"), not a stray mark read as letters
+    shorts = [ln for ln in lines if len((ln.get("text") or "").split()) <= 4]
+    listy = len(lines) >= 12 and len(shorts) >= 0.6 * len(lines)
     covered = np.zeros(g.shape, dtype=bool)
     for ln in lines:
         x, y, w, h = ln["box"]
@@ -1129,8 +1171,9 @@ def recover_missed_lines(ocr: dict, image_path, labels: set | None = None) -> tu
             # a short item is kept when the page or book repeats it (a speaker label) or it is a number on
             # its own: a chapter's display numeral, the "9)." that wrapped onto its own line
             num = lambda t: re.fullmatch(r"\(?\d{1,4}[a-z]?\)?[.,;:)]{0,2}", t.strip()) is not None
-            got = [g for g in got if ((re.sub(r"\W", "", g[0].lower()) in page_words or num(g[0])) if short
-                                      else len(re.findall(r"[A-Za-z]{2,}", g[0])) >= 2)]
+            entry = lambda t: listy and re.fullmatch(r"[A-Z][A-Za-z'\u2019.-]+(?: [A-Za-z0-9'\u2019.,-]+){0,3}", t.strip())
+            got = [g for g in got if ((re.sub(r"\W", "", g[0].lower()) in page_words or num(g[0]) or entry(g[0])) if short
+                                      else len(re.findall(r"[A-Za-z]{2,}", g[0])) >= 2 or entry(g[0]))]
             if not got and not short:
                 # a displayed formula: single letters joined by arrows
                 got = read_arrow_formula(clean[cy0:y1 + pad, cx0:x1 + pad], td, f"f{y0}")
