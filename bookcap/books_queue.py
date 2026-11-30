@@ -93,12 +93,13 @@ def close_book(window_title: str) -> bool:
 
 
 def run_queue(cfg, queue_path: Path, *, log: Callable[[str], None] = print,
-              opener=open_book, waiter=wait_for_window, closer=close_book, runner=None) -> dict:
+              opener=open_book, waiter=wait_for_window, closer=close_book, runner=None, rechecker=None) -> dict:
     """Capture every book in the queue file; write <queue>-report.json and .md next to it."""
     from .pipeline import Pipeline
     q = json.loads(Path(queue_path).read_text())
     note = q.get("authorized") or ""
     runner = runner or (lambda b: Pipeline(cfg, b, log=log).run(until="SUMMARY_PENDING"))
+    rechecker = rechecker or (lambda b: Pipeline(cfg, b, log=log).recheck_end())
     results = []
     stop_reason = None
     # keep the Mac awake for the whole run, not only while a book is being captured: between captures (a
@@ -106,7 +107,7 @@ def run_queue(cfg, queue_path: Path, *, log: Callable[[str], None] = print,
     # (2026-11-29 03:29). The heartbeat also counts as user activity, so no screen saver or lock comes up.
     awake = _stay_awake() if runner_is_live(runner, opener) else None
     try:
-        return _run_items(cfg, q, queue_path, note, runner, opener, waiter, closer, log, results)
+        return _run_items(cfg, q, queue_path, note, runner, opener, waiter, closer, log, results, rechecker)
     finally:
         if awake:
             awake.set()
@@ -138,7 +139,51 @@ def bring_books_forward() -> None:
     time.sleep(1.5)
 
 
-def _run_items(cfg, q, queue_path, note, runner, opener, waiter, closer, log, results) -> dict:
+def _open(item, title, opener, waiter):
+    before = window_snapshot() if opener is open_book else {}
+    opener(item["asset_id"])
+    win = waiter(item.get("window_title") or title, before=before)
+    if not win:                                 # e.g. the Mac had just woken: one more try
+        opener(item["asset_id"])
+        win = waiter(item.get("window_title") or title, before=before)
+    return win
+
+
+def _recheck(b, item, title, rec, opener, waiter, closer, rechecker, log) -> None:
+    """A `recheck_end` item: open the finished book and re-check that its capture reached the real end."""
+    done = (b.m.get("capture") or {}).get("end_recheck") or {}
+    if done.get("result") == "confirmed":
+        rec.update(outcome="end already re-checked", state=b.state)
+        log(f"{title}: end already re-checked")
+        return
+    if (b.m.get("capture") or {}).get("status") != "ended" or b.state in ("PAUSED", "FAILED", "SKIPPED"):
+        rec.update(outcome="end re-check not applicable", state=b.state)
+        log(f"{title}: end re-check not applicable ({b.state})")
+        return
+    log(f"{title}: opening for an end re-check")
+    win = _open(item, title, opener, waiter)
+    if not win:
+        rec.update(outcome="did not open", reason="no reading window appeared")
+        log(f"{title}: did not open")
+        return
+    try:
+        if opener is open_book:
+            bring_books_forward()
+        result = rechecker(b)
+    except Exception as e:
+        rec.update(outcome="needs attention", state=b.state, reason=f"{type(e).__name__}: {e}"[:300])
+        log(f"{title}: end re-check failed ({type(e).__name__}: {e}); continuing with the next book")
+        closer(win)
+        return
+    b.load()
+    why = ((b.m.get("capture") or {}).get("end_recheck") or {}).get("reason", "")
+    rec.update(outcome=f"end re-check: {result}", state=b.state, reason=why[:300])
+    log(f"{title}: end re-check: {result} ({b.state})" + (f" ({why})" if why else ""))
+    if b.state != "PAUSED":
+        closer(win)
+
+
+def _run_items(cfg, q, queue_path, note, runner, opener, waiter, closer, log, results, rechecker=None) -> dict:
     stop_reason = None
     for item in q["books"]:
         title, author = item["title"], item.get("author", "")
@@ -150,9 +195,16 @@ def _run_items(cfg, q, queue_path, note, runner, opener, waiter, closer, log, re
         src = {"type": "apple_books", "title": title, "author": author}
         if item.get("window_title"):
             src["window_title"] = item["window_title"]
-        b, _ = library.register(cfg, src, {"profile": "books", "rtl": False, "start": "beginning"},
-                                {"note": note, "recorded": now_iso()})
+        if item.get("book_id"):
+            b = library.resolve(cfg, item["book_id"])          # a specific earlier capture
+        else:
+            b, _ = library.register(cfg, src, {"profile": "books", "rtl": False, "start": "beginning"},
+                                    {"note": note, "recorded": now_iso()})
         rec["book_id"] = b.book_id
+        if item.get("recheck_end"):
+            _recheck(b, item, title, rec, opener, waiter, closer, rechecker, log)
+            rec["ended"] = now_iso()
+            continue
         if b.state in DONE_STATES:
             rec.update(outcome="already captured", state=b.state)
             log(f"{title}: already captured ({b.state})")
@@ -192,12 +244,7 @@ def _run_items(cfg, q, queue_path, note, runner, opener, waiter, closer, log, re
             rec["ended"] = now_iso()
             continue
         log(f"{title}: opening")
-        before = window_snapshot() if opener is open_book else {}
-        opener(item["asset_id"])
-        win = waiter(item.get("window_title") or title, before=before)
-        if not win:                                 # e.g. the Mac had just woken: one more try
-            opener(item["asset_id"])
-            win = waiter(item.get("window_title") or title, before=before)
+        win = _open(item, title, opener, waiter)
         if not win:
             rec.update(outcome="did not open",
                        reason="no reading window appeared (not owned, not downloaded, or a different title)")

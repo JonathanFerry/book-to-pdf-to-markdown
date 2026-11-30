@@ -372,18 +372,102 @@ class Pipeline:
                    "order_method": inf["method"], "duplicates": len(dups), "pages": len(pages)})
         self.log(f"photos route: {len(photos)} photos -> {len(pages)} pages (order by {inf['method']}, {len(dups)} duplicate(s))")
 
+    def _capture_driver(self):
+        b = self.book
+        if self.driver_factory:
+            return self.driver_factory(b)
+        from .capture.macos import PROFILES, MacReaderDriver
+        prof = PROFILES[b.m["options"].get("profile", "books")]
+        return MacReaderDriver(prof, expected_title=self.src.get("window_title") or self.src.get("title"),
+                               rtl=bool(b.m["options"].get("rtl")))
+
+    def recheck_end(self) -> str:
+        """Re-check a finished capture's end with the book open: jump to the last saved page and turn on
+        (the engine's resume, then its end check with the extra 'next' presses). Returns:
+        "confirmed"     nothing follows; only the re-check is recorded (no stage or state changes);
+        "more pages"    screens followed: the capture is reopened and the book rebuilt from all its screens
+                        (or paused, if the re-check itself paused, for the next run to resume);
+        "needs attention" the re-check could not tell (book state unchanged; reason recorded);
+        "not applicable" not a finished reader capture."""
+        from .capture.engine import CaptureEngine
+        b = self.book
+        with b.locked():
+            cap = b.m.get("capture") or {}
+            if self.route not in ("apple_books", "sim") or cap.get("status") != "ended" \
+                    or not b.captures_journal.exists():
+                return "not applicable"
+            driver = self._capture_driver()
+            pf = driver.preflight()
+            rec = {"at": now_iso()}
+            if not pf.ok:
+                rec.update(result="needs attention", reason="preflight: " + "; ".join(pf.problems))
+                b.m["capture"]["end_recheck"] = rec
+                b.save()
+                return rec["result"]
+            if hasattr(driver, "remember_windows"):
+                driver.remember_windows()
+            acq = b.m["stages"].get("acquire") or {}
+            if (acq.get("normalize") or {}).get("print_page_numbers") == "available" and hasattr(driver, "print_map"):
+                driver.print_map = True
+            n0 = len(read_jsonl(b.captures_journal))
+            err = None
+            awake = None
+            if self.route == "apple_books":
+                from .capture.macos import keep_awake
+                awake = keep_awake(os.getpid())
+            try:
+                with file_lock(self.cfg.gui_lock):
+                    CaptureEngine(b, driver, self.cfg.limits, log=self.log,
+                                  start_policy=b.m["options"].get("start", "beginning")).run()
+            except NeedsIntervention as e:
+                err = e
+            finally:
+                if awake:
+                    awake.terminate()
+            n1 = len(read_jsonl(b.captures_journal))
+            rec.update(screens_before=n0, screens_after=n1)
+            if n1 == n0 and err is None:
+                rec["result"] = "confirmed"
+                b.m["capture"]["end_recheck"] = rec
+                b.event("end_rechecked", result="confirmed", screens=n0)
+                b.save()
+                self.log(f"end re-check: confirmed after {n0} screens")
+                return rec["result"]
+            if n1 == n0 and err.code != "false_end":
+                rec.update(result="needs attention", reason=err.reason)
+                b.m["capture"]["end_recheck"] = rec
+                b.event("end_rechecked", result="needs attention", reason=err.reason)
+                b.save()
+                self.log(f"end re-check: could not tell ({err.reason})")
+                return rec["result"]
+            # The book went on past its recorded end: reopen the capture and rebuild everything after it.
+            rec["result"] = "more pages"
+            b.m["capture"]["end_recheck"] = rec
+            b.m["capture"]["status"] = "capturing"
+            b.event("end_rechecked", result="more pages", screens_before=n0, screens_after=n1)
+            keep = {k: acq[k] for k in ("normalize", "preflight") if k in acq}
+            b.reset_stage("acquire")
+            b.m["stages"]["acquire"].update(keep)
+            b.m.pop("validation", None)
+            if err is not None:
+                b.pause("end re-check: the book goes on past its recorded end; " + err.reason,
+                        "Resume (or run the queue again) to capture the rest; the book is then rebuilt.", code="false_end")
+                b.m["recovery"]["resume_state"] = "CAPTURING"
+                b.save()
+                self.log(f"end re-check: more pages; paused ({err.reason})")
+                return rec["result"]
+            b.transition("CAPTURING", "end re-check found more pages", force=True)
+            b.save()
+            self.log(f"end re-check: {n1 - n0} more screen(s); rebuilding the book")
+        self.run()
+        return rec["result"]
+
     def _acquire_capture(self, st: dict) -> None:
         from .capture.engine import CaptureEngine
         b = self.book
         if self.route == "apple_books" and not (b.m.get("authorization") or {}).get("note"):
             raise Skip("no authorization recorded for this title; capture not attempted")
-        if self.driver_factory:
-            driver = self.driver_factory(b)
-        else:
-            from .capture.macos import PROFILES, MacReaderDriver
-            prof = PROFILES[b.m["options"].get("profile", "books")]
-            driver = MacReaderDriver(prof, expected_title=self.src.get("window_title") or self.src.get("title"),
-                                     rtl=bool(b.m["options"].get("rtl")))
+        driver = self._capture_driver()
         pf = driver.preflight()
         if hasattr(driver, "remember_windows"):
             driver.remember_windows()

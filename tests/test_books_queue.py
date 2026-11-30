@@ -75,3 +75,38 @@ class Queue(TempWorkspace):
         self.assertEqual(opened, [])
         self.assertEqual(ran, [1])
         self.assertEqual(rep["results"][0]["outcome"], "captured")
+
+    def test_end_recheck_items(self):
+        """A `recheck_end` item opens a finished book, runs the re-check and closes it; a book whose end
+        was already confirmed is not opened again; a book that isn't a finished capture is left alone."""
+        from bookcap import library
+        done, _ = library.register(self.cfg, {"type": "apple_books", "title": "Done", "author": "A"},
+                                   {"profile": "books"}, {"note": "t"})
+        with done.locked():
+            done.m.setdefault("capture", {})["status"] = "ended"
+            done.transition("SUMMARY_PENDING", "test", force=True)
+            done.save()
+        fresh, _ = library.register(self.cfg, {"type": "apple_books", "title": "Fresh", "author": "A"},
+                                    {"profile": "books"}, {"note": "t"})
+        q = {"name": "r", "authorized": "test", "books": [
+            {"title": "Done", "author": "A", "asset_id": "1", "book_id": done.book_id, "recheck_end": True},
+            {"title": "Fresh", "author": "A", "asset_id": "2", "book_id": fresh.book_id, "recheck_end": True}]}
+        p = self.tmp / "r.json"
+        p.write_text(json.dumps(q))
+        opened, closed, checked = [], [], []
+
+        def rechecker(b):
+            checked.append(b.book_id)
+            with b.locked():
+                b.m.setdefault("capture", {})["end_recheck"] = {"result": "confirmed"}
+                b.save()
+            return "confirmed"
+        kw = dict(log=lambda s: None, opener=opened.append, waiter=lambda t, **k: t, closer=closed.append,
+                  runner=lambda b: self.fail("no capture run"), rechecker=rechecker)
+        rep = books_queue.run_queue(self.cfg, p, **kw)
+        self.assertEqual([r["outcome"] for r in rep["results"]],
+                         ["end re-check: confirmed", "end re-check not applicable"])
+        self.assertEqual((opened, closed, checked), (["1"], ["Done"], [done.book_id]))
+        rep = books_queue.run_queue(self.cfg, p, **kw)
+        self.assertEqual(rep["results"][0]["outcome"], "end already re-checked")
+        self.assertEqual(opened, ["1"])
