@@ -501,6 +501,9 @@ class CaptureEngine:
         """Bring the reader to the last committed screen (or prove it is there)."""
         self._jump_to_last_page()
         last = self.frame_of(len(self.records))
+        dismiss = getattr(self.d, "dismiss_overlays", None)
+        if dismiss and dismiss():
+            self.book.event("overlay_dismissed", seq=len(self.records), at="resume")
         cur = self.still()
         if same(cur, last):
             self._discard(cur)
@@ -532,6 +535,7 @@ class CaptureEngine:
             if r.kind != "changed":
                 self._discard(r.frame)
                 break
+            r = self._past_overlay(r, last)
             if same(r.frame, last):
                 self._discard(r.frame)
                 self.book.event("resume_position", how="was_ahead", ahead_by=len(stack))
