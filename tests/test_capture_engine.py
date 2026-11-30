@@ -449,3 +449,18 @@ class FinishedCard(EngineCase):
         self.make(Faults(finished_card_from=9), location="page")
         self.engine().run()
         self.assert_complete()
+
+    def test_resume_with_finished_card_showing(self):
+        """A capture stopped in the back matter: reopened, the reader shows the "finished" card over the
+        last screen. Resume closes it before matching, instead of pausing as 'not showing any captured
+        screen'."""
+        self.make(Faults(finished_card_from=9, crash_at_press={30}), location="page")
+        try:
+            self.engine().run()
+        except SimCrash:
+            pass
+        self.sim.faults.crash_at_press = set()
+        self.sim._transition = None
+        self.sim._card = True                   # the card is up when the book reopens
+        self.engine().run()
+        self.assert_complete()
