@@ -431,3 +431,21 @@ class TestLocationVerify(EngineCase):
         self.assert_complete()
         events = [json.loads(l) for l in self.book.events_path.read_text().splitlines()]
         self.assertTrue(any(e.get("event") == "resume_jump" for e in events))
+
+
+class FinishedCard(EngineCase):
+    def test_finished_card_on_every_back_matter_screen(self):
+        """The reader counts the book as finished before its last screen (publisher pages follow) and
+        shows a "finished" card again after every turn. The card is closed before each screen is kept,
+        and the end check's step back, which brings the card back, closes it before comparing, so the
+        book ends proven instead of pausing."""
+        self.make(Faults(finished_card_from=9))
+        self.engine().run()
+        self.assert_complete()
+        events = [json.loads(l) for l in self.book.events_path.read_text().splitlines()]
+        self.assertTrue(any(e.get("event") == "overlay_dismissed" and e.get("at") == "verify" for e in events))
+
+    def test_finished_card_with_page_numbers(self):
+        self.make(Faults(finished_card_from=9), location="page")
+        self.engine().run()
+        self.assert_complete()

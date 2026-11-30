@@ -61,6 +61,8 @@ class Faults:
     black: bool = False                                     # protected window: captures are black
     sharing_none: bool = False                              # window opts out of capture
     locked_at: set[int] = field(default_factory=set)        # screen locks on this press
+    finished_card_from: int | None = None                   # screen index from which a "You finished this book!"
+                                                            # card appears on every screen until closed
 
 
 def _font(size: int):
@@ -146,6 +148,7 @@ class SimReader:
         self.content_crop = None
         self._transition: tuple[int, int, float, float, float] | None = None  # from, to, start, delay, anim
         self._late: list[int] = []
+        self._card = False
         self.log: list[tuple[str, int, int]] = []   # (event, press_no, idx)
 
     # --- driver interface
@@ -238,6 +241,8 @@ class SimReader:
         else:
             to = max(0, min(len(self.screens) - 1, self.idx + step))
         self.idx = to
+        if to != frm and f.finished_card_from is not None and to >= f.finished_card_from:
+            self._card = True
         if to != frm:
             delay = f.delay.get(n, 0.05) if direction == "next" else 0.05
             self._transition = (frm, to, self.clock.now(), delay, f.animation_s)
@@ -267,7 +272,18 @@ class SimReader:
             if anim > 0 and t < delay + anim:
                 alpha = (t - delay) / anim
                 return (self.screens[frm] * (1 - alpha) + self.screens[to] * alpha).astype(np.uint8)
+        if self._card:
+            arr = self.screens[self.idx].copy()
+            h, w = arr.shape[:2]
+            arr[h - h // 8:h - 10, w // 2:w - 10] = 200        # the card in the bottom corner
+            return arr
         return self.screens[self.idx]
+
+    def dismiss_overlays(self) -> bool:
+        if self._card:
+            self._card = False
+            return True
+        return False
 
     def capture(self, path: Path) -> None:
         self.captures += 1
