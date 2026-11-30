@@ -64,6 +64,7 @@ class Faults:
     finished_card_from: int | None = None                   # screen index from which a "You finished this book!"
                                                             # card appears on every screen until closed
     sticky_card: bool = False                               # closing the card does nothing (it stays up)
+    card_over_text: bool = False                            # the card sits over the body text, not the margin
 
 
 def _font(size: int):
@@ -276,9 +277,23 @@ class SimReader:
         if self._card:
             arr = self.screens[self.idx].copy()
             h, w = arr.shape[:2]
-            arr[h - h // 8:h - 10, w // 2:w - 10] = 200        # the card in the bottom corner
+            x0, y0, x1, y1 = self._card_box()
+            arr[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)] = 200    # the card
             return arr
         return self.screens[self.idx]
+
+    def overlay_box(self):
+        if not self._card:
+            return None
+        return self._card_box()
+
+    def _card_box(self):
+        h, w = self.screens[0].shape[:2]
+        top = 0.5 if self.faults.card_over_text else 0.9
+        return (0.6, top, (w - 10) / w, top + 0.09)
+
+    def set_mask(self, box) -> None:
+        self.mask = box
 
     def dismiss_overlays(self) -> bool:
         if self._card:
@@ -292,6 +307,10 @@ class SimReader:
         if c in self.faults.crash_at_capture:
             raise SimCrash(f"crash during capture {c}")
         arr = self._render()
+        if getattr(self, "mask", None):
+            arr = arr.copy()
+            h, w = arr.shape[:2]
+            arr[int(self.mask[1] * h):, int(self.mask[0] * w):] = 250     # the page background
         if self.bounds[2] != self.base_bounds[2]:
             arr = arr[:, : int(self.bounds[2])]
         im = Image.fromarray(arr)
