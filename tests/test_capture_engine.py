@@ -371,6 +371,37 @@ class TestLocationVerify(EngineCase):
     """verify_mode="location": the reader's page number advancing by one is the adjacency proof,
     so each screen costs one key press; anything else falls back to the back-step proof."""
 
+    def test_blank_pages_ending_a_chapter_mid_book(self):
+        """Two blank pages that end a chapter: 'next' moves the page number, so the capture goes on
+        (the end-of-book check never runs)."""
+        self.make(Faults(), n=16, blanks={7, 8}, location="page")
+        self.sim.report_total = False
+        self.engine().run()
+        self.assert_complete(list(range(8)) + [7] + list(range(9, 16)))
+
+    def test_ignored_presses_on_mid_book_blanks_do_not_end_the_book(self):
+        """The reader ignores every 'next' (first press and retries) on the last of four blank pages,
+        with no page total to compare: before calling it the end, the engine presses 'next'
+        again from the last page; it moves, so this pauses instead of ending the book early."""
+        self.make(Faults(miss_next={10, 11, 12}), n=16, blanks={6, 7, 8, 9}, location="page")
+        self.sim.report_total = False
+        with self.assertRaises(NeedsIntervention) as cm:
+            self.engine().run()
+        self.assertEqual(cm.exception.code, "false_end")
+        self.assertNotEqual(self.book.m["capture"].get("status"), "ended")
+        self.engine().run()
+        self.assert_complete(list(range(6)) + [6] * 4 + list(range(10, 16)))
+
+    def test_ignored_presses_on_a_printed_page_do_not_end_the_book(self):
+        """The same streak of ignored presses on an ordinary page (an older gap, not only blanks)."""
+        self.make(Faults(miss_next={6, 7, 8}), n=16, location="page")
+        self.sim.report_total = False
+        with self.assertRaises(NeedsIntervention) as cm:
+            self.engine().run()
+        self.assertEqual(cm.exception.code, "false_end")
+        self.engine().run()                                   # resume: the rest of the book, no gaps
+        self.assert_complete()
+
     def test_page_numbers_replace_backsteps(self):
         self.make(location="page")
         self.engine().run()
