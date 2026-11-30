@@ -176,6 +176,21 @@ def _run_items(cfg, q, queue_path, note, runner, opener, waiter, closer, log, re
                     if s.get("status") == "running":
                         s["status"] = "pending"
                 b.save()
+        if (b.m["stages"].get("acquire") or {}).get("status") == "done":
+            # capture already complete (a run stopped while processing): finish without opening the
+            # reader, so no Books window appears (on the Mac display) for a book that needs no capture
+            log(f"{title}: capture complete; processing")
+            try:
+                state = runner(b)
+            except Exception as e:
+                rec.update(outcome="needs attention", state=b.state, reason=f"{type(e).__name__}: {e}"[:300])
+                log(f"{title}: failed ({type(e).__name__}: {e}); continuing with the next book")
+                rec["ended"] = now_iso()
+                continue
+            rec.update(outcome="captured" if state in DONE_STATES else "captured, needs review", state=state)
+            log(f"{title}: {state}")
+            rec["ended"] = now_iso()
+            continue
         log(f"{title}: opening")
         before = window_snapshot() if opener is open_book else {}
         opener(item["asset_id"])
