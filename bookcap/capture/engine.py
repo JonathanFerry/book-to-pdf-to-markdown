@@ -683,6 +683,12 @@ class CaptureEngine:
             self._discard(cand)
             cand = self.still()
             self.book.event("overlay_dismissed", seq=len(self.records) + 1)
+            if dismiss():
+                # still (or again) up after closing it: never keep a screen with a pop-up on it
+                self._discard(cand)
+                raise NeedsIntervention("a reader pop-up stays on the page after it is closed",
+                                        "Close the card or window over the book page by hand, then resume.",
+                                        code="overlay")
         self._check_blocked(cand)
         flags: list[str] = []
         if attempts > 1 or forced:

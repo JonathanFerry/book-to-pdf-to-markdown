@@ -464,3 +464,12 @@ class FinishedCard(EngineCase):
         self.sim._card = True                   # the card is up when the book reopens
         self.engine().run()
         self.assert_complete()
+
+    def test_card_that_will_not_close_pauses_instead_of_being_kept(self):
+        """Closing the card has no effect: the capture pauses rather than keeping screens with the
+        card on them."""
+        self.make(Faults(finished_card_from=9, sticky_card=True), location="page")
+        with self.assertRaises(NeedsIntervention) as cm:
+            self.engine().run()
+        self.assertIn("pop-up stays", str(cm.exception))
+        self.assertEqual(self.committed_indices(), list(range(9)))      # nothing with the card was kept
