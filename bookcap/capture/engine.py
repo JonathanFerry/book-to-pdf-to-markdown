@@ -883,6 +883,7 @@ class CaptureEngine:
                                     self._position_instructions(), code="unexpected_navigation")
         self.return_to(last, back, "next")
         self._discard(back)
+        self._confirm_end(last)
         loc = self.d.location() or self._last_loc
         evidence = {
             "next_noop_presses": attempts,
@@ -896,6 +897,27 @@ class CaptureEngine:
                 "The reader may be showing a menu or the end of a sample. Check the window, then resume.",
                 code="false_end")
         return self._end(evidence)
+
+    END_CONFIRM_PRESSES = 2
+    END_CONFIRM_WAIT_S = 3.0
+
+    def _confirm_end(self, last: Frame) -> None:
+        """Back on the last screen, press 'next' again after a pause before calling it the end: a reader
+        that ignored a streak of presses (lag, a lost key) moves now, and ending would drop the rest of
+        the book. A move pauses the capture instead (resume continues from the last saved screen)."""
+        before = self.d.location()
+        for _ in range(self.END_CONFIRM_PRESSES):
+            self.clock.sleep(self.END_CONFIRM_WAIT_S)
+            self.check_context()
+            self.press("next")
+            r = self.settle(last)
+            self._discard(r.frame)
+            now = self.d.location()
+            moved = (before and now and (now.kind, now.current) != (before.kind, before.current))
+            if r.kind != "unchanged" or moved:
+                raise NeedsIntervention(
+                    "'next' worked again after the end-of-book check: the reader had ignored the earlier presses",
+                    "Nothing is lost. Resume; the capture continues from the last saved screen.", code="false_end")
 
     def _end_on_identical_pages(self, last: Frame, attempts: int) -> dict | None:
         """'previous' changed no pixels, but the reader's page number went back: the pages before the
@@ -916,6 +938,7 @@ class CaptureEngine:
         if not back or back.current != before.current:
             raise NeedsIntervention("could not return to the last page after checking 'previous'",
                                     self._position_instructions(), code="unexpected_navigation")
+        self._confirm_end(last)
         if back.total and back.current < back.total:
             raise NeedsIntervention(
                 f"'next' does nothing but the reader reports position {back.current} of {back.total}",
