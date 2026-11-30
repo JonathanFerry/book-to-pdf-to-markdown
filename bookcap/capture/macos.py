@@ -245,6 +245,49 @@ class MacReaderDriver:
         if res.returncode != 0 or not path.exists() or path.stat().st_size == 0:
             self._win = None  # window id may be stale; re-discover next time
             raise ImageInvalid(f"screencapture failed (exit {res.returncode}): {res.stderr.strip()[:200]}")
+        if getattr(self, "mask", None):
+            paint_mask(path, self.mask)
+
+    def overlay_box(self):
+        """The bounds of the reader card that holds a Close button, as fractions of the window
+        (x0, y0, x1, y1), or None. Read from the accessibility tree, nothing is pressed."""
+        w = self._win or self._target()
+        if not w:
+            return None
+        script = f'''
+on findClose(e)
+	tell application "System Events"
+		repeat with k in (UI elements of e)
+			try
+				if role of k is "AXButton" and description of k is "Close" then return k
+			end try
+			set f to my findClose(k)
+			if f is not missing value then return f
+		end repeat
+	end tell
+	return missing value
+end findClose
+tell application "System Events" to tell process "{self.p.app_name}"
+	set b to my findClose(window "{(w.get("title") or "").replace(chr(34), "")}")
+	if b is missing value then return ""
+	set g to value of attribute "AXParent" of b
+	set p to position of g
+	set s to size of g
+	return ((item 1 of p) as text) & "," & ((item 2 of p) as text) & "," & ((item 1 of s) as text) & "," & ((item 2 of s) as text)
+end tell'''
+        res = run(["osascript", "-e", script], timeout=60, check=False)
+        try:
+            x, y, cw, ch = (float(v) for v in res.stdout.strip().split(","))
+        except ValueError:
+            return None
+        bx, by, bw, bh = w["bounds"]
+        box = ((x - bx) / bw, (y - by) / bh, (x + cw - bx) / bw, (y + ch - by) / bh)
+        if not (0 <= box[0] < box[2] <= 1.001 and 0 <= box[1] < box[3] <= 1.001):
+            return None
+        return box
+
+    def set_mask(self, box) -> None:
+        self.mask = box
 
     def press(self, direction: str) -> None:
         w = self._win or self._target()
@@ -614,3 +657,23 @@ def keep_awake(pid: int) -> subprocess.Popen | None:
         return subprocess.Popen(["caffeinate", "-dimsu", "-w", str(pid)])
     except FileNotFoundError:
         return None
+
+
+def paint_mask(path: Path, box, pad: float = 0.03) -> None:
+    """Paint a stuck reader card and its shadow white (box: window fractions, padded above and to the
+    left for the shadow, out to the window's edges right and below). The window's rounded corner, which
+    the screenshot leaves transparent, stays transparent, so masked and unmasked screens still match."""
+    import numpy as np
+    from PIL import Image
+    with Image.open(path) as im:
+        im.load()
+    a = np.asarray(im).copy()
+    H, W = a.shape[:2]
+    x0, y0 = int(max(0, box[0] - 1.7 * pad) * W), int(max(0, box[1] - pad / 3) * H)
+    region = a[y0:, x0:]
+    if a.ndim == 3 and a.shape[2] == 4:
+        opaque = region[..., 3] == 255
+        region[opaque, :3] = 255
+    else:
+        region[...] = 255
+    Image.fromarray(a, mode=im.mode).save(path, format="PNG", compress_level=1)
