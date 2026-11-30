@@ -748,6 +748,158 @@ def _matter_score(key: str, lines, cover_lines) -> int:
     return 0
 
 
+_WORDS: set | None = None
+_URL_PIECE = re.compile(r"[A-Za-z0-9][/._=?&%#~-][A-Za-z0-9]")
+
+
+def _dict_words() -> set:
+    global _WORDS
+    if _WORDS is None:
+        try:
+            with open("/usr/share/dict/words") as f:
+                _WORDS = {w.strip().lower() for w in f if w.strip().isalpha()}
+        except OSError:
+            _WORDS = set()
+    return _WORDS
+
+
+def join_address(head: str, tail: str, words: set | None = None) -> str:
+    """Join two pieces of an address that a line break split. A hyphen at the break is the typesetter's
+    in the host name, and in the path when the two halves make one word ("pro-" + "gram"); it belongs to
+    the address in a hyphenated slug ("...-while-microsofts-" + "zune") or between two whole words
+    ("sleep-" + "polls"). Without a word list only the slug rule applies."""
+    if not head.endswith("-"):
+        return head + tail
+    body = head[:-1]
+    if "/" not in re.sub(r"^[a-z]+://\s*", "", body, flags=re.I):
+        return body + tail
+    words = _dict_words() if words is None else words
+    seg = re.split(r"[/_.=?&]", body)[-1]
+    left = seg.split("-")[-1].lower()
+    right = re.match(r"[A-Za-z]*", tail).group(0).lower()
+    def word(w):                 # the system list has few plurals: "polls", "companies", "functions"
+        return w in words or (w.endswith("s") and w[:-1] in words) or \
+            (w.endswith("es") and w[:-2] in words) or (w.endswith("ies") and w[:-3] + "y" in words)
+    if left and right and word(left + right):
+        return body + tail
+    if "-" in seg or (left and right and word(left) and word(right)):
+        return head + tail
+    return body + tail
+
+
+def _ends_open(t: str) -> bool:
+    return t.endswith("-")
+
+
+def _next_row_start(box, runs, ocr, used):
+    """What starts the line below `box`: the first blue run there that isn't a note number, else (the
+    reader drew the rest of the address black) the line's first word when it looks like part of an
+    address. None when there is no line below or it doesn't continue an address."""
+    top, h = box[1], box[3]
+    below = [l for l in (ocr or {}).get("lines", []) if top + 0.5 * h < l["box"][1] < top + 2.5 * h]
+    if not below:
+        return None
+    row_top = min(l["box"][1] for l in below)
+    row = [l for l in below if l["box"][1] < row_top + 0.5 * h]
+    words = sorted((w for l in row for w in (l.get("words") or []) if w.get("text")
+                    and not re.fullmatch(r"\d{1,3}[.)]?", w["text"].strip())), key=lambda w: w["box"][0])
+    if not words:
+        return None
+    first = words[0]
+    for r in runs:
+        if id(r) not in used and r["box"][1] < row_top + 0.5 * h and r["box"][1] + r["box"][3] > row_top \
+                and abs(r["box"][0] - first["box"][0]) < max(4, h * 0.3):
+            return r
+    if _URL_PIECE.search(first["text"]):
+        return {"words": [first["text"]], "box": list(first["box"]), "pseudo": True}
+    return None
+
+
+def _split_run(r: dict, k: int) -> dict:
+    """Cut run `r` before word k: `r` keeps words[:k], the returned run holds the rest."""
+    def union(bs):
+        x0, y0 = min(b[0] for b in bs), min(b[1] for b in bs)
+        return [x0, y0, max(b[0] + b[2] for b in bs) - x0, max(b[1] + b[3] for b in bs) - y0]
+    rest = {"words": r["words"][k:], "wboxes": r["wboxes"][k:], "box": union(r["wboxes"][k:])}
+    r["words"], r["wboxes"], r["box"] = r["words"][:k], r["wboxes"][:k], union(r["wboxes"][:k])
+    return rest
+
+
+def _chain_addresses(runs: list, ocr) -> None:
+    """Give every piece of a blue address that a line break split ("www.busi-" / "nessinsider.com/...-" /
+    "zune-had-1.") the whole address. A chain whose last piece still ends in a break hyphen at the
+    bottom of the page is marked incomplete (continue_across_pages finishes it or leaves it unlinked)."""
+    used = set()
+    # a run whose last word starts an address ("see www.x.com/a-"): the address is a run of its own
+    for r in list(runs):
+        if len(r["words"]) > 1 and len(r.get("wboxes", [])) == len(r["words"]) and \
+                _URL.match(r["words"][-1]) and _ends_open(r["words"][-1]):
+            runs.append(_split_run(r, len(r["words"]) - 1))
+    order = sorted(runs, key=lambda r: (r["box"][1], r["box"][0]))
+    added = []
+    n = -1
+    while n + 1 < len(order):
+        n += 1
+        r = order[n]
+        t = " ".join(r["words"]).strip()
+        if id(r) in used or not (_URL.match(t) and _ends_open(t)):
+            continue
+        pieces, addr = [r], t
+        used.add(id(r))
+        while _ends_open(addr) and len(pieces) < 6:
+            nxt = _next_row_start(pieces[-1]["box"], runs, ocr, used)
+            if nxt is None:
+                break
+            used.add(id(nxt))
+            if nxt.get("pseudo"):
+                added.append(nxt)
+            elif len(nxt["words"]) > 1 and len(nxt.get("wboxes", [])) == len(nxt["words"]):
+                # only the line's first word continues the address; the rest is its own run (and may
+                # start the next address)
+                rest = _split_run(nxt, 1)
+                runs.append(rest)
+                order.append(rest)
+            addr = join_address(addr, nxt["words"][0].strip())
+            pieces.append(nxt)
+        for p in pieces:
+            p["address"], p["chain"] = addr, n
+            if _ends_open(addr):
+                p["incomplete"] = True
+    runs.extend(added)
+
+
+def continue_across_pages(extra: dict, ocrs: dict) -> None:
+    """An address whose last piece ends a page in a break hyphen continues at the top of the next page:
+    join the next page's first piece (blue, or an address-like first word). If it can't be completed the
+    pieces stay marked incomplete and are left unlinked rather than linked to half an address."""
+    for i in sorted(extra):
+        open_ = [r for r in extra[i] if r.get("incomplete")]
+        if not open_ or i + 1 not in extra:
+            continue
+        chain = max(r["chain"] for r in open_)
+        pieces = [r for r in open_ if r["chain"] == chain]
+        ocr = ocrs.get(i + 1) or {}
+        lines = sorted(ocr.get("lines", []), key=lambda l: l["box"][1])
+        if not lines:
+            continue
+        first = min((w for w in (lines[0].get("words") or []) if w.get("text")), key=lambda w: w["box"][0], default=None)
+        if first is None:
+            continue
+        cont = next((r for r in extra[i + 1] if abs(r["box"][1] - first["box"][1]) < first["box"][3] * 0.5
+                     and abs(r["box"][0] - first["box"][0]) < max(4, first["box"][3] * 0.3)), None)
+        if cont is None and _URL_PIECE.search(first["text"]):
+            cont = {"shown": first["text"], "text": first["text"], "box": list(first["box"])}
+            extra[i + 1].append(cont)
+        if cont is None:
+            continue
+        addr = join_address(pieces[0]["text"], cont.get("shown", cont["text"]).strip())
+        for r in pieces + [cont]:
+            r["text"], r["chain"] = addr, chain
+            r.pop("incomplete", None)
+            if _ends_open(addr):
+                r["incomplete"] = True
+
+
 def blue_runs(image_path, ocr: dict | None) -> list[dict]:
     """Runs of link-blue words on a page (a reader draws its links blue). The reader's accessibility
     tree can leave links out (Apple Books lists only every other contents entry), so the picture is the
@@ -770,8 +922,12 @@ def blue_runs(image_path, ocr: dict | None) -> list[dict]:
             blue = len(ink) > 8 and ((ink[:, 2] - ink[:, 0] > 60) & (ink[:, 2] - ink[:, 1] > 60)).mean() >= 0.6
             if blue:
                 if cur is None:
-                    cur = {"words": [], "box": list(w["box"])}
-                cur["words"].append(w["text"])
+                    cur = {"words": [], "box": list(w["box"]), "wboxes": []}
+                if cur["words"] and cur["words"][-1].lower() in ("http://", "https://"):
+                    cur["words"][-1] += w["text"]              # "https:// example.org": one address
+                else:
+                    cur["words"].append(w["text"])
+                    cur["wboxes"].append(list(w["box"]))
                 bx = cur["box"]
                 x1, y1 = max(bx[0] + bx[2], x + ww), max(bx[1] + bx[3], y + hh)
                 bx[0], bx[1] = min(bx[0], x), min(bx[1], y)
@@ -781,16 +937,12 @@ def blue_runs(image_path, ocr: dict | None) -> list[dict]:
                 cur = None
         if cur is not None:
             runs.append(cur)
-    # a blue address broken across lines ("www.10ofthose.-" then "com"): one address for both pieces
-    for k in range(len(runs) - 1):
-        t = " ".join(runs[k]["words"]).strip()
-        if _URL.match(t) and t.endswith("-") and runs[k + 1]["box"][1] > runs[k]["box"][1]:
-            whole = t[:-1] + " ".join(runs[k + 1]["words"]).strip()
-            runs[k]["address"] = runs[k + 1]["address"] = whole
+    _chain_addresses(runs, ocr)
     out, last_chapter_line = [], None
     for r in runs:
         if r.get("address"):
-            out.append({"text": r["address"], "shown": " ".join(r["words"]), "box": r["box"]})
+            out.append({"text": r["address"], "shown": " ".join(r["words"]), "box": r["box"],
+                        "chain": r["chain"], **({"incomplete": True} if r.get("incomplete") else {})})
             continue
         shown = text = " ".join(r["words"]).strip()
         if len(re.findall(r"[A-Za-z0-9]", text)) < 2 and not re.fullmatch(r"\d", text):
@@ -1030,6 +1182,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 extra[i] = blue_runs(p["image"], p.get("ocr"))
             except Exception:
                 extra[i] = []
+        continue_across_pages(extra, {i: p.get("ocr") for i, p in enumerate(pages)})
     index = index_pages(pages)
     def _entry_like(t: str) -> bool:
         # a contents entry, not a note number, a "see Worksheet 2.1" / "chapter 5" reference or an address
@@ -1051,6 +1204,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                  or _names_headings(i, [r["text"] for r in extra.get(i, [])]))}
     where = print_page_screens([p.get("print_label") for p in pages]) if index else {}
     index_unlinked = 0
+    web_incomplete = 0
     pending: list[list] = []            # [page, box, text, target or None] in reading order
     for i, p in enumerate(pages):
         ocr = p.get("ocr") or {}
@@ -1102,6 +1256,9 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 pending.append([i, L["box"], L["text"], ("page", L["target"]), L["text"]])
                 taken.append(L["box"])
         for run in extra.get(i, []):
+            if run.get("incomplete"):
+                web_incomplete += 1
+                continue                                   # half an address: plain text, not a wrong link
             if i in index and re.fullmatch(r"[\d\u2013\u2014,\s.-]+", run["text"].strip()):
                 continue
             if any(_overlap(run["box"], b) > 0.3 for b in taken):
@@ -1258,7 +1415,8 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     placed.sort(key=lambda e: e["page"])
     return {"web": web, "internal": internal, "unresolved": unresolved, "unplaced": unplaced, "placed": placed,
             "notes": {"found": len(notes), "linked": len(pairs), "unmatched": unmatched[:50]},
-            "index": {"pages": len(index), "unlinked_numbers": index_unlinked}}
+            "index": {"pages": len(index), "unlinked_numbers": index_unlinked},
+            "web_incomplete": web_incomplete}
 
 
 def verify_links(pdf_path, expected: dict) -> list[str]:
