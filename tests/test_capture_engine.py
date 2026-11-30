@@ -465,11 +465,19 @@ class FinishedCard(EngineCase):
         self.engine().run()
         self.assert_complete()
 
-    def test_card_that_will_not_close_pauses_instead_of_being_kept(self):
-        """Closing the card has no effect: the capture pauses rather than keeping screens with the
-        card on them."""
+    def test_card_that_will_not_close_is_masked_in_the_margin(self):
+        """Closing the card has no effect, but it sits in the bottom margin, blank on every kept screen
+        before it: it is painted white and the capture completes with every screen in order."""
         self.make(Faults(finished_card_from=9, sticky_card=True), location="page")
+        self.engine().run()
+        self.assert_complete()
+        events = [json.loads(l) for l in self.book.events_path.read_text().splitlines()]
+        self.assertTrue(any(e.get("event") == "overlay_masked" for e in events))
+
+    def test_card_that_will_not_close_over_text_pauses(self):
+        """The same card over the body text: nothing with the card on it is kept, the capture pauses."""
+        self.make(Faults(finished_card_from=9, sticky_card=True, card_over_text=True), location="page")
         with self.assertRaises(NeedsIntervention) as cm:
             self.engine().run()
         self.assertIn("pop-up stays", str(cm.exception))
-        self.assertEqual(self.committed_indices(), list(range(9)))      # nothing with the card was kept
+        self.assertEqual(self.committed_indices(), list(range(9)))
