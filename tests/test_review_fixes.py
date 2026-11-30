@@ -133,6 +133,15 @@ class SpreadEvidence(unittest.TestCase):
             b[100 + 40 * i:120 + 40 * i, 420:660] = 0            # a blank left page facing a printed right page
         self.assertTrue(imaging.spread_evidence(b)["two_pages"])
 
+    def test_single_page_with_a_right_aligned_title_is_not_a_spread(self):
+        # a half-title page: one title line set right of centre, the rest blank (a single page that
+        # looked like a spread with an empty left page)
+        import numpy as np
+        from bookcap import imaging
+        a = np.full((1702, 1482), 255, dtype=np.uint8)
+        a[255:300, 795:1345] = 0
+        self.assertFalse(imaging.spread_evidence(a)["two_pages"])
+
 
 class QAFalseFlags(unittest.TestCase):
     def test_hyphen_halves_and_reference_lists_are_not_garbled(self):

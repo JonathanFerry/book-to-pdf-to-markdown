@@ -374,8 +374,13 @@ def spread_evidence(arr: np.ndarray) -> dict:
     # left page is blank, such as a contents page facing an empty verso).
     # (only a blank LEFT page: a single page with a few short lines is inked on the left and empty to
     # the right, which is not a spread)
-    two = (best / w >= 0.03 and left > 0.002 and right > 0.002) or (best / w >= 0.10 and right > 0.002 and left <= 0.002)
-    return {"two_pages": bool(two), "gutter_share": round(best / w, 4),
+    # The blank-left case needs a page of text on the right: a single page whose only ink is a title set
+    # right of centre (a half-title or part opener) has the same empty centre and blank left.
+    edges = np.diff(np.concatenate([[0], rows.astype(np.int8), [0]]))
+    lines = int((edges == 1).sum())
+    two = (best / w >= 0.03 and left > 0.002 and right > 0.002) or \
+          (best / w >= 0.10 and right > 0.002 and left <= 0.002 and lines >= 4)
+    return {"two_pages": bool(two), "gutter_share": round(best / w, 4), "text_lines": lines,
             "ink_left": round(float(left), 4), "ink_right": round(float(right), 4)}
 
 
