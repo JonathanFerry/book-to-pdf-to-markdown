@@ -63,6 +63,7 @@ class Faults:
     locked_at: set[int] = field(default_factory=set)        # screen locks on this press
     finished_card_from: int | None = None                   # screen index from which a "You finished this book!"
                                                             # card appears on every screen until closed
+    sticky_card: bool = False                               # closing the card does nothing (it stays up)
 
 
 def _font(size: int):
@@ -281,7 +282,7 @@ class SimReader:
 
     def dismiss_overlays(self) -> bool:
         if self._card:
-            self._card = False
+            self._card = self.faults.sticky_card
             return True
         return False
 
