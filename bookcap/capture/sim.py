@@ -137,6 +137,7 @@ class SimReader:
         self.faults = faults or Faults()
         self.clock = clock or VirtualClock()
         self.location_mode = location_mode
+        self.report_total = True          # Apple Books reports "Page 12" with no total: set False
         self.title = title
         self.idx = start_index
         self.presses = 0
@@ -180,7 +181,7 @@ class SimReader:
         idx = self._shown_index()
         if self.presses in self.faults.stale_location and idx > 0:
             idx -= 1
-        return Location(idx + 1, len(self.screens), self.location_mode, raw="sim")
+        return Location(idx + 1, len(self.screens) if self.report_total else None, self.location_mode, raw="sim")
 
     def _settle_transition(self) -> None:
         if self._transition:
