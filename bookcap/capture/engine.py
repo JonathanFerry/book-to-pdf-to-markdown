@@ -328,6 +328,38 @@ class CaptureEngine:
             self._discard(r2.frame)
         return r
 
+    def _mask_stuck_card(self) -> bool:
+        """A reader card that won't close (Books' "You finished this book!" card can ignore its own Close
+        button) may be painted white when it sits in the page's bottom margin and that area was blank on
+        every recent kept screen, so nothing of the book can be under it. True when the card is (now)
+        masked; False leaves the capture to pause."""
+        box_of = getattr(self.d, "overlay_box", None)
+        set_mask = getattr(self.d, "set_mask", None)
+        box = box_of() if box_of else None
+        if not (box and set_mask):
+            return False
+        mask = getattr(self.d, "mask", None)
+        if mask and mask[0] <= box[0] and mask[1] <= box[1] and mask[2] >= box[2] and mask[3] >= box[3]:
+            return True
+        x0, y0, x1, y1 = box
+        if y0 < 0.85 or not self.records:
+            return False
+        from PIL import Image
+        for seq in range(max(1, len(self.records) - 19), len(self.records) + 1):
+            with Image.open(self.frame_of(seq).path) as im:
+                g = np.asarray(im.convert("L"))
+            h, w = g.shape
+            region = g[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
+            if region.size == 0 or (region < 200).mean() > 0.002:
+                return False
+        set_mask(box)
+        self.book.event("overlay_masked", seq=len(self.records), box=[round(v, 4) for v in box])
+        self.book.suspect("overlay_masked", "warn",
+                          "a reader card that would not close was painted white in the bottom margin "
+                          f"from screen {len(self.records) + 1} on (the area was blank on the screens before it)",
+                          stage="acquire", seq=len(self.records))
+        return True
+
     def _past_overlay(self, r: Settle, expected: Frame) -> Settle:
         """A verification turn that doesn't show the expected screen may only have a reader pop-up on it
         (Books' "You finished this book!" card comes back on every screen after the point Books counts as
@@ -683,12 +715,15 @@ class CaptureEngine:
             self._discard(cand)
             cand = self.still()
             self.book.event("overlay_dismissed", seq=len(self.records) + 1)
-            if dismiss():
+            if dismiss() and not self._mask_stuck_card():
                 # still (or again) up after closing it: never keep a screen with a pop-up on it
                 self._discard(cand)
                 raise NeedsIntervention("a reader pop-up stays on the page after it is closed",
                                         "Close the card or window over the book page by hand, then resume.",
                                         code="overlay")
+            if getattr(self.d, "mask", None):
+                self._discard(cand)
+                cand = self.still()
         self._check_blocked(cand)
         flags: list[str] = []
         if attempts > 1 or forced:
