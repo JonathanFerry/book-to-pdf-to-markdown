@@ -864,6 +864,9 @@ class CaptureEngine:
         r = self.turn("prev", last)
         if r.kind == "unchanged":
             self._discard(r.frame)
+            ended = self._end_on_identical_pages(last, attempts)
+            if ended:
+                return ended
             if len(self.records) == 1:
                 raise NeedsIntervention("on the first screen the reader ignores both 'next' and 'previous'",
                                         "Click the reader window so it has keyboard focus (and check the book has more than one "
@@ -893,6 +896,34 @@ class CaptureEngine:
                 "The reader may be showing a menu or the end of a sample. Check the window, then resume.",
                 code="false_end")
         return self._end(evidence)
+
+    def _end_on_identical_pages(self, last: Frame, attempts: int) -> dict | None:
+        """'previous' changed no pixels, but the reader's page number went back: the pages before the
+        last look identical (a book that ends in blank pages). Return to the last page by page number
+        and end there. None when the page number gives no such proof (a frozen reader)."""
+        before, loc = self._last_loc, self.d.location()
+        if not (before and loc and loc.kind == before.kind and loc.current < before.current
+                and before.current - loc.current <= self.L.nav_retries + 1):
+            return None
+        for _ in range(before.current - loc.current):
+            self.press("next")
+            r = self.settle(last)
+            self._discard(r.frame)
+            if r.kind != "unchanged":
+                raise NeedsIntervention("returning to the last screen showed a different page",
+                                        self._position_instructions(), code="unexpected_navigation")
+        back = self.d.location()
+        if not back or back.current != before.current:
+            raise NeedsIntervention("could not return to the last page after checking 'previous'",
+                                    self._position_instructions(), code="unexpected_navigation")
+        if back.total and back.current < back.total:
+            raise NeedsIntervention(
+                f"'next' does nothing but the reader reports position {back.current} of {back.total}",
+                "The reader may be showing a menu or the end of a sample. Check the window, then resume.",
+                code="false_end")
+        return self._end({"next_noop_presses": attempts, "previous_works": True, "returned_to_last": True,
+                          "proof": "reader page number (the pages before the last look identical)",
+                          "location": vars(back)})
 
     def _end(self, evidence: dict) -> dict:
         self.cap["end"] = {"verified": True, "at": now_iso(), **evidence}
