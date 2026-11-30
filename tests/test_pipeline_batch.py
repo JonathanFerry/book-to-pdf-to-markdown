@@ -125,6 +125,35 @@ class TestPipeline(TempWorkspace):
         b, _ = library.register(self.cfg, {"type": "sim", "title": title, "author": "T", "n": n})
         return b
 
+    def test_end_recheck_confirms_a_real_end_and_changes_nothing(self):
+        fac = SimFactory()
+        b = self.sim_book()
+        self.assertEqual(Pipeline(self.cfg, b, lambda s: None, fac).run(), "SUMMARY_PENDING")
+        attempts = {k: v.get("attempts") for k, v in b.m["stages"].items()}
+        pdf_sha = b.m["artifacts"]["searchable_pdf"]["sha256"]
+        self.assertEqual(Pipeline(self.cfg, b, lambda s: None, fac).recheck_end(), "confirmed")
+        b.load()
+        self.assertEqual(b.state, "SUMMARY_PENDING")
+        self.assertEqual({k: v.get("attempts") for k, v in b.m["stages"].items()}, attempts)
+        self.assertEqual(b.m["artifacts"]["searchable_pdf"]["sha256"], pdf_sha)
+        self.assertEqual(b.m["capture"]["end_recheck"]["result"], "confirmed")
+
+    def test_end_recheck_finds_pages_after_an_early_end_and_rebuilds(self):
+        """A capture that ended early (the reader had ignored the presses): the re-check turns on from
+        the last saved page, captures the rest and rebuilds the book from every screen."""
+        fac = SimFactory(n=6)
+        b = self.sim_book()
+        self.assertEqual(Pipeline(self.cfg, b, lambda s: None, fac).run(), "SUMMARY_PENDING")
+        seed = zlib.crc32(b.book_id.encode()) % 1000
+        longer, _ = make_text_screens(8, size=(900, 1200), seed=seed)
+        fac.sims[b.book_id] = SimReader(longer, Faults(), start_index=5)
+        self.assertEqual(Pipeline(self.cfg, b, lambda s: None, fac).recheck_end(), "more pages")
+        b.load()
+        self.assertEqual(b.state, "SUMMARY_PENDING")
+        self.assertEqual(len(read_jsonl(b.captures_journal)), 8)
+        self.assertEqual(len(json.loads((b.root / "pages.json").read_text())["pages"]), 8)
+        self.assertEqual(b.m["capture"]["end_recheck"]["result"], "more pages")
+
     def test_17_rerun_is_idempotent(self):
         """17. Running a finished book again does no work: no OCR call, no stage re-run, same
         artifacts. Deleting the PDF rebuilds only the PDF and what depends on it."""
