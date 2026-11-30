@@ -31,7 +31,7 @@ import contextlib
 import itertools
 import os
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
@@ -328,6 +328,19 @@ class CaptureEngine:
             self._discard(r2.frame)
         return r
 
+    def _past_overlay(self, r: Settle, expected: Frame) -> Settle:
+        """A verification turn that doesn't show the expected screen may only have a reader pop-up on it
+        (Books' "You finished this book!" card comes back on every screen after the point Books counts as
+        the end): close it and look again. Only on a mismatch, so normal turns cost nothing extra."""
+        if r.kind != "changed" or same(r.frame, expected):
+            return r
+        dismiss = getattr(self.d, "dismiss_overlays", None)
+        if not (dismiss and dismiss()):
+            return r
+        self.book.event("overlay_dismissed", seq=len(self.records), at="verify")
+        self._discard(r.frame)
+        return replace(r, frame=self.still())
+
     def return_to(self, target: Frame, current: Frame, direction: str, placeholder_ok: bool = False):
         """Navigate one step in `direction` and require `target`. Corrects one
         overshoot. Returns None, or the real screen when `target` was a blank
@@ -337,6 +350,7 @@ class CaptureEngine:
             self._discard(r.frame)
             raise NeedsIntervention(f"the '{direction}' key stopped working during verification",
                                     "Click the reader window and close any dialog, then resume.", code="nav")
+        r = self._past_overlay(r, target)
         if same(r.frame, target):
             self._discard(r.frame)
             return None
@@ -753,6 +767,7 @@ class CaptureEngine:
             self._discard(r.frame)
             raise NeedsIntervention("the 'previous page' key stopped working, so page turns cannot be verified",
                                     "Click the reader window and close any dialog, then resume.", code="nav")
+        r = self._past_overlay(r, last)
         y = r.frame
         if same(y, last):
             self._discard(y)
@@ -811,6 +826,8 @@ class CaptureEngine:
             raise NeedsIntervention("the reader ignores both 'next' and 'previous': frozen app, modal dialog or lost key focus",
                                     "Bring the reader forward, close any dialog, make sure the book page is showing, then resume.",
                                     code="frozen")
+        if len(self.records) >= 2:
+            r = self._past_overlay(r, self.frame_of(len(self.records) - 1))
         back = r.frame
         if len(self.records) >= 2 and not same(back, self.frame_of(len(self.records) - 1)):
             self._discard(back)
