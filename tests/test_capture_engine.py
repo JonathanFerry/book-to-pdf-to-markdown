@@ -417,6 +417,16 @@ class TestLocationVerify(EngineCase):
         self.assertEqual({r["verified"] for r in recs[1:]}, {"location"})
         self.assertEqual(sum(("blank_page" in r["flags"]) or ("identical_to_previous" in r["flags"]) for r in recs), 3)
 
+    def test_book_ending_in_blank_pages_ends_by_page_number(self):
+        """A book whose last pages are all blank (Book 01): at the end 'next' does nothing and
+        'previous' shows an identical white page. The reader's page number proves 'previous' worked,
+        so this is the end of the book, not a frozen reader."""
+        self.make(Faults(), n=16, blanks={11, 12, 13, 14, 15}, location="page")
+        self.engine().run()
+        self.assert_complete(list(range(11)) + [11] * 5)
+        self.assertTrue(self.book.m["capture"]["end"]["verified"])
+        self.assertEqual(self.sim.location().current, 16)          # left on the last page
+
     def test_resume_after_reopen_jumps_by_page_number(self):
         """A reopened book is far from where capture stopped: the page number takes it straight back."""
         self.make(Faults(crash_at_press={12}), location="page")
