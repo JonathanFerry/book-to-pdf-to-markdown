@@ -55,3 +55,23 @@ class Queue(TempWorkspace):
                                     closer=lambda w: True, runner=lambda b: "SUMMARY_PENDING")
         self.assertEqual(rep["results"][0]["outcome"], "already captured")
         self.assertEqual(calls, ["100"])
+
+    def test_captured_book_still_processing_is_not_opened(self):
+        """A run stopped after a book's capture finished: the next run only processes it, without
+        opening the reader (no Books window appears for it)."""
+        p = self.make_queue(1)
+        books_queue.run_queue(self.cfg, p, log=lambda s: None, opener=lambda i: None, waiter=lambda t, **k: t,
+                              closer=lambda w: True, runner=lambda b: "SUMMARY_PENDING")
+        from bookcap import library
+        b = library.all_books(self.cfg)[0]
+        with b.locked():
+            b.m["stages"]["acquire"]["status"] = "done"
+            b.m["stages"]["ocr"] = {"status": "running"}
+            b.save()
+        b.transition("OCR", "test", force=True)
+        opened, ran = [], []
+        rep = books_queue.run_queue(self.cfg, p, log=lambda s: None, opener=opened.append, waiter=lambda t, **k: t,
+                                    closer=lambda w: True, runner=lambda b: ran.append(1) or "SUMMARY_PENDING")
+        self.assertEqual(opened, [])
+        self.assertEqual(ran, [1])
+        self.assertEqual(rep["results"][0]["outcome"], "captured")
