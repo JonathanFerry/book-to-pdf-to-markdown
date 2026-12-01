@@ -8,6 +8,7 @@ resets that stage and the ones after it, never the capture.
 
 from __future__ import annotations
 
+import copy
 import os
 import re
 import shutil
@@ -732,8 +733,18 @@ class Pipeline:
         fig, fig_pages = 0, []
         # only for reader captures: their own type is always crisp, so soft-edged words are a picture's
         # (a scanned or photographed page is soft everywhere)
-        for e, d in zip(todo, datas) if idx["route"] == "capture" else ():
-            k = ocrfix.separate_figure_text(d, e.get("page_text"), self.absp(e.get("ocr_image") or e["image"]))
+        sep = [copy.deepcopy(d) for d in datas] if idx["route"] == "capture" else []
+        counts = [ocrfix.separate_figure_text(c, e.get("page_text"), self.absp(e.get("ocr_image") or e["image"]))
+                  for e, c in zip(todo, sep)]
+        rescan = bool((b.m["stages"].get("acquire") or {}).get("rescan"))
+        texty = [c for d, c in zip(datas, sep) if d.get("lines")]
+        if rescan and texty and sum(1 for c in texty if c.get("picture_page")) > 0.5 * len(texty):
+            # a rescanned PDF whose pages are photographs or scans: its words are soft everywhere, so the
+            # rule can't tell a picture's words from the page's own; all of its text stays in the text layer
+            st["figure_text_skipped"] = "photographed or scanned pages: soft type everywhere"
+            sep, counts = [], []
+        for i, (e, k) in enumerate(zip(todo, counts)):
+            datas[i] = sep[i]
             fig += k
             if k:
                 fig_pages.append(e["index"])
