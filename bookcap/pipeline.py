@@ -716,8 +716,11 @@ class Pipeline:
         # whole lines OCR skipped (re-read from the band of ink no OCR line covers)
         missed, unread, missed_pages = 0, 0, []
         labels = ocrfix.book_labels(datas)
+        _hs = sorted(l["box"][3] for d in datas for l in d.get("lines", []) if l.get("box"))
+        _ws = sorted(l["box"][2] for d in datas for l in d.get("lines", []) if l.get("box"))
+        book_line = (_hs[len(_hs) // 2], _ws[len(_ws) // 2]) if len(_hs) >= 50 else None
         for e, d in zip(todo, datas):
-            a, u = ocrfix.recover_missed_lines(d, self.absp(e.get("ocr_image") or e["image"]), labels)
+            a, u = ocrfix.recover_missed_lines(d, self.absp(e.get("ocr_image") or e["image"]), labels, book_line)
             missed += a
             unread += u
             if a:
