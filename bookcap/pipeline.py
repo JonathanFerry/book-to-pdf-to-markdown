@@ -890,6 +890,7 @@ class Pipeline:
             if e.get("blank"):
                 pa.flags = [f for f in pa.flags if f["kind"] != "ink_without_text"]
             results.append((o, pa))
+        analysis.calm_display_pages(results)
         return results, analysis.analyze_book(results, idx["route"])
 
     def _finish_analysis(self, st: dict, page_records: list, book_level: dict) -> None:
