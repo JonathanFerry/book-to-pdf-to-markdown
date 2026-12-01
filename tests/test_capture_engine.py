@@ -547,6 +547,50 @@ class FinishedCard(EngineCase):
         self.engine().run()
         self.assert_complete()
 
+    def test_end_recheck_on_a_redrawn_book(self):
+        """An end re-check (Book 32, Book 19): reopened, Books draws
+        every page with faint pixel drift, so no live screen strictly matches its saved copy. With the
+        reader's page number agreeing, the re-render is accepted and the end is confirmed, nothing added."""
+        self.make(n=12, location="page")
+        self.engine().run()
+        self.assert_complete()
+        self.sim.faults.rerender_drift = 24
+        for idx in (11, 10):                    # reopened on the last screen, and one before it
+            self.sim.idx = idx
+            self.sim._transition = None
+            self.engine().run()
+            self.assert_complete()
+        events = [json.loads(l) for l in self.book.events_path.read_text().splitlines()]
+        self.assertTrue(any(e.get("event") == "rerender_matched" for e in events))
+
+    def test_redrawn_screen_needs_the_same_page_number(self):
+        """Faint drift alone never makes a match: without the reader's page number agreeing (here the
+        reader reports none), a redrawn reopened book pauses for a person, as before."""
+        self.make(n=12, location="page")
+        self.engine().run()
+        self.sim.faults.rerender_drift = 24
+        self.sim.location_mode = None
+        self.sim.idx = 10
+        self.sim._transition = None
+        with self.assertRaises(NeedsIntervention):
+            self.engine().run()
+
+    def test_rerender_match_rejects_real_differences(self):
+        """The re-render test keeps distinct text screens apart, and a grey loading placeholder apart
+        from a white page; it accepts the drift it is for."""
+        screens, _ = make_text_screens(30, size=(900, 1200), lines=24)
+        fr = lambda a: engine_mod.Frame(Path("x"), a, imaging.stats(a), 0.0)
+        for a, b in zip(screens, screens[1:]):
+            self.assertFalse(engine_mod.rerendered(fr(a), fr(b)))
+        caption = screens[4].copy()
+        caption[1100:1110, 100:160] = 0                         # a short caption line differs
+        self.assertFalse(engine_mod.rerendered(fr(screens[4]), fr(caption)))
+        white = np.full((1200, 900), 250, np.uint8)
+        self.assertFalse(engine_mod.rerendered(fr(white), fr(np.full_like(white, 230))))
+        pick = np.random.default_rng(3).random(screens[4].shape) < 0.01
+        drift = np.clip(screens[4].astype(np.int16) + np.where(pick, 30, 0), 0, 255).astype(np.uint8)
+        self.assertTrue(engine_mod.rerendered(fr(screens[4]), fr(drift)))
+
     def test_card_that_will_not_close_is_masked_in_the_margin(self):
         """Closing the card has no effect, but it sits in the bottom margin, blank on every kept screen
         before it: it is painted white and the capture completes with every screen in order."""
