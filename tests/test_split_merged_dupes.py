@@ -1,0 +1,72 @@
+"""A tall garbled OCR line is split into its two printed lines; a half that OCR also returned on its own
+(cleanly) is not added a second time."""
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from PIL import Image, ImageDraw
+
+from bookcap import ocrfix
+
+
+def _page(d):
+    """Five ordinary lines, then a tall line whose ink is two bodies of text one line apart."""
+    im = Image.new("L", (1000, 1000), 255)
+    dr = ImageDraw.Draw(im)
+    dr.rectangle([100, 404, 900, 424], fill=0)
+    dr.rectangle([100, 440, 900, 460], fill=0)
+    f = Path(d, "p.png")
+    im.save(f)
+    return f
+
+
+def _ocr(clean_second=True):
+    lines = [{"text": f"ordinary line number {i}", "box": [100, 100 + 50 * i, 800, 30]} for i in range(5)]
+    lines.append({"text": "Tbe frst lne tbe secand lne", "box": [100, 400, 800, 66]})
+    if clean_second:
+        lines.append({"text": "the second line reads well here", "box": [100, 436, 800, 30]})
+    return {"width": 1000, "height": 1000, "lines": lines}
+
+
+def _fake_band(band, td, tag):
+    text = "The first line of the chapter" if tag.endswith("t") else "the secand line reads wel here"
+    h, w = band.shape
+    return [(text, [0, 2, w, h - 4], [])]
+
+
+class SplitMergedDupes(unittest.TestCase):
+    def test_half_already_read_is_not_doubled(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", _fake_band):
+            ocr = _ocr()
+            self.assertEqual(ocrfix.split_merged_lines(ocr, _page(d)), 1)
+            texts = [l["text"] for l in ocr["lines"]]
+            self.assertIn("The first line of the chapter", texts)
+            self.assertIn("the second line reads well here", texts)
+            self.assertNotIn("the secand line reads wel here", texts)
+            self.assertNotIn("Tbe frst lne tbe secand lne", texts)
+
+    def test_both_halves_kept_when_neither_was_read(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", _fake_band):
+            ocr = _ocr(clean_second=False)
+            self.assertEqual(ocrfix.split_merged_lines(ocr, _page(d)), 1)
+            texts = [l["text"] for l in ocr["lines"]]
+            self.assertIn("The first line of the chapter", texts)
+            self.assertIn("the secand line reads wel here", texts)
+
+    def test_same_line_needs_place_and_words(self):
+        a = {"text": "ried about my half-brother, Adam", "box": [137, 708, 1206, 36]}
+        self.assertTrue(ocrfix._same_line({"text": "ried about mv half-brother. Adam.", "box": [137, 700, 1208, 34]}, a))
+        # same place, different words (a drop cap's tall first line beside the second line)
+        self.assertFalse(ocrfix._same_line({"text": "[book text removed]", "box": [137, 700, 1208, 34]}, a))
+        # the clean line holds only the end of the printed line: the split half has words it lacks
+        self.assertFalse(ocrfix._same_line({"text": "[book text removed] Ann for years.",
+                                            "box": [146, 954, 1198, 42]},
+                                           {"text": "I had known Ann for years.", "box": [616, 964, 727, 30]}))
+        # same words, a line further down
+        self.assertFalse(ocrfix._same_line({"text": "ried about my half-brother, Adam", "box": [137, 760, 1206, 36]}, a))
+
+
+if __name__ == "__main__":
+    unittest.main()
