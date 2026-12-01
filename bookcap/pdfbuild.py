@@ -964,6 +964,9 @@ _NUMBER_WORDS.update({w: n for n, w in enumerate(
     "zeroth first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth".split())})
 
 
+_NOTESISH = re.compile(r"\b(notes?|endnotes|references|sources|bibliography|citations|works cited)\b")
+
+
 def _chapter_number(text: str) -> int | None:
     """The chapter a phrase names: "chapter 5", "chapters 6", "chapter eight", "the first chapter"."""
     t = _norm_words(text)
@@ -1196,11 +1199,47 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             return False                    # an image's link (the reader names it "image"), not an entry
         return not (_NOTE_NUM.match(t) or _LABEL.match(t) or _chapter_number(t.rstrip(".,;:)")) is not None
                     or re.fullmatch(r"[\d.,;:()\s\u2013-]+", t) or _URL.match(t) or _EMAIL.match(t))
+    # the notes section: from a page headed "Notes" through the run of pages of numbered notes after it
+    def _numbered(j) -> bool:
+        ts = [(l.get("text") or "").strip() for l in ((pages[j].get("ocr") or {}).get("lines") or [])]
+        c = sum(1 for t in ts if re.match(r"^\d{1,3}[.)]?\s+\S", t))
+        return c >= 3 and c >= 0.2 * len(ts)
+    notes_zone: set = set()
+    j = 0
+    while j < len(pages):
+        if page_lines[j] & {"notes", "endnotes"} and _numbered(j):
+            while j < len(pages) and _numbered(j):
+                notes_zone.add(j)
+                j += 1
+        j += 1
+    def _split_hits(key: str, exclude: int) -> list[int]:
+        """Pages whose chapter opener prints the number and the title on separate lines ("CHAPTER 6" /
+        "Aging, the Skin…") for an entry that names both ("Chapter 6: Aging, the Skin…"): the entry read
+        without the word "chapter" against the top of the page as one run, or by its title alone when the
+        opener's big numeral wasn't read; "Chapter 9 Additional Tools" also matches a page whose heading
+        is exactly "Chapter 9"."""
+        bare = re.sub(r"^(chapter|part|section)\s+", "", key)
+        if bare == key:
+            # "INTRODUCTION | The Search for Wisdom" over "INTRODUCTION" / "The Search for Wisdom"
+            return [j for j, t in enumerate(page_tops) if j != exclude and len(key.split()) >= 3
+                    and key not in page_lines[j] and t.startswith(key)]
+        title = re.sub(r"^\d{1,3}\s+", "", bare)
+        tops = [j for j, t in enumerate(page_tops) if j != exclude and (
+            (len(bare.split()) >= 3 and t.startswith(bare)) or (title != bare and len(title.split()) >= 2 and t.startswith(title)))]
+        mnum = re.match(r"chapter (\d{1,3})\b", key)
+        numbered = [j for j, lines in enumerate(page_lines) if j != exclude
+                    and f"chapter {mnum.group(1)}" in lines] if mnum and key != mnum.group(0) else []
+        return tops + numbered
     def _names_headings(i, texts) -> bool:
         """A contents page's entries name headings found elsewhere in the book; a list of the author's
         other books (titles found nowhere else) is not a contents page."""
         keys = [_norm_words(t) for t in texts if _entry_like(t)]
-        found = sum(1 for k in keys if len(k) >= 3 and _line_hits(k, page_lines, i, fuzzy=True))
+        # (a split opener counts only for an entry set as a line of its own, as a contents entry is; a page
+        # of running text with references in it, "(Habit 6: Synergize)", is not a contents page)
+        own_line = lambda k: any(l == k or l.startswith(k) or (len(l.split()) >= 3 and k.startswith(l))
+                                 for l in page_lines[i])
+        found = sum(1 for k in keys if len(k) >= 3 and (_line_hits(k, page_lines, i, fuzzy=True)
+                                                       or (own_line(k) and _split_hits(k, i))))
         return found >= 2 and found >= 0.25 * len(keys)
     hubs = {i for i, p in enumerate(pages) if i not in index and
             max(sum(1 for ln in (p.get("links") or []) if _entry_like(ln.get("text"))),
@@ -1319,19 +1358,11 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             exact = _line_hits(key, page_lines, pending[k][0], fuzzy=False)
             close = [j for j, lines in enumerate(page_lines) if j != pending[k][0] and len(key) >= 8 and
                      any(_close(key, ln) for ln in lines)]
-            # a chapter opener that prints the number and the title on separate lines matches the entry
-            # read without the word "chapter" against the top of the page as one run
-            bare = re.sub(r"^(chapter|part|section)\s+", "", key)
-            # ... or by its title alone when the opener's big numeral wasn't read
-            title = re.sub(r"^\d{1,3}\s+", "", bare)
-            tops = [j for j, t in enumerate(page_tops) if j != pending[k][0] and (
-                (len(bare.split()) >= 3 and t.startswith(bare)) or (title != bare and len(title.split()) >= 2 and t.startswith(title)))
-            ] if bare != key else []
-            # "Chapter 9 Additional Tools ..." also matches a page whose heading is exactly "Chapter 9"
-            mnum = re.match(r"chapter (\d{1,3})\b", key)
-            numbered = [j for j, lines in enumerate(page_lines) if j != pending[k][0] and mnum
-                        and f"chapter {mnum.group(1)}" in lines] if mnum and key != mnum.group(0) else []
-            hits = sorted({j for j in exact + close + tops + numbered if j not in hubs})
+            hits = sorted({j for j in exact + close + _split_hits(key, pending[k][0]) if j not in hubs})
+            if not _NOTESISH.search(key):
+                # the notes repeat the chapter titles as their own headings ("Chapter 3: The Untruth of
+                # ..."; "Epigraph"): a contents entry opens the chapter, never its notes
+                hits = [j for j in hits if j not in notes_zone]
             if not hits and run_of[pending[k][0]] == main_run:
                 # the contents entry's page is itself a list of links ("Also by A. Author", titles that
                 # link to a store; a P.S. section's menu): still the entry's page
@@ -1376,7 +1407,8 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         lo = 0 if prev_t is None else prev_t + 1
         hi = (next_t - 1) if next_t is not None else len(pages) - 1
         rng = [j for j in range(lo, hi + 1) if j != pending[k][0] and
-               (j not in hubs or _norm_words(pending[k][2]).startswith("copyright"))]
+               (j not in hubs or _norm_words(pending[k][2]).startswith("copyright"))
+               and (j != 0 or key in ("cover", "front cover", "title page"))]   # the cover's "Author of" is not "About the Author" 
         if len(rng) == 1 and _MATTER.match(key):
             # a front- or back-matter entry ("Cover", "Copyright") alone between its neighbours; any other
             # entry without a matching heading (a checklist printed as a picture) stays unlinked, not guessed
@@ -1387,6 +1419,32 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         cands = [j for j, v in scores.items() if v == best and v > 0]
         if len(cands) == 1:
             pending[k][3] = ("page", cands[0])
+    # A contents entry that wraps onto a second line is one link: the second line ("Years Later" under "2. THE
+    # MYTH OF CHARISMATIC LEADERSHIP: ... a Hundred") opens the entry's page, not a page of its own
+    _marker = re.compile(r"^\s*(\d{1,3}[.\s\u2002\u2003]|chapter\b|part\b|rule\b|habit\b|lesson\b|step\b|book\b)", re.I)
+    by_page: dict = {}
+    for k in on_hub:
+        by_page.setdefault(pending[k][0], []).append(k)
+    for ks in by_page.values():
+        ks = sorted(ks, key=lambda k: pending[k][1][1])
+        right = max(pending[k][1][0] + pending[k][1][2] for k in ks)
+        for q, k in zip(ks, ks[1:]):
+            (qx, qy, qw, qh), (kx, ky, kw, kh) = pending[q][1][:4], pending[k][1][:4]
+            tq, tk = (pending[q][2] or "").strip(), (pending[k][2] or "").strip()
+            if not tk or not pending[q][3] or ky - (qy + qh) > 0.5 * qh:
+                continue
+            # the line above ran out to the margin and this one is indented under its title (or starts in
+            # lower case, mid-title); a line that opens its own heading ("Principles of Empathic
+            # Communication" under a habit, "Epilogue" in a centred contents) is an entry of its own
+            own = pending[k][3]
+            kk = _norm_words(tk)
+            if own and own[0] == "page" and page_tops[own[1]].startswith(" ".join(kk.split()[:3])):
+                continue
+            if kk.split()[0] in _NUMBER_WORDS:
+                continue                          # "two Bouncing Checks": a numbered entry spelled out
+            wrapped = qx + qw >= 0.85 * right and kx > qx + 0.5 * qh and _marker.match(tq) and not _marker.match(tk)
+            if wrapped or tk[0].islower():
+                pending[k][3] = pending[q][3]
     # A reference to a chapter in the text ("see Chapter 7") opens where the contents page says that
     # chapter starts; matching "Chapter 7" on later pages can land on a notes page that lists it.
     chap_start = {}
