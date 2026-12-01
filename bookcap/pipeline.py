@@ -807,11 +807,16 @@ class Pipeline:
             moved = 0
             ocrs = [o for o, _ in results]
             bw = ocrfix.body_width(ocrs)
+            # photographed or scanned pages (found at OCR): their paper isn't flat white, so a figure's box
+            # can take in the captions and running text around it; all their words stay in the text layer
+            photographed = bool((b.m["stages"].get("ocr") or {}).get("figure_text_skipped"))
             for i, (e, (o, pa)) in enumerate(zip(idx["pages"], results)):
                 if e.get("ocr_kind") == "vision" and e.get("image"):
-                    k = ocrfix.figure_text_out(o, [f["bbox"] for f in pa.figures], self.absp(e["image"]), bw)
-                    if i + 1 < len(ocrs):
-                        k += ocrfix.facing_figure_out(o, ocrs[i + 1], bw)
+                    k = 0
+                    if not photographed:
+                        k += ocrfix.figure_text_out(o, [f["bbox"] for f in pa.figures], self.absp(e["image"]), bw)
+                        if i + 1 < len(ocrs):
+                            k += ocrfix.facing_figure_out(o, ocrs[i + 1], bw)
                     if i == 0 and self.route == "pdf" and o.get("lines") and not ocrfix._body_lines(o["lines"], bw):
                         # a rescanned PDF's cover is a picture (a Books capture finds this by soft edges)
                         o["picture_page"] = True
