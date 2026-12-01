@@ -1150,7 +1150,12 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     notes: list[dict] = []
 
     def add(i, box, text, tgt, dest_y=None, meaning=None):
-        nonlocal web, internal
+        nonlocal web, internal, web_incomplete
+        if tgt[0] == "uri" and re.match(r"^https?://", tgt[1]) and tgt[1].rstrip(".").endswith("-"):
+            # an address the book itself prints broken off ("...publication-autism-."): it can't open
+            # anything, so it stays plain text rather than a link to a page that doesn't exist
+            web_incomplete += 1
+            return
         sx, sy, ph = geo[i]
         a = pikepdf.Dictionary(Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Link, Rect=_rect(box, sx, sy, ph),
                                Border=[0, 0, 0])

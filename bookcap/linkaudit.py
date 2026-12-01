@@ -31,6 +31,18 @@ def _notes_page(lines: list[str]) -> bool:
         any(re.match(r"^(\d{1,3}|[*\u2020\u2021])\s+\w", l) for l in lines[:3])
 
 
+_FRONT = {"dedication", "title page", "epigraph", "half title", "title"}
+
+
+def _heading_run(key: str, top: str) -> bool:
+    """The entry is the page's heading read as one run from the top ("chapter 10 i the bureaucracy" is
+    "chapter 10 the bureaucracy" with the bar misread)."""
+    import difflib
+    if len(key.split()) < 2 or not top:
+        return False
+    return top.startswith(key) or difflib.SequenceMatcher(None, key, top[:len(key) + 2]).ratio() >= 0.9
+
+
 def _label_has(label: str, n: int) -> bool:
     a, _, b = (label or "").replace("–", "-").partition("-")
     if not a.isdigit():
@@ -74,6 +86,19 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
             notes_pages.add(pg)
     idx = {i + 1 for i in index_pages(pages)}
     hubs = {pg for pg, n in per_page.items() if n >= 5 and pg not in notes_pages and pg not in idx}
+    # each page's top as one run ("PART 6" / "DISCOVER WHY" reads "part 6 discover why"), and its whole text
+    # with words broken across lines joined ("Profitabil-" / "ity"): a heading set over several lines
+    def _text(p, n=None):
+        o = p.get("ocr") or {}
+        ls = sorted(o.get("lines", []) + o.get("figure_lines", []), key=lambda l: (l.get("box") or [0, 0])[1])
+        raw = "\n".join((l.get("text") or "").strip() for l in (ls[:n] if n else ls))
+        return _norm_words(re.sub(r"(?<=[A-Za-z])-\n(?=[a-z])", "", raw))
+    tops = [_text(p, 8) for p in pages]
+    whole = [_text(p) for p in pages]
+    # the first chapter a contents page opens: front matter ("Dedication", "Title Page") comes before it
+    first_chapter = min((e["target"] for e in placed if e["page"] in hubs and isinstance(e["target"], int)
+                         and re.match(r"\s*(chapter\b|part\b|\d{1,3}[.\s])", e.get("text") or "", re.I)),
+                        default=0)
     problems, kinds = [], {}
     # where the contents page says each chapter starts ("CHAPTER 7 Beyond Adjustment" -> its page): a
     # chapter reference opening that page is right even when the opener's numeral isn't in the text
@@ -135,7 +160,10 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
                   or (mm and any(l == f"chapter {mm.group(1)}" for l in tl))
                   or any(key and (key == l or key in l or (l and l in key and len(l) > 3) or _close(key, l)) for l in tl)
                   or _matter_score(key, lines[tgt - 1], lines[0] if lines else []) > 0
-                  or (key == "cover" and tgt == 1))
+                  or (key == "cover" and tgt == 1)
+                  or _heading_run(key, tops[tgt - 1])
+                  or (len(key.split()) >= 7 and key in whole[tgt - 1])
+                  or (key in _FRONT and tgt < first_chapter and len(lines[tgt - 1]) <= 12))
             if not ok:
                 bad(e, f"opens p. {tgt}, which doesn't show that title")
         elif tgt in hubs:
@@ -154,6 +182,6 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
                 bad(e, "points at its own page")
         else:
             kinds["other"] = kinds.get("other", 0) + 1
-            if key and not any(key in l or _close(key, l) for l in lines[tgt - 1]):
+            if key and not any(key in l or _close(key, l) for l in lines[tgt - 1]) and not _heading_run(key, tops[tgt - 1]):
                 bad(e, f"opens p. {tgt}, which doesn't contain that text")
     return {"checked": len(placed), "kinds": kinds, "problems": problems}

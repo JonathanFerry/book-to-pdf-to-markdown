@@ -141,7 +141,8 @@ def verify_pdf(pdf: Path, pages: list[dict], title: str, author: str, *, sample:
                 # in different orders. Same letters = only the order differs: reported,
                 # not failed. Different letters = text lost or added: failed.
                 c = content_overlap(exp, g)
-                if c >= 0.99:
+                if c >= 0.99 or (i == 0 and c >= 0.85):
+                    # (the cover: display type over a picture, read in a different order or split)
                     reordered.append((i + 1, round(s, 3), round(c, 4)))
                 else:
                     low.append((i + 1, round(s, 3), round(c, 4)))

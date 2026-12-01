@@ -365,6 +365,32 @@ def analyze_page(page: int, ocr: dict, image: Path | None = None, crop=None,
     return pa
 
 
+def calm_display_pages(results: list) -> int:
+    """A page with only a few words is not a reading problem when those words are display type: the cover,
+    a title page, a part or chapter opener ("PART ONE" / "THE END OF TIME MANAGEMENT"). Its near_empty_ocr
+    flag becomes display_page (info) when the cover is the book's first page, or when the page's largest
+    searchable line is at least 1.8 times the book's usual line height. A page whose few words are body-size
+    (a table kept as a picture, text lost to OCR) keeps its flag. Returns the number calmed."""
+    hs = sorted(l["box"][3] for o, _ in results for l in o.get("lines", [])
+                if l.get("box") and l["box"][2] >= 0.4 * float(o.get("width") or 1))
+    if len(hs) < 50:
+        return 0
+    med = hs[len(hs) // 2]
+    n = 0
+    for o, pa in results:
+        if not any(f["kind"] == "near_empty_ocr" for f in pa.flags):
+            continue
+        big = max((l["box"][3] for l in o.get("lines", []) if l.get("box")), default=0)
+        why = ("the cover" if pa.page == 1 else
+               f"display type ({big / med:.1f}x the usual line)" if big >= 1.8 * med else None)
+        if not why:
+            continue
+        pa.flags = [f for f in pa.flags if f["kind"] != "near_empty_ocr"]
+        pa.flag("display_page", "info", f"few words, all {why}")
+        n += 1
+    return n
+
+
 def _table_suspect(lines: list[dict], W: float) -> bool:
     """Many short lines whose left edges cluster into >= 3 columns across rows."""
     short = [l for l in lines if 0 < len(l.get("text", "").strip()) <= 25]
@@ -680,6 +706,11 @@ def analyze_book(pages: list[tuple[dict, PageAnalysis]], route: str) -> dict:
             if first <= max(8, 0.05 * n) and pa.page >= n - max(15, 0.1 * n):
                 flags.append({"kind": "repeated_publisher_page", "severity": "info", "page": pa.page,
                               "detail": f"same text as page {first} (front and back matter)"})
+            elif pa.page <= max(8, 0.05 * n) and len(ocr.get("lines", [])) <= 15:
+                # a title page printed again after the praise and the publisher's notice (an ebook's front
+                # matter): pages the reader numbered in sequence, a short page, both at the front
+                flags.append({"kind": "repeated_publisher_page", "severity": "info", "page": pa.page,
+                              "detail": f"same text as page {first} (title page repeated in the front matter)"})
             else:
                 flags.append({"kind": "duplicate_page", "severity": "review", "page": pa.page,
                               "detail": f"same text as page {first}"})
