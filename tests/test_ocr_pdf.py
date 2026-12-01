@@ -250,7 +250,18 @@ class TestPDFRoute(TempWorkspace):
         make_text_pdf(src, texts, image_only={0, 1, 2}, tmp=self.tmp, blur=1.6)
         b, _ = library.register(self.cfg, {"type": "pdf", "path": str(src), "title": "Photographed rescan",
                                            "author": "Tester"}, {"rescan": True})
-        Pipeline(self.cfg, b, log=lambda s: None).run()
+        # on a photographed page a figure's box can take in the text around it (grey, uneven paper):
+        # moving words out of figures is not done there at all
+        from unittest import mock
+        from bookcap import ocrfix
+
+        def swallow(ocr, *a, **k):
+            n = len(ocr.get("lines", []))
+            ocr.setdefault("figure_lines", []).extend(ocr.get("lines", []))
+            ocr["lines"] = []
+            return n
+        with mock.patch.object(ocrfix, "figure_text_out", swallow):
+            Pipeline(self.cfg, b, log=lambda s: None).run()
         self.assertIn("figure_text_skipped", b.m["stages"]["ocr"])
         out = Path(b.m["artifacts"]["searchable_pdf"]["path"])
         got = pdfverify.pdftotext_pages(out)
