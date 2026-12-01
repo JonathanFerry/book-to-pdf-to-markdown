@@ -558,7 +558,7 @@ class CaptureEngine:
                 ref = self.frame_of(seq)
                 for nxt in range(seq + 1, len(self.records) + 1):
                     self.check_context()
-                    r = self.turn("next", ref)
+                    r = self._past_overlay(self.turn("next", ref), self.frame_of(nxt))
                     if r.kind != "changed" or not same(r.frame, self.frame_of(nxt)):
                         self._discard(r.frame)
                         raise NeedsIntervention(
