@@ -504,6 +504,15 @@ class CaptureEngine:
             p.unlink()
         self.records = valid
 
+    def _saved_location(self) -> Location | None:
+        """The page number saved with the last committed screen, once the resume has proved the reader
+        is back on it. Without it the checks that rely on page numbers (identical blank pages mid-book,
+        a book that ends in blank pages) would see a frozen reader."""
+        saved = (self.records[-1].get("location") or {}) if self.records else {}
+        if saved.get("current") is None or not saved.get("kind"):
+            return None
+        return Location(saved["current"], saved.get("total"), saved["kind"], raw=saved.get("raw", ""))
+
     def _jump_to_last_page(self) -> None:
         """A reopened book can be anywhere: with page numbers, press straight to the last committed
         page (no waiting per screen), then clear the reader's "back to page N" badge with one turn
@@ -599,6 +608,7 @@ class CaptureEngine:
         else:
             self.log(f"resuming after {len(self.records)} committed screens")
             self.locate()
+            self._last_loc = self._saved_location()
         while True:
             outcome = self.step()
             if outcome is not None:
