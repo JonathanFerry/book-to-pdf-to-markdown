@@ -748,7 +748,18 @@ def _same_line(a: dict, b: dict) -> bool:
     if v < 0.5 * min(ah, bh) or h < 0.85 * aw:
         return False
     ta, tb = (a.get("text") or "").lower(), (b.get("text") or "").lower()
-    return SequenceMatcher(None, ta, tb).ratio() >= 0.75
+    if SequenceMatcher(None, ta, tb).ratio() >= 0.75:
+        return True
+    # a reading of part of b's line ("I had known Kachel for eighteen years..." under the whole "could see
+    # [book text removed]..."): the stretch of b's text under a
+    if bw <= 0 or aw >= 0.9 * bw:
+        return False
+    s, e = max(0.0, (ax - bx) / bw), min(1.0, (ax + aw - bx) / bw)
+    i0, i1 = int(s * len(tb)), int(round(e * len(tb)))
+    slack = max(3, len(ta) // 8)
+    seg = tb[max(0, i0 - slack):i1 + slack]
+    m = SequenceMatcher(None, ta, seg)
+    return sum(blk.size for blk in m.get_matching_blocks()) >= 0.8 * len(ta)
 
 
 _SYMBOLS = set("=\u2260+\u2212-\u00d7\u00f7<>\u2264\u2265\u2192\u2190\u2194/:")
@@ -1183,20 +1194,28 @@ def _attach_drop_cap(ocr: dict, crop, td, tag, box, got) -> bool:
     return True
 
 
-def recover_missed_lines(ocr: dict, image_path, labels: set | None = None) -> tuple[int, int]:
+def recover_missed_lines(ocr: dict, image_path, labels: set | None = None,
+                         book_line: tuple | None = None) -> tuple[int, int]:
     """A whole line of text that OCR skipped (Vision occasionally drops a line of a paragraph, e.g. one
     full of curly quotes): find bands of ink at text-line height that no OCR line covers, read just that
     band (the lines around it whited out) and add what it reads, words placed in the band.
+    A page OCR read almost nothing on (a page holding only a short footnote in small type, which Vision
+    can return nothing for) is measured by the book's usual line (`book_line`: height, width) instead;
+    there only bands of ink shaped like a few lines of type are read, never a photograph or a display title.
     Returns (added, still_unread)."""
     import numpy as np
     import tempfile
     from PIL import Image
     lines = [l for l in ocr.get("lines", []) if l.get("box")]
-    if len(lines) < 3:
+    sparse = len(lines) < 3
+    if sparse and not book_line:
         return 0, 0
-    hs = sorted(l["box"][3] for l in lines)
-    ws = sorted(l["box"][2] for l in lines)
-    med_h, med_w = hs[len(hs) // 2], ws[len(ws) // 2]
+    if sparse:
+        med_h, med_w = book_line
+    else:
+        hs = sorted(l["box"][3] for l in lines)
+        ws = sorted(l["box"][2] for l in lines)
+        med_h, med_w = hs[len(hs) // 2], ws[len(ws) // 2]
     with Image.open(image_path) as im:
         g = np.asarray(im.convert("L")).copy()
     sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
@@ -1228,10 +1247,13 @@ def recover_missed_lines(ocr: dict, image_path, labels: set | None = None) -> tu
     added = unread = 0
     with tempfile.TemporaryDirectory() as td:
         for y0, y1 in bands:
-            if (y1 - y0) < 0.5 * med_h * sy:
+            if (y1 - y0) < (0.3 if sparse else 0.5) * med_h * sy:
                 continue                                 # specks, underlines, a stray descender
             cols = np.where(ink[y0:y1].any(axis=0))[0]
             x0, x1 = int(cols[0]), int(cols[-1]) + 1
+            if sparse and ((y1 - y0) > 5 * med_h * sy or (x1 - x0) < 0.5 * med_w * sx
+                           or ink[y0:y1, x0:x1].mean() > 0.3):
+                continue        # a picture, a display title or a stray mark, not a few lines of small type
             # short items are recover_standalone's job, except a word the page already shows (a repeated
             # speaker label "Kay:" in a dialogue column)
             short = (x1 - x0) < 0.25 * med_w * sx
@@ -1303,6 +1325,37 @@ def edge_softness(gray, box, sx: float = 1.0, sy: float = 1.0):
 SOFT_EDGES = 1.3
 
 
+def ink_softness(rgb, box, sx: float = 1.0, sy: float = 1.0):
+    """edge_softness for a line that may mix black type with coloured type (an index's blue page-number
+    links, "Zajonc, Robert, 77, 159"): measured on the whole line, the blue letters read as mid-tones of the
+    black and the crisp line as soft. Each ink is measured on its own levels (the black with the coloured
+    letters taken out, the coloured letters alone) and the crisper one counts, when it is a real share of
+    the line's ink. A line in one ink measures as edge_softness does. `rgb` is an H x W x 3 int array."""
+    import numpy as np
+    x, y, w, h = box
+    r = rgb[max(0, int(y * sy)):int((y + h) * sy), max(0, int(x * sx)):int((x + w) * sx)].astype(np.int32)
+    if r.size == 0:
+        return None
+    gray = (r[..., 0] * 19595 + r[..., 1] * 38470 + r[..., 2] * 7471 + 0x8000) >> 16    # as PIL's "L"
+    chroma = r.max(axis=2) - r.min(axis=2)
+    whole = edge_softness(gray, [0, 0, gray.shape[1], gray.shape[0]])
+    tinted = chroma > 12
+    ink = gray < int(np.percentile(gray, 95)) - 60
+    n_ink = int(ink.sum())
+    if not n_ink or (ink & tinted & (chroma > 40)).sum() < 0.1 * n_ink:
+        return whole                                    # one ink: as before
+    paper = int(np.percentile(gray, 95))
+    vals = []
+    for part in (~tinted, tinted):
+        if (ink & part).sum() < max(40, 0.15 * n_ink):
+            continue
+        g = np.where(part, gray, paper)
+        v = edge_softness(g, [0, 0, g.shape[1], g.shape[0]])
+        if v is not None:
+            vals.append(v)
+    return min(vals) if vals else whole
+
+
 _COMMON = set("a an and are as at be but by for from has have he her his i in is it its me my no not of on or our she so that the their them they this to us was we were what when which who will with you your".split())
 
 
@@ -1320,9 +1373,10 @@ def separate_figure_text(ocr: dict, reader_text: list[str] | None, image_path) -
     lines = ocr.get("lines", [])
     with Image.open(image_path) as im:
         gray = np.asarray(im.convert("L")).astype(np.int32)
+        rgb = np.asarray(im.convert("RGB")).astype(np.int32)
     W, H = float(ocr.get("width") or gray.shape[1]), float(ocr.get("height") or gray.shape[0])
     sx, sy = gray.shape[1] / W, gray.shape[0] / H
-    soft = {id(l): edge_softness(gray, l["box"], sx, sy) for l in lines if l.get("box")}
+    soft = {id(l): ink_softness(rgb, l["box"], sx, sy) for l in lines if l.get("box")}
     measured = [v for v in soft.values() if v is not None]
     picture_page = bool(measured) and sorted(measured)[len(measured) // 2] >= SOFT_EDGES
     if picture_page:
