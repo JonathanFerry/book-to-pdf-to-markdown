@@ -725,10 +725,30 @@ def split_merged_lines(ocr: dict, image_path) -> int:
                 halves.append({"text": text, "box": to_page(box), "confidence": 0.5, "split_from_merged_line": True,
                                "words": [{"text": wd["text"], "box": to_page(wd["box"])} for wd in words]})
             if len(halves) == 2:
+                # OCR often also returned one of the two printed lines on its own (a chapter's first lines
+                # beside a drop cap: one tall garbled line, plus the second line read cleanly). That half is
+                # a second, worse copy of a line already there: keep the clean one only.
+                others = [o for o in ocr["lines"] if o is not line and o.get("box")]
+                halves = [hf for hf in halves if not any(_same_line(hf, o) for o in others)]
                 i = ocr["lines"].index(line)
                 ocr["lines"][i:i + 1] = halves
                 n += 1
     return n
+
+
+def _same_line(a: dict, b: dict) -> bool:
+    """Line a is a second reading of line b: in the same place, b spanning nearly all of a, and reading
+    nearly the same. (A b that holds only the end of the printed line, OCR having read its start as part
+    of a merged line, doesn't count: a holds words b lacks.)"""
+    from difflib import SequenceMatcher
+    ax, ay, aw, ah = a["box"]
+    bx, by, bw, bh = b["box"]
+    v = min(ay + ah, by + bh) - max(ay, by)
+    h = min(ax + aw, bx + bw) - max(ax, bx)
+    if v < 0.5 * min(ah, bh) or h < 0.85 * aw:
+        return False
+    ta, tb = (a.get("text") or "").lower(), (b.get("text") or "").lower()
+    return SequenceMatcher(None, ta, tb).ratio() >= 0.75
 
 
 _SYMBOLS = set("=\u2260+\u2212-\u00d7\u00f7<>\u2264\u2265\u2192\u2190\u2194/:")
