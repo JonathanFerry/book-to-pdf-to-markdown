@@ -1290,12 +1290,22 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         if e[0] in hubs and e[3] is None and (_URL.match((e[2] or "").strip()) or _EMAIL.match((e[2] or "").strip())):
             e[3] = link_target(e[2], "", e[0], page_lines, hubs)      # an address on a contents page is a web link
     on_hub = [k for k, e in enumerate(pending) if e[0] in hubs and (e[3] is None or e[3][0] == "page")]
-    # contents pages next to each other are one contents; a menu further on (a P.S. section's own list,
-    # a list of the author's other books) is a contents of its own, with its own reading order
+    # Contents pages next to each other are one contents. A menu further on that the contents links to
+    # (a P.S. section's own list) is a contents of its own, with its own reading order; any other page of
+    # many links further on (notes pages, a list of the author's books) keeps the order it follows.
     run_of = {}
     for h in sorted(hubs):
         run_of[h] = run_of.get(h - 1, h)
+    main_run = run_of[pending[on_hub[0]][0]] if on_hub else None
+    menus: set = set()
+    # a page's heading: its first two lines, picture text included
+    heads = {}
+    for h in hubs:
+        _o = pages[h].get("ocr") or {}
+        top2 = sorted((_o.get("lines") or []) + (_o.get("figure_lines") or []), key=lambda l: (l.get("box") or [0, 0])[1])[:2]
+        heads[h] = {_norm_words(l.get("text", "")) for l in top2}
     prev_t = None
+    outer_t = None
     entry_hits = {}
     for k in on_hub:
         key = _norm_words(pending[k][2])
@@ -1317,14 +1327,19 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             numbered = [j for j, lines in enumerate(page_lines) if j != pending[k][0] and mnum
                         and f"chapter {mnum.group(1)}" in lines] if mnum and key != mnum.group(0) else []
             hits = sorted({j for j in exact + close + tops + numbered if j not in hubs})
-            if not hits:
-                # the entry's page is itself a list of links ("Also by A. Author", titles that link
-                # to a store): still the entry's page, when it's another contents than this one
-                hits = sorted({j for j in exact if j in hubs and run_of[j] != run_of[pending[k][0]]})
+            if not hits and run_of[pending[k][0]] == main_run:
+                # the contents entry's page is itself a list of links ("Also by A. Author", titles that
+                # link to a store; a P.S. section's menu): still the entry's page
+                hits = sorted({j for j in exact if j in hubs and run_of[j] != main_run and key in heads[j]})
         entry_hits[k] = hits
     for pos, k in enumerate(on_hub):
         if pos and run_of[pending[k][0]] != run_of[pending[on_hub[pos - 1]][0]]:
-            prev_t = None       # a new contents starts its own order
+            if run_of[pending[k][0]] in menus:
+                if run_of[pending[on_hub[pos - 1]][0]] not in menus:
+                    outer_t = prev_t
+                prev_t = None       # a menu the contents links to starts its own order
+            elif run_of[pending[on_hub[pos - 1]][0]] in menus:
+                prev_t = outer_t    # after the menu, the order it interrupted goes on
         hits = entry_hits[k]
         # the same page as the previous entry is allowed (a chapter number and its title both link there)
         later = [j for j in hits if prev_t is None or j >= prev_t]
@@ -1338,10 +1353,15 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         pending[k][3] = ("page", later[0]) if later else None
         if pending[k][3]:
             prev_t = later[0]
+            r = run_of.get(later[0])
+            if r is not None and run_of[pending[k][0]] == main_run and r != main_run and \
+                    sum(1 for h in hubs if run_of[h] == r) <= 2:
+                menus.add(r)        # a short menu (not pages of notes) the main contents opens
     for pos, k in enumerate(on_hub):
         if pending[k][3]:
             continue
-        same = lambda q: run_of[pending[on_hub[q]][0]] == run_of[pending[k][0]]
+        own = run_of[pending[k][0]] in menus
+        same = lambda q: not own or run_of[pending[on_hub[q]][0]] == run_of[pending[k][0]]
         prev_t = next((pending[on_hub[q]][3][1] for q in range(pos - 1, -1, -1) if pending[on_hub[q]][3] and same(q)), None)
         next_t = next((pending[on_hub[q]][3][1] for q in range(pos + 1, len(on_hub)) if pending[on_hub[q]][3] and same(q)), None)
         key = _norm_words(pending[k][2])
