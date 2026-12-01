@@ -65,6 +65,8 @@ class Faults:
                                                             # card appears on every screen until closed
     sticky_card: bool = False                               # closing the card does nothing (it stays up)
     card_over_text: bool = False                            # the card sits over the body text, not the margin
+    rerender_drift: int = 0                                 # grey levels added to a fixed scattering of pixels:
+                                                            # a reopened book redrawn slightly differently
 
 
 def _font(size: int):
@@ -308,6 +310,10 @@ class SimReader:
         if c in self.faults.crash_at_capture:
             raise SimCrash(f"crash during capture {c}")
         arr = self._render()
+        if self.faults.rerender_drift:
+            arr = arr.astype(np.int16)
+            pick = np.random.default_rng(11).random(arr.shape) < 0.005       # 0.5 % of pixels, same ones every time
+            arr = np.clip(arr + np.where(pick, self.faults.rerender_drift, 0), 0, 255).astype(np.uint8)
         if getattr(self, "mask", None):
             arr = arr.copy()
             h, w = arr.shape[:2]

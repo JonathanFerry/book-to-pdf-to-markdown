@@ -61,6 +61,16 @@ from .driver import Context, Location, ReaderDriver
 # (pilot, PDF page 206). Both are configurable in [limits] if a reader needs it.
 SAME_FRACTION = 0.00002
 PIXEL_DELTA = 2
+# A screen saved in an earlier session can come back re-rendered: Books redraws the same page with a
+# scattering of pixels a few grey levels off (measured 2026-12-01: up to 0.9 % of pixels, never more than
+# 30 levels). Matching a live screen to a SAVED one therefore also accepts a re-render: no pixel more than
+# RERENDER_DELTA levels off (any text or caption change moves pixels by far more; the closest pair of real
+# neighbouring pages measured had 2e-5 of pixels beyond it), the same mean brightness (a grey loading
+# placeholder is not a white page), AND the reader's page number equal to the one saved with that screen.
+# Without a saved page number only the strict match applies. Same-session comparisons stay strict.
+RERENDER_DELTA = 32
+RERENDER_FRACTION = 0.000002
+RERENDER_MEAN = 1.0
 MAX_GAP = 8                 # longest skip the engine will try to repair by walking back
 RESUME_BACKSEARCH = 8
 
@@ -92,6 +102,18 @@ def same(a: Frame, b: Frame) -> bool:
     if a.stats.pixel_sha256 == b.stats.pixel_sha256:
         return True
     return diff_fraction(a.arr, b.arr) < SAME_FRACTION
+
+
+def rerendered(a: Frame, b: Frame) -> bool:
+    """The same screen drawn again: only faint pixel drift between `a` and `b` (see RERENDER_DELTA)."""
+    if a.arr.shape != b.arr.shape:
+        return False
+    d = np.abs(a.arr.astype(np.int16) - b.arr.astype(np.int16))
+    return (float((d > RERENDER_DELTA).mean()) < RERENDER_FRACTION
+            and abs(float(a.arr.mean()) - float(b.arr.mean())) < RERENDER_MEAN)
+
+
+_ASK = object()
 
 
 class CaptureEngine:
@@ -472,6 +494,23 @@ class CaptureEngine:
         q.mkdir(exist_ok=True)
         shutil.move(str(p), str(q / f"{p.stem}-{int(self.clock.now() * 1000)}{p.suffix}"))
 
+    def _matches_saved(self, live: Frame, seq: int, loc=_ASK) -> bool:
+        """Is `live` the saved screen `seq`? Strict match, or a re-render of it on the same reader page
+        number (see RERENDER_DELTA). A re-render is adopted as that screen's reference for the rest of
+        this session (its saved file is untouched), so later strict comparisons see today's rendering."""
+        saved = self.frame_of(seq)
+        if same(live, saved):
+            return True
+        want = (self.records[seq - 1].get("location") or {}) if seq <= len(self.records) else {}
+        if want.get("current") is None or not rerendered(live, saved):
+            return False
+        loc = self.d.location() if loc is _ASK else loc
+        if not loc or loc.kind != want.get("kind") or loc.current != want["current"]:
+            return False
+        self._frames_cache[seq] = Frame(saved.path, live.arr.copy(), live.stats, live.t)
+        self.book.event("rerender_matched", seq=seq, page=loc.current)
+        return True
+
     def frame_of(self, seq: int) -> Frame:
         if seq in self._frames_cache:
             return self._frames_cache[seq]
@@ -546,20 +585,23 @@ class CaptureEngine:
         if dismiss and dismiss():
             self.book.event("overlay_dismissed", seq=len(self.records), at="resume")
         cur = self.still()
-        if same(cur, last):
+        if self._matches_saved(cur, len(self.records)):
             self._discard(cur)
             self.book.event("resume_position", how="at_last_committed", seq=len(self.records))
             return
         # Behind: the current screen is an earlier committed one -> replay forward, re-verifying.
+        cur_loc = self.d.location()
         for seq in range(len(self.records) - 1, 0, -1):
-            if same(cur, self.frame_of(seq)):
+            if self._matches_saved(cur, seq, cur_loc):
                 self._discard(cur)
                 self.book.event("resume_position", how="replay_forward", from_seq=seq, to_seq=len(self.records))
                 ref = self.frame_of(seq)
                 for nxt in range(seq + 1, len(self.records) + 1):
                     self.check_context()
-                    r = self._past_overlay(self.turn("next", ref), self.frame_of(nxt))
-                    if r.kind != "changed" or not same(r.frame, self.frame_of(nxt)):
+                    r = self.turn("next", ref)
+                    if r.kind == "changed" and not self._matches_saved(r.frame, nxt):
+                        r = self._past_overlay(r, self.frame_of(nxt))
+                    if r.kind != "changed" or not self._matches_saved(r.frame, nxt):
                         self._discard(r.frame)
                         raise NeedsIntervention(
                             f"replay to the last committed screen diverged at screen {nxt}",
@@ -576,8 +618,10 @@ class CaptureEngine:
             if r.kind != "changed":
                 self._discard(r.frame)
                 break
-            r = self._past_overlay(r, last)
-            if same(r.frame, last):
+            if not self._matches_saved(r.frame, len(self.records)):
+                r = self._past_overlay(r, last)
+            if self._matches_saved(r.frame, len(self.records)):
+                last = self.frame_of(len(self.records))
                 self._discard(r.frame)
                 self.book.event("resume_position", how="was_ahead", ahead_by=len(stack))
                 ref = last
@@ -884,10 +928,10 @@ class CaptureEngine:
             raise NeedsIntervention("the reader ignores both 'next' and 'previous': frozen app, modal dialog or lost key focus",
                                     "Bring the reader forward, close any dialog, make sure the book page is showing, then resume.",
                                     code="frozen")
-        if len(self.records) >= 2:
+        if len(self.records) >= 2 and not self._matches_saved(r.frame, len(self.records) - 1):
             r = self._past_overlay(r, self.frame_of(len(self.records) - 1))
         back = r.frame
-        if len(self.records) >= 2 and not same(back, self.frame_of(len(self.records) - 1)):
+        if len(self.records) >= 2 and not self._matches_saved(back, len(self.records) - 1):
             self._discard(back)
             raise NeedsIntervention("'previous' from the last screen did not show the screen before it",
                                     self._position_instructions(), code="unexpected_navigation")
