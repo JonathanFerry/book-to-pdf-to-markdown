@@ -1290,6 +1290,11 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         if e[0] in hubs and e[3] is None and (_URL.match((e[2] or "").strip()) or _EMAIL.match((e[2] or "").strip())):
             e[3] = link_target(e[2], "", e[0], page_lines, hubs)      # an address on a contents page is a web link
     on_hub = [k for k, e in enumerate(pending) if e[0] in hubs and (e[3] is None or e[3][0] == "page")]
+    # contents pages next to each other are one contents; a menu further on (a P.S. section's own list,
+    # a list of the author's other books) is a contents of its own, with its own reading order
+    run_of = {}
+    for h in sorted(hubs):
+        run_of[h] = run_of.get(h - 1, h)
     prev_t = None
     entry_hits = {}
     for k in on_hub:
@@ -1312,8 +1317,14 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             numbered = [j for j, lines in enumerate(page_lines) if j != pending[k][0] and mnum
                         and f"chapter {mnum.group(1)}" in lines] if mnum and key != mnum.group(0) else []
             hits = sorted({j for j in exact + close + tops + numbered if j not in hubs})
+            if not hits:
+                # the entry's page is itself a list of links ("Also by A. Author", titles that link
+                # to a store): still the entry's page, when it's another contents than this one
+                hits = sorted({j for j in exact if j in hubs and run_of[j] != run_of[pending[k][0]]})
         entry_hits[k] = hits
     for pos, k in enumerate(on_hub):
+        if pos and run_of[pending[k][0]] != run_of[pending[on_hub[pos - 1]][0]]:
+            prev_t = None       # a new contents starts its own order
         hits = entry_hits[k]
         # the same page as the previous entry is allowed (a chapter number and its title both link there)
         later = [j for j in hits if prev_t is None or j >= prev_t]
@@ -1330,8 +1341,9 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     for pos, k in enumerate(on_hub):
         if pending[k][3]:
             continue
-        prev_t = next((pending[on_hub[q]][3][1] for q in range(pos - 1, -1, -1) if pending[on_hub[q]][3]), None)
-        next_t = next((pending[on_hub[q]][3][1] for q in range(pos + 1, len(on_hub)) if pending[on_hub[q]][3]), None)
+        same = lambda q: run_of[pending[on_hub[q]][0]] == run_of[pending[k][0]]
+        prev_t = next((pending[on_hub[q]][3][1] for q in range(pos - 1, -1, -1) if pending[on_hub[q]][3] and same(q)), None)
+        next_t = next((pending[on_hub[q]][3][1] for q in range(pos + 1, len(on_hub)) if pending[on_hub[q]][3] and same(q)), None)
         key = _norm_words(pending[k][2])
         if prev_t is None and key == "cover":
             pending[k][3] = ("page", 0)
