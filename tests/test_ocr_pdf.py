@@ -153,7 +153,7 @@ class TestSearchablePDF(TempWorkspace):
 
 
 def make_text_pdf(path: Path, pages: list[str], markup_on: set[int] = frozenset(), image_only: set[int] = frozenset(),
-                  tmp: Path | None = None) -> None:
+                  tmp: Path | None = None, blur: float = 0.0) -> None:
     """A small PDF with a real text layer (Helvetica), optional reader markup annotations
     (Square + Highlight, as Apple's markup writes) and optional image-only pages."""
     pdf = pikepdf.new()
@@ -163,6 +163,8 @@ def make_text_pdf(path: Path, pages: list[str], markup_on: set[int] = frozenset(
         lines = wrap(text, 70)
         if i in image_only:
             im = text_page(lines, size=(1240, 1754))
+            if blur:
+                im = im.filter(ImageFilter.GaussianBlur(blur))      # a photographed page: soft type everywhere
             ip = tmp / f"img{i}.jpg"
             im.save(ip, quality=85)
             st = pikepdf.Stream(pdf, ip.read_bytes())
@@ -237,6 +239,23 @@ class TestPDFRoute(TempWorkspace):
         self.assertEqual(len(idx["pages"]), 3)
         out = Path(b.m["artifacts"]["searchable_pdf"]["path"])
         self.assertLess(cer(" ".join(wrap(texts[0], 58)), pdfverify.pdftotext_pages(out)[0]), 0.05)
+
+    def test_rescan_of_photographed_pages_keeps_their_text(self):
+        """A rescanned PDF made of photographs of printed pages: its type is soft everywhere, which on a
+        reader capture marks a picture's words. Here the words are the book's, so they stay searchable."""
+        from bookcap import library
+        from bookcap.pipeline import Pipeline
+        texts = [f"Page {i + 1}. " + " ".join(PARAGRAPHS[i:i + 3]) for i in range(3)]
+        src = self.tmp / "photos.pdf"
+        make_text_pdf(src, texts, image_only={0, 1, 2}, tmp=self.tmp, blur=1.6)
+        b, _ = library.register(self.cfg, {"type": "pdf", "path": str(src), "title": "Photographed rescan",
+                                           "author": "Tester"}, {"rescan": True})
+        Pipeline(self.cfg, b, log=lambda s: None).run()
+        self.assertIn("figure_text_skipped", b.m["stages"]["ocr"])
+        out = Path(b.m["artifacts"]["searchable_pdf"]["path"])
+        got = pdfverify.pdftotext_pages(out)
+        for k in (1, 2):
+            self.assertLess(cer(" ".join(wrap(texts[k], 70)), got[k]), 0.1)
 
     def test_repair_image_only_pages(self):
         """Route A: pages that are images without text get an invisible OCR layer on a copy; text
