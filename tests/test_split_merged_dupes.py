@@ -70,3 +70,18 @@ class SplitMergedDupes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SameLinePartial(unittest.TestCase):
+    def test_reading_of_part_of_a_clean_line_is_a_duplicate(self):
+        # Book 29 p. 24: a garbled re-read of the second half of a line OCR read whole
+        whole = {"text": "[book text removed] thir-",
+                 "box": [146, 954, 1198, 42]}
+        half = {"text": "I had known Kachel for eighteen years. She was thir-", "box": [616, 964, 727, 30]}
+        self.assertTrue(ocrfix._same_line(half, whole))
+
+    def test_other_words_in_the_same_place_are_not(self):
+        whole = {"text": "[book text removed] thir-",
+                 "box": [146, 954, 1198, 42]}
+        other = {"text": "the next printed line starts somewhere else", "box": [616, 964, 727, 30]}
+        self.assertFalse(ocrfix._same_line(other, whole))
