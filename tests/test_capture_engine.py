@@ -534,6 +534,19 @@ class FinishedCard(EngineCase):
         self.engine().run()
         self.assert_complete()
 
+    def test_end_recheck_replays_past_the_finished_card(self):
+        """An end re-check (Book 19): the finished book reopens a screen before
+        its end, and the turn onto the last screen brings back the "finished" card. The replay closes it
+        before comparing, as every other verifying turn does, instead of pausing as 'diverged'."""
+        self.make(Faults(finished_card_from=11), n=12, location="page")
+        self.engine().run()
+        self.assert_complete()
+        self.sim.idx = 10                       # reopened one screen before the last
+        self.sim._transition = None
+        self.sim._card = False
+        self.engine().run()
+        self.assert_complete()
+
     def test_card_that_will_not_close_is_masked_in_the_margin(self):
         """Closing the card has no effect, but it sits in the bottom margin, blank on every kept screen
         before it: it is painted white and the capture completes with every screen in order."""
