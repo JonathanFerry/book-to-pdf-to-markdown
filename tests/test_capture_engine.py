@@ -458,6 +458,34 @@ class TestLocationVerify(EngineCase):
         self.assertTrue(self.book.m["capture"]["end"]["verified"])
         self.assertEqual(self.sim.location().current, 16)          # left on the last page
 
+    def test_resume_on_trailing_blank_pages_ends_by_page_number(self):
+        """Book 01, resumed: the capture stopped on the book's trailing blank pages. After the
+        resume, 'next' does nothing and 'previous' shows an identical white page; the page number saved
+        with the last screen proves 'previous' worked, so the book ends instead of pausing as frozen."""
+        self.make(Faults(crash_at_press={14}), n=16, blanks={11, 12, 13, 14, 15}, location="page")
+        try:
+            self.engine().run()
+        except SimCrash:
+            pass
+        self.sim.faults.crash_at_press = set()
+        self.sim._transition = None
+        self.engine().run()
+        self.assert_complete(list(range(11)) + [11] * 5)
+        self.assertTrue(self.book.m["capture"]["end"]["verified"])
+
+    def test_resume_then_blank_pages_mid_book(self):
+        """Resumed just before blank pages ending a chapter: the saved page number lets the identical
+        blank screens be kept as pages, not treated as a stuck reader."""
+        self.make(Faults(crash_at_press={6}), n=14, blanks={7, 8}, location="page")
+        try:
+            self.engine().run()
+        except SimCrash:
+            pass
+        self.sim.faults.crash_at_press = set()
+        self.sim._transition = None
+        self.engine().run()
+        self.assert_complete(list(range(7)) + [7, 7] + list(range(9, 14)))
+
     def test_resume_after_reopen_jumps_by_page_number(self):
         """A reopened book is far from where capture stopped: the page number takes it straight back."""
         self.make(Faults(crash_at_press={12}), location="page")
