@@ -38,7 +38,100 @@ def ensure_built() -> Path:
         return BIN
 
 
+class _OcrHelper:
+    """One long-lived `bookcap-native ocr-batch` process that reads many single images.
+
+    Every launch of the helper registers with the window server (it links AppKit for the capture
+    commands), and the re-read steps OCR thousands of small strips per book. Launched one process
+    per strip, two rebuild workers reached ~25 launches a second; WindowServer, answering a
+    permission check for each, stopped responding and was restarted, ending the login session
+    (2026-12-01 23:49). One helper per option set and Python process keeps that to a handful."""
+
+    def __init__(self, opts: tuple):
+        self.opts = opts
+        self.p = None
+        self.lock = threading.Lock()
+
+    def _start(self):
+        self.p = subprocess.Popen([str(ensure_built()), "ocr-batch", *self.opts], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    def stop(self):
+        if self.p is None:
+            return
+        if self.p.poll() is None:
+            try:
+                self.p.stdin.close()
+                self.p.wait(timeout=5)
+            except Exception:
+                self.p.kill()
+                self.p.wait()
+        for f in (self.p.stdin, self.p.stdout):
+            try:
+                f.close()
+            except Exception:
+                pass
+        self.p = None
+
+    def read(self, image: str, lang: str | None, timeout: float) -> dict:
+        import select
+        import tempfile
+        with self.lock:
+            if self.p is None or self.p.poll() is not None:
+                self.stop()
+                self._start()
+            fd, out = tempfile.mkstemp(suffix=".json", prefix="bookcap-ocr-")
+            os.close(fd)
+            try:
+                job = {"image": image, "out": out, **({"lang": lang} if lang else {})}
+                self.p.stdin.write((json.dumps(job) + "\n").encode())
+                self.p.stdin.flush()
+                ready, _, _ = select.select([self.p.stdout], [], [], timeout)
+                line = self.p.stdout.readline() if ready else b""
+                if not line:
+                    self.stop()                          # hung or died: the next read starts a fresh one
+                    raise TransientError(f"bookcap-native ocr: no answer in {timeout:.0f}s")
+                reply = json.loads(line)
+                if not reply.get("ok"):
+                    raise BookcapError(f"bookcap-native ocr: {reply.get('error', 'failed')}")
+                return json.loads(Path(out).read_text())
+            except (BrokenPipeError, OSError) as e:
+                self.stop()
+                raise TransientError(f"bookcap-native ocr: helper failed ({e})") from e
+            finally:
+                Path(out).unlink(missing_ok=True)
+
+
+_helpers: dict = {}
+_helpers_lock = threading.Lock()
+
+
+def _stop_helpers():
+    for h in list(_helpers.values()):
+        h.stop()
+
+
+import atexit  # noqa: E402
+atexit.register(_stop_helpers)
+
+
+def _ocr_one(args: tuple, timeout: float) -> dict:
+    """`ocr IMAGE [--lang L] [--no-correction] [--revision N] [--min-height F]` through a shared helper."""
+    image, rest = args[0], list(args[1:])
+    lang = None
+    if "--lang" in rest:
+        i = rest.index("--lang")
+        lang = rest[i + 1] if i + 1 < len(rest) else None
+        del rest[i:i + 2]
+    key = tuple(rest)
+    with _helpers_lock:
+        h = _helpers.get(key) or _helpers.setdefault(key, _OcrHelper(key))
+    return h.read(image, lang, timeout)
+
+
 def call(*args: str, timeout: float = 120) -> dict:
+    if args and args[0] == "ocr" and len(args) >= 2 and os.environ.get("BOOKCAP_OCR_SPAWN") != "1":
+        return _ocr_one(tuple(args[1:]), timeout)
     exe = ensure_built()
     res = run([str(exe), *args], timeout=timeout, check=False)
     if res.returncode != 0:
