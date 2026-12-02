@@ -222,6 +222,19 @@ def _paragraph_grid(lines: list, med: float) -> dict:
     return out
 
 
+ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def alphabet_bar(text: str) -> bool:
+    """A run of capitals that is an index's A-Z bar as OCR read it (a letter or few missing, doubled or
+    misread: "ABCDEFGHIIKLMNOPQR STUVWXYZ")."""
+    t = re.sub(r"[\s|]", "", text or "")
+    if len(t) < 20 or not re.fullmatch(r"[A-Z]+", t):
+        return False
+    import difflib
+    return difflib.SequenceMatcher(None, t, ALPHABET).ratio() >= 0.85
+
+
 def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FBC", level: bool = False) -> tuple[str, int]:
     """PDF operators drawing every OCR word invisibly inside its box.
 
@@ -250,6 +263,10 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
         words = [w for w in (line.get("words") or [{"text": line.get("text", ""), "box": lb}]) if w.get("text")]
         if not words:
             continue
+        # an index's A-Z bar OCR read with letters missing or doubled ("ABCDEFGHIIK..."): the whole alphabet,
+        # so each letter sits under its link (placed by the alphabet's order along the bar)
+        if alphabet_bar(" ".join(w.get("text", "") for w in words)):
+            words = [{**words[0], "text": ALPHABET, "box": list(lb)}]
         angle = 0.0
         q = line.get("quad")
         if not level and q and len(q) == 8 and abs(q[4] - q[6]) > 1e-6:
