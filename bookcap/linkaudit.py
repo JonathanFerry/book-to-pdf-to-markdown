@@ -102,6 +102,14 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
     first_chapter = min((e["target"] for e in placed if e["page"] in hubs and isinstance(e["target"], int)
                          and re.match(r"\s*(chapter\b|part\b|\d{1,3}[.\s])", e.get("text") or "", re.I)),
                         default=0)
+    if not first_chapter:
+        # a contents page with unnumbered chapters ("Creative Destruction"): the first entry that isn't
+        # front matter ("Book 03", "Also by ...", "Copyright", "Dedication")
+        _front_like = re.compile(r"(praise|also by|title page|half title|copyright|dedication|epigraph|"
+                                 r"contents|table of contents|cover|map|about the author)\b")
+        first_chapter = min((e["target"] for e in placed if e["page"] in hubs and isinstance(e["target"], int)
+                             and e["target"] > e["page"] and not _front_like.match(_norm_words(e.get("text") or ""))),
+                            default=0)
     problems, kinds = [], {}
     # where the contents page says each chapter starts ("CHAPTER 7 Beyond Adjustment" -> its page): a
     # chapter reference opening that page is right even when the opener's numeral isn't in the text
