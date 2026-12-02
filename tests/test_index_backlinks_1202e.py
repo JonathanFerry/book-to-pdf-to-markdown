@@ -61,3 +61,28 @@ class IndexRunOn(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IndexRunOnAudit(unittest.TestCase):
+    """12-02 final build: Book 33, Book 24, Book 01 and Book 31 stopped at the
+    link audit, which wanted an index number to open the screen labelled with its printed page."""
+
+    def test_index_link_to_the_screen_the_page_runs_on_to_passes(self):
+        from bookcap import linkaudit
+        pages = [lined("body text", "more body")] * 3 + [lined(*[f"term number {k}, 10" for k in range(8)])]
+        labels = ["9", "10", "11", "idx"]
+        ok = linkaudit.audit([{"page": 4, "text": "10", "target": 3}], pages, labels)["problems"]
+        self.assertEqual(ok, [])                       # page 10 begins on screen 2 and runs on to screen 3
+        far = linkaudit.audit([{"page": 4, "text": "10", "target": 1}], pages, labels)["problems"]
+        self.assertTrue(far)                           # a screen before the page begins is still wrong
+
+    def test_letter_whose_section_starts_on_the_bar_page_gets_no_link(self):
+        bar = lined("INDEX", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abortion, 13", "active learning, 186", "Amazon, 218",
+                    "Anton, 33", "Apple, 23", "Arendt, 40")
+        bar["ocr"]["lines"][1]["box"][2] = 600
+        bar["links"] = [{"text": "A", "url": "", "box": [136, 140, 20, 30]}, {"text": "B", "url": "", "box": [160, 140, 20, 30]}]
+        bsec = lined("B", "Bezos, 66", "bias, 24", "blind spots, 50", "Boston, 3", "brain, 9", "Brown, 12")
+        rep = run([page("body"), bar, bsec])
+        got = {e["text"]: e["target"] for e in rep["placed"] if e["page"] == 2 and len(e["text"]) == 1}
+        self.assertNotIn("A", got)
+        self.assertEqual(got.get("B"), 3)
