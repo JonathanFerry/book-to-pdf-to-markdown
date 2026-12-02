@@ -381,8 +381,10 @@ def calm_display_pages(results: list) -> int:
         if not any(f["kind"] == "near_empty_ocr" for f in pa.flags):
             continue
         big = max((l["box"][3] for l in o.get("lines", []) if l.get("box")), default=0)
+        pic = sum(f.get("area_frac", 0) for f in (pa.figures or []))
         why = ("the cover" if pa.page == 1 else
-               f"display type ({big / med:.1f}x the usual line)" if big >= 1.8 * med else None)
+               f"display type ({big / med:.1f}x the usual line)" if big >= 1.8 * med else
+               f"a picture ({pic:.0%} of the page) and its caption" if pic >= 0.35 else None)
         if not why:
             continue
         pa.flags = [f for f in pa.flags if f["kind"] != "near_empty_ocr"]
