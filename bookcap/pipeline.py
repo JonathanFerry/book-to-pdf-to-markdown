@@ -624,7 +624,13 @@ class Pipeline:
 
         def found(line):
             k = letters(line)
-            return not k or k in whole or any(difflib.SequenceMatcher(None, k, y, autojunk=False).ratio() >= 0.8 for y in cl)
+            if not k or k in whole or any(difflib.SequenceMatcher(None, k, y, autojunk=False).ratio() >= 0.8 for y in cl):
+                return True
+            # the fill's edge read as a letter of its own ("I Let me give" for "Let me give"): the line without
+            # its one-character words
+            k2 = letters(" ".join(w for w in line.split() if len(letters(w)) > 1))
+            return bool(k2) and k2 != k and len(k2) >= 8 and (k2 in whole or any(
+                difflib.SequenceMatcher(None, k2, y, autojunk=False).ratio() >= 0.8 for y in cl))
         # a line the original misread into garble (the yellow can merge two lines into nonsense) is not
         # text the cleaning could lose
         a = [x for x in a if not _garbled(x)]
