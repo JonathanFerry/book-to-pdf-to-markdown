@@ -288,6 +288,23 @@ def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tup
     return Image.fromarray(out.astype(np.uint8)), stats
 
 
+def ink_kept(before: "Image.Image", after: "Image.Image", dark: int = 140, new_share: float = 0.001) -> bool:
+    """True when cleaning kept every letter: no pixel inside a dark stroke of `before` (dark with dark
+    pixels on all four sides, i.e. not a letter's anti-aliased edge, which lightens once the fill behind it
+    is gone) turned light in `after`, and `after` has (almost) no dark pixels `before` lacked. A proof at
+    the level of the picture, independent of how OCR happens to read either version."""
+    a = np.asarray(before.convert("L")) < dark
+    c = np.asarray(after.convert("L")) < dark
+    if a.shape != c.shape:
+        return False
+    core = a.copy()
+    core[1:] &= a[:-1]
+    core[:-1] &= a[1:]
+    core[:, 1:] &= a[:, :-1]
+    core[:, :-1] &= a[:, 1:]
+    return not (core & ~c).any() and (c & ~a).sum() <= new_share * max(1, int(a.sum()))
+
+
 # Apple Books draws links in blue and links already followed ("visited") in purple; the purple is a passing
 # state of the reader, not the book, so it is drawn back in the link blue.
 BOOKS_LINK_BLUE = (0, 0, 228)
