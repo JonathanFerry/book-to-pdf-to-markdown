@@ -512,6 +512,21 @@ _URL = re.compile(r"^(?:https?://|www\.)[^\s]+$|^(?:[a-z0-9-]+\.)+(?:com|org|net
 _EMAIL = re.compile(r"^[\w.+-]+@[\w-]+(?:\.[\w-]+)+$")
 
 
+def bare_address(text: str) -> str | None:
+    """An address as a link's text shows it in running prose ("(www.doodle.com)", "Donorschoose.org.",
+    "(www.skype.com.)", "(www.rescuetime.-" broken at a line end): the address alone, or None when the
+    text is not one address."""
+    t = (text or "").strip()
+    if _URL.match(t) or _EMAIL.match(t):
+        return t
+    s = t.lstrip("([{\u201c\u2018\"'")
+    while s and s[-1] in ".,;:!?)]}\u201d\u2019\"'":
+        s = s[:-1]
+    if s and (_URL.match(s) or _EMAIL.match(s)) and s != t:
+        return s
+    return None
+
+
 # OCR sometimes reads Latin capitals as Cyrillic look-alikes ("З Мау 1905" for "3 May 1905")
 _LOOKALIKE = str.maketrans("АВЕЗКМНОРСТУХаеорсухіІЗıİłŁøØ", "ABE3KMHOPCTYXaeopcyxiI3iIlLoO")
 
@@ -728,6 +743,103 @@ def pair_notes(notes: list[dict], refs: list[dict]) -> dict[int, int]:
 _NOTES_OTHER = re.compile(r"^\s*(epilogue|appendix|preface|introduction|prologue|afterword|conclusion|"
                           r"foreword|part\s+\w+)\b", re.I)
 _NOTES_CHAPTER = re.compile(r"^\s*chapter\s+(\d{1,3})\s*(?:$|[:.\u2013\u2014-])", re.I)
+
+
+_BACK_LINK = re.compile(r"^\s*(?:go to note reference(?: in(?: t[ext]{0,3})?)?|\[?\s*[>»]\s*\]?)\s*$", re.I)
+
+
+def _joined_text(lines: list) -> tuple[str, list]:
+    """A page's lines as one normalised run (a word broken with a hyphen at a line end joined again), with
+    where each line starts in it."""
+    run, starts = "", []
+    for k, ln in enumerate(lines):
+        t = (ln.get("text") or "").strip()
+        nxt = (lines[k + 1].get("text") or "").strip() if k + 1 < len(lines) else ""
+        starts.append(len(run))
+        if t.endswith("-") and len(t) > 1 and t[-2].isalpha() and nxt[:1].islower():
+            run += _norm_words(t[:-1])          # "occupa-" / "tional": one word
+        else:
+            run += _norm_words(t) + " "
+    return run, starts
+
+
+def note_key(lines: list, li: int, back_box, prev_lines: list | None = None) -> str | None:
+    """The phrase a note is keyed to ("[book text removed] ..." keys "the smarter you
+    are"): for a note whose back link follows it ("GO TO NOTE REFERENCE IN TEXT"), its first line, the line
+    at the left margin above the back link (on the previous page when the note began there); for a note
+    that opens with its back link ("[>] Columbia University study: ..."), the rest of that line."""
+    if not lines:
+        return None
+    line = lines[li]
+    t = (line.get("text") or "").strip()
+    lx = line["box"][0]
+    if back_box[0] <= lx + 0.5 * line["box"][3] and not _BACK_LINK.match(t):
+        first = re.sub(r"^\s*\[?\s*[>»]\s*\]?\s*", "", t)          # the back link opens the note's line
+    else:
+        # the lines since the previous note's back link (on the previous page too when none is above)
+        seg = []
+        for ls, rng in ((lines, range(li - 1, -1, -1)), (prev_lines or [], range(len(prev_lines or []) - 1, -1, -1))):
+            stop = False
+            for k in rng:
+                if _BACK_LINK.match((ls[k].get("text") or "").strip()):
+                    stop = True
+                    break
+                seg.append((ls, k))
+            if stop:
+                break
+        first = None
+        for ls, k in reversed(seg):
+            tk = (ls[k].get("text") or "").strip()
+            margin = min(l["box"][0] for l in ls if l.get("box"))
+            # the note's first line: at the left margin (a section heading "Chapter 1: ..." is centred)
+            if ls[k]["box"][0] <= margin + ls[k]["box"][3] and ":" in tk[:120] and not re.match(r"https?:", tk):
+                first = tk
+                break
+        if first is None:
+            return None
+    head = first.split(":", 1)
+    if len(head) < 2 or len(head[0]) > 120:
+        return None
+    key = _norm_words(head[0])
+    return key if len(key) >= 4 else None
+
+
+def phrase_note_targets(keys: list, pages: list[dict], body: range) -> list:
+    """For notes keyed by a phrase of the text (in reading order), where each phrase is: (page, line top) or
+    None. A phrase can appear on several pages; notes run in the order of the text, so the places chosen
+    are the largest set that keeps that order (a phrase found only out of order stays unlinked). A phrase
+    broken across two pages counts on the page where it starts."""
+    runs = {}
+    for j in body:
+        lines = ((pages[j].get("ocr") or {}).get("lines") or [])
+        runs[j] = (lines, *_joined_text(lines))
+    cands = []
+    for key in keys:
+        found = []
+        if key:
+            pat = " " + key + " "
+            for j in body:
+                lines, run, starts = runs[j]
+                nxt = runs[j + 1][1][:len(key) + 40] if j + 1 in runs else ""
+                text = " " + run + nxt + " "
+                pos = text.find(pat)
+                while 0 <= pos and pos + 1 < len(run):         # (it starts on this page)
+                    k = max((n for n, s0 in enumerate(starts) if s0 <= pos), default=0)
+                    found.append((j, lines[k]["box"][1] if lines else 0))
+                    pos = text.find(pat, pos + 1)
+        cands.append(found)
+    # longest chain of (page, line top) that never goes back, one place per note at most
+    best: dict = {}           # (place, note) -> (chain length, previous (place, note))
+    for n, found in enumerate(cands):
+        for c in set(found):
+            prior = max(((v[0], k) for k, v in best.items() if k[0] <= c and k[1] < n), default=(0, None))
+            best[(c, n)] = (prior[0] + 1, prior[1])
+    out = [None] * len(keys)
+    k = max(best, key=lambda q: (best[q][0], -q[1]), default=None)
+    while k is not None:
+        out[k[1]] = k[0]
+        k = best[k][1]
+    return out
 
 
 def pair_notes_by_chapter(notes: list[dict], refs: list[dict], pages: list[dict], chap_start: dict,
@@ -1215,6 +1327,23 @@ def label_targets(pending: list, captions: dict) -> None:
         k += len(group)
 
 
+def _address_text(text: str, box, lines: list) -> str:
+    """A link's text as an address when it is one in brackets or with the sentence's stop ("(www.doodle.com)",
+    "Donorschoose.org."); but not the second half of an address broken at a line end ("Slovelan-" /
+    "guages.com."), which on its own names another site. Otherwise the text as it was."""
+    if _URL.match(text or "") or not bare_address(text):
+        return text
+    at = [l for l in lines if l.get("box") and
+          min(l["box"][1] + l["box"][3], box[1] + box[3]) - max(l["box"][1], box[1]) > 0.5 * box[3]]
+    own = min(at, key=lambda l: abs(l["box"][1] - box[1])) if at else None
+    if own is not None and box[0] <= own["box"][0] + own["box"][3]:
+        above = [l for l in lines if l.get("box") and l["box"][1] < own["box"][1] - 0.5 * own["box"][3]]
+        prev = max(above, key=lambda l: l["box"][1]) if above else None
+        if prev is not None and (prev.get("text") or "").rstrip().endswith("-"):
+            return text
+    return bare_address(text)
+
+
 def add_links(pdf, pages: list[dict]) -> dict | None:
     """Link annotations for the links recorded on each page, placed on the OCR words they cover.
     Numbered links are notes: each is paired with its in-text reference (which a reader like Apple
@@ -1297,6 +1426,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     placed: list[dict] = []
     annots: dict[int, list] = {}
     notes: list[dict] = []
+    backs: list = []        # (page, box, line) of each "GO TO NOTE REFERENCE IN TEXT" / "[>]"
 
     def add(i, box, text, tgt, dest_y=None, meaning=None):
         nonlocal web, internal, web_incomplete
@@ -1368,10 +1498,11 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         is exactly "Chapter 9"."""
         bare = re.sub(r"^(chapter|part|section)\s+", "", key)
 
-        def display(j, m):
+        def display(j, m, skip=0):
             # the heading's lines are display lines, not the full-width first line of a paragraph that
             # happens to start with the title ("[book text removed] ...")
             cut, spans = top_spans[j]
+            cut += skip
             end = cut + len(m)
             # rejected when the title starts and ends inside one such line ("1. TRANSCEND THE
             # [book text removed] ..."); a subtitle under a display heading,
@@ -1379,8 +1510,16 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             return not any(w and s0 <= cut + 1 and end < e0 - 8 for s0, e0, w in spans)
         if bare == key:
             # "INTRODUCTION | The Search for Wisdom" over "INTRODUCTION" / "The Search for Wisdom"
-            return [j for j, t in enumerate(page_tops) if j != exclude and len(key.split()) >= 3
-                    and key not in page_lines[j] and t.startswith(key) and display(j, key)]
+            found = [j for j, t in enumerate(page_tops) if j != exclude and len(key.split()) >= 3
+                     and key not in page_lines[j] and t.startswith(key) and display(j, key)]
+            if not found and len(key.split()) >= 3 and not re.match(r"\d", key):
+                # an opener that prints its number over the title ("1" / "Cautions and Comparisons" /
+                # "HOW TO BURN ...") for an entry without it (the contents shows the number as a picture)
+                for j, t in enumerate(page_tops):
+                    m = re.match(r"\d{1,3} ", t)
+                    if j != exclude and m and t[m.end():].startswith(key) and display(j, key, m.end()):
+                        found.append(j)
+            return found
         title = re.sub(r"^\d{1,3}\s+", "", bare)
         tops = [j for j, t in enumerate(page_tops) if j != exclude and (
             (len(bare.split()) >= 3 and t.startswith(bare) and display(j, bare))
@@ -1424,6 +1563,15 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         lines = ocr.get("lines", [])
         for ln in p.get("links") or []:
             snapped = snap_link(ln, ocr)
+            if not snapped and _BACK_LINK.match(ln.get("text", "")) and lines:
+                # a bare "[>]" (no words to match): the marker opening the line at the reported height
+                y0 = ln["box"][1] + ln["box"][3] / 2
+                near = [l for l in lines if l.get("box") and abs(l["box"][1] + l["box"][3] / 2 - y0) < max(ln["box"][3], 30)
+                        and re.match(r"\s*[\[(]?\s*[>»]", l.get("text") or "")]
+                if near:
+                    l0 = min(near, key=lambda l: abs(l["box"][1] + l["box"][3] / 2 - y0))
+                    w0 = (l0.get("words") or [{"box": l0["box"]}])[0]
+                    snapped = (list(w0["box"]), (w0.get("text") or ""))
             if not snapped:
                 unplaced.append(ln.get("text", "")[:60])
                 continue
@@ -1433,10 +1581,18 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 continue                                   # a picture's link: no words to sit on, no title to find
             if i in numbered and re.fullmatch(r"[\d\u2013\u2014,\s-]+", text.strip()):
                 continue                                   # index page numbers: linked below from the page itself
-            if _NOTE_NUM.match(text.strip()):
+            if _BACK_LINK.match(text):
+                # a note's way back to the text, keyed by a phrase of it, not a number: placed below
                 li = min(range(len(lines)), key=lambda k: abs(lines[k]["box"][1] - box[1])) if lines else 0
-                notes.append({"page": i, "line": li, "n": int(text), "box": box})
+                backs.append((i, box, li))
                 continue
+            if _NOTE_NUM.match(text.strip().rstrip(".")):
+                # a note's number ("14", or "14." as a footnote prints it): paired with its reference below
+                li = min(range(len(lines)), key=lambda k: abs(lines[k]["box"][1] - box[1])) if lines else 0
+                notes.append({"page": i, "line": li, "n": int(text.strip().rstrip(".")), "box": box,
+                              "dot": text.strip().endswith("."), "text": text})
+                continue
+            text = _address_text(text, box, lines)
             if _URL.match(text) and ocr_text.lower().startswith(text.lower()) and len(ocr_text) > len(text):
                 text = text + ocr_text[len(text):]          # the reader cut the address short
             cont = None
@@ -1458,7 +1614,8 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             if cont:
                 pending.append([i, cont[0], text, tgt, cont[1]])
         # blue runs the reader didn't report, in their place among the page's links (reading order)
-        taken = [e[1] for e in pending if e[0] == i] + [n["box"] for n in notes if n["page"] == i]
+        taken = [e[1] for e in pending if e[0] == i] + [n["box"] for n in notes if n["page"] == i] + \
+            [b[1] for b in backs if b[0] == i]
         if i in index and p.get("print_edition", True) and not section_index(p):
             # an index: every page number links to the screen where that printed page begins (only with
             # print-edition page numbers: an index cites printed pages, which a book without them can't place)
@@ -1477,7 +1634,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             if any(_overlap(run["box"], b) > 0.3 for b in taken):
                 continue
             n = _chapter_number(run["text"])
-            text = f"chapter {n}" if n is not None else run["text"]
+            text = f"chapter {n}" if n is not None else _address_text(run["text"], run["box"], (p.get("ocr") or {}).get("lines", []))
             pending.append([i, run["box"], text, link_target(text, "", i, page_lines, hubs), run.get("shown", run["text"])])
             taken.append(run["box"])
         # On a contents page every entry is a link, whether or not the reader reported it or drew it blue:
@@ -1725,6 +1882,17 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     notes.sort(key=lambda n: (n["page"], n["line"]))
     refs = (_ax_ref_candidates(pages) if any(p.get("page_text") for p in pages) else _ref_candidates(pages)) if notes else []
     pairs = pair_notes_by_chapter(notes, refs, pages, chap_start, part_starts)
+    dotted = [k for k, n in enumerate(notes) if n.get("dot")]
+    if dotted and sum(1 for k in dotted if k in pairs) < 0.25 * len(dotted):
+        # notes numbered "14." whose references were mostly not found: the few pairs are as likely to be
+        # another chapter's same number as the right one (Book 49: note 2 on reference 21). None linked.
+        pairs = {k: v for k, v in pairs.items() if not notes[k].get("dot")}
+        for k in dotted:                  # (each kept as the plain link it was before: its text's page, if any)
+            tgt = link_target(notes[k]["text"], "", notes[k]["page"], page_lines, hubs)
+            if tgt:
+                add(notes[k]["page"], notes[k]["box"], notes[k]["text"], tgt[:2])
+        notes = [n for n in notes if not n.get("dot")]
+        pairs = pair_notes_by_chapter(notes, refs, pages, chap_start, part_starts)
     unmatched = []
     for k, note in enumerate(notes):
         if k not in pairs:
@@ -1733,12 +1901,25 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         r = refs[pairs[k]]
         add(r["page"], r["box"], r.get("word") or str(r["n"]), ("page", note["page"]), dest_y=note["box"][1])
         add(note["page"], note["box"], str(note["n"]), ("page", r["page"]), dest_y=r["box"][1])
+    phrase_notes = {"found": len(backs), "linked": 0}
+    if backs:
+        keys = []
+        for i, box, li in backs:
+            lines = (pages[i].get("ocr") or {}).get("lines") or []
+            prev = (pages[i - 1].get("ocr") or {}).get("lines") if i else None
+            keys.append(note_key(lines, li, box, prev))
+        first = min(i for i, _, _ in backs)
+        for (i, box, _), hit in zip(backs, phrase_note_targets(keys, pages, range(0, first))):
+            if hit and hit[0] not in hubs:
+                add(i, box, "GO TO NOTE REFERENCE IN TEXT", ("page", hit[0]), dest_y=hit[1])
+                phrase_notes["linked"] += 1
     for i, lst in annots.items():
         pdf.pages[i].obj.Annots = pikepdf.Array([pdf.make_indirect(a) for a in lst])
     # placed is in page order for verification
     placed.sort(key=lambda e: e["page"])
     return {"web": web, "internal": internal, "unresolved": unresolved, "unplaced": unplaced, "placed": placed,
             "notes": {"found": len(notes), "linked": len(pairs), "unmatched": unmatched[:50]},
+            "phrase_notes": phrase_notes,
             "index": {"pages": len(index), "unlinked_numbers": index_unlinked},
             "web_incomplete": web_incomplete}
 
