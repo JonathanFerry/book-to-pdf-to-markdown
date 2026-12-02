@@ -1664,6 +1664,8 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 # a letter of the index's A-Z bar: the index page where that letter's section begins (its
                 # heading, the letter on a line of its own); a letter with no section is left unlinked
                 sec = letter_pages(index).get(text.strip())
+                if sec == i:
+                    continue                    # (that letter's section starts on this page: nowhere to go)
                 pending.append([i, box, text, ("page", sec) if sec is not None else None, text])
                 continue
             if i in numbered and re.fullmatch(r"[\d\u2013\u2014,\s-]+", text.strip()):

@@ -158,7 +158,10 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
                 bad(e, "points at its own page")
         elif src in idx and numeric(t.replace(",", "")):
             kinds["index"] = kinds.get("index", 0) + 1
-            if not _label_has(labels[tgt - 1], int(t.strip(".,"))):
+            n_ = int(t.strip(".,"))
+            # the screen labelled with that printed page, or one or two after it when the page runs on and
+            # the entry's words are there (the index link goes to them: "Taylor, Breonna, 10")
+            if not any(_label_has(labels[k], n_) for k in (tgt - 1, tgt - 2, tgt - 3) if 0 <= k < len(labels)):
                 bad(e, f"opens p. {tgt} (labelled {labels[tgt - 1]}), not printed page {t.strip('.,')}")
         elif (numeric(t) and src not in hubs) or src in notes_pages or tgt in notes_pages:
             kinds["note"] = kinds.get("note", 0) + 1
