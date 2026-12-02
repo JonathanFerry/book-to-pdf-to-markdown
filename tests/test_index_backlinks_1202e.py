@@ -1,0 +1,63 @@
+"""12-02 evening, from Jonathan's review of Book 10 and Book 05: chapter headings set over
+several lines link back to the contents, an index's A-Z bar links each letter to its section, an index's
+short last page is still the index, and an index number opens the screen that shows the entry when the
+printed page runs on past the screen it begins on."""
+
+import unittest
+
+from bookcap import pdfbuild
+from tests.test_links_1202c import page, run
+
+
+def lined(*lines, x=136):
+    p = page(*lines, x=x)
+    for ln in p["ocr"]["lines"]:
+        ln["box"][2] = 300                     # short lines, as an index's are
+    return p
+
+
+class HeadingBackLinks(unittest.TestCase):
+    def test_opener_with_number_and_split_title_links_back(self):
+        titles = [("[book text removed] a Fortune"), ("[book text removed] Is Wrong"),
+                  ("Dodging Bullets", "Fear and Escaping"), ("System Reset", "Being Unreasonable Now"),
+                  ("The End of Time", "Illusions and Italians"), ("The Low Diet", "Cultivating Ignorance")]
+        toc = ("Contents", *[f"{a}: {b}" for a, b in titles])
+        pages = [page(*toc, links=toc[1:])] + [page(str(n + 1), a, b.upper(), "These individuals have riches")
+                                               for n, (a, b) in enumerate(titles)]
+        back = [e for e in run(pages)["placed"] if e["target"] == 1 and e["page"] > 1]
+        self.assertEqual(len(back), len(titles))
+        self.assertEqual(back[1]["text"], "Rules That Change the Rules")
+
+
+class IndexLetters(unittest.TestCase):
+    def test_letter_pages(self):
+        pages = [lined("INDEX", "abortion, 13", "active learning, 186", "Amazon, 218", "Anton, Gabriel, 33", "Apple, 23", "Arendt, 40"),
+                 lined("B", "Bezos, Jeff, 66", "bias, 24", "blind spots, 50", "Boston, 3", "brain, 9", "Brown, 12"),
+                 lined("iPhone, 23", "Jobs's resistance to, 29", "IQ scores, 24", "Jeff, 151", "jokes, 33", "judges, 70", "Jung, 12")]
+        pages[2]["ocr"]["lines"][1]["box"][0] = 203              # a sub-entry, indented
+        got = pdfbuild.index_letter_pages(pages, {0, 1, 2})
+        self.assertEqual(got["A"], 0)
+        self.assertEqual(got["B"], 1)
+        self.assertEqual(got["J"], 2)
+
+    def test_short_last_page_is_still_the_index(self):
+        full = lined(*[f"term number {k}, {k + 3}" for k in range(8)])
+        tail = lined("Young Men and Fire (Maclean), 5", "Z", "Zuckerberg, Mark, 8")
+        self.assertEqual(pdfbuild.index_pages([full, tail]), {0, 1})
+
+
+class IndexRunOn(unittest.TestCase):
+    def test_entry_on_the_screen_where_its_page_runs_on(self):
+        index_page = lined("Taylor, Breonna, 10")
+        index_page["ocr"]["lines"][0]["words"] = [{"text": "Taylor,", "box": [136, 100, 80, 30]},
+                                                 {"text": "Breonna,", "box": [220, 100, 90, 30]},
+                                                 {"text": "10", "box": [315, 100, 30, 30]}]
+        words = [{"page"}, {"the", "start", "of", "page", "ten"}, {"breonna", "taylor", "was", "killed"}]
+        links = pdfbuild.index_links(index_page, {10: 1, 11: 2}, words)
+        self.assertEqual(links[0]["target"], 2)
+        # without the entry's words on the next screen: where the printed page begins
+        self.assertEqual(pdfbuild.index_links(index_page, {10: 1, 11: 2}, [set(), set(), set()])[0]["target"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
