@@ -1738,6 +1738,25 @@ def separate_figure_text(ocr: dict, reader_text: list[str] | None, image_path) -
         flat = lambda t: re.sub(r"[\W_]", "", _rt_style(t)).lower()
         rt = flat(" ".join(str(x) for x in (reader_text if isinstance(reader_text, list) else [reader_text])))
         keep = {id(l) for l in moved if len(flat(l.get("text", ""))) >= 8 and flat(l.get("text", "")) in rt}
+        # or its words close together in the reader's text, in whatever order (a table read across its
+        # columns, a diagram's labels the book also sets as text: "No Story / Bitter / Waiting ...")
+        rtoks = [flat(t) for t in _rt_tokens(" ".join(str(x) for x in (reader_text if isinstance(reader_text, list) else [reader_text])))]
+        where: dict = {}
+        for k_, t in enumerate(rtoks):
+            if t:
+                where.setdefault(t, []).append(k_)
+        for l in moved:
+            if id(l) in keep:
+                continue
+            toks = [flat(t) for t in _rt_tokens(l.get("text", "")) if len(flat(t)) >= 2]
+            if len(toks) < 2 or not all(t in where for t in toks):
+                continue
+            # some window of the reader's text, no more than three times the line's length, holds them all
+            span = 3 * len(toks) + 2
+            for s0 in where[toks[0]]:
+                if all(any(abs(k_ - s0) <= span for k_ in where[t]) for t in toks[1:]):
+                    keep.add(id(l))
+                    break
         moved = [l for l in moved if id(l) not in keep]
         if picture_page and len(keep) > len(moved):
             ocr.pop("picture_page", None)
@@ -2691,3 +2710,97 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
             l.setdefault("repairs", []).append({"kind": "reader_line"})
             changed.append({"from": before, "to": l["text"]})
     return changed
+
+
+def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
+    """Lines OCR never read, from the reader's own text (Apple Books captures): where the reader's words
+    between two read lines are missing from OCR's text, and the page leaves room for them (a gap of one
+    or more lines' spacing between the two, with ink in it, not a picture's), they are set as lines in
+    that gap, each word as wide as its share of the letters. Returns the number of lines added."""
+    import difflib
+    import numpy as np
+    from PIL import Image
+    if not page_text:
+        return 0
+    texts = page_text if isinstance(page_text, list) else [page_text]
+    B = [w for s in texts for w in _rt_tokens(str(s)) if w not in ("Image", "￼")]
+    lines = sorted((l for l in ocr.get("lines", []) if l.get("words") and l.get("box")), key=lambda l: l["box"][1])
+    if len(lines) < 4 or not B:
+        return 0
+    A, owner = [], []
+    for li, l in enumerate(lines):
+        for w in l["words"]:
+            A.append(w.get("text", ""))
+            owner.append(li)
+    sm = difflib.SequenceMatcher(None, [_rt_style(a) for a in A], [_rt_style(b) for b in B], autojunk=False)
+    amap = {}
+    for op, a0, a1, b0, b1 in sm.get_opcodes():
+        if op == "equal":
+            for d in range(a1 - a0):
+                amap[a0 + d] = b0 + d
+    first_w, last_w = {}, {}
+    for j, li in enumerate(owner):
+        first_w.setdefault(li, j)
+        last_w[li] = j
+    steps = [b["box"][1] - a["box"][1] for a, b in zip(lines, lines[1:])
+             if 0 < b["box"][1] - a["box"][1] < 3 * a["box"][3]]
+    if len(steps) < 3:
+        return 0
+    step = sorted(steps)[len(steps) // 2]
+    hs = sorted(l["box"][3] for l in lines)
+    lh = hs[len(hs) // 2]
+    figs = {re.sub(r"[\W_]", "", t).lower() for l in ocr.get("figure_lines", []) for t in _rt_tokens(l.get("text", ""))}
+    with Image.open(image_path) as im:
+        g = np.asarray(im.convert("L"))
+    sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
+    sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
+    added = []
+    for li in range(len(lines) - 1):
+        a, b = lines[li], lines[li + 1]
+        gap = b["box"][1] - a["box"][1]
+        rows = round(gap / step) - 1
+        if rows < 1 or gap > 6 * step:
+            continue
+        ax, bx = a["box"], b["box"]
+        if min(ax[0] + ax[2], bx[0] + bx[2]) - max(ax[0], bx[0]) < 0.5 * min(ax[2], bx[2]):
+            continue                      # (not one column)
+        i_end, j_start = amap.get(last_w[li]), amap.get(first_w[li + 1])
+        if i_end is None or j_start is None or j_start - i_end - 1 < 3:
+            continue
+        missing = B[i_end + 1:j_start]
+        if not re.search(r"[A-Za-z]", " ".join(missing)):
+            continue
+        if sum(1 for t in missing if re.sub(r"[\W_]", "", t).lower() in figs) > 0.5 * len(missing):
+            continue                      # a picture's words, kept out by design
+        # the gap has ink where the missing lines would be
+        x0, x1 = int(min(ax[0], bx[0]) * sx), int(max(ax[0] + ax[2], bx[0] + bx[2]) * sx)
+        y0, y1 = int((ax[1] + ax[3]) * sy), int(bx[1] * sy)
+        if y1 - y0 < 0.6 * lh * sy:
+            continue
+        inked = ((g[y0:y1, x0:x1] < 140).sum(axis=1) > 0.02 * (x1 - x0)).sum()
+        if inked < 0.4 * rows * lh * sy:
+            continue
+        # the words shared out over the missing rows by letters, each row a line of its own
+        total = sum(len(t) + 1 for t in missing)
+        per = total / rows
+        chunks, cur, acc = [], [], 0
+        for t in missing:
+            if cur and acc + len(t) > per * (len(chunks) + 1) and len(chunks) < rows - 1:
+                chunks.append(cur)
+                cur = []
+            cur.append(t)
+            acc += len(t) + 1
+        chunks.append(cur)
+        width = max(ax[2], bx[2])
+        left = min(ax[0], bx[0])
+        for r, ch in enumerate(chunks):
+            y = ax[1] + step * (r + 1)
+            n_ = sum(len(t) for t in ch) + len(ch) - 1
+            w_ = width * (n_ / max(1, per)) if r == len(chunks) - 1 else width
+            ln = {"text": " ".join(ch), "box": [left, y, min(width, w_), lh], "from_reader_text": True,
+                  "words": [{"text": t, "box": [left, y, 1, lh]} for t in ch]}
+            relay_words(ln)
+            added.append(ln)
+    if added:
+        ocr["lines"] = sorted(ocr["lines"] + added, key=lambda l: (l.get("box") or [0, 0])[1])
+    return len(added)
