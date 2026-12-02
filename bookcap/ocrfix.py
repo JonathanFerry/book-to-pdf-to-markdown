@@ -54,6 +54,21 @@ def dictionary() -> set[str]:
     return _DICT
 
 
+def known_word(w: str, vocab: set | None = None) -> bool:
+    """A word of the word list, or one of its usual forms ("years", "invested", "businesses", "spiked")."""
+    vocab = dictionary() if vocab is None else vocab
+    w = w.lower().replace("\u2019", "'")
+    if w.endswith("'s"):
+        w = w[:-2]
+    if w in vocab:
+        return True
+    for suf, rep in (("ies", "y"), ("ied", "y"), ("es", ""), ("s", ""), ("ed", ""), ("ed", "e"), ("d", ""),
+                     ("ing", ""), ("ing", "e"), ("ly", ""), ("er", ""), ("est", "")):
+        if w.endswith(suf) and len(w) - len(suf) >= 2 and w[:-len(suf)] + rep in vocab:
+            return True
+    return False
+
+
 GLUED_I = re.compile(r"\b([A-Za-z]{3,})i\b(?!-)")
 
 
@@ -692,7 +707,8 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
         # the usual height of the page's running text (wide lines: a picture's small labels don't count)
         hs = sorted(l["box"][3] for l in lines if l["box"][2] >= 0.5 * widest) or sorted(l["box"][3] for l in lines)
         med = hs[len(hs) // 2]
-        tall = [l for l in lines if 1.6 * med <= l["box"][3] <= 2.6 * med]
+        # (up to three printed lines: OCR also runs three together, often beside a drop cap)
+        tall = [l for l in lines if 1.6 * med <= l["box"][3] <= 3.6 * med]
     # also in smaller type (notes at a page's foot): a line about twice the height of the lines around it
     by_y = sorted(lines, key=lambda l: l["box"][1])
     local: dict = {}
@@ -718,19 +734,45 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
             m_ = local.get(id(line), med)
             r0, r1 = max(0, int(y * sy)), min(g.shape[0], int((y + h) * sy))
             c0, c1 = max(0, int(x * sx)), min(g.shape[1], int((x + w) * sx))
+            if not sparse:
+                # OCR's box for a merged line can start a few letters in ("alls" for "pitfalls"): read from
+                # the text column's left edge, unless something big sits there (a drop cap)
+                col = [l["box"][0] for l in lines if l["box"][2] >= 0.6 * widest and l is not line]
+                if col:
+                    left = int(sorted(col)[len(col) // 4] * sx)
+                    gap = g[r0:r1, max(0, left - 2):c0]
+                    if left < c0 and gap.size and not ((gap < 150).sum(axis=0) > 0.6 * (r1 - r0)).any():
+                        c0 = max(0, left - 4)
             reg = g[r0:r1, c0:c1]
             cnt = (reg < 150).sum(axis=1)
             if cnt.max() < 5:
                 continue
-            hot = cnt >= 0.45 * cnt.max()
-            runs, st = [], None
-            for i, v in enumerate(hot):
-                if v and st is None:
-                    st = i
-                elif not v and st is not None:
-                    runs.append((st, i)); st = None
-            if st is not None:
-                runs.append((st, len(hot)))
+            if not sparse and ((cnt[:3] >= 0.45 * cnt.max()).any() or (cnt[-3:] >= 0.45 * cnt.max()).any()):
+                # the box starts or ends inside a row of letters (OCR cut a line short): take in the rest of it
+                # (unless that row is a line OCR read on its own, overlapping this box: then leave it out)
+                others = [o["box"] for o in lines if o is not line and
+                          min(o["box"][0] + o["box"][2], x + w) - max(o["box"][0], x) > 0.5 * min(w, o["box"][2])]
+                if (cnt[:3] >= 0.45 * cnt.max()).any():
+                    above = [o for o in others if o[1] < y < o[1] + o[3] < y + h]
+                    r0 = int(max(o[1] + o[3] for o in above) * sy) if above else max(0, r0 - int(0.4 * m_ * sy))
+                if (cnt[-3:] >= 0.45 * cnt.max()).any():
+                    below = [o for o in others if y < o[1] < y + h < o[1] + o[3]]
+                    r1 = int(min(o[1] for o in below) * sy) if below else min(g.shape[0], r1 + int(0.4 * m_ * sy))
+                reg = g[r0:r1, c0:c1]
+                cnt = (reg < 150).sum(axis=1)
+
+            def rows(level):
+                hot = cnt >= level * cnt.max()
+                out, st = [], None
+                for i, v in enumerate(hot):
+                    if v and st is None:
+                        st = i
+                    elif not v and st is not None:
+                        out.append((st, i)); st = None
+                if st is not None:
+                    out.append((st, len(hot)))
+                return out
+            runs = rows(0.45)
             if sparse and runs:
                 # (smaller type than the book's text, often in a light face: a row of letters can show a
                 # one- to three-pixel break; it is still one row, and its size is judged against the other)
@@ -745,16 +787,36 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
                 body = [r for r in runs if (r[1] - r[0]) >= 0.5 * big]
             else:
                 body = [r for r in runs if (r[1] - r[0]) >= 0.25 * m_ * sy]
-            if len(body) != 2:
-                continue
-            (a0, a1), (b0, b1) = body
-            if not (0.6 * m_ * sy <= b1 - a1 <= 1.6 * m_ * sy) or abs((a1 - a0) - (b1 - b0)) > 0.35 * (b1 - b0):
-                continue
-            cut = (a1 + b0) // 2 + int(0.15 * (b1 - b0))          # below the upper line's descenders' middle
+
+            def rows_ok(bd):
+                # bodies of small letters a line's spacing apart, of about one size
+                if not 2 <= len(bd) <= 3:
+                    return False
+                return all(0.6 * m_ * sy <= q[1] - p[1] <= 1.6 * m_ * sy and
+                           abs((p[1] - p[0]) - (q[1] - q[0])) <= 0.35 * max(p[1] - p[0], q[1] - q[0])
+                           for p, q in zip(bd, bd[1:]))
+            # the usual case: two lines, read as before
+            plain = len(body) == 2 and (sparse or line["box"][3] <= 2.6 * m_) and \
+                0.6 * m_ * sy <= body[1][1] - body[0][1] <= 1.6 * m_ * sy and \
+                abs((body[0][1] - body[0][0]) - (body[1][1] - body[1][0])) <= 0.35 * (body[1][1] - body[1][0])
+            if not plain:
+                if sparse:
+                    continue
+                # three lines, or a short line whose letters hardly reach the threshold: look again lower
+                # (the level that finds the most lines: a paragraph's short last line, "right.", only shows lower)
+                found = [b for b in ([r for r in rows(level) if (r[1] - r[0]) >= 0.25 * m_ * sy]
+                                     for level in (0.45, 0.3, 0.2, 0.1)) if rows_ok(b)]
+                if not found:
+                    continue
+                body = max(found, key=len)
+            cuts = [0] + [(p[1] + q[0]) // 2 + int(0.15 * (q[1] - q[0])) for p, q in zip(body, body[1:])] + [reg.shape[0]]
             halves = []
-            for tag, (h0, h1) in (("t", (0, cut)), ("b", (cut, reg.shape[0]))):
+            names = ("t", "b") if len(cuts) == 3 else tuple(str(t) for t in range(len(cuts) - 1))
+            for ti, (tag, (h0, h1)) in enumerate((names[t], (cuts[t], cuts[t + 1])) for t in range(len(cuts) - 1)):
                 got = _read_band(reg[h0:h1], td, f"s{k}{tag}")
-                if not got or len(re.findall(r"[A-Za-z]{2,}", got[0][0])) < 2:
+                # (two words at least; a paragraph's last line can be one word, "right.")
+                last = ti == len(cuts) - 2 and not plain
+                if not got or len(re.findall(r"[A-Za-z]{2,}", got[0][0])) < (1 if last else 2):
                     halves = []
                     break
                 text, box, words = got[0]
@@ -763,6 +825,19 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
                 conf = getattr(got[0], "confidence", 0.5)
                 halves.append({"text": text, "box": to_page(box), "confidence": conf, "split_from_merged_line": True,
                                "words": [{"text": wd["text"], "box": to_page(wd["box"])} for wd in words]})
+            if halves and not plain and not sparse:
+                # (the wider search must read better than the line it replaces: a garbled merged line is
+                # often made of short real words, "cue be cold at would not with", so it is judged by how
+                # many real words it gives, most of what it reads being real)
+                vocab = dictionary()
+                ws = lambda t: re.findall(r"[A-Za-z]{2,}", t or "")
+                real = lambda t: sum(1 for x in ws(t) if known_word(x, vocab))
+                got_t = " ".join(hf["text"] for hf in halves)
+                odd = lambda t: len(ws(t)) - real(t)
+                was = line.get("text")
+                better = real(got_t) >= real(was) + 3 or (real(got_t) > real(was) and odd(got_t) < odd(was))
+                if not better or real(got_t) < 0.75 * len(ws(got_t)):
+                    halves = []
             if len(halves) == 2 and sparse:
                 # (with no usual height of the page's own to go by, the re-read must read better than the
                 # line it replaces: more of its words real words; a clean display line such as a
@@ -772,7 +847,7 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
                     re.findall(r"[A-Za-z]{2,}", t or ""))
                 if share(" ".join(hf["text"] for hf in halves)) <= share(line.get("text")):
                     halves = []
-            if len(halves) == 2:
+            if len(halves) >= 2:
                 # OCR often also returned one of the two printed lines on its own (a chapter's first lines
                 # beside a drop cap: one tall garbled line, plus the second line read cleanly). That half is
                 # a second, worse copy of a line already there: keep the clean one only.
@@ -781,6 +856,46 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
                 i = ocr["lines"].index(line)
                 ocr["lines"][i:i + 1] = halves
                 n += 1
+    return n
+
+
+def reread_marked_lines(ocr: dict, image_path) -> int:
+    """A line where OCR put its "can't read this" mark (¿) for curly quotes it lost, often with letters lost
+    next to them ("sometime gativit¿o nhibition¿" for 'sometimes "negativity" or "inhibition"'): read the
+    line's band again on its own and keep that reading when it has fewer marks and more real words.
+    Returns the number of lines replaced."""
+    import numpy as np
+    import tempfile
+    from PIL import Image
+    marked = [l for l in ocr.get("lines", []) if l.get("box") and "\u00bf" in (l.get("text") or "")]
+    if not marked:
+        return 0
+    with Image.open(image_path) as im:
+        g = np.asarray(im.convert("L"))
+    sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
+    sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
+    ws = lambda t: re.findall(r"[A-Za-z]{2,}", t or "")
+    real = lambda t: sum(1 for x in ws(t) if known_word(x))
+    n = 0
+    with tempfile.TemporaryDirectory() as td:
+        for k, line in enumerate(marked):
+            x, y, w, h = line["box"]
+            best = None
+            for pad in (0.1, 0.25):
+                r0, r1 = max(0, int((y - pad * h) * sy)), min(g.shape[0], int((y + h + pad * h) * sy))
+                c0, c1 = max(0, int((x - 0.5 * h) * sx)), min(g.shape[1], int((x + w + 0.5 * h) * sx))
+                got = _read_band(g[r0:r1, c0:c1], td, f"m{k}{pad}")
+                if len(got) != 1:
+                    continue                     # one line in, one line out: else not this line's reading
+                text, box, words = got[0]
+                if best is None or (text.count("\u00bf"), -real(text)) < (best[0].count("\u00bf"), -real(best[0])):
+                    to_page = lambda b, r0=r0, c0=c0: [(c0 + b[0]) / sx, (r0 + b[1]) / sy, b[2] / sx, b[3] / sy]
+                    best = (text, to_page(box), [{"text": wd["text"], "box": to_page(wd["box"])} for wd in words])
+            was = line.get("text") or ""
+            if not best or best[0].count("\u00bf") >= was.count("\u00bf") or real(best[0]) <= real(was):
+                continue
+            line.update({"text": best[0], "box": best[1], "words": best[2], "reread_marked": True})
+            n += 1
     return n
 
 
@@ -1232,19 +1347,66 @@ def read_arrow_formula(band, td, tag):
     return [(" ".join(text), [x0, float(rows[0]), x1 - x0, float(rows[-1] + 1 - rows[0])], words)]
 
 
+_CAP_FONTS = ("/System/Library/Fonts/Supplemental/Times New Roman.ttf", "/System/Library/Fonts/Supplemental/Georgia.ttf",
+              "/System/Library/Fonts/Supplemental/Times New Roman Bold.ttf", "/System/Library/Fonts/Supplemental/Georgia Bold.ttf")
+
+
+def cap_by_shape(crop, letters: list[str]) -> str | None:
+    """Which of a few capital letters a drop cap is, by its shape: each drawn in a few serif faces at the
+    cap's size and laid over its ink; the closest wins, and only by a clear margin (else None)."""
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFont
+    ink = np.asarray(crop) < 140
+    rr, cc = np.where(ink.any(axis=1))[0], np.where(ink.any(axis=0))[0]
+    if not len(rr) or not len(cc) or not letters:
+        return None
+    m = ink[rr[0]:rr[-1] + 1, cc[0]:cc[-1] + 1]
+    H, W = 64, max(8, int(64 * m.shape[1] / m.shape[0]))
+    a = np.asarray(Image.fromarray(m.astype("uint8") * 255).resize((W, H))) > 127
+    scores = {}
+    for L in letters:
+        best = 0.0
+        for f in _CAP_FONTS:
+            try:
+                font = ImageFont.truetype(f, 200)
+            except OSError:
+                continue
+            im = Image.new("L", (300, 300), 0)
+            ImageDraw.Draw(im).text((40, 20), L, font=font, fill=255)
+            t = np.asarray(im) > 127
+            r2, c2 = np.where(t.any(axis=1))[0], np.where(t.any(axis=0))[0]
+            t = t[r2[0]:r2[-1] + 1, c2[0]:c2[-1] + 1]
+            if abs(t.shape[1] / t.shape[0] - W / H) > 0.35 * max(W / H, 0.2):
+                continue                    # a letter of quite another width ("I" is not "S")
+            b = np.asarray(Image.fromarray(t.astype("uint8") * 255).resize((W, H))) > 127
+            best = max(best, (a & b).sum() / max(1, (a | b).sum()))
+        scores[L] = best
+    ranked = sorted(scores.items(), key=lambda kv: -kv[1])
+    if ranked[0][1] < 0.5 or (len(ranked) > 1 and ranked[0][1] - ranked[1][1] < 0.08):
+        return None
+    return ranked[0][0]
+
+
 def _attach_drop_cap(ocr: dict, crop, td, tag, box, got) -> bool:
     """Read a drop cap (a single large letter) and join it to the first word of the line beside it, whose
     top it shares: "O" + "NCE UPON" -> "ONCE UPON". True when attached."""
     import numpy as np
     from PIL import Image
     x, y, w, h = box
+    # (the line's first word: OCR's box for the line can take in the cap's place without its letter)
+    def beside(l):
+        wx = l["words"][0]["box"][0]
+        if -0.3 * h <= wx - (x + w) <= 0.6 * h:
+            return True
+        # or over the cap's place, its first word a lower-case fragment ("deas" where "I" stands)
+        return x - 0.3 * h <= wx < x + w and bool(re.match(r"^[a-z]{2,}", l["words"][0].get("text") or ""))
     right = [l for l in ocr.get("lines", []) if l.get("box") and l.get("words")
-             and -0.3 * h <= l["box"][0] - (x + w) <= 0.6 * h and abs(l["box"][1] - y) <= 0.35 * h]
+             and beside(l) and abs(l["box"][1] - y) <= 0.35 * h]
     if not right:
         return False
     line = min(right, key=lambda l: l["box"][1])
     lh = line["box"][3]
-    if any(o is not line and o.get("box") and 0 < line["box"][1] - o["box"][1] <= 1.6 * lh
+    if any(o is not line and o.get("box") and 0 < line["box"][1] - o["box"][1] <= 1.3 * lh
            and o["box"][0] < line["box"][0] + line["box"][2] and line["box"][0] < o["box"][0] + o["box"][2]
            for o in ocr.get("lines", [])):
         return False            # not a paragraph's first line: the lower half of a drop cap already read
@@ -1272,10 +1434,31 @@ def _attach_drop_cap(ocr: dict, crop, td, tag, box, got) -> bool:
             if hh >= 3 * ww and m.mean() > 0.6:
                 letter = "I"
             elif 0.8 <= hh / max(1, ww) <= 1.25 and not m[hh // 3:hh - hh // 3, ww // 3:ww - ww // 3].any() \
-                    and m[hh // 2].sum() >= 2 and m[:, ww // 2].sum() >= 2 and m[0].any() and m[-1].any():
+                    and m[hh // 2].sum() >= 2 and m[:, ww // 2].sum() >= 2 and m[0].any() and m[-1].any() \
+                    and m[hh // 2, :max(1, ww // 4)].any() and m[hh // 2, -max(1, ww // 4):].any() \
+                    and m[:max(1, hh // 4), ww // 2].any() and m[-max(1, hh // 4):, ww // 2].any():
                 letter = "O"
     first = line["words"][0]
-    if not letter or not re.match(r"^[A-Z]", first.get("text") or ""):
+    ft = first.get("text") or ""
+    lower = re.match(r"^([a-z]+)", ft) or re.match(r"^([A-Z]{2,})(?![a-z])", ft)
+    if letter and lower and not known_word(letter + lower.group(1).lower()) and \
+            any(known_word(c + lower.group(1).lower()) for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"):
+        letter = None               # a reading that makes no word where another letter would: decide below
+    if not letter and lower and not known_word(lower.group(1)):
+        # OCR can't read one large letter on its own: the letters that make the line's first word a word
+        # ("deas": I; "ong": L, S, G, T ...), told apart by shape. The cap ends where the line's text begins.
+        fits = [c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if known_word(c + lower.group(1).lower())]
+        if len(fits) == 1:
+            letter = fits[0]
+        elif fits:
+            # (the cap alone: the crop stops short of the line's first word)
+            px = (crop.shape[1] - 12) / max(1e-6, w)
+            cut = int(6 + (first["box"][0] - x) * px - 2)
+            letter = cap_by_shape(crop[:, :cut] if 4 < cut < crop.shape[1] else crop, fits)
+    # the rest of the word in capitals ("O" + "NCE UPON"), or in lower case when the two make a word
+    # ("I" + "deas", "S" + "ix", "L" + "ong"; a word on its own already, "he" for "The", is not enough)
+    if not letter or not (re.match(r"^[A-Z]", ft) or (lower and known_word(letter + lower.group(1).lower()) and
+                                                       not known_word(lower.group(1)))):
         return False
     first["text"] = letter + first["text"]
     fx = min(first["box"][0], x)
@@ -1353,10 +1536,31 @@ def recover_missed_lines(ocr: dict, image_path, labels: set | None = None,
             pad = 6
             cy0, cx0 = max(0, y0 - pad), max(0, x0 - pad)
             got = _read_band(clean[cy0:y1 + pad, cx0:x1 + pad], td, f"l{y0}")
-            if short and (y1 - y0) >= 1.8 * med_h * sy and (x1 - x0) <= 3.2 * med_h * sx:
+            cap_y0, cap_y1, cap_x1, cap_src = y0, y1, x1, clean
+            if short and (y1 - y0) < 1.8 * med_h * sy and (x1 - x0) <= 3.2 * med_h * sx:
+                # part of a drop cap whose rest the lines' boxes cover: how far its ink runs up and down in
+                # the page itself, and how far right (an L's foot) short of the text beside it
+                reach = int(4 * med_h * sy)
+                col = (g[max(0, y0 - reach):min(g.shape[0], y1 + reach), x0:x1] < 140).any(axis=1)
+                base = y0 - max(0, y0 - reach)
+                top, bot = base, base + (y1 - y0)
+                while top > 0 and col[top - 1]:
+                    top -= 1
+                while bot < len(col) and col[bot]:
+                    bot += 1
+                ty0, ty1 = max(0, y0 - reach) + top, max(0, y0 - reach) + bot
+                if ty1 - ty0 >= 1.8 * med_h * sy:
+                    # (to the right, up to the first blank column: the line's text starts after a gap)
+                    xr = x1
+                    while xr < min(g.shape[1], x1 + int(1.5 * med_h * sx)) and (g[ty0:ty1, xr] < 140).any():
+                        xr += 1
+                    cap_y0, cap_y1, cap_x1, cap_src = ty0, ty1, xr, g
+            if short and (cap_y1 - cap_y0) >= 1.8 * med_h * sy and (cap_x1 - x0) <= 3.2 * med_h * sx:
                 # a drop cap: one large letter beside the first lines of a paragraph ("O" + "NCE UPON")
-                if _attach_drop_cap(ocr, clean[cy0:y1 + pad, cx0:x1 + pad], td, f"d{y0}",
-                                    [x0 / sx, y0 / sy, (x1 - x0) / sx, (y1 - y0) / sy], got):
+                dy0 = max(0, cap_y0 - pad)
+                if _attach_drop_cap(ocr, cap_src[dy0:cap_y1 + pad, cx0:cap_x1 + pad], td, f"d{y0}",
+                                    [x0 / sx, cap_y0 / sy, (cap_x1 - x0) / sx, (cap_y1 - cap_y0) / sy],
+                                    got if cap_src is clean else []):
                     added += 1
                     continue
             if not got:

@@ -735,6 +735,9 @@ class Pipeline:
         st["merged_lines_split"] = sum(ocrfix.split_merged_lines(d, self.absp(e.get("ocr_image") or e["image"]),
                                                                  book_line[0] if book_line else None)
                                        for e, d in zip(todo, datas))
+        # a line OCR marked as unreadable in places (¿ for lost curly quotes): read again on its own
+        st["marked_lines_reread"] = sum(ocrfix.reread_marked_lines(d, self.absp(e.get("ocr_image") or e["image"]))
+                                        for e, d in zip(todo, datas))
         # one printed line read twice (OCR's own reading and our re-read), one of them garbled
         st["reread_duplicates_dropped"] = sum(ocrfix.drop_reread_duplicates(d) for d in datas)
         # whole lines OCR skipped (re-read from the band of ink no OCR line covers)
