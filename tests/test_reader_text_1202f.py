@@ -100,3 +100,70 @@ class TableTextKept(unittest.TestCase):
                 moved = ocrfix.separate_figure_text(ocr, ["[book text removed]"], f)
         self.assertEqual(moved, 1)
         self.assertEqual([l["text"] for l in ocr["lines"]], ["[book text removed]"])
+
+
+class ReconcileLines(unittest.TestCase):
+    """12-02 night: each line set to the reader's words for it, prose measured at about 0.01% wrong."""
+
+    def test_garbled_quotes_line(self):
+        ocr = {"lines": [line("the words were", 100), line('"considerat!," "appreciat ," and kind', 140),
+                         line("said the report", 180)]}
+        F = ocrfix
+        F.correct_from_reader_text(ocr, ["the words were “considerate,” “appreciate,” and kind said the report"])
+        F.reconcile_lines(ocr, ["the words were “considerate,” “appreciate,” and kind said the report"])
+        self.assertEqual(ocr["lines"][1]["text"], "“considerate,” “appreciate,” and kind")
+
+    def test_page_start_word(self):
+        ocr = {"lines": [line("Thiked [book text removed] the pass", 100), line("and the sun dropped", 140)]}
+        rt = ["[book text removed] the pass and the sun dropped"]
+        ocrfix.correct_from_reader_text(ocr, rt)
+        ocrfix.reconcile_lines(ocr, rt)
+        self.assertEqual(ocr["lines"][0]["text"], "[book text removed] the pass")
+
+    def test_neighbouring_lines_words_stay_put(self):
+        ocr = {"lines": [line("• High Output Management, by Andrew Grove", 100),
+                         line("• [book text removed], by Tedlow", 140)]}
+        rt = ["• [book text removed] , by Richard S. Tedlow"]
+        ocrfix.correct_from_reader_text(ocr, rt)
+        ocrfix.reconcile_lines(ocr, rt)
+        self.assertTrue(ocr["lines"][1]["text"].startswith("• Andy Grove"))
+        self.assertNotIn("High Output", ocr["lines"][1]["text"])
+
+    def test_hyphen_break_kept_and_note_number_left_off(self):
+        ocr = {"lines": [line("we found the spread-", 100), line("sheet. and more text here", 140)]}
+        rt = ["we found the spreadsheet.26 and more text here"]
+        ocrfix.correct_from_reader_text(ocr, rt)
+        ocrfix.reconcile_lines(ocr, rt)
+        self.assertEqual(ocr["lines"][0]["text"], "we found the spread-")
+        self.assertNotIn("26", ocr["lines"][1]["text"])
+
+    def test_spaced_ellipsis_not_added(self):
+        ocr = {"lines": [line("[book text removed] in", 100), line("the praying life now", 140)]}
+        rt = ["[book text removed] in the praying life now"]
+        ocrfix.correct_from_reader_text(ocr, rt)
+        ocrfix.reconcile_lines(ocr, rt)
+        self.assertEqual(ocr["lines"][1]["text"], "the praying life now")
+
+
+class WordsStayInPlace(unittest.TestCase):
+    """12-02 night rebuild: Book 04 and Book 02 failed PDF checks after line correction."""
+
+    def test_spaced_word_is_split_into_its_own_boxes(self):
+        ln = {"text": "x", "box": [100, 100, 400, 30], "words": [{"text": "I later", "box": [100, 100, 70, 30]}]}
+        ocrfix.split_spaced_words(ln)
+        self.assertEqual([w["text"] for w in ln["words"]], ["I", "later"])
+        self.assertLess(ln["words"][0]["box"][2], ln["words"][1]["box"][2])
+
+    def test_reader_word_that_does_not_fit_is_not_put_in_the_box(self):
+        ocr = {"lines": [line("see the site http://www.theologyweb.com/cam", 100), line("pus/showthread and more words", 140)]}
+        rt = ["see the site [book text removed]=4321 and more words"]
+        ocrfix.correct_from_reader_text(ocr, rt)
+        ocrfix.reconcile_lines(ocr, rt)
+        self.assertEqual(ocr["lines"][0]["words"][-1]["text"], "http://www.theologyweb.com/cam")
+
+    def test_text_that_says_something_else_does_not_overwrite_the_words(self):
+        ln = line("[book text removed]", 140)
+        ln["text"] = "[book text removed]"         # a slip of an earlier step, same word count
+        ocr = {"lines": [ln]}
+        ocrfix.correct_from_reader_text(ocr, ["[book text removed]"])
+        self.assertEqual(ocr["lines"][0]["text"], "[book text removed]")

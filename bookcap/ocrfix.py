@@ -2278,6 +2278,18 @@ def correct_from_reader_text(ocr: dict, page_text) -> list[dict]:
         return []
     texts = page_text if isinstance(page_text, list) else [page_text]
     B = [w for s in texts for w in _rt_tokens(str(s))]
+    # the line's text and its words say the same first: repairs made to the text (quotes, glyphs) go into
+    # the words, which the PDF's text layer is drawn from; the reader's text then has the last word
+    for line in ocr.get("lines", []):
+        toks = _rt_tokens(line.get("text", ""))
+        if line.get("words") and len(line["words"]) == len(toks):
+            # (small edits only, word by word: a text that says something else altogether is a slip of an
+            # earlier step, and the words, which sit where the page prints them, are kept)
+            if all(w.get("text", "") == t or _rt_lev(_rt_style(w.get("text", "")), _rt_style(t)) <= 2
+                   for w, t in zip(line["words"], toks)):
+                for w, t in zip(line["words"], toks):
+                    w["text"] = t
+    start_words = {id(l): [w.get("text", "") for w in l.get("words") or []] for l in ocr.get("lines", [])}
     slots = []                            # (line, word index or None, token index in the line's text)
     A = []
     for line in ocr.get("lines", []):
@@ -2331,7 +2343,8 @@ def correct_from_reader_text(ocr: dict, page_text) -> list[dict]:
                     else:
                         pairs.append((ai, y))
                 continue
-            if after and letters(A[a0:a1]) != letters(B[b0:b1]) and not any(re.search(r"[-\u00ad]$", t) for t in A[a0:a1]) \
+            same_line = slots[a0][0] is slots[a1 - 1][0]      # (never joined across a line break)
+            if after and same_line and letters(A[a0:a1]) != letters(B[b0:b1]) and not any(re.search(r"[-\u00ad]$", t) for t in A[a0:a1]) \
                     and (difflib.SequenceMatcher(None, _rt_style(ja), _rt_style(jb.replace(" ", ""))).ratio() >= 0.75
                          or _rt_lev(letters(A[a0:a1]), letters(B[b0:b1])) <= 2):   # ("Hater" / "I later")
                 blocks.append((a0, a1, B[b0:b1]))   # OCR split or joined words wrongly ("okayiDe" / "okay.\u201d De")
@@ -2410,9 +2423,271 @@ def correct_from_reader_text(ocr: dict, page_text) -> list[dict]:
     for line in ocr.get("lines", []):
         if line.get("words") and any(w.get("text") == "" for w in line["words"]):
             line["words"] = [w for w in line["words"] if w.get("text") != ""]
+            split_spaced_words(line)
+            if id(line) in touched:
+                relay_words(line)
             line["text"] = " ".join(w.get("text", "") for w in line["words"])
             continue
-        if id(line) in touched and line.get("words"):
-            line["text"] = " ".join(w.get("text", "") for w in line["words"])
-            line.setdefault("repairs", []).append({"kind": "reader_text"})
+        if line.get("words"):
+            split_spaced_words(line)
+            was, now = start_words.get(id(line), []), [w.get("text", "") for w in line["words"]]
+            changed_n = sum(1 for a_, b_ in zip(was, now) if a_ != b_)
+            if id(line) in touched and (len(was) != len(now) or (changed_n >= 2 and changed_n > 0.3 * len(now))):
+                relay_words(line)         # mostly other words now: OCR's boxes were sized for those
+            joined = " ".join(w.get("text", "") for w in line["words"])
+            if joined != line.get("text"):
+                line["text"] = joined
+                if id(line) in touched:
+                    line.setdefault("repairs", []).append({"kind": "reader_text"})
     return made
+
+
+def _rt_benign(x: str, y: str) -> bool:
+    """OCR's word and the reader's differ only in what the page prints otherwise: capitals (small caps,
+    "SOCIAL" / "social"), a note number the page sets apart ("event." / "event.79", "world." /
+    "world.V"), or quote style."""
+    cx, cy = _rt_core(_rt_style(x)), _rt_core(_rt_style(y))
+    if cx.lower() == cy.lower():
+        return True
+    strip = lambda t: re.sub(r"(?:\d+|[IVXivx]+)$", "", re.sub(r"[\W_]+$", "", t))
+    if cx and strip(cy) and (strip(cy) == cx or strip(cy) == strip(cx)) and cy != cx:
+        return bool(re.search(r"(\d+|[IVXivx]+)$", cy)) and len(cy) > len(cx)
+    return False
+
+
+def split_spaced_words(line: dict) -> int:
+    """A word box that now holds several words (a correction put "I later" where OCR read "Hater", or a
+    skipped word beside its neighbour) becomes one box per word, the box shared out by letter count, so
+    each word is drawn where the page shows it. Returns the number of boxes split."""
+    out, n = [], 0
+    for w in line.get("words") or []:
+        parts = (w.get("text") or "").split()
+        if len(parts) <= 1 or not w.get("box"):
+            out.append(w)
+            continue
+        x, y, bw, bh = w["box"]
+        total = sum(len(p_) for p_ in parts) + (len(parts) - 1)
+        at = x
+        for k, p_ in enumerate(parts):
+            width = bw * len(p_) / max(1, total)
+            out.append({**{kk: vv for kk, vv in w.items() if kk not in ("text", "box")}, "text": p_, "box": [at, y, width, bh]})
+            at += width + bw / max(1, total)
+        n += 1
+    if n:
+        line["words"] = out
+    return n
+
+
+def relay_words(line: dict) -> None:
+    """The line's word boxes laid out afresh across the line, each as wide as its share of the letters
+    (a line whose words were mostly replaced: OCR's boxes were for other words)."""
+    ws = [w for w in line.get("words") or [] if w.get("box")]
+    if not ws:
+        return
+    x0 = min(w["box"][0] for w in ws)
+    x1 = max(w["box"][0] + w["box"][2] for w in ws)
+    y, h = line["box"][1], line["box"][3]
+    total = sum(len(w.get("text", "")) for w in ws) + (len(ws) - 1)
+    unit = (x1 - x0) / max(1, total)
+    at = x0
+    for w in ws:
+        width = unit * len(w.get("text", ""))
+        w["box"] = [at, y, width, h]
+        at += width + unit
+
+
+def reconcile_lines(ocr: dict, page_text) -> list[dict]:
+    """Each OCR line of the page's text set to the reader's own words for it (Apple Books captures): the
+    reader's text is aligned to OCR's in order, a line's share of it is what lies between the last word
+    matched on the lines before and the first matched on the lines after, and the line takes it where
+    the two agree well enough (half its words matched, or, for a line OCR garbled whole, a line between
+    two matched lines of about the same length). A word broken at the line's end keeps its break; a note
+    number, small capitals and quote style stay as the page prints them; picture placeholders are
+    skipped. Boxes are kept: the reader's words go into OCR's words in order. Returns the lines changed."""
+    import difflib
+    if not page_text:
+        return []
+    texts = page_text if isinstance(page_text, list) else [page_text]
+    B = [w for s in texts for w in _rt_tokens(str(s)) if w not in ("Image", "￼")]
+    lines = [l for l in ocr.get("lines", []) if l.get("words") and len(l["words"]) == len(_rt_tokens(l.get("text", "")))]
+    if not lines or not B:
+        return []
+    A, owner = [], []
+    for li, l in enumerate(lines):
+        for w in l["words"]:
+            A.append(w.get("text", ""))
+            owner.append(li)
+    sm = difflib.SequenceMatcher(None, [_rt_style(a) for a in A], [_rt_style(b) for b in B], autojunk=False)
+    amap = [None] * len(A)
+    only_ocr = [False] * len(A)           # words on the page the reader's text doesn't have (a running head)
+    for op, a0, a1, b0, b1 in sm.get_opcodes():
+        if op == "equal":
+            for d in range(a1 - a0):
+                amap[a0 + d] = b0 + d
+        elif op == "delete":
+            for d in range(a1 - a0):
+                only_ocr[a0 + d] = True
+    hs = sorted(l["box"][3] for l in lines if l.get("box"))
+    med_h = hs[len(hs) // 2] if hs else 0
+    starts = []
+    k = 0
+    for li, l in enumerate(lines):
+        starts.append(k)
+        k += len(l["words"])
+    starts.append(len(A))
+    first = [next((amap[j] for j in range(starts[li], starts[li + 1]) if amap[j] is not None), None) for li in range(len(lines))]
+    last = [next((amap[j] for j in range(starts[li + 1] - 1, starts[li] - 1, -1) if amap[j] is not None), None) for li in range(len(lines))]
+    changed = []
+    for li, l in enumerate(lines):
+        n = len(l["words"])
+        anch = sum(1 for j in range(starts[li], starts[li + 1]) if amap[j] is not None)
+        prev = next((last[q] for q in range(li - 1, -1, -1) if last[q] is not None), None)
+        nxt = next((first[q] for q in range(li + 1, len(lines)) if first[q] is not None), None)
+        # (with nothing matched before the line, its share reaches back as many words as it has before its
+        # first match: "Thiked the entire ..." / "I hiked the entire ..."; likewise after its last)
+        lead = next((j - starts[li] for j in range(starts[li], starts[li + 1]) if amap[j] is not None), 0)
+        trail = next((starts[li + 1] - 1 - j for j in range(starts[li + 1] - 1, starts[li] - 1, -1) if amap[j] is not None), 0)
+        letters_of = lambda ts: re.sub(r"[^\w]", "", "".join(ts)).lower()
+
+        def reach(fixed, ocr_part, back):
+            # how far the share reaches past the line's last match: the reader's words whose letters best
+            # match what OCR read there ("Thiked" / "I" "hiked"), at most two words more
+            if not ocr_part:
+                return fixed
+            want = letters_of(ocr_part)
+            best = None
+            for extra in range(0, 3):
+                k_ = len(ocr_part) + extra
+                cand = B[max(0, fixed - k_):fixed] if back else B[fixed:fixed + k_]
+                cost = (_rt_lev(want, letters_of(cand)) if abs(len(want) - len(letters_of(cand))) <= 2 else 9,
+                        abs(len(want) - len(letters_of(cand))))
+                if best is None or cost < best[0]:
+                    best = (cost, k_)
+            k_ = best[1] if best[0][0] <= 2 else len(ocr_part)
+            return max(0, fixed - k_) if back else min(len(B), fixed + k_)
+        lo = (prev + 1) if prev is not None else (
+            reach(first[li], [A[j] for j in range(starts[li], starts[li] + lead)], True) if first[li] is not None else None)
+        hi = nxt if nxt is not None else (
+            reach(last[li] + 1, [A[j] for j in range(starts[li + 1] - trail, starts[li + 1])], False) if last[li] is not None else None)
+        if lo is None or hi is None or hi <= lo:
+            continue
+        if anch:
+            # the line's own matched words bound its share on their side when no neighbour does
+            lo = min(lo, first[li])
+            hi = max(hi, last[li] + 1)
+        span = B[lo:hi]
+        words = [w.get("text", "") for w in l["words"]]
+        # a word broken at the end of the line before, or of this line, keeps OCR's part of it
+        head_fix = None
+        if li > 0 and re.search(r"[-­]$", lines[li - 1]["words"][-1].get("text", "")) and span and amap[starts[li]] is None:
+            # the rest of a word broken at the line before ("quently" of "frequently"): its spelling from
+            # the reader's word, after the part on the line before
+            whole, part = span[0], lines[li - 1]["words"][-1].get("text", "")[:-1]
+            rest = whole[len(part):] if len(whole) > len(part) else ""
+            first_w = l["words"][0].get("text", "")
+            if rest and rest != first_w and _rt_lev(rest.lower(), first_w.lower()) <= 1:
+                head_fix = rest
+            span = span[1:]
+            words_from = 1
+        else:
+            words_from = 0
+        words_to = n
+        tail_fix = None
+        if re.search(r"[-­]$", words[-1]) and amap[starts[li + 1] - 1] is None and span:
+            # the reader's whole word for OCR's first part ("tre-" / "frequently"): the part is corrected
+            # to the reader's spelling, the break kept
+            whole, frag = span[-1], words[-1][:-1]
+            cut = len(frag)
+            if len(whole) > cut and _rt_lev(frag.lower(), whole[:cut].lower()) <= 1 and whole[:cut] != frag:
+                tail_fix = whole[:cut] + "-"
+            span = span[:-1]
+            words_to = n - 1
+        body = words[words_from:words_to]
+        if head_fix or tail_fix:
+            before = l.get("text", "")
+            if head_fix:
+                l["words"][0]["text"] = head_fix
+            if tail_fix:
+                l["words"][-1]["text"] = tail_fix
+            l["text"] = " ".join(w.get("text", "") for w in l["words"])
+            changed.append({"from": before, "to": l["text"]})
+        if not body or not span:
+            continue
+        # a word OCR read without its line-end hyphen ("park" / next line "ing lot"): the reader's whole
+        # word is not taken for it, or the line after would repeat its end
+        if li + 1 < len(lines) and amap[starts[li + 1] - 1] is None and span:
+            nxt_first = _rt_core(lines[li + 1]["words"][0].get("text", "")).lower()
+            last_b, last_a = _rt_core(span[-1]).lower(), _rt_core(body[-1]).lower()
+            if last_a and nxt_first and last_b.startswith(last_a) and len(last_a) < len(last_b) and \
+                    last_b[len(last_a):].startswith(nxt_first[:3]):
+                span = span[:-1]
+                body = body[:-1]
+                words_to -= 1
+                if not body or not span:
+                    continue
+        own = n - sum(1 for j in range(starts[li], starts[li + 1]) if only_ocr[j])
+        ok = anch >= 1 and anch >= 0.5 * own and 0.5 <= len(span) / max(1, len(body)) <= 2
+        if not ok and anch == 0 and prev is not None and nxt is not None:
+            # a line OCR garbled whole (a script face, a dedication; a drop cap's lines read as one tall
+            # line), between two matched lines: about as long as the printed lines it covers
+            rows = max(1, round(l["box"][3] / med_h)) if med_h and l.get("box") else 1
+            ca, cb = sum(len(x) for x in body), sum(len(x) for x in span)
+            ok = 0.7 <= cb / max(1, ca) <= 1.4 * rows and len(span) <= (2 * len(body) + 2) * rows
+        if not ok:
+            continue
+        sm2 = difflib.SequenceMatcher(None, [_rt_style(a) for a in body], [_rt_style(b) for b in span], autojunk=False)
+        new = list(body)
+        did = False
+        for op, a0, a1, b0, b1 in sm2.get_opcodes():
+            if op == "equal" or op == "delete":
+                continue
+            if op == "insert":
+                # only between two of the line's words, and only words: at the line's ends they may be the
+                # neighbouring line's, and dots spaced out (". . .") are OCR's "..." already
+                t = " ".join(span[b0:b1])
+                if 0 < a0 < len(body) and re.search(r"[^\W_]", t):
+                    new[a0 - 1] = new[a0 - 1] + " " + t
+                    did = True
+                continue
+            seg_a, seg_b = body[a0:a1], span[b0:b1]
+            # (at the line's ends, no more words than OCR read there, unless the line on that side ends or
+            # starts on a matched word, so the words between can only be this line's: "Thiked" / "I hiked")
+            open_start = a0 == 0 and words_from == 0 and not (li == 0 or amap[starts[li] - 1] is not None)
+            open_end = a1 == len(body) and words_to == n and not (li + 1 >= len(lines) or amap[starts[li + 1]] is not None)
+            if (open_start or open_end) and len(seg_b) > len(seg_a):
+                if len(seg_a) == 0:
+                    continue
+                seg_b = seg_b[-len(seg_a):] if open_start and not open_end else seg_b[:len(seg_a)]
+            if not re.search(r"[^\W_]", " ".join(seg_b)):
+                continue
+            if len(seg_a) == len(seg_b) and all(_rt_benign(x, y) for x, y in zip(seg_a, seg_b)):
+                continue
+            # (only what fits where OCR read: about as long, so the word is drawn in its own place; a web
+            # address that runs on to the next line is not put into its first part's box)
+            la, lb = sum(len(_rt_core(x)) for x in seg_a), sum(len(_rt_core(y)) for y in seg_b)
+            if not (0.6 <= lb / max(1, la) <= 1.6) and not (la <= 3 and lb <= 6):
+                continue
+            if len(seg_a) == len(seg_b):
+                repl = [y if not _rt_benign(x, y) else x for x, y in zip(seg_a, seg_b)]
+            else:
+                m = len(seg_a)
+                repl = seg_b[:m - 1] + [" ".join(seg_b[m - 1:])] if len(seg_b) >= m else seg_b + [""] * (m - len(seg_b))
+            new[a0:a1] = repl
+            did = True
+        if not did:
+            continue
+        before = l.get("text", "")
+        old_words = [w.get("text", "") for w in l["words"]]
+        for d, t in enumerate(new):
+            l["words"][words_from + d]["text"] = t
+        l["words"] = [w for w in l["words"] if w.get("text") != ""]
+        split_spaced_words(l)
+        now = [w.get("text", "") for w in l["words"]]
+        changed_n = sum(1 for a_, b_ in zip(old_words, now) if a_ != b_)
+        if len(now) != len(old_words) or (changed_n >= 2 and changed_n > 0.3 * len(now)):
+            relay_words(l)                # mostly other words now: OCR's boxes were sized for those
+        l["text"] = " ".join(w.get("text", "") for w in l["words"])
+        if l["text"] != before:
+            l.setdefault("repairs", []).append({"kind": "reader_line"})
+            changed.append({"from": before, "to": l["text"]})
+    return changed
