@@ -143,3 +143,27 @@ class ReconcileLines(unittest.TestCase):
         ocrfix.correct_from_reader_text(ocr, rt)
         ocrfix.reconcile_lines(ocr, rt)
         self.assertEqual(ocr["lines"][1]["text"], "the praying life now")
+
+
+class WordsStayInPlace(unittest.TestCase):
+    """12-02 night rebuild: Book 04 and Book 02 failed PDF checks after line correction."""
+
+    def test_spaced_word_is_split_into_its_own_boxes(self):
+        ln = {"text": "x", "box": [100, 100, 400, 30], "words": [{"text": "I later", "box": [100, 100, 70, 30]}]}
+        ocrfix.split_spaced_words(ln)
+        self.assertEqual([w["text"] for w in ln["words"]], ["I", "later"])
+        self.assertLess(ln["words"][0]["box"][2], ln["words"][1]["box"][2])
+
+    def test_reader_word_that_does_not_fit_is_not_put_in_the_box(self):
+        ocr = {"lines": [line("see the site http://www.theologyweb.com/cam", 100), line("pus/showthread and more words", 140)]}
+        rt = ["see the site [book text removed]=4321 and more words"]
+        ocrfix.correct_from_reader_text(ocr, rt)
+        ocrfix.reconcile_lines(ocr, rt)
+        self.assertEqual(ocr["lines"][0]["words"][-1]["text"], "http://www.theologyweb.com/cam")
+
+    def test_text_that_says_something_else_does_not_overwrite_the_words(self):
+        ln = line("[book text removed]", 140)
+        ln["text"] = "[book text removed]"         # a slip of an earlier step, same word count
+        ocr = {"lines": [ln]}
+        ocrfix.correct_from_reader_text(ocr, ["[book text removed]"])
+        self.assertEqual(ocr["lines"][0]["text"], "[book text removed]")

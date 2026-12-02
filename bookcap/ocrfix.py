@@ -2283,8 +2283,13 @@ def correct_from_reader_text(ocr: dict, page_text) -> list[dict]:
     for line in ocr.get("lines", []):
         toks = _rt_tokens(line.get("text", ""))
         if line.get("words") and len(line["words"]) == len(toks):
-            for w, t in zip(line["words"], toks):
-                w["text"] = t
+            # (small edits only, word by word: a text that says something else altogether is a slip of an
+            # earlier step, and the words, which sit where the page prints them, are kept)
+            if all(w.get("text", "") == t or _rt_lev(_rt_style(w.get("text", "")), _rt_style(t)) <= 2
+                   for w, t in zip(line["words"], toks)):
+                for w, t in zip(line["words"], toks):
+                    w["text"] = t
+    start_words = {id(l): [w.get("text", "") for w in l.get("words") or []] for l in ocr.get("lines", [])}
     slots = []                            # (line, word index or None, token index in the line's text)
     A = []
     for line in ocr.get("lines", []):
@@ -2338,7 +2343,8 @@ def correct_from_reader_text(ocr: dict, page_text) -> list[dict]:
                     else:
                         pairs.append((ai, y))
                 continue
-            if after and letters(A[a0:a1]) != letters(B[b0:b1]) and not any(re.search(r"[-\u00ad]$", t) for t in A[a0:a1]) \
+            same_line = slots[a0][0] is slots[a1 - 1][0]      # (never joined across a line break)
+            if after and same_line and letters(A[a0:a1]) != letters(B[b0:b1]) and not any(re.search(r"[-\u00ad]$", t) for t in A[a0:a1]) \
                     and (difflib.SequenceMatcher(None, _rt_style(ja), _rt_style(jb.replace(" ", ""))).ratio() >= 0.75
                          or _rt_lev(letters(A[a0:a1]), letters(B[b0:b1])) <= 2):   # ("Hater" / "I later")
                 blocks.append((a0, a1, B[b0:b1]))   # OCR split or joined words wrongly ("okayiDe" / "okay.\u201d De")
@@ -2417,9 +2423,17 @@ def correct_from_reader_text(ocr: dict, page_text) -> list[dict]:
     for line in ocr.get("lines", []):
         if line.get("words") and any(w.get("text") == "" for w in line["words"]):
             line["words"] = [w for w in line["words"] if w.get("text") != ""]
+            split_spaced_words(line)
+            if id(line) in touched:
+                relay_words(line)
             line["text"] = " ".join(w.get("text", "") for w in line["words"])
             continue
         if line.get("words"):
+            split_spaced_words(line)
+            was, now = start_words.get(id(line), []), [w.get("text", "") for w in line["words"]]
+            changed_n = sum(1 for a_, b_ in zip(was, now) if a_ != b_)
+            if id(line) in touched and (len(was) != len(now) or (changed_n >= 2 and changed_n > 0.3 * len(now))):
+                relay_words(line)         # mostly other words now: OCR's boxes were sized for those
             joined = " ".join(w.get("text", "") for w in line["words"])
             if joined != line.get("text"):
                 line["text"] = joined
@@ -2439,6 +2453,47 @@ def _rt_benign(x: str, y: str) -> bool:
     if cx and strip(cy) and (strip(cy) == cx or strip(cy) == strip(cx)) and cy != cx:
         return bool(re.search(r"(\d+|[IVXivx]+)$", cy)) and len(cy) > len(cx)
     return False
+
+
+def split_spaced_words(line: dict) -> int:
+    """A word box that now holds several words (a correction put "I later" where OCR read "Hater", or a
+    skipped word beside its neighbour) becomes one box per word, the box shared out by letter count, so
+    each word is drawn where the page shows it. Returns the number of boxes split."""
+    out, n = [], 0
+    for w in line.get("words") or []:
+        parts = (w.get("text") or "").split()
+        if len(parts) <= 1 or not w.get("box"):
+            out.append(w)
+            continue
+        x, y, bw, bh = w["box"]
+        total = sum(len(p_) for p_ in parts) + (len(parts) - 1)
+        at = x
+        for k, p_ in enumerate(parts):
+            width = bw * len(p_) / max(1, total)
+            out.append({**{kk: vv for kk, vv in w.items() if kk not in ("text", "box")}, "text": p_, "box": [at, y, width, bh]})
+            at += width + bw / max(1, total)
+        n += 1
+    if n:
+        line["words"] = out
+    return n
+
+
+def relay_words(line: dict) -> None:
+    """The line's word boxes laid out afresh across the line, each as wide as its share of the letters
+    (a line whose words were mostly replaced: OCR's boxes were for other words)."""
+    ws = [w for w in line.get("words") or [] if w.get("box")]
+    if not ws:
+        return
+    x0 = min(w["box"][0] for w in ws)
+    x1 = max(w["box"][0] + w["box"][2] for w in ws)
+    y, h = line["box"][1], line["box"][3]
+    total = sum(len(w.get("text", "")) for w in ws) + (len(ws) - 1)
+    unit = (x1 - x0) / max(1, total)
+    at = x0
+    for w in ws:
+        width = unit * len(w.get("text", ""))
+        w["box"] = [at, y, width, h]
+        at += width + unit
 
 
 def reconcile_lines(ocr: dict, page_text) -> list[dict]:
@@ -2607,6 +2662,11 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
                 continue
             if len(seg_a) == len(seg_b) and all(_rt_benign(x, y) for x, y in zip(seg_a, seg_b)):
                 continue
+            # (only what fits where OCR read: about as long, so the word is drawn in its own place; a web
+            # address that runs on to the next line is not put into its first part's box)
+            la, lb = sum(len(_rt_core(x)) for x in seg_a), sum(len(_rt_core(y)) for y in seg_b)
+            if not (0.6 <= lb / max(1, la) <= 1.6) and not (la <= 3 and lb <= 6):
+                continue
             if len(seg_a) == len(seg_b):
                 repl = [y if not _rt_benign(x, y) else x for x, y in zip(seg_a, seg_b)]
             else:
@@ -2617,9 +2677,15 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
         if not did:
             continue
         before = l.get("text", "")
+        old_words = [w.get("text", "") for w in l["words"]]
         for d, t in enumerate(new):
             l["words"][words_from + d]["text"] = t
         l["words"] = [w for w in l["words"] if w.get("text") != ""]
+        split_spaced_words(l)
+        now = [w.get("text", "") for w in l["words"]]
+        changed_n = sum(1 for a_, b_ in zip(old_words, now) if a_ != b_)
+        if len(now) != len(old_words) or (changed_n >= 2 and changed_n > 0.3 * len(now)):
+            relay_words(l)                # mostly other words now: OCR's boxes were sized for those
         l["text"] = " ".join(w.get("text", "") for w in l["words"])
         if l["text"] != before:
             l.setdefault("repairs", []).append({"kind": "reader_line"})
