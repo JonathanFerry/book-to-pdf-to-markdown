@@ -748,6 +748,18 @@ class Pipeline:
             unread += u
             if a:
                 missed_pages.append(e["index"])
+        # a recovered band can be two printed lines read as one (a drop cap and the line under it, which
+        # OCR skipped together: Book 05 p. 271 "Longeme no sough London"); split it, then read
+        # again what is still uncovered (the drop cap itself)
+        again = [k for k, e in enumerate(todo) if e["index"] in missed_pages]
+        for k in again:
+            img_k = self.absp(todo[k].get("ocr_image") or todo[k]["image"])
+            if ocrfix.split_merged_lines(datas[k], img_k, book_line[0] if book_line else None):
+                st["merged_lines_split"] += 1
+                st["reread_duplicates_dropped"] += ocrfix.drop_reread_duplicates(datas[k])
+                a, u = ocrfix.recover_missed_lines(datas[k], img_k, labels, book_line)
+                missed += a
+                unread = max(0, unread - a) if a else unread
         st["missed_lines_recovered"] = missed
         st["missed_lines_pages"] = missed_pages
         # a line OCR marked as unreadable in places (¿ for lost curly quotes), whether OCR's own reading or
