@@ -401,6 +401,17 @@ def recover_standalone(ocr: dict, reader_text: list[str], image_path, native_bin
     return added
 
 
+class _Read(tuple):
+    """(text, box, words) from a band re-read, with OCR's own confidence for the line as `.confidence`."""
+    confidence = 0.5
+
+
+def _read(text, box, words, confidence) -> "_Read":
+    r = _Read((text, box, words))
+    r.confidence = float(confidence if confidence is not None else 0.5)
+    return r
+
+
 def _read_band(band, td, tag):
     """OCR one strip of a page (2-D grey array) on a white margin; Vision's latest model sometimes returns
     nothing for a line it would read at another size, or in pieces, so try those in turn. Returns
@@ -424,7 +435,8 @@ def _read_band(band, td, tag):
         except Exception:
             return []
         back = lambda b: [x_off + (b[0] - m) / scale, (b[1] - m) / scale, b[2] / scale, b[3] / scale]
-        return [(l["text"], back(l["box"]), [{"text": w["text"], "box": back(w["box"])} for w in l.get("words", [])])
+        return [_read(l["text"], back(l["box"]), [{"text": w["text"], "box": back(w["box"])} for w in l.get("words", [])],
+                      l.get("confidence"))
                 for l in got if len((l.get("text") or "").strip()) >= 2 or (l.get("text") or "").strip().isdigit()]
 
     for scale in (1, 2, 0.5, 0.75, 1.5):
@@ -460,7 +472,8 @@ def _read_band(band, td, tag):
             text = " ".join(t for t, _, _ in parts)
             x0 = min(b[0] for _, b, _ in parts); y0 = min(b[1] for _, b, _ in parts)
             x1 = max(b[0] + b[2] for _, b, _ in parts); y1 = max(b[1] + b[3] for _, b, _ in parts)
-            return [(text, [x0, y0, x1 - x0, y1 - y0], [w for _, _, ws in parts for w in ws])]
+            return [_read(text, [x0, y0, x1 - x0, y1 - y0], [w for _, _, ws in parts for w in ws],
+                          min(getattr(p_, "confidence", 0.5) for p_ in parts))]
     return []
 
 
@@ -742,7 +755,9 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
                     break
                 text, box, words = got[0]
                 to_page = lambda b, h0=h0: [(c0 + b[0]) / sx, (r0 + h0 + b[1]) / sy, b[2] / sx, b[3] / sy]
-                halves.append({"text": text, "box": to_page(box), "confidence": 0.5, "split_from_merged_line": True,
+                # (OCR's own confidence in the re-read half; 0.5 where it gave none)
+                conf = getattr(got[0], "confidence", 0.5)
+                halves.append({"text": text, "box": to_page(box), "confidence": conf, "split_from_merged_line": True,
                                "words": [{"text": wd["text"], "box": to_page(wd["box"])} for wd in words]})
             if len(halves) == 2 and sparse:
                 # (with no usual height of the page's own to go by, the re-read must read better than the
