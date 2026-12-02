@@ -290,6 +290,10 @@ _LOOKALIKE_SRC = "АВЕЗКМНОРСТУХаеорсухіІЗ"
 _LOOKALIKE = str.maketrans(_LOOKALIKE_SRC, "ABE3KMHOPCTYXaeopcyxiI3")
 
 
+# italic type adds look-alikes upright type doesn't have (italic u, n, m, k read as и, п, т, к)
+_ITALIC_LOOKALIKE = str.maketrans(_LOOKALIKE_SRC + "ипткИП", "ABE3KMHOPCTYXaeopcyxiI3unmkUN")
+
+
 def fix_lookalikes(ocr: dict) -> int:
     """OCR sometimes reads Latin capitals and digits as Cyrillic look-alikes ("З Мау 1905" for "3 May
     1905"), which breaks search. In a line that is otherwise Latin or digits, look-alike letters are
@@ -1366,7 +1370,18 @@ def recover_missed_lines(ocr: dict, image_path, labels: set | None = None,
             # its own: a chapter's display numeral, the "9)." that wrapped onto its own line
             num = lambda t: re.fullmatch(r"\(?\d{1,4}[a-z]?\)?[.,;:)]{0,2}", t.strip()) is not None
             entry = lambda t: listy and re.fullmatch(r"[A-Z][A-Za-z'\u2019.-]+(?: [A-Za-z0-9'\u2019.,-]+){0,3}", t.strip())
-            got = [g for g in got if ((re.sub(r"\W", "", g[0].lower()) in page_words or num(g[0]) or entry(g[0])) if short
+            # the short last line of a paragraph ("do.\u201d", "upon.") under a full line, at its left edge: a
+            # word or two of real words
+            tail = short and _paragraph_end(lines, x0 / sx, y0 / sy, med_h, med_w)
+            if tail:
+                # an italic word read in Cyrillic look-alikes ("ироп." for "upon."): kept only if it then
+                # reads as real words
+                got = [(t_.translate(_ITALIC_LOOKALIKE), b_, [{**w, "text": w["text"].translate(_ITALIC_LOOKALIKE)}
+                                                              for w in w_])
+                       if re.search(r"[\u0400-\u04FF]", t_) and _real_words(t_.translate(_ITALIC_LOOKALIKE)) else (t_, b_, w_)
+                       for t_, b_, w_ in got]
+            got = [g for g in got if ((re.sub(r"\W", "", g[0].lower()) in page_words or num(g[0]) or entry(g[0])
+                                       or (tail and _real_words(g[0]))) if short
                                       else len(re.findall(r"[A-Za-z]{2,}", g[0])) >= 2 or entry(g[0]))]
             if not got and not short:
                 # a displayed formula: single letters joined by arrows
@@ -1385,6 +1400,31 @@ def recover_missed_lines(ocr: dict, image_path, labels: set | None = None,
     if added:
         ocr["lines"].sort(key=lambda l: (l["box"][1], l["box"][0]))
     return added, unread
+
+
+def _paragraph_end(lines: list, x: float, y: float, med_h: float, med_w: float) -> bool:
+    """Ink at (x, y) (page units) starts where a full-width line just above it starts: the last, short line
+    of that paragraph."""
+    for l in lines:
+        lx, ly, lw, lh = l["box"]
+        if lw >= 0.8 * med_w and 0 <= y - (ly + lh) <= 1.2 * med_h and abs(x - lx) <= 0.6 * med_h:
+            return True
+    return False
+
+
+def _real_words(t: str) -> bool:
+    """One to three words, each a dictionary word or a number, with ordinary punctuation around them."""
+    toks = (t or "").split()
+    if not 1 <= len(toks) <= 3:
+        return False
+    vocab = dictionary()
+    for tok in toks:
+        core = re.sub(r"^[\"'\u201c\u2018(\[]+|[\"'\u201d\u2019)\].,;:!?\u2026\u2013\u2014-]+$", "", tok)
+        if not core or (len(core) == 1 and core not in ("I", "a", "A") and not core.isdigit()):
+            return False
+        if not (core.lower() in vocab or core.lower().rstrip("s") in vocab or re.fullmatch(r"[1-9]\d{0,3}", core)):
+            return False
+    return True
 
 
 def edge_softness(gray, box, sx: float = 1.0, sy: float = 1.0):

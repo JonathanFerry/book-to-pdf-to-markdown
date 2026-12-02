@@ -865,6 +865,8 @@ def join_address(head: str, tail: str, words: set | None = None) -> str:
         return body + tail
     if "-" in seg or (left and right and word(left) and word(right)):
         return head + tail
+    if left and right and len(left) <= 3 and not word(left) and word(right):
+        return head + tail      # a short prefix on a word: "wp-" + "content" is wp-content
     return body + tail
 
 
