@@ -1706,7 +1706,8 @@ def separate_figure_text(ocr: dict, reader_text: list[str] | None, image_path) -
     leave it out (the picture keeps it, and its write-up stands in for it). A crisp line on the paper stays,
     even on a page that is mostly a picture (a figure's caption, a heading in a shaded box). A page where
     most lines are soft is marked `picture_page`. Only for reader captures: a scanned page is soft
-    everywhere. `reader_text` is not needed (kept for callers). Returns the number moved."""
+    everywhere. A line the reader's own text has (`reader_text`) stays: it is the book's text. Returns the
+    number moved."""
     import numpy as np
     from PIL import Image
     lines = ocr.get("lines", [])
@@ -1730,6 +1731,16 @@ def separate_figure_text(ocr: dict, reader_text: list[str] | None, image_path) -
         return r.size > 0 and float(np.percentile(r, 90)) < paper - 25
     moved = [l for l in lines if l.get("box") and (
         (soft.get(id(l)) or 0) >= SOFT_EDGES or (picture_page and (soft.get(id(l)) is None or off_paper(l))))]
+    if moved and reader_text:
+        # a line the reader's own text has, word for word in order, is the book's text however it is drawn
+        # (a table set in a light face: Book 06' rosters, Book 01's company tables); a picture's words
+        # are not in the reader's text
+        flat = lambda t: re.sub(r"[\W_]", "", _rt_style(t)).lower()
+        rt = flat(" ".join(str(x) for x in (reader_text if isinstance(reader_text, list) else [reader_text])))
+        keep = {id(l) for l in moved if len(flat(l.get("text", ""))) >= 8 and flat(l.get("text", "")) in rt}
+        moved = [l for l in moved if id(l) not in keep]
+        if picture_page and len(keep) > len(moved):
+            ocr.pop("picture_page", None)
     if moved:
         ids = {id(l) for l in moved}
         ocr["lines"] = [l for l in lines if id(l) not in ids]
@@ -2210,7 +2221,7 @@ def _rt_lev(a: str, b: str) -> int:
     return prev[-1]
 
 
-def reader_word(ocr_word: str, reader: str) -> str | None:
+def reader_word(ocr_word: str, reader: str, anchored: bool = False) -> str | None:
     """The reader's word in place of OCR's when OCR misread it ("Fabrenheit", "tound", "L" for "8",
     "18-80" for "78-80", a dash read as a hyphen, curly quotes dropped); None to leave OCR's word. Never
     drops a stop or other mark OCR read, never glues on a note number the page sets apart ("Roy" / "6Roy",
@@ -2229,26 +2240,31 @@ def reader_word(ocr_word: str, reader: str) -> str | None:
     if cx == cy:
         extra, lost = set(y) - set(x), set(x) - set(y)
         return y if extra and extra <= _RT_QUOTES and not (lost - _RT_QUOTES - {";", ":"}) else None
-    if (cx in cy and re.fullmatch(r"\d+", cy.replace(cx, "", 1))) or (cy in cx and re.fullmatch(r"\d+", cx.replace(cy, "", 1))):
+    words_x = bool(re.search(r"[^\W\d_]", cx))
+    if words_x and ((cx in cy and re.fullmatch(r"\d+", cy.replace(cx, "", 1))) or (cy in cx and re.fullmatch(r"\d+", cx.replace(cy, "", 1)))):
         return None
-    if re.sub(r"\d+$", "", cx) == re.sub(r"\d+$", "", cy):
+    if words_x and re.sub(r"\d+$", "", cx) == re.sub(r"\d+$", "", cy):
         return None
     tail = lambda t: re.sub(r"[\W\d_]+$", "", t)
     if tail(cx) == tail(cy) and re.search(r"\d\W*$", cy) and not re.search(r"\d\W*$", cx):
         return None
-    if (cy.startswith(cx) and re.search(r"[^\W_]", cy[len(cx):])) or (cy.endswith(cx) and re.search(r"[^\W_]", cy[:-len(cx)])):
-        return None                       # the next word joined on ("1." / "1.I", "losers" / "losers\u2014a")
+    if (cy.startswith(cx) and re.match(r"[\W_]+[^\W_]", cy[len(cx):])) or (cy.endswith(cx) and re.search(r"[^\W_][\W_]+$", cy[:-len(cx)])):
+        return None                       # the next word joined on ("1." / "1.I", "losers" / "losers\u2014a"), not "(ames" / "(James"
     if (cx.isdigit() and not re.search(r"\d", cy) or cy.isdigit() and not re.search(r"\d", cx)) and len(cx) != len(cy):
         return None                       # a number for a word ("3" / "To")
-    if cx.startswith(cy) and len(cx) > len(cy) and re.search(r"[^\W_]", cx[len(cy):]):
+    if cx.startswith(cy) and len(cx) > len(cy) and re.search(r"[^\W_]", cx[len(cy):]) and not (
+            cx[len(cy):] in ("i", "I", "l") and set(y) & set("\u201d\u2019\"'")):
+        # (OCR has more than the reader there: "1x2" / "1"; but its "i" for a closing quote, "talki" / "talk.\u201d", is a misread)
         return None                       # (OCR has more than the reader there: "1x2" / "1")
-    if _rt_lev(cx, cy) > 2:
+    # (compared letter for letter, apostrophes aside: "Tve" / "I've")
+    lx, ly = re.sub(r"['\u2019]", "", cx), re.sub(r"['\u2019]", "", cy)
+    if _rt_lev(lx, ly) > 2:
         return None
     import difflib
-    if len(cy) >= 4 and difflib.SequenceMatcher(None, cx, cy).ratio() < 0.6:
+    if len(ly) >= 4 and difflib.SequenceMatcher(None, lx, ly).ratio() < 0.6:
         return None
-    if len(cx) == 1 and len(cy) == 1 and cx.isalpha() == cy.isalpha():
-        return None                       # one letter for another: too little to go on
+    if len(cx) == 1 and len(cy) == 1 and cx.isalpha() == cy.isalpha() and not anchored:
+        return None                       # one letter for another: only with the text either side matching
     return y
 
 
@@ -2279,19 +2295,57 @@ def correct_from_reader_text(ocr: dict, page_text) -> list[dict]:
     sm = difflib.SequenceMatcher(None, [_rt_style(a) for a in A], [_rt_style(b) for b in B], autojunk=False)
     ops = sm.get_opcodes()
     pairs = []
+    blocks = []
+    hyfix = []
+    inserts = []
+    figs = re.sub(r"[\W_]", "", " ".join(l.get("text", "") for l in ocr.get("figure_lines", []))).lower()
     for k, (op, a0, a1, b0, b1) in enumerate(ops):
+        if op == "insert" and b1 - b0 <= 3 and 0 < k < len(ops) - 1 and ops[k - 1][0] == "equal" and ops[k + 1][0] == "equal":
+            # words OCR skipped with the text either side read ("the destiny of" / "the of"): the reader's
+            # words go in beside their neighbour, unless they are a picture's words, kept out by design
+            t = " ".join(B[b0:b1])
+            key = re.sub(r"[\W_]", "", t).lower()
+            if re.search(r"[A-Za-z0-9]", t) and not (key and key in figs) and key != "image":
+                inserts.append((a0, t))
+            continue
         if op != "replace" or max(a1 - a0, b1 - b0) > 3 or not (k > 0 and ops[k - 1][0] == "equal"):
             continue
         if a1 - a0 != b1 - b0:
-            pairs.append((a0, B[b0]))     # unequal blocks ("Mark, L ABCDEF..." / "Mark, 8"): the first word only
+            after = k + 1 >= len(ops) or ops[k + 1][0] == "equal"
+            letters = lambda ts: re.sub(r"[^A-Za-z\u00c0-\u024f]", "", "".join(ts)).lower()
+            ja, jb = "".join(A[a0:a1]), " ".join(B[b0:b1])
+            hy = [d for d in range(a0, a1 - 1) if re.search(r"[-\u00ad]$", A[d])]
+            if after and len(hy) == 1 and a1 - a0 == b1 - b0 + 1:
+                # a word broken at the line's end with a misread in it ("mutu-" "ally" "belpful." / "mutually"
+                # "helpful."): compare the word whole, then put the reader's spelling back across the break
+                h = hy[0]
+                joined = A[:h] + [A[h][:-1] + A[h + 1]] + A[h + 2:]
+                for d in range(b1 - b0):
+                    ai = a0 + d if a0 + d < h else a0 + d + 1
+                    x, y = (joined[a0 + d], B[b0 + d])
+                    if a0 + d == h:
+                        fx = reader_word(x, y, True)
+                        cut = len(A[h]) - 1
+                        if fx and len(fx) > cut and _rt_core(_rt_style(fx))[:2].lower() == _rt_core(_rt_style(x))[:2].lower():
+                            hyfix.append((h, fx[:cut] + "-", fx[cut:]))
+                    else:
+                        pairs.append((ai, y))
+                continue
+            if after and letters(A[a0:a1]) != letters(B[b0:b1]) and not any(re.search(r"[-\u00ad]$", t) for t in A[a0:a1]) \
+                    and (difflib.SequenceMatcher(None, _rt_style(ja), _rt_style(jb.replace(" ", ""))).ratio() >= 0.75
+                         or _rt_lev(letters(A[a0:a1]), letters(B[b0:b1])) <= 2):   # ("Hater" / "I later")
+                blocks.append((a0, a1, B[b0:b1]))   # OCR split or joined words wrongly ("okayiDe" / "okay.\u201d De")
+            else:
+                pairs.append((a0, B[b0]))           # ("Mark, L ABCDEF..." / "Mark, 8"): the first word only
             continue
         if not (k + 1 >= len(ops) or ops[k + 1][0] in ("equal", "delete", "insert")):
             continue
-        pairs.extend((a0 + d, B[b0 + d]) for d in range(a1 - a0))
+        pairs.extend((a0 + d, B[b0 + d], True) for d in range(a1 - a0))
     made = []
     touched = set()
-    for ai, y in pairs:
-        new = reader_word(A[ai], y)
+    for pr in pairs:
+        ai, y = pr[0], pr[1]
+        new = reader_word(A[ai], y, len(pr) > 2 and pr[2])
         if not new:
             continue
         line, wi, ti = slots[ai]
@@ -2303,8 +2357,62 @@ def correct_from_reader_text(ocr: dict, page_text) -> list[dict]:
             line["text"] = " ".join(toks)
         touched.add(id(line))
         made.append({"from": A[ai], "to": new})
+    for a0, t in inserts:
+        # beside the word before, on its line; at a line's start (a paragraph's "\u201cI" beside a drop
+        # cap), before the word that follows
+        prev_line = slots[a0 - 1][0] if a0 > 0 else None
+        nxt = slots[a0] if a0 < len(slots) else None
+        if nxt is not None and (prev_line is None or prev_line is not nxt[0]):
+            line, wi, ti = nxt
+            if wi is not None:
+                line["words"][wi]["text"] = t + " " + line["words"][wi]["text"]
+            else:
+                toks = _rt_tokens(line.get("text", ""))
+                toks[ti] = t + " " + toks[ti]
+                line["text"] = " ".join(toks)
+        else:
+            line, wi, ti = slots[a0 - 1]
+            if wi is not None:
+                line["words"][wi]["text"] = line["words"][wi]["text"] + " " + t
+            else:
+                toks = _rt_tokens(line.get("text", ""))
+                toks[ti] = toks[ti] + " " + t
+                line["text"] = " ".join(toks)
+        touched.add(id(line))
+        made.append({"from": "", "to": t})
+    for h, first, second in hyfix:
+        for ai, t in ((h, first), (h + 1, second)):
+            if t == A[ai]:
+                continue
+            line, wi, ti = slots[ai]
+            if wi is not None:
+                line["words"][wi]["text"] = t
+            else:
+                toks = _rt_tokens(line.get("text", ""))
+                toks[ti] = t
+                line["text"] = " ".join(toks)
+            touched.add(id(line))
+        made.append({"from": A[h] + " " + A[h + 1], "to": first + " " + second})
+    for a0, a1, bb in blocks:
+        # the reader's words over OCR's: one each, the rest with the last; OCR's leftover words emptied
+        n = a1 - a0
+        new = bb[:n - 1] + [" ".join(bb[n - 1:])] if len(bb) >= n else bb + [""] * (n - len(bb))
+        for d, t in enumerate(new):
+            line, wi, ti = slots[a0 + d]
+            if wi is not None:
+                line["words"][wi]["text"] = t
+            else:
+                toks = _rt_tokens(line.get("text", ""))
+                toks[ti] = t
+                line["text"] = " ".join(x for x in toks if x)
+            touched.add(id(line))
+        made.append({"from": " ".join(A[a0:a1]), "to": " ".join(bb)})
     for line in ocr.get("lines", []):
-        if id(line) in touched and line.get("words") and len(line["words"]) == len(_rt_tokens(line.get("text", ""))):
+        if line.get("words") and any(w.get("text") == "" for w in line["words"]):
+            line["words"] = [w for w in line["words"] if w.get("text") != ""]
+            line["text"] = " ".join(w.get("text", "") for w in line["words"])
+            continue
+        if id(line) in touched and line.get("words"):
             line["text"] = " ".join(w.get("text", "") for w in line["words"])
             line.setdefault("repairs", []).append({"kind": "reader_text"})
     return made
