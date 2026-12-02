@@ -52,3 +52,51 @@ class CorrectFromReaderText(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Round2(unittest.TestCase):
+    """12-02 night, measuring misreads against the reader's text across the library."""
+
+    def test_more_misreads(self):
+        self.assertEqual(ocrfix.reader_word("(ames", "(James", True), "(James")
+        self.assertEqual(ocrfix.reader_word("02", "62", True), "62")
+        self.assertEqual(ocrfix.reader_word("9.", "19.", True), "19.")
+        self.assertEqual(ocrfix.reader_word("talki", "talk.”", True), "talk.”")
+        self.assertEqual(ocrfix.reader_word("Tve", "I’ve", True), "I’ve")
+        self.assertEqual(ocrfix.reader_word("o", "a", True), "a")              # anchored either side
+        self.assertIsNone(ocrfix.reader_word("o", "a"))
+
+    def test_skipped_word_goes_back_in(self):
+        ocr = {"lines": [line("the of nations was sealed")]}
+        made = ocrfix.correct_from_reader_text(ocr, ["the destiny of nations was sealed"])
+        self.assertEqual(made, [{"from": "", "to": "destiny"}])
+        self.assertEqual(ocr["lines"][0]["text"], "the destiny of nations was sealed")
+
+    def test_word_split_wrongly(self):
+        ocr = {"lines": [line("so when Hater found it")]}
+        ocrfix.correct_from_reader_text(ocr, ["so when I later found it"])
+        self.assertEqual(ocr["lines"][0]["text"], "so when I later found it")
+
+    def test_misread_inside_a_hyphenated_word(self):
+        ocr = {"lines": [line("they were mutu-", 100), line("ally belpful. Then", 140)]}
+        ocrfix.correct_from_reader_text(ocr, ["they were mutually helpful. Then"])
+        self.assertEqual(ocr["lines"][0]["text"], "they were mutu-")
+        self.assertEqual(ocr["lines"][1]["text"], "ally helpful. Then")
+
+
+class TableTextKept(unittest.TestCase):
+    def test_soft_line_in_the_readers_text_stays(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d, "p.png")
+            Image.new("RGB", (1000, 400), "white").save(f)
+            ocr = {"width": 1000, "height": 400,
+                   "lines": [{"text": "[book text removed]", "box": [100, 100, 600, 30]},
+                             {"text": "PASSION ENGINE LABEL", "box": [100, 200, 600, 30]}]}
+            with mock.patch.object(ocrfix, "ink_softness", lambda *a: 99):
+                moved = ocrfix.separate_figure_text(ocr, ["[book text removed]"], f)
+        self.assertEqual(moved, 1)
+        self.assertEqual([l["text"] for l in ocr["lines"]], ["[book text removed]"])
