@@ -1428,7 +1428,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     notes: list[dict] = []
     backs: list = []        # (page, box, line) of each "GO TO NOTE REFERENCE IN TEXT" / "[>]"
 
-    def add(i, box, text, tgt, dest_y=None, meaning=None):
+    def add(i, box, text, tgt, dest_y=None, meaning=None, kind=None):
         nonlocal web, internal, web_incomplete
         if tgt[0] == "uri" and re.match(r"^https?://", tgt[1]) and (
                 tgt[1].rstrip(".").endswith("-") or "." not in re.match(r"^https?://([^/]*)", tgt[1]).group(1)):
@@ -1456,7 +1456,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         over_pic = any(fl.get("box") and _overlap(box, fl["box"]) > 0.5 for fl in figs)
         placed.append({"page": i + 1, "text": text, "target": tgt[1] if tgt[0] == "uri" else tgt[1] + 1,
                        **({"meaning": meaning} if meaning and meaning != text else {}),
-                       **({"over_picture": True} if over_pic else {})})
+                       **({"over_picture": True} if over_pic else {}), **({"kind": kind} if kind else {})})
 
     # contents pages: pages carrying many links (the contents, a list of chapters)
     # links the reader didn't report but drew in link blue
@@ -1584,7 +1584,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             if _BACK_LINK.match(text):
                 # a note's way back to the text, keyed by a phrase of it, not a number: placed below
                 li = min(range(len(lines)), key=lambda k: abs(lines[k]["box"][1] - box[1])) if lines else 0
-                backs.append((i, box, li))
+                backs.append((i, box, li, text))
                 continue
             if _NOTE_NUM.match(text.strip().rstrip(".")):
                 # a note's number ("14", or "14." as a footnote prints it): paired with its reference below
@@ -1899,19 +1899,21 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             unmatched.append(note["n"])
             continue
         r = refs[pairs[k]]
-        add(r["page"], r["box"], r.get("word") or str(r["n"]), ("page", note["page"]), dest_y=note["box"][1])
-        add(note["page"], note["box"], str(note["n"]), ("page", r["page"]), dest_y=r["box"][1])
+        if r["page"] == note["page"]:
+            continue                # a footnote under its own reference: nothing to jump to
+        add(r["page"], r["box"], r.get("word") or str(r["n"]), ("page", note["page"]), dest_y=note["box"][1], kind="note")
+        add(note["page"], note["box"], note.get("text") or str(note["n"]), ("page", r["page"]), dest_y=r["box"][1], kind="note")
     phrase_notes = {"found": len(backs), "linked": 0}
     if backs:
         keys = []
-        for i, box, li in backs:
+        for i, box, li, _t in backs:
             lines = (pages[i].get("ocr") or {}).get("lines") or []
             prev = (pages[i - 1].get("ocr") or {}).get("lines") if i else None
             keys.append(note_key(lines, li, box, prev))
-        first = min(i for i, _, _ in backs)
-        for (i, box, _), hit in zip(backs, phrase_note_targets(keys, pages, range(0, first))):
-            if hit and hit[0] not in hubs:
-                add(i, box, "GO TO NOTE REFERENCE IN TEXT", ("page", hit[0]), dest_y=hit[1])
+        first = min(b[0] for b in backs)
+        for (i, box, _, shown_t), hit in zip(backs, phrase_note_targets(keys, pages, range(0, first))):
+            if hit and hit[0] not in hubs and hit[0] != i:
+                add(i, box, shown_t, ("page", hit[0]), dest_y=hit[1], kind="note")
                 phrase_notes["linked"] += 1
     for i, lst in annots.items():
         pdf.pages[i].obj.Annots = pikepdf.Array([pdf.make_indirect(a) for a in lst])
