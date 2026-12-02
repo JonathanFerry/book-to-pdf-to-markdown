@@ -827,6 +827,9 @@ class Pipeline:
                 fixes += [{**f, "page": e["index"]} for f in ocrfix.correct_from_reader_text(data, e["page_text"])]
                 # then each line set to the reader's words for it, where the two agree well enough
                 st["reader_lines_set"] = st.get("reader_lines_set", 0) + len(ocrfix.reconcile_lines(data, e["page_text"]))
+                # and lines OCR never read, set in the gap the page leaves for them
+                st["reader_lines_filled"] = st.get("reader_lines_filled", 0) + ocrfix.fill_gap_lines(
+                    data, e["page_text"], self.absp(e.get("ocr_image") or e["image"]))
         st["reader_text_corrections"] = len(fixes)
         st["reader_text_samples"] = fixes[:40]
         for e, data in zip(todo, datas):
