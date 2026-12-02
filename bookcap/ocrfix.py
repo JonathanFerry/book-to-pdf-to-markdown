@@ -2176,3 +2176,135 @@ def trim_to_ink(ocr: dict, image_path) -> int:
             ln["box"] = [words[0]["box"][0], y, words[-1]["box"][0] + words[-1]["box"][2] - words[0]["box"][0], h]
             n += 1
     return n
+
+
+# --- words corrected from the reader's own text -------------------------------------------------------
+
+_RT_CLEAN = str.maketrans({"­": None, "​": None, " ": " ", " ": " ", " ": " ", " ": " "})
+_RT_QUOTES = set("\"'“”‘’—–")
+
+
+def _rt_tokens(s: str) -> list[str]:
+    import unicodedata
+    return re.findall(r"\S+", unicodedata.normalize("NFKC", (s or "").translate(_RT_CLEAN)))
+
+
+def _rt_style(t: str) -> str:
+    return (t.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
+            .replace("—", "-").replace("–", "-").replace("′", "'"))
+
+
+def _rt_core(s: str) -> str:
+    return re.sub(r"^[^\w]+|[^\w]+$", "", s)
+
+
+def _rt_lev(a: str, b: str) -> int:
+    if abs(len(a) - len(b)) > 2:
+        return 9
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+def reader_word(ocr_word: str, reader: str) -> str | None:
+    """The reader's word in place of OCR's when OCR misread it ("Fabrenheit", "tound", "L" for "8",
+    "18-80" for "78-80", a dash read as a hyphen, curly quotes dropped); None to leave OCR's word. Never
+    drops a stop or other mark OCR read, never glues on a note number the page sets apart ("Roy" / "6Roy",
+    "nature." / "nature.3"), never takes a word that differs by more than two letters."""
+    x, y = ocr_word, reader
+    if x == y:
+        return None
+    if re.search(r"[-\u00ad]$", x) and not re.search(r"[-\u2014\u2013]$", y):
+        return None                       # half a word broken at the line's end ("shad-" / "shadow.")
+    sx, sy = _rt_style(x), _rt_style(y)
+    if sx == sy:
+        return y if "-" in x and ("—" in y or "–" in y) else None
+    cx, cy = _rt_core(sx), _rt_core(sy)
+    if not cx or not cy:
+        return None
+    if cx == cy:
+        extra, lost = set(y) - set(x), set(x) - set(y)
+        return y if extra and extra <= _RT_QUOTES and not (lost - _RT_QUOTES - {";", ":"}) else None
+    if (cx in cy and re.fullmatch(r"\d+", cy.replace(cx, "", 1))) or (cy in cx and re.fullmatch(r"\d+", cx.replace(cy, "", 1))):
+        return None
+    if re.sub(r"\d+$", "", cx) == re.sub(r"\d+$", "", cy):
+        return None
+    tail = lambda t: re.sub(r"[\W\d_]+$", "", t)
+    if tail(cx) == tail(cy) and re.search(r"\d\W*$", cy) and not re.search(r"\d\W*$", cx):
+        return None
+    if (cy.startswith(cx) and re.search(r"[^\W_]", cy[len(cx):])) or (cy.endswith(cx) and re.search(r"[^\W_]", cy[:-len(cx)])):
+        return None                       # the next word joined on ("1." / "1.I", "losers" / "losers\u2014a")
+    if (cx.isdigit() and not re.search(r"\d", cy) or cy.isdigit() and not re.search(r"\d", cx)) and len(cx) != len(cy):
+        return None                       # a number for a word ("3" / "To")
+    if cx.startswith(cy) and len(cx) > len(cy) and re.search(r"[^\W_]", cx[len(cy):]):
+        return None                       # (OCR has more than the reader there: "1x2" / "1")
+    if _rt_lev(cx, cy) > 2:
+        return None
+    import difflib
+    if len(cy) >= 4 and difflib.SequenceMatcher(None, cx, cy).ratio() < 0.6:
+        return None
+    if len(cx) == 1 and len(cy) == 1 and cx.isalpha() == cy.isalpha():
+        return None                       # one letter for another: too little to go on
+    return y
+
+
+def correct_from_reader_text(ocr: dict, page_text) -> list[dict]:
+    """Words OCR misread, corrected from the reader's own text of the same screen (Apple Books captures):
+    OCR's words and the reader's are aligned in order, and a word is replaced only where the text either
+    side of it matches (or it ends the page's text), and only as `reader_word` allows. Boxes are kept.
+    Returns the corrections made ({"from", "to"})."""
+    import difflib
+    if not page_text:
+        return []
+    texts = page_text if isinstance(page_text, list) else [page_text]
+    B = [w for s in texts for w in _rt_tokens(str(s))]
+    slots = []                            # (line, word index or None, token index in the line's text)
+    A = []
+    for line in ocr.get("lines", []):
+        words = line.get("words") or []
+        if words and len(words) == len(_rt_tokens(line.get("text", ""))):
+            for k, w in enumerate(words):
+                slots.append((line, k, None))
+                A.append(w.get("text", ""))
+        else:
+            for k, t in enumerate(_rt_tokens(line.get("text", ""))):
+                slots.append((line, None, k))
+                A.append(t)
+    if not A or not B:
+        return []
+    sm = difflib.SequenceMatcher(None, [_rt_style(a) for a in A], [_rt_style(b) for b in B], autojunk=False)
+    ops = sm.get_opcodes()
+    pairs = []
+    for k, (op, a0, a1, b0, b1) in enumerate(ops):
+        if op != "replace" or max(a1 - a0, b1 - b0) > 3 or not (k > 0 and ops[k - 1][0] == "equal"):
+            continue
+        if a1 - a0 != b1 - b0:
+            pairs.append((a0, B[b0]))     # unequal blocks ("Mark, L ABCDEF..." / "Mark, 8"): the first word only
+            continue
+        if not (k + 1 >= len(ops) or ops[k + 1][0] in ("equal", "delete", "insert")):
+            continue
+        pairs.extend((a0 + d, B[b0 + d]) for d in range(a1 - a0))
+    made = []
+    touched = set()
+    for ai, y in pairs:
+        new = reader_word(A[ai], y)
+        if not new:
+            continue
+        line, wi, ti = slots[ai]
+        if wi is not None:
+            line["words"][wi]["text"] = new
+        else:
+            toks = _rt_tokens(line.get("text", ""))
+            toks[ti] = new
+            line["text"] = " ".join(toks)
+        touched.add(id(line))
+        made.append({"from": A[ai], "to": new})
+    for line in ocr.get("lines", []):
+        if id(line) in touched and line.get("words") and len(line["words"]) == len(_rt_tokens(line.get("text", ""))):
+            line["text"] = " ".join(w.get("text", "") for w in line["words"])
+            line.setdefault("repairs", []).append({"kind": "reader_text"})
+    return made
