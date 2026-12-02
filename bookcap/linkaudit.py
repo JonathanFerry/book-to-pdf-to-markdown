@@ -166,7 +166,9 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
                   or (key == "cover" and tgt == 1)
                   or _heading_run(key, tops[tgt - 1])
                   or (len(key.split()) >= 7 and key in whole[tgt - 1])
-                  or (key in _FRONT and tgt < first_chapter and len(lines[tgt - 1]) <= 20))
+                  or (key in _FRONT and tgt < first_chapter and len(lines[tgt - 1]) <= 20)
+                  # a section heading set mid-page ("FEARS/WORRIES" under the previous section's text)
+                  or any(l and len(l.split()) <= 4 and (l == key or _close(key, l)) for l in lines[tgt - 1]))
             if not ok:
                 bad(e, f"opens p. {tgt}, which doesn't show that title")
         elif tgt in hubs:

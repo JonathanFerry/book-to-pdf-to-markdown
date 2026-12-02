@@ -98,3 +98,17 @@ class NotesByChapter(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CheckerMidPageHeading(unittest.TestCase):
+    def test_section_heading_mid_page_passes(self):
+        from bookcap.linkaudit import audit
+        toc = ("Contents", "You", "Others", "Fear/Worries", "Achievement", "Security")
+        pages = [page(*toc, links=toc[1:]), page(*[f"text of the section before, line {i}" for i in range(12)], "FEARS/WORRIES", "body"),
+                 page("unrelated text here", "more of it", "and more", "nothing to see")]
+        good = [{"page": 1, "text": t, "target": 3} for t in toc[1:] if t != "Fear/Worries"]
+        ok = audit(good + [{"page": 1, "text": "Fear/Worries", "target": 2}], pages)["problems"]
+        self.assertFalse([p for p in ok if "Fear" in p])
+        wrong = audit(good + [{"page": 1, "text": "Fear/Worries", "target": 3}], pages)["problems"]
+        wrong = [p for p in wrong if "Fear" in p]
+        self.assertTrue(wrong)
