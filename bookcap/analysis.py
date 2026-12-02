@@ -365,6 +365,25 @@ def analyze_page(page: int, ocr: dict, image: Path | None = None, crop=None,
     return pa
 
 
+def _captions_only(lines: list, figures: list) -> bool:
+    """Every text line on the page sits against a picture (just above, below or beside it, within a line
+    and a half): a photo with its caption ("Coach Pat Doe, 2013." under his portrait)."""
+    boxes = [f["bbox"] for f in figures if f.get("bbox")]
+    ls = [l for l in lines if l.get("box") and (l.get("text") or "").strip()]
+    if not boxes or not ls or len(ls) > 3:
+        return False
+
+    def against(lb, fb):
+        x, y, w, h = lb
+        fx, fy, fw, fh = fb
+        gap = 1.5 * h
+        over_x = min(x + w, fx + fw) - max(x, fx) > 0
+        over_y = min(y + h, fy + fh) - max(y, fy) > 0
+        return (over_x and (fy - gap <= y + h <= fy + 1 or fy + fh - 1 <= y <= fy + fh + gap)) or \
+               (over_y and (fx - gap <= x + w <= fx + 1 or fx + fw - 1 <= x <= fx + fw + gap))
+    return all(any(against(l["box"], fb) for fb in boxes) for l in ls)
+
+
 def calm_display_pages(results: list) -> int:
     """A page with only a few words is not a reading problem when those words are display type: the cover,
     a title page, a part or chapter opener ("PART ONE" / "THE END OF TIME MANAGEMENT"). Its near_empty_ocr
@@ -384,7 +403,9 @@ def calm_display_pages(results: list) -> int:
         pic = sum(f.get("area_frac", 0) for f in (pa.figures or []))
         why = ("the cover" if pa.page == 1 else
                f"display type ({big / med:.1f}x the usual line)" if big >= 1.8 * med else
-               f"a picture ({pic:.0%} of the page) and its caption" if pic >= 0.35 else None)
+               f"a picture ({pic:.0%} of the page) and its caption" if pic >= 0.35 else
+               f"a picture ({pic:.0%} of the page) and the caption beside it"
+               if pic >= 0.1 and _captions_only(o.get("lines", []), pa.figures or []) else None)
         if not why:
             continue
         pa.flags = [f for f in pa.flags if f["kind"] != "near_empty_ocr"]

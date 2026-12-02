@@ -652,7 +652,7 @@ def attach_line_starts(ocr: dict, image_path) -> int:
     return changed
 
 
-def split_merged_lines(ocr: dict, image_path) -> int:
+def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> int:
     """Two printed lines OCR read as one (it returns a garbled line twice the usual height, e.g. "g in
     stadent pas parenthe stud" for two lines about a student's parents): a line about twice the page's
     usual height whose ink shows two bodies of small letters, one above the other at about a line's
@@ -662,13 +662,20 @@ def split_merged_lines(ocr: dict, image_path) -> int:
     import tempfile
     from PIL import Image
     lines = [l for l in ocr.get("lines", []) if l.get("box")]
-    if len(lines) < 5:
+    if not lines or (len(lines) < 5 and not book_h):
         return 0
-    # the usual height of the page's running text (wide lines: a picture's small labels don't count)
     widest = max(l["box"][2] for l in lines)
-    hs = sorted(l["box"][3] for l in lines if l["box"][2] >= 0.5 * widest) or sorted(l["box"][3] for l in lines)
-    med = hs[len(hs) // 2]
-    tall = [l for l in lines if 1.6 * med <= l["box"][3] <= 2.6 * med]
+    sparse = len(lines) < 5
+    if sparse:
+        # a page with a line or two (a footnote carried over onto a page of its own, Book 02
+        # p. 235): too few lines for a usual height of its own, so the book's; the ink test below decides
+        med = book_h
+        tall = [l for l in lines if 1.5 * med <= l["box"][3] <= 3.0 * med]
+    else:
+        # the usual height of the page's running text (wide lines: a picture's small labels don't count)
+        hs = sorted(l["box"][3] for l in lines if l["box"][2] >= 0.5 * widest) or sorted(l["box"][3] for l in lines)
+        med = hs[len(hs) // 2]
+        tall = [l for l in lines if 1.6 * med <= l["box"][3] <= 2.6 * med]
     # also in smaller type (notes at a page's foot): a line about twice the height of the lines around it
     by_y = sorted(lines, key=lambda l: l["box"][1])
     local: dict = {}
@@ -707,7 +714,20 @@ def split_merged_lines(ocr: dict, image_path) -> int:
                     runs.append((st, i)); st = None
             if st is not None:
                 runs.append((st, len(hot)))
-            body = [r for r in runs if (r[1] - r[0]) >= 0.25 * m_ * sy]
+            if sparse and runs:
+                # (smaller type than the book's text, often in a light face: a row of letters can show a
+                # one- to three-pixel break; it is still one row, and its size is judged against the other)
+                joined = [runs[0]]
+                for r in runs[1:]:
+                    if r[0] - joined[-1][1] <= 3:
+                        joined[-1] = (joined[-1][0], r[1])
+                    else:
+                        joined.append(r)
+                runs = joined
+                big = max(r[1] - r[0] for r in runs)
+                body = [r for r in runs if (r[1] - r[0]) >= 0.5 * big]
+            else:
+                body = [r for r in runs if (r[1] - r[0]) >= 0.25 * m_ * sy]
             if len(body) != 2:
                 continue
             (a0, a1), (b0, b1) = body
@@ -724,6 +744,15 @@ def split_merged_lines(ocr: dict, image_path) -> int:
                 to_page = lambda b, h0=h0: [(c0 + b[0]) / sx, (r0 + h0 + b[1]) / sy, b[2] / sx, b[3] / sy]
                 halves.append({"text": text, "box": to_page(box), "confidence": 0.5, "split_from_merged_line": True,
                                "words": [{"text": wd["text"], "box": to_page(wd["box"])} for wd in words]})
+            if len(halves) == 2 and sparse:
+                # (with no usual height of the page's own to go by, the re-read must read better than the
+                # line it replaces: more of its words real words; a clean display line such as a
+                # document's classification banner is left as OCR read it)
+                vocab = dictionary()
+                share = lambda t: (lambda w: sum(1 for x in w if x.lower() in vocab) / max(1, len(w)))(
+                    re.findall(r"[A-Za-z]{2,}", t or ""))
+                if share(" ".join(hf["text"] for hf in halves)) <= share(line.get("text")):
+                    halves = []
             if len(halves) == 2:
                 # OCR often also returned one of the two printed lines on its own (a chapter's first lines
                 # beside a drop cap: one tall garbled line, plus the second line read cleanly). That half is

@@ -711,17 +711,19 @@ class Pipeline:
             if e.get("page_text"):
                 rec += ocrfix.recover_standalone(d, e["page_text"], self.absp(e.get("ocr_image") or e["image"]))
         st["recovered_from_reader_text"] = rec
+        # the book's usual line (height, width), for pages with too few lines to have one of their own
+        _hs = sorted(l["box"][3] for d in datas for l in d.get("lines", []) if l.get("box"))
+        _ws = sorted(l["box"][2] for d in datas for l in d.get("lines", []) if l.get("box"))
+        book_line = (_hs[len(_hs) // 2], _ws[len(_ws) // 2]) if len(_hs) >= 50 else None
         # two printed lines OCR read as one garbled line: cut and re-read
-        st["merged_lines_split"] = sum(ocrfix.split_merged_lines(d, self.absp(e.get("ocr_image") or e["image"]))
+        st["merged_lines_split"] = sum(ocrfix.split_merged_lines(d, self.absp(e.get("ocr_image") or e["image"]),
+                                                                 book_line[0] if book_line else None)
                                        for e, d in zip(todo, datas))
         # one printed line read twice (OCR's own reading and our re-read), one of them garbled
         st["reread_duplicates_dropped"] = sum(ocrfix.drop_reread_duplicates(d) for d in datas)
         # whole lines OCR skipped (re-read from the band of ink no OCR line covers)
         missed, unread, missed_pages = 0, 0, []
         labels = ocrfix.book_labels(datas)
-        _hs = sorted(l["box"][3] for d in datas for l in d.get("lines", []) if l.get("box"))
-        _ws = sorted(l["box"][2] for d in datas for l in d.get("lines", []) if l.get("box"))
-        book_line = (_hs[len(_hs) // 2], _ws[len(_ws) // 2]) if len(_hs) >= 50 else None
         for e, d in zip(todo, datas):
             a, u = ocrfix.recover_missed_lines(d, self.absp(e.get("ocr_image") or e["image"]), labels, book_line)
             missed += a
@@ -882,10 +884,15 @@ class Pipeline:
     def _analyze_pages(self, idx: dict):
         L = self.cfg.limits
         results = []
+        texts = (self.book.m.get("strip_lines") or {}).get("texts") or []
         for e in idx["pages"]:
             o = self.ocr_for(e) or {"width": 1, "height": 1, "lines": []}
             img = e.get("image") or e.get("analysis_image")
-            pa = analysis.analyze_page(e["index"], o, self.absp(img) if img else None, None,
+            img = self.absp(img) if img else None
+            if texts and img and o.get("lines"):
+                # checked as it will be in the PDF: without the lines the owner asked to leave out
+                img, o, _, _ = strip_mod.strip_page(img, o, texts, self.book.d("work") / "stripped")
+            pa = analysis.analyze_page(e["index"], o, img, None,
                                        L.low_confidence_line, L.low_confidence_page)
             if e.get("label"):
                 # The PDF's own page labels are the strongest page-number evidence.
