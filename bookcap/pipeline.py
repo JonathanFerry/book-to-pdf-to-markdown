@@ -819,6 +819,13 @@ class Pipeline:
         st["figure_text_pages"] = fig_pages
         st["quote_repairs"] = ocrfix.repair_quotes(datas, self.cfg.ocr_languages)
         st["glyph_repairs"] = ocrfix.repair_glyphs(datas)
+        # words OCR misread, corrected from the reader's own text of the screen ("Fabrenheit", "L" for "8")
+        fixes = []
+        for e, data in zip(todo, datas):
+            if e.get("page_text"):
+                fixes += [{**f, "page": e["index"]} for f in ocrfix.correct_from_reader_text(data, e["page_text"])]
+        st["reader_text_corrections"] = len(fixes)
+        st["reader_text_samples"] = fixes[:40]
         for e, data in zip(todo, datas):
             out = b.ocr_dir / f"page_{e['index']:04d}.json"
             atomic_write_json(out, data)
