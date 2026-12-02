@@ -725,6 +725,76 @@ def pair_notes(notes: list[dict], refs: list[dict]) -> dict[int, int]:
     return pairs
 
 
+_NOTES_OTHER = re.compile(r"^\s*(epilogue|appendix|preface|introduction|prologue|afterword|conclusion|"
+                          r"foreword|part\s+\w+)\b", re.I)
+_NOTES_CHAPTER = re.compile(r"^\s*chapter\s+(\d{1,3})\s*(?:$|[:.\u2013\u2014-])", re.I)
+
+
+def pair_notes_by_chapter(notes: list[dict], refs: list[dict], pages: list[dict], chap_start: dict,
+                          part_starts: list | None = None) -> dict[int, int]:
+    """pair_notes, one chapter at a time when the notes say which chapter they belong to. Notes printed in
+    sections ("Chapter 3" over notes 1, 2, 3 ...) pair only with references on that chapter's pages, so a
+    reference OCR missed costs one link instead of sliding every later note onto the next chapter's
+    references. Sections without such a heading (or a book whose contents gives no chapter pages) are
+    paired in one pass, as before."""
+    if not notes or len(chap_start) < 2:
+        return pair_notes(notes, refs)
+    first_notes_page = notes[0]["page"]
+    starts = sorted(set(chap_start.values()) | set(part_starts or []))
+    # the notes' own headings, in reading order: "Chapter 3" opens that chapter's notes; any other
+    # heading ("Epilogue", "Appendix 8.A") opens a section that belongs to no numbered chapter
+    heads = []
+    # (after the last chapter's opening page, which says "CHAPTER 13" too)
+    for pg in range(max(first_notes_page - 1, max(chap_start.values()) + 1), notes[-1]["page"] + 1):
+        for li, line in enumerate((pages[pg].get("ocr") or {}).get("lines", [])):
+            t = line.get("text") or ""
+            m = _NOTES_CHAPTER.match(t)
+            if m:
+                heads.append(((pg, li), int(m.group(1))))
+            elif _NOTES_OTHER.match(t):
+                heads.append(((pg, li), None))
+    sections: list[list[int]] = []
+    labels: list = []
+    h = -1
+    for k, note in enumerate(notes):
+        at = (note["page"], note["line"])
+        nh = h
+        while nh + 1 < len(heads) and heads[nh + 1][0] < at:
+            nh += 1
+        # a new section at a heading, or where the numbering starts again
+        if not sections or nh != h or note["n"] <= notes[sections[-1][-1]]["n"]:
+            sections.append([k])
+            labels.append(heads[nh][1] if nh >= 0 and nh != h else None)
+        else:
+            sections[-1].append(k)
+        h = nh
+    if sum(1 for c in labels if c is not None and c in chap_start) < 2:
+        return pair_notes(notes, refs)
+    # the notes start at their first chapter heading (a stray number on a body page is not the notes)
+    first_notes_page = min(at[0] for at, c in heads if c is not None)
+    pairs: dict[int, int] = {}
+    covered = []
+    for sec, c in zip(sections, labels):
+        if c is None or c not in chap_start:
+            continue
+        lo = chap_start[c]
+        hi = min(next((s for s in starts if s > lo), first_notes_page), first_notes_page)
+        covered.append((lo, hi))
+        idx = [j for j, r in enumerate(refs) if lo <= r["page"] < hi]
+        sub = pair_notes([notes[k] for k in sec], [refs[j] for j in idx])
+        for a, b in sub.items():
+            pairs[sec[a]] = idx[b]
+    # sections with no chapter heading (an epilogue's, an appendix's): the references no chapter section used
+    rest = [k for sec, c in zip(sections, labels) if c is None or c not in chap_start for k in sec]
+    if rest:
+        # (never a reference on a page of a chapter whose notes have their own section)
+        idx = [j for j, r in enumerate(refs) if not any(lo <= r["page"] < hi for lo, hi in covered)]
+        sub = pair_notes([notes[k] for k in rest], [refs[j] for j in idx])
+        for a, b in sub.items():
+            pairs[rest[a]] = idx[b]
+    return pairs
+
+
 def _rect(box, sx, sy, ph, pad=2):
     x, y, w, h = box
     return [round((x - pad) * sx, 2), round(ph - (y + h + pad) * sy, 2),
@@ -1085,7 +1155,7 @@ def caption_pages(pages: list[dict]) -> dict:
     """(kind, number) -> (page index, line box) of a numbered item's caption: a line that is just
     "Worksheet 1.1", or "Table 2.1" followed by a capitalised title. A sentence that starts with the label
     ("[book text removed] ...) is") is a reference, not a caption."""
-    out = {}
+    out, mid = {}, {}
     for i, p in enumerate(pages):
         ocr = p.get("ocr") or {}
         for line in sorted(ocr.get("lines", []) + ocr.get("figure_lines", []), key=lambda l: (l.get("box") or [0, 0])[1]):
@@ -1098,8 +1168,16 @@ def caption_pages(pages: list[dict]) -> dict:
             titled = rest[:1].isupper() and all(w[0].isupper() or w.lower() in small for w in words)
             # "FIGURE 1.1. Perceived causes ...": a label set in capitals is a caption whatever follows
             shouty = m.group(1).isupper() and len(m.group(1)) > 1 and (not rest or rest[:1] in ".:" or rest[:1].isupper())
-            if (not rest or titled or shouty) and (m.group(1).lower(), m.group(2).upper()) not in out:
-                out[(m.group(1).lower(), m.group(2).upper())] = (i, list(line["box"]))
+            key = (m.group(1).lower(), m.group(2).upper())
+            if (not rest or titled or shouty) and key not in out:
+                out[key] = (i, list(line["box"]))
+            elif re.match(r"\s*[A-Z][a-z]* [a-z]", rest):
+                # a caption in sentence case ("[book text removed] ..."): used when no
+                # title-case caption has the number
+                mid.setdefault(key, (i, list(line["box"])))
+    for (kind, num), hit in mid.items():
+        if (kind, num) not in out and (kind, num.replace(".", "")) not in out:
+            out[(kind, num)] = hit
     return out
 
 
@@ -1142,6 +1220,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     if not any(p.get("links") for p in pages):
         return None
     page_lines = []
+    body_lines = []     # the page's own text lines only (no words read off a picture)
     page_tops = []      # the top of each page read as one run ("[book text removed] ...")
     heads_top = []      # each page's first three lines, normalised: where a heading that opens the page sits
     top_spans = []      # per page: (prefix cut from page_tops, [(start, end, full-width)] of its lines)
@@ -1164,6 +1243,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 b = min(below, key=lambda l: l["box"][1])
                 keys.add(_norm_words(ta[:-1] + (b.get("text") or "").strip()))
         page_lines.append(keys)
+        body_lines.append({_norm_words(ln.get("text", "")) for ln in ocr.get("lines", [])})
         tops3 = {_norm_words(ln.get("text", "")) for ln in shown[:3]}
         for a in shown[:4]:              # a heading broken with a hyphen near the top ("CHAP-" / "TER 5")
             ta = (a.get("text") or "").strip()
@@ -1310,6 +1390,12 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             mnum = None
         numbered = [j for j, lines in enumerate(page_lines) if j != exclude
                     and f"chapter {mnum.group(1)}" in lines] if mnum and key != mnum.group(0) else []
+        rest = key[len(mnum.group(0)):].strip() if mnum else ""
+        if not tops and not numbered and len(rest.split()) >= 2:
+            # a display opener OCR broke up ("CHAP" / "TER ELEVEN" above "CHESAPEAKE BEACH"): the number
+            # among the first words of the page's top, then the title within two more words
+            split_open = re.compile(rf"^(?:[a-z]+ ){{0,3}}{mnum.group(1)}(?: [a-z]+){{0,2}} {re.escape(rest)}\b")
+            numbered = [j for j, t in enumerate(page_tops) if j != exclude and split_open.match(t)]
         return tops + numbered
     def _names_headings(i, texts) -> bool:
         """A contents page's entries name headings found elsewhere in the book; a list of the author's
@@ -1467,6 +1553,12 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             at_top = [j for j in hits if j in split or key in heads_top[j] or any(_close(key, h) for h in heads_top[j])]
             if at_top and main:
                 hits = at_top
+            elif main:
+                # a heading set in the text beats the same words as a label in a diagram ("FEARS/WORRIES"
+                # in the eight-factor chart, then as the section's heading two pages on)
+                body = [j for j in hits if key in body_lines[j] or any(_close(key, ln) for ln in body_lines[j])]
+                if body:
+                    hits = body
             entry_top[k] = bool(at_top) and main
             if not hits and run_of[pending[k][0]] == main_run:
                 # the contents entry's page is itself a list of links ("Also by A. Author", titles that
@@ -1553,6 +1645,14 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             kk = _norm_words(tk)
             if own and own[0] == "page" and page_tops[own[1]].startswith(" ".join(kk.split()[:3])):
                 continue
+            if tk[0].islower() and len(kk.split()[0]) >= 5:
+                # OCR dropped the entry's first letter ("ppendix 1: How to Practise"): the one later page
+                # whose top reads the same with one more letter in front ("APPENDIX 1 / How to Practise")
+                lead = re.compile(r"[a-z]" + re.escape(" ".join(kk.split()[:3])) + r"\b")
+                fixed = [j for j, top in enumerate(page_tops) if j > pending[k][0] and lead.match(top)]
+                if len(fixed) == 1:
+                    pending[k][3] = ("page", fixed[0])
+                    continue
             if kk.split()[0] in _NUMBER_WORDS:
                 continue                          # "two Bouncing Checks": a numbered entry spelled out
             # (and it starts its own line: a word picked out mid-line is not the rest of a title)
@@ -1566,6 +1666,9 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 pending[k][3] = pending[q][3]
     # A reference to a chapter in the text ("see Chapter 7") opens where the contents page says that
     # chapter starts; matching "Chapter 7" on later pages can land on a notes page that lists it.
+    # (for pairing notes) where each chapter ends: the next chapter, or the next back-matter part the contents lists
+    part_starts = sorted({pending[k][3][1] for k in on_hub if pending[k][3] and pending[k][3][0] == "page"
+                          and _NOTES_OTHER.match(pending[k][2] or "")})
     chap_start = {}
     for k in on_hub:
         tgt = pending[k][3]
@@ -1619,7 +1722,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
 
     notes.sort(key=lambda n: (n["page"], n["line"]))
     refs = (_ax_ref_candidates(pages) if any(p.get("page_text") for p in pages) else _ref_candidates(pages)) if notes else []
-    pairs = pair_notes(notes, refs)
+    pairs = pair_notes_by_chapter(notes, refs, pages, chap_start, part_starts)
     unmatched = []
     for k, note in enumerate(notes):
         if k not in pairs:
