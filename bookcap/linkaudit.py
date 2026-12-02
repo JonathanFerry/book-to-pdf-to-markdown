@@ -150,7 +150,13 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
             bad(e, f"opens page {tgt}, outside the book")
             continue
         tl = top[tgt - 1]
-        if src in idx and numeric(t.replace(",", "")):
+        if e.get("kind") == "note":
+            # a note and its reference, paired when built (a number with its note, a phrase with the place
+            # in the text a "GO TO NOTE REFERENCE IN TEXT" goes back to)
+            kinds["note"] = kinds.get("note", 0) + 1
+            if tgt == src:
+                bad(e, "points at its own page")
+        elif src in idx and numeric(t.replace(",", "")):
             kinds["index"] = kinds.get("index", 0) + 1
             if not _label_has(labels[tgt - 1], int(t.strip(".,"))):
                 bad(e, f"opens p. {tgt} (labelled {labels[tgt - 1]}), not printed page {t.strip('.,')}")
