@@ -91,3 +91,18 @@ class UnnumberedContentsFrontMatter(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReReadConfidence(unittest.TestCase):
+    def test_split_halves_keep_ocrs_confidence(self):
+        def fake(band, td, tag):
+            h, w = band.shape
+            return [ocrfix._read("This note reflects the power" if tag.endswith("t") else "and the time it took",
+                                 [0, 1, w, h - 2], [], 1.0)]
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", fake):
+            o = {"width": 1000, "height": 1000,
+                 "lines": [{"text": "to day yet es thy rome unting", "box": [100, 410, 800, 60], "confidence": 0.5}]}
+            self.assertEqual(ocrfix.split_merged_lines(o, _footnote_page(d), book_h=34), 1)
+            self.assertEqual([l["confidence"] for l in o["lines"]], [1.0, 1.0])
+            text, box, words = ocrfix._read("t", [0, 0, 1, 1], [], None)
+            self.assertEqual(text, "t")
