@@ -645,6 +645,16 @@ class Pipeline:
                 return self._clean_highlights(dst, seq, hl, reader_text)
             finally:
                 self._hl_retry = False
+        if not ok:
+            # OCR reads the cleaned page differently (Vision can run two tightly set lines together once
+            # the fill between them is gone), but the picture itself may have lost nothing: when every
+            # letter's ink is still there, keep the cleaned picture and read the text from the original
+            with imaging.Image.open(orig) as a_im, imaging.Image.open(tmp) as c_im:
+                if imaging.ink_kept(a_im, c_im):
+                    os.replace(tmp, dst)
+                    hl["cleaned"].append(seq)
+                    hl.setdefault("ocr_image", {})[str(seq)] = self.rel(orig)
+                    return
         if ok:
             os.replace(tmp, dst)
             hl["cleaned"].append(seq)
