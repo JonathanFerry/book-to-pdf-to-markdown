@@ -759,6 +759,8 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
                     below = [o for o in others if y < o[1] < y + h < o[1] + o[3]]
                     r1 = int(min(o[1] for o in below) * sy) if below else min(g.shape[0], r1 + int(0.4 * m_ * sy))
                 reg = g[r0:r1, c0:c1]
+                if reg.shape[0] < 4 or reg.shape[1] < 4:
+                    continue                    # (nothing left once a neighbour's line is left out)
                 cnt = (reg < 150).sum(axis=1)
 
             def rows(level):
@@ -1454,7 +1456,9 @@ def _attach_drop_cap(ocr: dict, crop, td, tag, box, got) -> bool:
             # (the cap alone: the crop stops short of the line's first word)
             px = (crop.shape[1] - 12) / max(1e-6, w)
             cut = int(6 + (first["box"][0] - x) * px - 2)
-            letter = cap_by_shape(crop[:, :cut] if 4 < cut < crop.shape[1] else crop, fits)
+            # (only where the word starts clear of the cap: OCR's box for it can begin over the cap's place)
+            clear = first["box"][0] > x + 0.5 * w
+            letter = cap_by_shape(crop[:, :cut] if clear and 4 < cut < crop.shape[1] else crop, fits)
     # the rest of the word in capitals ("O" + "NCE UPON"), or in lower case when the two make a word
     # ("I" + "deas", "S" + "ix", "L" + "ong"; a word on its own already, "he" for "The", is not enough)
     if not letter or not (re.match(r"^[A-Z]", ft) or (lower and known_word(letter + lower.group(1).lower()) and
@@ -1537,9 +1541,10 @@ def recover_missed_lines(ocr: dict, image_path, labels: set | None = None,
             cy0, cx0 = max(0, y0 - pad), max(0, x0 - pad)
             got = _read_band(clean[cy0:y1 + pad, cx0:x1 + pad], td, f"l{y0}")
             cap_y0, cap_y1, cap_x1, cap_src = y0, y1, x1, clean
-            if short and (y1 - y0) < 1.8 * med_h * sy and (x1 - x0) <= 3.2 * med_h * sx:
+            if short and (x1 - x0) <= 3.2 * med_h * sx:
                 # part of a drop cap whose rest the lines' boxes cover: how far its ink runs up and down in
-                # the page itself, and how far right (an L's foot) short of the text beside it
+                # the page itself, and how far right (an L's foot under the next line's box) short of the
+                # text beside it
                 reach = int(4 * med_h * sy)
                 col = (g[max(0, y0 - reach):min(g.shape[0], y1 + reach), x0:x1] < 140).any(axis=1)
                 base = y0 - max(0, y0 - reach)
@@ -1550,11 +1555,12 @@ def recover_missed_lines(ocr: dict, image_path, labels: set | None = None,
                     bot += 1
                 ty0, ty1 = max(0, y0 - reach) + top, max(0, y0 - reach) + bot
                 if ty1 - ty0 >= 1.8 * med_h * sy:
-                    # (to the right, up to the first blank column: the line's text starts after a gap)
-                    xr = x1
-                    while xr < min(g.shape[1], x1 + int(1.5 * med_h * sx)) and (g[ty0:ty1, xr] < 140).any():
+                    # (a gap of a few pixels inside the letter, a serif's, is bridged)
+                    xr, lim = x1, min(g.shape[1], x1 + int(1.5 * med_h * sx))
+                    while xr < lim and (g[ty0:ty1, xr:min(lim, xr + 4)] < 140).any():
                         xr += 1
-                    cap_y0, cap_y1, cap_x1, cap_src = ty0, ty1, xr, g
+                    if (ty0, ty1, xr) != (y0, y1, x1):          # (a cap already whole is read as before)
+                        cap_y0, cap_y1, cap_x1, cap_src = ty0, ty1, xr, g
             if short and (cap_y1 - cap_y0) >= 1.8 * med_h * sy and (cap_x1 - x0) <= 3.2 * med_h * sx:
                 # a drop cap: one large letter beside the first lines of a paragraph ("O" + "NCE UPON")
                 dy0 = max(0, cap_y0 - pad)

@@ -154,6 +154,8 @@ class Pipeline:
                 b.record_failure(self._current_stage(), f"{type(e).__name__}: {e}")
                 b.transition("FAILED", f"{type(e).__name__}: {e}")
                 self.log(f"FAILED: {type(e).__name__}: {e}")
+                import traceback
+                b.event("traceback", text=traceback.format_exc()[-4000:])   # (where it failed, for the fix)
                 return b.state
 
     def _current_stage(self) -> str:
@@ -735,9 +737,6 @@ class Pipeline:
         st["merged_lines_split"] = sum(ocrfix.split_merged_lines(d, self.absp(e.get("ocr_image") or e["image"]),
                                                                  book_line[0] if book_line else None)
                                        for e, d in zip(todo, datas))
-        # a line OCR marked as unreadable in places (¿ for lost curly quotes): read again on its own
-        st["marked_lines_reread"] = sum(ocrfix.reread_marked_lines(d, self.absp(e.get("ocr_image") or e["image"]))
-                                        for e, d in zip(todo, datas))
         # one printed line read twice (OCR's own reading and our re-read), one of them garbled
         st["reread_duplicates_dropped"] = sum(ocrfix.drop_reread_duplicates(d) for d in datas)
         # whole lines OCR skipped (re-read from the band of ink no OCR line covers)
@@ -751,6 +750,10 @@ class Pipeline:
                 missed_pages.append(e["index"])
         st["missed_lines_recovered"] = missed
         st["missed_lines_pages"] = missed_pages
+        # a line OCR marked as unreadable in places (¿ for lost curly quotes), whether OCR's own reading or
+        # a skipped line just re-read: read again on its own
+        st["marked_lines_reread"] = sum(ocrfix.reread_marked_lines(d, self.absp(e.get("ocr_image") or e["image"]))
+                                        for e, d in zip(todo, datas))
         # list numbers, bullets and blanks OCR left off the start of a line
         st["line_starts_attached"] = sum(ocrfix.attach_line_starts(d, self.absp(e.get("ocr_image") or e["image"]))
                                          for e, d in zip(todo, datas))
