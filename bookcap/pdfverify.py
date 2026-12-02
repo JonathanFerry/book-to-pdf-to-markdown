@@ -184,7 +184,7 @@ def verify_pdf(pdf: Path, pages: list[dict], title: str, author: str, *, sample:
             problems.append(f"PDFKit search did not find {len(miss)} sampled word(s) on their page: {miss[:3]}")
     # Word positions (pdftotext -bbox vs OCR word boxes)
     pos_checked, pos_bad = 0, []
-    for i in sample_pages[:4]:
+    for i in [x for x in sample_pages if x != 0][:4]:     # (the cover: display type over a picture)
         p = pages[i]
         ocr = p.get("ocr")
         if not ocr:

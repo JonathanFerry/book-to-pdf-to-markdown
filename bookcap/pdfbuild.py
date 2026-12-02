@@ -513,11 +513,22 @@ _EMAIL = re.compile(r"^[\w.+-]+@[\w-]+(?:\.[\w-]+)+$")
 
 
 # OCR sometimes reads Latin capitals as Cyrillic look-alikes ("З Мау 1905" for "3 May 1905")
-_LOOKALIKE = str.maketrans("АВЕЗКМНОРСТУХаеорсухіІЗ", "ABE3KMHOPCTYXaeopcyxiI3")
+_LOOKALIKE = str.maketrans("АВЕЗКМНОРСТУХаеорсухіІЗıİłŁøØ", "ABE3KMHOPCTYXaeopcyxiI3iIlLoO")
 
 
 def _norm_words(t: str) -> str:
-    return " ".join(re.findall(r"[a-z0-9]+", (t or "").translate(_LOOKALIKE).lower()))
+    """Lower-case words and numbers, with OCR's look-alike letters (Cyrillic "е", Turkish dotless "ı" in
+    "Pairıng") and accents ("André") read as plain Latin letters."""
+    import unicodedata
+    t = unicodedata.normalize("NFKD", (t or "").translate(_LOOKALIKE))
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    words = " ".join(re.findall(r"[a-z0-9]+", t.lower()))
+    # a letter-spaced opener read as one word ("CHAPTERONE", "CHAPTERSEVEN")
+    return _GLUED.sub(r"\1 ", words)
+
+
+_GLUED = re.compile(r"\b(chapter|part)(?=(?:\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|"
+                    r"twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b)")
 
 
 def _close(key: str, line: str) -> bool:
@@ -981,16 +992,45 @@ _IDX_NUM = re.compile(r"(\d{1,4})(?:\s*[\u2013\u2014-]\s*(\d{1,4}))?")
 _IDX_LINE = re.compile(r"^(?:[^\d\W].{0,90}?,\s*|\s*)\d{1,4}(?:\s*[\u2013\u2014-]\s*\d{1,4})?(?:\s*,\s*\d{1,4}(?:\s*[\u2013\u2014-]\s*\d{1,4})?)*[.,;]?$")
 
 
+_IDX_SEC = r"(?:[a-z]{1,4}\.?\s?)?\d{1,3}\.\d{1,2}"
+_IDX_SEC_LINE = re.compile(r"^[^\d\W].{0,90}?,\s*" + _IDX_SEC + r"(?:\s*,\s*" + _IDX_SEC + r")*[.,;]?$")
+
+
+def _numbered_page(p: dict) -> bool:
+    """Six or more lines ending in numbers ("term, 23, 45-47", or a citation "Bulletin, 140, 1205-1259."),
+    of any width: an index, or notes full of citations. Its bare numbers are not note numbers."""
+    lines = [l.get("text", "").strip() for l in (p.get("ocr") or {}).get("lines", [])]
+    return sum(1 for t in lines if _IDX_LINE.match(t) and "," in t or re.match(r"^\d{1,4}(,\s*\d{1,4})+[.,]?$", t)) >= 6
+
+
+def _index_hits(p: dict) -> tuple[int, int]:
+    """(lines shaped "term, 23, 45-47", lines shaped "term, 5.1, 7.1") among a page's narrow lines. An
+    index entry is a short line; a note or citation ending in page numbers ("Psychological Bulletin, 140,
+    1205-1259.") runs the full width of the text."""
+    o = p.get("ocr") or {}
+    W = float(o.get("width") or 0) or 1e9
+    pages_, sections = 0, 0
+    for l in o.get("lines", []):
+        t = (l.get("text") or "").strip()
+        if l.get("box") and l["box"][2] >= 0.5 * W:
+            continue
+        if _IDX_LINE.match(t) and "," in t or re.match(r"^\d{1,4}(,\s*\d{1,4})+[.,]?$", t):
+            pages_ += 1
+        elif _IDX_SEC_LINE.match(t):
+            sections += 1
+    return pages_, sections
+
+
 def index_pages(pages: list[dict]) -> set[int]:
-    """Pages of a back-of-book index: at least six lines shaped "term, 23, 45-47" (or a continuation
-    line of page numbers), with page numbers inside the book's printed range."""
-    out = set()
-    for i, p in enumerate(pages):
-        lines = [l.get("text", "").strip() for l in (p.get("ocr") or {}).get("lines", [])]
-        hits = [t for t in lines if _IDX_LINE.match(t) and "," in t or re.match(r"^\d{1,4}(,\s*\d{1,4})+[.,]?$", t)]
-        if len(hits) >= 6:
-            out.add(i)
-    return out
+    """Pages of a back-of-book index: at least six short lines shaped "term, 23, 45-47" (or a continuation
+    line of page numbers), or "term, 5.1, 7.1" in an ebook index that cites sections."""
+    return {i for i, p in enumerate(pages) if sum(_index_hits(p)) >= 6}
+
+
+def section_index(p: dict) -> bool:
+    """An index page that cites sections ("5.1, 7.1"), not printed pages: its numbers aren't page links."""
+    pg, sec = _index_hits(p)
+    return sec > pg
 
 
 def print_page_screens(labels: list) -> dict[int, int]:
@@ -1103,6 +1143,8 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         return None
     page_lines = []
     page_tops = []      # the top of each page read as one run ("[book text removed] ...")
+    heads_top = []      # each page's first three lines, normalised: where a heading that opens the page sits
+    top_spans = []      # per page: (prefix cut from page_tops, [(start, end, full-width)] of its lines)
     geo = []
     for p in pages:
         ocr = p.get("ocr") or {}
@@ -1122,7 +1164,18 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 b = min(below, key=lambda l: l["box"][1])
                 keys.add(_norm_words(ta[:-1] + (b.get("text") or "").strip()))
         page_lines.append(keys)
-        run, skip = [], set()
+        tops3 = {_norm_words(ln.get("text", "")) for ln in shown[:3]}
+        for a in shown[:4]:              # a heading broken with a hyphen near the top ("CHAP-" / "TER 5")
+            ta = (a.get("text") or "").strip()
+            if ta.endswith("-") and len(ta) > 1 and ta[-2].isalpha() and a.get("box"):
+                ax, ay, aw, ah = a["box"]
+                below = [b for b in shown[:6] if b.get("box") and ay + ah * 0.5 < b["box"][1] < ay + ah * 2.5
+                         and b["box"][0] < ax + aw and ax < b["box"][0] + b["box"][2]]
+                if below:
+                    tops3.add(_norm_words(ta[:-1] + (min(below, key=lambda l: l["box"][1]).get("text") or "")))
+        heads_top.append(tops3)
+        run, runw, skip = [], [], set()
+        body_w = max((l["box"][2] for l in shown if l.get("box")), default=1e9)
         for a in shown[:6]:
             if id(a) in skip:
                 continue
@@ -1136,7 +1189,18 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                     skip.add(id(b))
                     ta = ta[:-1] + (b.get("text") or "").strip()
             run.append(_norm_words(ta))
-        page_tops.append(re.sub(r"^(chapter|part|section)\s+", "", " ".join(run).strip()))
+            # a full-width line in mixed case: the first line of a paragraph, not a display heading
+            runw.append(bool(a.get("box")) and a["box"][2] >= max(0.8 * body_w, 0.5 * float(ocr.get("width") or 0))
+                        and bool(re.search(r"[a-z]{3}", ta)))
+        whole_run = " ".join(run).strip()
+        page_tops.append(re.sub(r"^(chapter|part|section)\s+", "", whole_run))
+        # where each line of that run sits in it, and whether it is full-width body type
+        spans, pos = [], 0
+        for t_, w_ in zip(run, runw):
+            if t_:
+                spans.append((pos, pos + len(t_), w_))
+                pos += len(t_) + 1
+        top_spans.append((len(whole_run) - len(page_tops[-1]), spans))
     for i, p in enumerate(pages):
         mb = [float(v) for v in pdf.pages[i].MediaBox]
         ocr = p.get("ocr") or {}
@@ -1154,8 +1218,9 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
 
     def add(i, box, text, tgt, dest_y=None, meaning=None):
         nonlocal web, internal, web_incomplete
-        if tgt[0] == "uri" and re.match(r"^https?://", tgt[1]) and tgt[1].rstrip(".").endswith("-"):
-            # an address the book itself prints broken off ("...publication-autism-."): it can't open
+        if tgt[0] == "uri" and re.match(r"^https?://", tgt[1]) and (
+                tgt[1].rstrip(".").endswith("-") or "." not in re.match(r"^https?://([^/]*)", tgt[1]).group(1)):
+            # an address the book itself prints broken ("...publication-autism-.", "https://youtube/..."): it can't open
             # anything, so it stays plain text rather than a link to a page that doesn't exist
             web_incomplete += 1
             return
@@ -1192,6 +1257,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 extra[i] = []
         continue_across_pages(extra, {i: p.get("ocr") for i, p in enumerate(pages)})
     index = index_pages(pages)
+    numbered = index | {i for i, p in enumerate(pages) if _numbered_page(p)}
     def _entry_like(t: str) -> bool:
         # a contents entry, not a note number, a "see Worksheet 2.1" / "chapter 5" reference or an address
         t = (t or "").strip()
@@ -1219,14 +1285,29 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         opener's big numeral wasn't read; "Chapter 9 Additional Tools" also matches a page whose heading
         is exactly "Chapter 9"."""
         bare = re.sub(r"^(chapter|part|section)\s+", "", key)
+
+        def display(j, m):
+            # the heading's lines are display lines, not the full-width first line of a paragraph that
+            # happens to start with the title ("[book text removed] ...")
+            cut, spans = top_spans[j]
+            end = cut + len(m)
+            # rejected when the title starts and ends inside one such line ("1. TRANSCEND THE
+            # [book text removed] ..."); a subtitle under a display heading,
+            # cut short by the contents entry's wrap, is fine
+            return not any(w and s0 <= cut + 1 and end < e0 - 8 for s0, e0, w in spans)
         if bare == key:
             # "INTRODUCTION | The Search for Wisdom" over "INTRODUCTION" / "The Search for Wisdom"
             return [j for j, t in enumerate(page_tops) if j != exclude and len(key.split()) >= 3
-                    and key not in page_lines[j] and t.startswith(key)]
+                    and key not in page_lines[j] and t.startswith(key) and display(j, key)]
         title = re.sub(r"^\d{1,3}\s+", "", bare)
         tops = [j for j, t in enumerate(page_tops) if j != exclude and (
-            (len(bare.split()) >= 3 and t.startswith(bare)) or (title != bare and len(title.split()) >= 2 and t.startswith(title)))]
-        mnum = re.match(r"chapter (\d{1,3})\b", key)
+            (len(bare.split()) >= 3 and t.startswith(bare) and display(j, bare))
+            or (title != bare and len(title.split()) >= 2 and t.startswith(title) and display(j, title)))]
+        # "Chapter 9 Additional Tools" / "Chapter Three: Carthage" also match a page headed "Chapter 9" /
+        # "CHAPTER THREE"
+        mnum = re.match(r"chapter (\d{1,3}|[a-z]+)\b", key)
+        if mnum and not mnum.group(1).isdigit() and mnum.group(1) not in _NUMBER_WORDS:
+            mnum = None
         numbered = [j for j, lines in enumerate(page_lines) if j != exclude
                     and f"chapter {mnum.group(1)}" in lines] if mnum and key != mnum.group(0) else []
         return tops + numbered
@@ -1241,7 +1322,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         found = sum(1 for k in keys if len(k) >= 3 and (_line_hits(k, page_lines, i, fuzzy=True)
                                                        or (own_line(k) and _split_hits(k, i))))
         return found >= 2 and found >= 0.25 * len(keys)
-    hubs = {i for i, p in enumerate(pages) if i not in index and
+    hubs = {i for i, p in enumerate(pages) if i not in numbered and
             max(sum(1 for ln in (p.get("links") or []) if _entry_like(ln.get("text"))),
                 sum(1 for r in extra.get(i, []) if _entry_like(r["text"]))) >= 5
             and (_names_headings(i, [ln.get("text", "") for ln in (p.get("links") or [])])
@@ -1262,7 +1343,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             text = ln.get("text", "")
             if text.strip().lower() in ("image", "picture", "graphic", "logo"):
                 continue                                   # a picture's link: no words to sit on, no title to find
-            if i in index and re.fullmatch(r"[\d\u2013\u2014,\s-]+", text.strip()):
+            if i in numbered and re.fullmatch(r"[\d\u2013\u2014,\s-]+", text.strip()):
                 continue                                   # index page numbers: linked below from the page itself
             if _NOTE_NUM.match(text.strip()):
                 li = min(range(len(lines)), key=lambda k: abs(lines[k]["box"][1] - box[1])) if lines else 0
@@ -1290,7 +1371,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 pending.append([i, cont[0], text, tgt, cont[1]])
         # blue runs the reader didn't report, in their place among the page's links (reading order)
         taken = [e[1] for e in pending if e[0] == i] + [n["box"] for n in notes if n["page"] == i]
-        if i in index and p.get("print_edition", True):
+        if i in index and p.get("print_edition", True) and not section_index(p):
             # an index: every page number links to the screen where that printed page begins (only with
             # print-edition page numbers: an index cites printed pages, which a book without them can't place)
             for L in index_links(p, where):
@@ -1303,7 +1384,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             if run.get("incomplete"):
                 web_incomplete += 1
                 continue                                   # half an address: plain text, not a wrong link
-            if i in index and re.fullmatch(r"[\d\u2013\u2014,\s.-]+", run["text"].strip()):
+            if i in numbered and re.fullmatch(r"[\d\u2013\u2014,\s.-]+", run["text"].strip()):
                 continue
             if any(_overlap(run["box"], b) > 0.3 for b in taken):
                 continue
@@ -1316,12 +1397,27 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         if i in hubs:
             for line in (p.get("ocr") or {}).get("lines", []):
                 key = _norm_words(line.get("text", ""))
+                # a link that is only a word of an entry line ("Stampede" of "Chapter Seventeen: The
+                # Stampede Trail", the rest not drawn or reported as a link) stands for the whole entry
+                lx, ly, lw, lh = line["box"]
+                frags = [e for e in pending if e[0] == i and _overlap(line["box"], e[1]) > 0.6
+                         and e[1][2] < 0.6 * lw and e[1][0] > lx + lh]
+                if frags and re.match(r"\s*(chapter|part|book|section|\d{1,3}[.:\s])", line.get("text") or "", re.I) \
+                        and not any(e[1][0] <= lx + lh and _overlap(line["box"], e[1]) > 0.3
+                                    for e in pending if e[0] == i):
+                    for e in frags:
+                        pending.remove(e)
+                        taken[:] = [b for b in taken if b is not e[1]]
+                lt = (line.get("text") or "").strip()
                 if len(key) < 3 or key in ("contents", "table of contents") or \
                         any(_overlap(line["box"], b) > 0.3 for b in taken):
                     continue
+                if (lt.endswith("-") and not _URL.match(lt)) or lt[:1].islower():
+                    continue        # a line of running prose (an epigraph printed on the contents page)
                 hits_l = [j for j in _line_hits(key, page_lines, i, fuzzy=True)
                           if len(page_lines[j] & page_lines[i]) < 3]   # the same ad or notice printed twice
-                if any(j not in hubs for j in hits_l) or _MATTER.match(key):
+                if any(j not in hubs for j in hits_l) or _MATTER.match(key) or \
+                        any(j not in hubs for j in _split_hits(key, i)):
                     pending.append([i, list(line["box"]), line["text"], None, line["text"]])
                     taken.append(line["box"])
         pending[-len(pending):] = sorted(pending, key=lambda e: (e[0], e[1][1], e[1][0]))
@@ -1351,6 +1447,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     prev_t = None
     outer_t = None
     entry_hits = {}
+    entry_top = {}      # whether an entry's hits are pages that open with it (not mentions further down)
     for k in on_hub:
         key = _norm_words(pending[k][2])
         hits = []
@@ -1359,10 +1456,18 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             close = [j for j, lines in enumerate(page_lines) if j != pending[k][0] and len(key) >= 8 and
                      any(_close(key, ln) for ln in lines)]
             hits = sorted({j for j in exact + close + _split_hits(key, pending[k][0]) if j not in hubs})
-            if not _NOTESISH.search(key):
+            main = run_of[pending[k][0]] == main_run     # (the book's contents, not a page of note marks)
+            if (main or len(key.split()) >= 3) and not _NOTESISH.search(key):
                 # the notes repeat the chapter titles as their own headings ("Chapter 3: The Untruth of
                 # ..."; "Epigraph"): a contents entry opens the chapter, never its notes
                 hits = [j for j in hits if j not in notes_zone]
+            # a page that opens with the heading beats one that names it further down (an introduction's
+            # overview "[book text removed]: ..." mid-page, a diagram's label "FEARS/WORRIES")
+            split = set(_split_hits(key, pending[k][0]))
+            at_top = [j for j in hits if j in split or key in heads_top[j] or any(_close(key, h) for h in heads_top[j])]
+            if at_top and main:
+                hits = at_top
+            entry_top[k] = bool(at_top) and main
             if not hits and run_of[pending[k][0]] == main_run:
                 # the contents entry's page is itself a list of links ("Also by A. Author", titles that
                 # link to a store; a P.S. section's menu): still the entry's page
@@ -1384,6 +1489,9 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             # line of a long title matching some later heading): leave it unlinked, keep the order
             nxt = next((entry_hits[q] for q in on_hub[pos + 1:] if entry_hits[q]
                         and pending[q][0] == pending[k][0]), [])   # the next entry on the same contents page
+            nq = next((q for q in on_hub[pos + 1:] if entry_hits[q] and pending[q][0] == pending[k][0]), None)
+            if nq is not None and entry_top.get(k) and not entry_top.get(nq):
+                nxt = []        # a mention further down a page doesn't outweigh a page that opens with the entry
             if any((prev_t is None or h >= prev_t) and h < later[0] for h in nxt):
                 later = []
         pending[k][3] = ("page", later[0]) if later else None
@@ -1433,6 +1541,11 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             tq, tk = (pending[q][2] or "").strip(), (pending[k][2] or "").strip()
             if not tk or not pending[q][3] or ky - (qy + qh) > 0.5 * qh:
                 continue
+            if tk[0] in "\"\u201c\u2018'":
+                # a chapter's epigraph listed under its title ("[book text removed]
+                # that hath shall be given ..."): the chapter, not a later page that quotes it again
+                pending[k][3] = pending[q][3]
+                continue
             # the line above ran out to the margin and this one is indented under its title (or starts in
             # lower case, mid-title); a line that opens its own heading ("Principles of Empathic
             # Communication" under a habit, "Epilogue" in a centred contents) is an entry of its own
@@ -1442,6 +1555,12 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 continue
             if kk.split()[0] in _NUMBER_WORDS:
                 continue                          # "two Bouncing Checks": a numbered entry spelled out
+            # (and it starts its own line: a word picked out mid-line is not the rest of a title)
+            line_x = min((l["box"][0] for l in (pages[pending[k][0]].get("ocr") or {}).get("lines", [])
+                          if l.get("box") and min(l["box"][1] + l["box"][3], ky + kh) - max(l["box"][1], ky) > 0.5 * kh),
+                         default=kx)
+            if kx > line_x + kh:
+                continue
             wrapped = qx + qw >= 0.85 * right and kx > qx + 0.5 * qh and _marker.match(tq) and not _marker.match(tk)
             if wrapped or tk[0].islower():
                 pending[k][3] = pending[q][3]
@@ -1468,6 +1587,11 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 e[3] = ("page", min(hubs))   # a chapter's own heading links back to the contents
         elif re.fullmatch(r"\s*chapters?[\s.,;:]*", e[2] or "", re.I):
             e[3] = None             # "this chapter": no number, nothing to resolve
+    for e in pending:
+        if e[0] in index and section_index(pages[e[0]]) and e[3] and e[3][0] == "page" and e[3][1] in index:
+            # an ebook index that cites sections ("5.1, 7.1"): a sub-entry ("sleep and") matched on another
+            # index page is not a link (an index of printed pages keeps its "See also" cross-references)
+            e[3] = None
     label_targets(pending, caption_pages(pages))
     # Headings link back: the heading a contents entry points to (near the top of its page) links to the
     # start of the contents, as the book's own chapter headings do. Not added where the reader already has

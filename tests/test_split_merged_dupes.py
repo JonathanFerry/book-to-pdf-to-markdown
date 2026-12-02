@@ -85,3 +85,36 @@ class SameLinePartial(unittest.TestCase):
                  "box": [146, 954, 1198, 42]}
         other = {"text": "the next printed line starts somewhere else", "box": [616, 964, 727, 30]}
         self.assertFalse(ocrfix._same_line(other, whole))
+
+
+class RereadDuplicates(unittest.TestCase):
+    def ocr(self, *lines):
+        return {"width": 1400, "height": 1900, "lines": [dict(l) for l in lines]}
+
+    def test_our_garbled_reread_goes_when_ocr_read_the_line(self):
+        o = self.ocr({"text": "• 1 vogie is so teeming win suerch god no on aardon at non en si", "box": [147, 813, 1196, 36],
+                      "split_from_merged_line": True},
+                     {"text": "oogle [book text removed] chron-",
+                      "box": [237, 811, 1103, 36]})
+        self.assertEqual(ocrfix.drop_reread_duplicates(o), 1)
+        self.assertTrue(o["lines"][0]["text"].startswith("oogle is so teeming"))
+
+    def test_ocrs_partial_reading_goes_when_we_read_the_whole_line(self):
+        o = self.ocr({"text": "[book text removed] thir-",
+                      "box": [146, 954, 1198, 42], "split_from_merged_line": True},
+                     {"text": "I had known Kachel for eighteen years. She was thir-", "box": [616, 964, 727, 30]})
+        self.assertEqual(ocrfix.drop_reread_duplicates(o), 1)
+        self.assertTrue(o["lines"][0]["text"].startswith("could see me"))
+
+    def test_a_part_running_past_the_line_is_kept(self):
+        o = self.ocr({"text": "[book text removed]",
+                      "box": [152, 900, 1144, 40], "split_from_merged_line": True},
+                     {"text": "[book text removed]", "box": [975, 905, 365, 30]})
+        self.assertEqual(ocrfix.drop_reread_duplicates(o), 0)
+
+    def test_different_lines_that_overlap_are_kept(self):
+        o = self.ocr({"text": "[book text removed]", "box": [140, 700, 1200, 60],
+                      "split_from_merged_line": True},
+                     {"text": "[book text removed]",
+                      "box": [140, 725, 1180, 34]})
+        self.assertEqual(ocrfix.drop_reread_duplicates(o), 0)

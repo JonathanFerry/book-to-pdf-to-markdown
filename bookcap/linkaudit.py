@@ -40,7 +40,8 @@ def _heading_run(key: str, top: str) -> bool:
     import difflib
     if len(key.split()) < 2 or not top:
         return False
-    return top.startswith(key) or difflib.SequenceMatcher(None, key, top[:len(key) + 2]).ratio() >= 0.9
+    return (top.startswith(key) or difflib.SequenceMatcher(None, key, top[:len(key) + 2]).ratio() >= 0.9
+            or (len(key.split()) >= 3 and key in top))   # under a chapter label: "HABIT 7 / ... / PRINCIPLES OF ..."
 
 
 def _label_has(label: str, n: int) -> bool:
@@ -86,6 +87,8 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
             notes_pages.add(pg)
     idx = {i + 1 for i in index_pages(pages)}
     hubs = {pg for pg, n in per_page.items() if n >= 5 and pg not in notes_pages and pg not in idx}
+    # a note's number links back to where it is referenced: (note page, reference page)
+    back_pairs = {(e["page"], e["target"]) for e in internal if numeric(e.get("text"))}
     # each page's top as one run ("PART 6" / "DISCOVER WHY" reads "part 6 discover why"), and its whole text
     # with words broken across lines joined ("Profitabil-" / "ity"): a heading set over several lines
     def _text(p, n=None):
@@ -163,7 +166,7 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
                   or (key == "cover" and tgt == 1)
                   or _heading_run(key, tops[tgt - 1])
                   or (len(key.split()) >= 7 and key in whole[tgt - 1])
-                  or (key in _FRONT and tgt < first_chapter and len(lines[tgt - 1]) <= 12))
+                  or (key in _FRONT and tgt < first_chapter and len(lines[tgt - 1]) <= 20))
             if not ok:
                 bad(e, f"opens p. {tgt}, which doesn't show that title")
         elif tgt in hubs:
@@ -180,6 +183,8 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
             kinds["note"] = kinds.get("note", 0) + 1      # a word carrying a note mark opens its note
             if tgt == src:
                 bad(e, "points at its own page")
+        elif (tgt, src) in back_pairs:
+            kinds["note"] = kinds.get("note", 0) + 1      # a note reference and its note, which links back
         else:
             kinds["other"] = kinds.get("other", 0) + 1
             if key and not any(key in l or _close(key, l) for l in lines[tgt - 1]) and not _heading_run(key, tops[tgt - 1]):
