@@ -63,6 +63,16 @@ bin/bookcap recapture <book> --from 120  # keep screens 1–119, capture again f
 bin/bookcap check-pdf "/any/file.pdf" --find word1 word2   # independent text-layer check of any PDF
 ```
 
+A line someone else stamped on the pages (a download site's name on its own line) can be left out of the
+PDF at the owner's request. Each page line reading exactly that text is painted over with the surrounding
+paper and dropped from the text layer and the links. The saved pages are not changed, and a line touching
+other print is kept and reported:
+
+```bash
+bin/bookcap strip-lines <book> --text "Example.com" --note "why, and who asked"   # then: redo --stage pdf
+bin/bookcap strip-lines <book> --clear
+```
+
 ### Review
 
 ```bash

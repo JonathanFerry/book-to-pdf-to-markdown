@@ -19,6 +19,7 @@ from typing import Callable
 import json
 
 from . import analysis, imaging, native, ocr as ocr_mod, ocrfix, pdfbuild, pdfverify
+from . import strip as strip_mod
 from .config import Config
 from .manifest import NEEDS_HUMAN, Book
 from .routes import epub_source, pdf_source, photos as photos_route
@@ -925,13 +926,33 @@ class Pipeline:
             printed = False         # the reader offers print numbers but shows none (an empty map): page numbers
         if (self.book.m["stages"].get("acquire") or {}).get("rescan", {}).get("labels"):
             printed = True                                       # a rescanned PDF's own page labels
-        return [{"image": self.absp(e["image"]), "ocr": self.ocr_for(e), "dpi": e.get("dpi", 144), "links": e.get("links"),
-                 "page_text": e.get("page_text"),
-                 # no print edition: the PDF page number itself (page 53 in Preview shows 53)
-                 "print_label": e.get("print_label") if printed else str(n + 1),
-                 "print_edition": printed,
-                 "level": idx["route"] == "capture"}
-                for n, e in enumerate(idx["pages"])]
+        pages = [{"image": self.absp(e["image"]), "ocr": self.ocr_for(e), "dpi": e.get("dpi", 144), "links": e.get("links"),
+                  "page_text": e.get("page_text"),
+                  # no print edition: the PDF page number itself (page 53 in Preview shows 53)
+                  "print_label": e.get("print_label") if printed else str(n + 1),
+                  "print_edition": printed,
+                  "level": idx["route"] == "capture"}
+                 for n, e in enumerate(idx["pages"])]
+        texts = (self.book.m.get("strip_lines") or {}).get("texts") or []
+        if texts:
+            # lines the owner asked to leave out (bookcap strip-lines): painted over in a copy of the page
+            # image and dropped from its text; the saved pages stay as captured
+            out_dir, removed, kept = self.book.d("work") / "stripped", 0, []
+            for n, p in enumerate(pages):
+                if not p["ocr"]:
+                    continue
+                p["image"], p["ocr"], k, why = strip_mod.strip_page(p["image"], p["ocr"], texts, out_dir)
+                removed += k
+                kept += [f"page {n + 1}: {w}" for w in why]
+                if k:
+                    # (the stamp's own words in the reader's text and its link, often to the stamper's site)
+                    want = {strip_mod._norm(t) for t in texts}
+                    if p.get("page_text"):
+                        p["page_text"] = [t for t in p["page_text"] if strip_mod._norm(t) not in want]
+                    if p.get("links"):
+                        p["links"] = [ln for ln in p["links"] if strip_mod._norm(ln.get("text", "")) not in want]
+            self._strip_report = {"lines_removed": removed, "kept": kept}
+        return pages
 
     def _place_artifact(self, built: Path, key: str) -> Path:
         """Move a freshly built file into output/ without overwriting a different previous result."""
@@ -1001,6 +1022,11 @@ class Pipeline:
         rep = pdfbuild.build_searchable_pdf(out, pages, title, author, jpeg_quality=self.cfg.limits.pdf_jpeg_quality,
                                             page_labels=labels, created=self.book.m["created"],
                                             extra_info={"BookcapSource": self.src.get("fingerprint", "")[:23]})
+        if getattr(self, "_strip_report", None):
+            self.book.stage("pdf")["stripped"] = {**self._strip_report, "kept": self._strip_report["kept"][:50]}
+            self.log(f"stripped: {self._strip_report['lines_removed']} line(s) removed"
+                     + (f"; {len(self._strip_report['kept'])} kept: {self._strip_report['kept'][:3]}"
+                        if self._strip_report["kept"] else ""))
         if rep.get("links"):
             self.book.stage("pdf")["links"] = {**rep["links"], "unresolved": rep["links"]["unresolved"][:50],
                                                "unplaced": rep["links"]["unplaced"][:50]}

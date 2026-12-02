@@ -236,6 +236,27 @@ def cmd_accept(cfg, a):
     return cmd_run(cfg, a)
 
 
+def cmd_strip_lines(cfg, a):
+    """Lines to leave out of the book's permanent PDF (a stamp an earlier handler set on its own line); the
+    captured pages are not changed. Rebuild with `bookcap redo BOOK --stage pdf`."""
+    import datetime
+    b = library.resolve(cfg, a.book)
+    with b.locked():
+        if a.clear:
+            b.m.pop("strip_lines", None)
+            b.event("strip_lines_cleared")
+        else:
+            if not a.text or not a.note:
+                raise BookcapError("give --text (one or more) and --note, or --clear")
+            b.m["strip_lines"] = {"texts": a.text, "note": a.note,
+                                  "recorded": datetime.datetime.now().astimezone().isoformat(timespec="seconds")}
+            b.event("strip_lines_set", texts=a.text, note=a.note)
+        b.save()
+    _print(b.m.get("strip_lines"))
+    print(f"now rebuild: bookcap redo {b.book_id} --stage pdf")
+    return 0
+
+
 def cmd_status(cfg, a):
     st = status_mod.write_status(cfg)
     if a.json:
@@ -442,6 +463,9 @@ def main(argv=None) -> int:
     s = sub.add_parser("rebuild-pages", help="re-derive a captured book's page images from its saved screens (no reader app)"); s.add_argument("book"); s.add_argument("--until", default="SUMMARY_PENDING"); s.set_defaults(fn=cmd_rebuild_pages)
     s = sub.add_parser("redo-page", help="re-OCR one page and rebuild downstream"); s.add_argument("book"); s.add_argument("page", type=int); s.add_argument("--until", default="SUMMARY_PENDING"); s.set_defaults(fn=cmd_redo_page)
     s = sub.add_parser("recapture", help="discard captured screens from N on and capture again from there"); s.add_argument("book"); s.add_argument("--from", dest="from_screen", type=int, required=True); s.set_defaults(fn=cmd_recapture)
+    s = sub.add_parser("strip-lines", help="leave a stamped line (e.g. a download site's name) out of the PDF")
+    s.add_argument("book"); s.add_argument("--text", action="append"); s.add_argument("--note"); s.add_argument("--clear", action="store_true")
+    s.set_defaults(fn=cmd_strip_lines)
     s = sub.add_parser("accept", help="accept a NEEDS_REVIEW book after checking it"); s.add_argument("book"); s.add_argument("--note", required=True); s.add_argument("--until", default="SUMMARY_PENDING"); s.set_defaults(fn=cmd_accept)
     s = sub.add_parser("status", help="show every book's state"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_status)
     s = sub.add_parser("show", help="details for one book"); s.add_argument("book"); s.set_defaults(fn=cmd_show)
