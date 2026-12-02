@@ -821,9 +821,12 @@ class Pipeline:
         st["glyph_repairs"] = ocrfix.repair_glyphs(datas)
         # words OCR misread, corrected from the reader's own text of the screen ("Fabrenheit", "L" for "8")
         fixes = []
+        st["reader_lines_set"] = 0
         for e, data in zip(todo, datas):
             if e.get("page_text"):
                 fixes += [{**f, "page": e["index"]} for f in ocrfix.correct_from_reader_text(data, e["page_text"])]
+                # then each line set to the reader's words for it, where the two agree well enough
+                st["reader_lines_set"] = st.get("reader_lines_set", 0) + len(ocrfix.reconcile_lines(data, e["page_text"]))
         st["reader_text_corrections"] = len(fixes)
         st["reader_text_samples"] = fixes[:40]
         for e, data in zip(todo, datas):
