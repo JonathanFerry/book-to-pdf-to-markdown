@@ -736,6 +736,51 @@ def split_merged_lines(ocr: dict, image_path) -> int:
     return n
 
 
+def drop_reread_duplicates(ocr: dict) -> int:
+    """One printed line read twice and both kept: OCR's own reading and our re-read of a tall merged
+    line (`split_from_merged_line`), one of them garbled or partial. When the two sit on the same line:
+    - one covers only part of the other and reads as that part ("I had known Kachel for eighteen
+      years" under "[book text removed]", Book 29 p. 24): the partial one goes;
+    - both span the line and read alike ("• 1 vogie is so teeming win suerch god" over "oogle is so
+      teeming with stretch goals", Book 02 p. 107): the one with fewer dictionary words
+      goes (ours on a tie).
+    Different lines that merely overlap (a tall re-read reaching into the next line) are left alone.
+    Returns the number dropped."""
+    from difflib import SequenceMatcher
+    vocab = dictionary()
+
+    def words_ok(t):
+        w = re.findall(r"[A-Za-z]+", t or "")
+        return sum(1 for x in w if x.lower() in vocab) / max(1, len(w))
+
+    lines = [l for l in ocr.get("lines", []) if l.get("box")]
+    drop = set()
+    for a in lines:
+        if not a.get("split_from_merged_line"):
+            continue
+        for b in lines:
+            if b is a or b.get("split_from_merged_line") or id(a) in drop or id(b) in drop:
+                continue
+            (ax, ay, aw, ah), (bx, by, bw, bh) = a["box"], b["box"]
+            if min(ay + ah, by + bh) - max(ay, by) < 0.5 * min(ah, bh):
+                continue
+            narrow, wide = (a, b) if aw <= bw else (b, a)
+            nx, _, nw, _ = narrow["box"]
+            wx, _, ww, _ = wide["box"]
+            if min(nx + nw, wx + ww) - max(nx, wx) < 0.85 * nw:
+                continue
+            if nw < 0.9 * ww:
+                # (only a part that lies inside the whole line: one that runs past its end holds words the
+                # whole line lacks, "[book text removed]" beyond "...he put his magazine in")
+                if nx + nw <= wx + ww + 0.5 * narrow["box"][3] and _same_line(narrow, wide):
+                    drop.add(id(narrow))
+            elif SequenceMatcher(None, (a.get("text") or "").lower(), (b.get("text") or "").lower()).ratio() >= 0.4:
+                drop.add(id(a) if words_ok(a.get("text")) <= words_ok(b.get("text")) else id(b))
+    if drop:
+        ocr["lines"] = [l for l in ocr["lines"] if id(l) not in drop]
+    return len(drop)
+
+
 def _same_line(a: dict, b: dict) -> bool:
     """Line a is a second reading of line b: in the same place, b spanning nearly all of a, and reading
     nearly the same. (A b that holds only the end of the printed line, OCR having read its start as part
