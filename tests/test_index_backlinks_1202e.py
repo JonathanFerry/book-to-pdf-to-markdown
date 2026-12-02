@@ -86,3 +86,18 @@ class IndexRunOnAudit(unittest.TestCase):
         got = {e["text"]: e["target"] for e in rep["placed"] if e["page"] == 2 and len(e["text"]) == 1}
         self.assertNotIn("A", got)
         self.assertEqual(got.get("B"), 3)
+
+
+class AlphabetBarTextLayer(unittest.TestCase):
+    """12-02 final build: Book 14's A-Z bar links sat on the wrong letters ('F' on 'EG'): OCR had
+    read the bar as two words with a letter doubled and one missing."""
+
+    def test_bar_is_drawn_as_the_whole_alphabet(self):
+        self.assertTrue(pdfbuild.alphabet_bar("ABCDEFGHIIKLMNOPQR STUVWXYZ"))
+        self.assertFalse(pdfbuild.alphabet_bar("NATIONAL SECURITY AGENCY HQ"))
+        ocr = {"width": 1000, "height": 400,
+               "lines": [{"text": "ABCDEFGHIIKLMNOPQR STUVWXYZ", "box": [100, 100, 780, 30],
+                          "words": [{"text": "ABCDEFGHIIKLMNOPQR", "box": [100, 100, 540, 30]},
+                                    {"text": "STUVWXYZ", "box": [650, 100, 230, 30]}]}]}
+        ops, n = pdfbuild.text_layer_ops(ocr, 612, 245)
+        self.assertIn(pdfbuild._hex(pdfbuild.ALPHABET), ops)
