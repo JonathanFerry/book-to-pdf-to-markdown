@@ -249,7 +249,7 @@ def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tup
         y0, y1 = max(0, y0 - 2), min(rgb.shape[0], y1 + 2)
         t = tint[y0:y1]
         cols = np.where(t.any(axis=0))[0]
-        x0, x1 = cols.min(), cols.max() + 1
+        x0, x1 = max(0, cols.min() - 2), min(rgb.shape[1], cols.max() + 3)   # + the fill's soft edge
         h = hue[y0:y1, x0:x1]
         tb = t[:, x0:x1]
         main = int(np.median(h[tb]))
@@ -257,11 +257,20 @@ def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tup
         s, v = sat[y0:y1, x0:x1], val[y0:y1, x0:x1]
         fill = tb & (dh <= 12)
         where = {"rows": [int(y0), int(y1)]}
-        if np.percentile(_runs_longest(fill) or [0], 75) < 40:
-            continue                                            # coloured text, not a fill: nothing to do
+        run75 = np.percentile(_runs_longest(fill) or [0], 75)
+        small = False
+        if run75 < 40:
+            # a highlight on one short word ("1.") is narrower than 40 px, but still a solid block: most of
+            # its box is fill and its runs span most of the box (coloured text is thin strokes)
+            small = (x1 - x0 >= 12 and y1 - y0 >= 20 and run75 >= 0.6 * (x1 - x0)
+                     and float(fill.mean()) >= 0.5)
+            if not small:
+                continue                                        # coloured text, not a fill: nothing to do
                                                                 # (a fill has full rows above and below its letters)
         colour = tuple(int(c) for c in np.median(rgb[y0:y1, x0:x1][fill], axis=0))
         name = next((k for k, c in palette.items() if max(abs(a - b) for a, b in zip(colour, c)) <= 14), None)
+        if small and not name:
+            continue                                            # a small block of another colour: design, left
         paper = 255.0
         if not name:
             # a highlight over a publisher's grey shaded box: the reader multiplies its colour by the box's

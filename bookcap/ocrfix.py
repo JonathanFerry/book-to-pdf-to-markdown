@@ -2362,8 +2362,9 @@ def reader_word(ocr_word: str, reader: str, anchored: bool = False) -> str | Non
     if (cx.isdigit() and not re.search(r"\d", cy) or cy.isdigit() and not re.search(r"\d", cx)) and len(cx) != len(cy):
         return None                       # a number for a word ("3" / "To")
     if cx.startswith(cy) and len(cx) > len(cy) and re.search(r"[^\W_]", cx[len(cy):]) and not (
-            cx[len(cy):] in ("i", "I", "l") and set(y) & set("\u201d\u2019\"'")):
-        # (OCR has more than the reader there: "1x2" / "1"; but its "i" for a closing quote, "talki" / "talk.\u201d", is a misread)
+            cx[len(cy):] in ("i", "I", "l") and set(y) & set("\u201d\u2019\"')]")):
+        # (OCR has more than the reader there: "1x2" / "1"; but its "i" for a closing quote, "talki" / "talk.\u201d",
+        # or its "l" for a closing bracket, "inactivel," / "[inactive],", is a misread)
         return None                       # (OCR has more than the reader there: "1x2" / "1")
     # (compared letter for letter, apostrophes aside: "Tve" / "I've")
     lx, ly = re.sub(r"['\u2019]", "", cx), re.sub(r"['\u2019]", "", cy)
@@ -2448,7 +2449,11 @@ def correct_from_reader_text(ocr: dict, page_text) -> list[dict]:
                         fx = reader_word(x, y, True)
                         cut = len(A[h]) - 1
                         if fx and len(fx) > cut and _rt_core(_rt_style(fx))[:2].lower() == _rt_core(_rt_style(x))[:2].lower():
-                            hyfix.append((h, fx[:cut] + "-", fx[cut:]))
+                            # a compound's own hyphen at the break ("all-" "nighter" / "all-nighter") stays
+                            # with the first half only, not "all-" "-nighter"
+                            rest = fx[cut + 1:] if fx[cut] in "-\u2010\u2011" else fx[cut:]
+                            if rest:
+                                hyfix.append((h, fx[:cut] + "-", rest))
                     else:
                         pairs.append((ai, y))
                 continue
@@ -2518,6 +2523,8 @@ def correct_from_reader_text(ocr: dict, page_text) -> list[dict]:
         touched.add(id(line))
         made.append({"from": "", "to": t})
     for h, first, second in hyfix:
+        if (first, second) == (A[h], A[h + 1]):
+            continue
         for ai, t in ((h, first), (h + 1, second)):
             if t == A[ai]:
                 continue
