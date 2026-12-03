@@ -788,7 +788,9 @@ class Pipeline:
                   for e, c in zip(todo, sep)]
         rescan = bool((b.m["stages"].get("acquire") or {}).get("rescan"))
         texty = [c for d, c in zip(datas, sep) if d.get("lines")]
-        if rescan and texty and sum(1 for c in texty if c.get("picture_page")) > 0.5 * len(texty):
+        # (a scan cleaned to crisp black and white, --clean-scan, no longer looks soft: it is a scan all the same)
+        scanned = bool((b.m.get("options") or {}).get("clean_scan"))
+        if (rescan and texty and sum(1 for c in texty if c.get("picture_page")) > 0.5 * len(texty)) or (rescan and scanned):
             # a rescanned PDF whose pages are photographs or scans: its words are soft everywhere, so the
             # rule can't tell a picture's words from the page's own; all of its text stays in the text layer
             st["figure_text_skipped"] = "photographed or scanned pages: soft type everywhere"
