@@ -168,5 +168,33 @@ class Clean(unittest.TestCase):
         self.assertTrue((out[4:11, 300:500] < 140).any())
 
 
+    def test_crooked_box_set_square(self):
+        # a dashed box whose bottom border sinks 8 px across and whose left side leans 6 px
+        a = np.full((1100, 900), 255, np.uint8)
+        for x in range(100, 700, 6):
+            a[150:152, x:x + 4] = 0                                   # top: level
+            y = 900 + int(8 * (x - 100) / 600)
+            a[y:y + 2, x:x + 4] = 0                                   # bottom: sinks to the right
+        for y in range(150, 900, 6):
+            x = 100 - int(6 * (y - 150) / 750)
+            a[y:y + 4, x:x + 2] = 0                                   # left: leans
+            a[y:y + 4, 700:702] = 0                                   # right: upright
+        for r in range(12):                                           # text inside the box
+            for x in range(140, 640, 30):
+                a[200 + r * 50:212 + r * 50, x:x + 20] = 30
+        out, moved = scanclean.straighten_rules(a)
+        self.assertGreater(moved, 2)
+        m = out < 140
+        for tr in scanclean.rule_tracks(m) + scanclean.rule_tracks(m.T):
+            ys = [p[1] for p in tr]
+            self.assertLessEqual(max(ys) - min(ys), 3, tr[:3])
+
+    def test_plain_text_page_untouched(self):
+        a = text_page()
+        out, moved = scanclean.straighten_rules(a)
+        self.assertEqual(moved, 0.0)
+        self.assertTrue((out == a).all())
+
+
 if __name__ == "__main__":
     unittest.main()
