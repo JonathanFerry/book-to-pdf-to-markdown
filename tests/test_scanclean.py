@@ -196,5 +196,17 @@ class Clean(unittest.TestCase):
         self.assertTrue((out == a).all())
 
 
+    def test_slanting_edge_line_cleared_page_number_kept(self):
+        a = text_page()
+        a = a.copy()
+        for x in range(30, 770):                    # a scanner's slanting edge line along the bottom
+            y = 1085 + int(10 * x / 770)
+            a[min(y, 1099), x] = 0
+        a[1050:1062, 390:410] = 20                  # a page number above it, cut off by blank rows
+        out = scanclean.clear_edge_strays(a)
+        self.assertTrue((out[1084:1100] == 255).all())
+        self.assertTrue((out[1050:1062, 390:410] < 140).any())
+
+
 if __name__ == "__main__":
     unittest.main()
