@@ -235,7 +235,7 @@ def alphabet_bar(text: str) -> bool:
     return difflib.SequenceMatcher(None, t, ALPHABET).ratio() >= 0.85
 
 
-SPACE_MIN = 0.2     # the narrowest space between two words of a line, in font sizes (pdftotext joins below ~0.15)
+SPACE_MIN = 0.12    # the narrowest space between two words of a line, in font sizes (pdftotext breaks words at 0.1)
 
 
 def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FBC", level: bool = False) -> tuple[str, int]:
