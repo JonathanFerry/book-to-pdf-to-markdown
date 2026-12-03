@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from . import native
 from .util import run
@@ -209,25 +209,37 @@ def verify_pdf(pdf: Path, pages: list[dict], title: str, author: str, *, sample:
         problems.append(f"{len(pos_bad)}/{pos_checked} sampled words are not where the page shows them")
     # Visual fidelity: rendered page vs source image
     vis_pages = range(len(pages)) if full_visual else sample_pages
-    vis = []
+    vis, vis_band = [], []
     with tempfile.TemporaryDirectory() as td:
         for i in vis_pages:
             p = pages[i]
             dpi = float(p.get("dpi") or 144)
             r = render_page(pdf, i + 1, dpi, Path(td) / f"r{i}")
             with Image.open(r) as a_im, Image.open(p["image"]) as b_im:
-                # Compare at 1/4 scale: JPEG block noise averages out, a missing,
+                # Compare at 1/4 scale after a light blur: JPEG block noise and the renderer's smoothing
+                # of a black-and-white page's letter edges (Book 30: 4% of pixels) average out; a missing,
                 # shifted or altered page does not.
                 size = (max(1, a_im.width // 4), max(1, a_im.height // 4))
-                a = np.asarray(a_im.convert("L").resize(size, Image.Resampling.BOX), dtype=np.float32)
-                b = np.asarray(b_im.convert("L").resize(size, Image.Resampling.BOX), dtype=np.float32)
-            d = float(np.abs(a - b).mean())
+                soft = ImageFilter.GaussianBlur(1.5)
+                a = np.asarray(a_im.convert("L").filter(soft).resize(size, Image.Resampling.BOX), dtype=np.float32)
+                b = np.asarray(b_im.convert("L").filter(soft).resize(size, Image.Resampling.BOX), dtype=np.float32)
+            e = np.abs(a - b)
+            d = float(e.mean())
+            # the worst band of rows (1/40 of the page): a line missing or added changes one band a lot and
+            # the page's mean only a little (Book 30: one line gone, mean 3.4, band 31; normal pages <= 6)
+            n = max(1, e.shape[0] // 40)
+            band = max(float(e[k:k + n].mean()) for k in range(0, max(1, e.shape[0] - n + 1), n))
             vis.append((i + 1, round(d, 2)))
+            vis_band.append((i + 1, round(band, 1)))
     checks["visual"] = {"pages": len(vis), "max_mean_abs_diff_quarter_scale": max((d for _, d in vis), default=0),
-                        "detail": vis[:12]}
+                        "max_band_diff": max((d for _, d in vis_band), default=0), "detail": vis[:12]}
     bad_vis = [v for v in vis if v[1] > 4.0]
     if bad_vis:
         problems.append(f"rendered pages differ from the source images: {bad_vis[:3]}")
+    bad_band = [v for v in vis_band if v[1] > 10.0]
+    if bad_band:
+        problems.append(f"part of a rendered page differs from its source image (a line missing or moved?): "
+                        f"{bad_band[:3]}")
     # Fonts
     fonts = run(["pdffonts", str(pdf)], timeout=120).stdout
     checks["fonts_embedded"] = "GlyphLessFont" in fonts or "yes" in fonts
