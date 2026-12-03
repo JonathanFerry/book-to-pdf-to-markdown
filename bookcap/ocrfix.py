@@ -2438,11 +2438,26 @@ def correct_from_reader_text(ocr: dict, page_text) -> list[dict]:
             line["text"] = " ".join(toks)
         touched.add(id(line))
         made.append({"from": A[ai], "to": new})
+    # inserted words must fit on their line: a table's row is one line of the reader's text but separate
+    # cells to OCR, and "Chrysler 5.67 10.54" was put into the 64 px cell that holds "0.69"
+    per = sorted(l["box"][2] / len(l.get("text", "")) for l in ocr.get("lines", [])
+                 if l.get("box") and len(l.get("text", "")) >= 10)
+    per_char = per[len(per) // 2] if per else 0.0
+
+    def fits(line, t) -> bool:
+        if not per_char or not line.get("box"):
+            return True
+        n = len(" ".join(w.get("text", "") for w in line["words"]) if line.get("words") else line.get("text", ""))
+        return line["box"][2] / max(1, n + 1 + len(t)) >= 0.6 * per_char
+
     for a0, t in inserts:
         # beside the word before, on its line; at a line's start (a paragraph's "\u201cI" beside a drop
         # cap), before the word that follows
         prev_line = slots[a0 - 1][0] if a0 > 0 else None
         nxt = slots[a0] if a0 < len(slots) else None
+        host = nxt[0] if nxt is not None and (prev_line is None or prev_line is not nxt[0]) else (slots[a0 - 1][0] if a0 > 0 else None)
+        if host is None or not fits(host, t):
+            continue
         if nxt is not None and (prev_line is None or prev_line is not nxt[0]):
             line, wi, ti = nxt
             if wi is not None:
