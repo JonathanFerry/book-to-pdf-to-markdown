@@ -214,6 +214,13 @@ def content_box(a: np.ndarray):
     return int(cc[0]), int(rr[0]), int(cc[1]), int(rr[1])
 
 
+def is_colour(rgb: np.ndarray) -> bool:
+    """A page printed in colour: a twentieth of it or more clearly coloured (not the grey or cream of
+    paper and ink)."""
+    spread = rgb.max(axis=2) - rgb.min(axis=2)
+    return float((spread > 25).mean()) > 0.05
+
+
 def clean_page(a: np.ndarray):
     a = clear_edges(whiten(a))
     # the scan's own border (a hairline at the glass's edge): no page prints within 1% of its edge
@@ -232,22 +239,35 @@ def clean_book(srcs: list[Path], dsts: list[Path], bitonal: bool = False) -> dic
     """Clean every page and lay the book out again on pages of one size. Returns a report.
     bitonal: the scan is black and white only (a 1-bit PDF): pages are kept that way, so they are stored
     losslessly instead of as a JPEG of resampling's greys."""
-    done, warped = [], []
-    for s in srcs:
-        a, ang, box, warp = clean_page(np.asarray(Image.open(s).convert("L")))
+    done, warped, kept = [], [], set()
+    for i, s in enumerate(srcs):
+        with Image.open(s) as im:
+            rgb = np.asarray(im.convert("RGB").resize((max(1, im.width // 4), max(1, im.height // 4))), dtype=np.int16)
+            gray = np.asarray(im.convert("L"))
+        if is_colour(rgb):
+            kept.add(i)             # a colour page (a cover, a photo plate) stays exactly as scanned
+            done.append((gray, 0.0, None))
+            continue
+        a, ang, box, warp = clean_page(gray)
         done.append((a, ang, box))
         if warp:
             warped.append(round(warp, 1))
-    H = int(np.median([a.shape[0] for a, _, _ in done]))
-    W = int(np.median([a.shape[1] for a, _, _ in done]))
+    H = int(np.median([a.shape[0] for k, (a, _, _) in enumerate(done) if k not in kept] or [1]))
+    W = int(np.median([a.shape[1] for k, (a, _, _) in enumerate(done) if k not in kept] or [1]))
     # the usual top margin: from pages whose block fills most of the page (body text, not a short page)
     full = lambda a, b: b and (b[3] - b[1]) > 0.6 * a.shape[0]
-    tops = [b[1] for a, _, b in done if full(a, b)]
+    tops = [b[1] for k, (a, _, b) in enumerate(done) if k not in kept and full(a, b)]
     top = int(np.median(tops)) if tops else None
     report = {"pages": len(done), "size": [W, H], "top": top, "straightened": 0, "max_angle": 0.0,
-              "blank": 0, "centred_vertically": 0, "unwarped": len(warped),
+              "blank": 0, "centred_vertically": 0, "unwarped": len(warped), "colour_kept": 0,
               "max_warp_px": max(warped, default=0.0), "bitonal": bitonal}
-    for (a, ang, box), d in zip(done, dsts):
+    report["colour_kept"] = len(kept)
+    for k, ((a, ang, box), d) in enumerate(zip(done, dsts)):
+        if k in kept:
+            d.parent.mkdir(parents=True, exist_ok=True)
+            with Image.open(srcs[k]) as im:
+                im.convert("RGB").save(d)
+            continue
         page = Image.new("L", (W, H), 255)
         if abs(ang) >= 0.1:
             report["straightened"] += 1
