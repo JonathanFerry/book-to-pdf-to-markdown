@@ -823,7 +823,8 @@ class Pipeline:
         # ("taced" / "faced"), where one usual confusion explains the word and the spell checker agrees
         if idx["route"] == "capture":
             conf = ocrfix.correct_confusions([d for e, d in zip(todo, datas) if not e.get("page_text")],
-                                             ocrfix.book_vocabulary(datas), native.spell_unknown)
+                                             ocrfix.book_vocabulary(datas), native.spell_unknown,
+                                             ocrfix.book_bigrams(datas))
             st["confusion_repairs"] = len(conf)
             st["confusion_samples"] = conf[:40]
         # words OCR misread, corrected from the reader's own text of the screen ("Fabrenheit", "L" for "8")
@@ -843,6 +844,9 @@ class Pipeline:
                 st["reader_typography"] = st.get("reader_typography", 0) + ocrfix.reader_typography(data, e["page_text"])
         st["reader_text_corrections"] = len(fixes)
         st["reader_text_samples"] = fixes[:40]
+        # last, each word's box snapped to its own ink, so a selection takes whole words and no more
+        st["word_boxes_fitted"] = sum(ocrfix.fit_word_boxes(data, self.absp(e.get("ocr_image") or e["image"]))
+                                      for e, data in zip(todo, datas) if e.get("image") or e.get("ocr_image"))
         for e, data in zip(todo, datas):
             out = b.ocr_dir / f"page_{e['index']:04d}.json"
             atomic_write_json(out, data)

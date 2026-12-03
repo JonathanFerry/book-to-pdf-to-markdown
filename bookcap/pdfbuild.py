@@ -522,6 +522,10 @@ def build_searchable_pdf(out: Path, pages: list[dict], title: str, author: str, 
         pdf.pages.append(pikepdf.Page(page))
         report.append({"page": i + 1, "words": nwords, "width_pt": round(pw, 2), "height_pt": round(ph, 2)})
     link_report = add_links(pdf, pages)
+    printed = link_printed_addresses(pdf, pages)
+    if printed:
+        link_report = dict(link_report or {})
+        link_report["web_printed"] = printed
     _finish(pdf, title, author, subject, keywords, page_labels, outline, extra_info, created)
     tmp = out.with_name(f".{out.name}.tmp")
     # Same inputs -> same bytes (fixed dates, deterministic /ID), so reruns are verifiable.
@@ -1473,6 +1477,146 @@ def index_letter_pages(pages: list[dict], index: set) -> dict[str, int]:
         if j is not None:
             out[c] = j
     return out
+
+
+_ADDR_IN = re.compile(r"(?:https?://|www\.)[^\s\u2014\u2013()\[\]{}<>\"\u201c\u201d]+|"
+                      r"\b(?:[a-z0-9-]+\.)+(?:com|org|net|edu|gov)/[^\s\u2014\u2013()\[\]{}<>\"\u201c\u201d]*", re.I)
+
+
+def _printed_url(addr: str) -> str | None:
+    """The address a printed web address opens, or None when it can't be one: a host without a common
+    top-level domain ("www.fourhourblog.comor", two words run together), or no host at all ("www.")."""
+    a = _trim_address(addr)
+    if a.endswith(("-", "_")):
+        return None              # still broken (its end is on another page or already a link): not a whole address
+    m = re.match(r"^(?:(https?)://)?([^/?#]+)(.*)$", a, re.I)
+    if not m:
+        return None
+    host = m.group(2).lower()
+    labels = host.split(".")
+    if len(labels) < 2 or not all(labels) or not (labels[-1] in _TLDS or re.fullmatch(r"[a-z]{2}", labels[-1])):
+        return None
+    if host.startswith("www.") and len(labels) < 3:
+        return None
+    return a if m.group(1) else "http://" + a
+
+
+def _address_goes_on(addr: str, nxt: str) -> bool:
+    """Whether the next line's first word finishes an address that a line break split without a hyphen:
+    "https://hbr." / "org/2015/05/...", "www.telegraph." / "co.uk/...", ".../site/" / "newsweek/",
+    "...weightshock." / "htm.", "...parents_" / "b_2735929". Not a note number ("71."), not a word of
+    prose, not a repeat of the address's own end, and not after an address that already looks whole
+    (ending in a file name like ".html", or a bare host before anything but a path)."""
+    tail = nxt.rstrip(".,;:)]}\u201d\u2019")
+    if not tail or not re.fullmatch(r"[A-Za-z0-9_%~=&?#./:+-]+", tail) or re.fullmatch(r"\d{1,3}", tail):
+        return False
+    a = addr.rstrip(",;:)")
+    if a.endswith(".") and re.fullmatch(r"(?:html?|shtml|php|aspx?|pdf|jsp|cfm)", tail, re.I):
+        return True                           # a file name broken before its extension ("weightshock." / "htm.")
+    if not re.search(r"[/._=&?%-]|\d", tail):
+        return False
+    if a.rstrip(".").lower().endswith(tail.lower()):
+        return False                          # the address's end printed again
+    body = re.sub(r"^[a-z]+://", "", a, flags=re.I)
+    if re.search(r"\.(?:html?|shtml|php|aspx?|pdf|jsp|cfm)$", a, re.I):
+        return False
+    if "/" not in body:                       # a host: only "org/..." after "hbr." or a path after "www.x.com"
+        return bool(a.endswith(".") and re.match(r"^(?:[a-z]{2,6})(?:\.[a-z]{2})?(?:/|$)", tail)) or tail.startswith("/")
+    return a[-1] in "/._=&?-~" or tail.startswith("/") or bool(re.search(r"[/_-]", tail)) and tail[0].islower()
+
+
+def link_printed_addresses(pdf, pages: list[dict]) -> int:
+    """Web links over addresses printed as plain text ("(www.yogaclimber.com)", "http://www.usc.edu/...")
+    that the reader didn't make links. An address broken at a line end ("www.fourhour-" / "blog.com/verge")
+    is joined with the start of the next line and both pieces link to it. Names written as addresses
+    without a scheme, "www." or a path ("Amazon.com", "Authorize.Net") stay plain text, as the book has
+    them; so do words on pictures. Returns how many links it added."""
+    added = 0
+    for i, p in enumerate(pages):
+        ocr = p.get("ocr") or {}
+        lines = [l for l in ocr.get("lines", []) if l.get("words")]
+        if not lines:
+            continue
+        pg = pdf.pages[i]
+        mb = [float(v) for v in pg.MediaBox]
+        iw, ih = float(ocr.get("width") or 0), float(ocr.get("height") or 0)
+        if not iw:
+            with Image.open(p["image"]) as im:
+                iw, ih = im.size
+        sx, sy, ph = mb[2] / iw, mb[3] / ih, mb[3]
+        old = list(pg.obj.get("/Annots") or [])
+        rects = [[float(v) for v in a.Rect] for a in old if a.get("/Subtype") == pikepdf.Name.Link]
+
+        def linked(box):
+            cx, cy = (box[0] + box[2] / 2) * sx, ph - (box[1] + box[3] / 2) * sy
+            return any(r[0] <= cx <= r[2] and r[1] <= cy <= r[3] for r in rects)
+
+        def sub_box(w, start, end):
+            t = w.get("text") or ""
+            x, y, bw, bh = w["box"]
+            n = max(1, len(t))
+            return [x + bw * start / n, y, bw * (end - start) / n, bh]
+
+        new, used = [], set()
+        for li, ln in enumerate(lines):
+            ws = ln["words"]
+            for wi, w in enumerate(ws):
+                if (li, wi) in used or not w.get("box"):
+                    continue
+                t = w.get("text") or ""
+                m = _ADDR_IN.search(t)
+                if not m or linked(w["box"]):
+                    continue
+                addr, pieces = m.group(0), [sub_box(w, m.start(), m.end())]
+                # the second half of an address broken at a hyphen whose first half isn't one on its own
+                # ("(see Ama-" / "zon.com/webservices)"): join them; when that first half is already a
+                # link, this half is part of it and is left alone
+                if wi == 0 and m.start() == 0 and li and lines[li - 1]["words"]:
+                    pw_ = lines[li - 1]["words"][-1]
+                    head = re.search(r"[A-Za-z0-9.-]+-$", pw_.get("text") or "")
+                    if head and pw_.get("box"):
+                        if linked(pw_["box"]):
+                            continue
+                        addr = head.group(0)[:-1] + addr
+                        pt = pw_.get("text") or ""
+                        pieces.insert(0, sub_box(pw_, head.start(), len(pt)))
+                # the address goes on in the next word on the line ("...[book text removed]")
+                k = wi
+                while k + 1 < len(ws) and m.end() == len(t) and ws[k + 1].get("box") and (
+                        re.match(r"^[=&?#/]", ws[k + 1].get("text") or "") or
+                        addr[-1:] in "=&?#/" and re.match(r"^[\w.~%-]", ws[k + 1].get("text") or "") and "?" in addr):
+                    k += 1
+                    more = re.match(r"[^\s\u2014\u2013()\[\]{}<>\"\u201c\u201d]+", ws[k]["text"]).group(0)
+                    addr += more
+                    pieces.append(sub_box(ws[k], 0, len(more)))
+                    used.add((li, k))
+                    t = ws[k]["text"]
+                    m = re.match(r".*", more)
+                    if len(more) < len(t):
+                        break
+                # broken at the line's end: the next line's first word finishes it (also after a "/": "...site/"
+                # / "newsweek/")
+                last = k == len(ws) - 1
+                nxt = (lines[li + 1]["words"][0].get("text") or "") if li + 1 < len(lines) and lines[li + 1]["words"] else ""
+                if last and nxt and (addr.endswith("-") or _address_goes_on(addr, nxt)):
+                    nw = lines[li + 1]["words"][0]
+                    tail = re.match(r"[^\s\u2014\u2013()\[\]{}<>\"\u201c\u201d]+", nw.get("text") or "")
+                    if tail and nw.get("box") and not linked(nw["box"]):
+                        addr = join_address(addr, tail.group(0))
+                        pieces.append(sub_box(nw, 0, tail.end()))
+                        used.add((li + 1, 0))
+                url = _printed_url(addr)
+                if not url:
+                    continue
+                for b in pieces:
+                    a = pikepdf.Dictionary(Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Link,
+                                           Rect=_rect(b, sx, sy, ph), Border=[0, 0, 0],
+                                           A=pikepdf.Dictionary(S=pikepdf.Name.URI, URI=pikepdf.String(url)))
+                    new.append(pdf.make_indirect(a))
+                added += 1
+        if new:
+            pg.obj.Annots = pikepdf.Array(old + new)
+    return added
 
 
 def add_links(pdf, pages: list[dict]) -> dict | None:
