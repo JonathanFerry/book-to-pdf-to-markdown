@@ -235,6 +235,9 @@ def alphabet_bar(text: str) -> bool:
     return difflib.SequenceMatcher(None, t, ALPHABET).ratio() >= 0.85
 
 
+SPACE_MIN = 0.2     # the narrowest space between two words of a line, in font sizes (pdftotext joins below ~0.15)
+
+
 def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FBC", level: bool = False) -> tuple[str, int]:
     """PDF operators drawing every OCR word invisibly inside its box.
 
@@ -357,6 +360,12 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
             span = max(0.5, ends[k] - start)
             if not last and starts[k + 1] - start > 0.5:
                 span = min(span, starts[k + 1] - start)
+                # words whose boxes (nearly) touch ("If" "we" in a tight italic): text extraction joins
+                # them ("Ifwe") unless the space between is wide enough to read as one, so the word gives
+                # up a little of its width (never more than a quarter) to a space of at least SPACE_MIN
+                need = starts[k + 1] - start - SPACE_MIN * fs
+                if span > need:
+                    span = max(0.75 * span, need, 0.5)
             tz = 100.0 * span / (len(w["text"]) * _ADV / 1000.0 * fs)
             th = tz / 100.0
             gap = start - pen
