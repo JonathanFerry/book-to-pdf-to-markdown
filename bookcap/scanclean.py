@@ -207,11 +207,51 @@ def content_box(a: np.ndarray):
     """(x0, y0, x1, y1) of the page's text block: specks and stray marks cut off by a wide margin left out."""
     m = a < INK
     r, c = m.sum(1), m.sum(0)
+    # a thin mark at the very top or bottom (a scanner's corner, at most 3 rows), cut off from the page
+    # by blank rows: not part of the text block
+    lim = max(1, a.shape[0] // 50)
+    for rows in (range(lim), range(a.shape[0] - 1, a.shape[0] - 1 - lim, -1)):
+        on = [k for k in rows if r[k] > 0]
+        if on and abs(on[-1] - on[0]) < 3:
+            beyond = on[-1] + (1 if rows.step == 1 else -1) * 5
+            span = range(on[-1], beyond, 1 if rows.step == 1 else -1)
+            if all(0 <= k < a.shape[0] and r[k] == 0 for k in list(span)[1:]):
+                r = r.copy()
+                for k in on:
+                    r[k] = 0
     rr = _main_run(np.where(r > 3, r, 0), gap=int(a.shape[0] * 0.04))
     cc = _main_run(np.where(c > 3, c, 0), gap=int(a.shape[1] * 0.03))
     if not rr or not cc:
         return None
     return int(cc[0]), int(rr[0]), int(cc[1]), int(rr[1])
+
+
+def clear_hairlines(a: np.ndarray, frac: float = 0.01, cover: float = 0.5) -> np.ndarray:
+    """The scan's own border: a hairline at the glass's edge, inked along most of the page's side. Only
+    such rows and columns within 1% of an edge are whitened: a running head that touches the edge (a
+    tight scan) is not a hairline and keeps its letters."""
+    a = a.copy()
+    h, w = a.shape
+    m = a < INK
+    bh, bw = max(1, h // 100), max(1, w // 100)
+    def edge_like(v: np.ndarray) -> bool:
+        # inked along most of the side, or in one unbroken stretch far longer than any letter (a broken
+        # or partial edge line)
+        if v.mean() > cover:
+            return True
+        if not v.any():
+            return False
+        d = np.diff(np.concatenate(([0], v.astype(np.int8), [0])))
+        runs = np.flatnonzero(d == -1) - np.flatnonzero(d == 1)
+        return int(runs.max()) > 0.08 * len(v)
+
+    for r in list(range(bh)) + list(range(h - bh, h)):
+        if edge_like(m[r]):
+            a[r, :] = 255
+    for c in list(range(bw)) + list(range(w - bw, w)):
+        if edge_like(m[:, c]):
+            a[:, c] = 255
+    return a
 
 
 def is_colour(rgb: np.ndarray) -> bool:
@@ -223,9 +263,7 @@ def is_colour(rgb: np.ndarray) -> bool:
 
 def clean_page(a: np.ndarray):
     a = clear_edges(whiten(a))
-    # the scan's own border (a hairline at the glass's edge): no page prints within 1% of its edge
-    bh, bw = max(1, a.shape[0] // 100), max(1, a.shape[1] // 100)
-    a[:bh, :] = 255; a[-bh:, :] = 255; a[:, :bw] = 255; a[:, -bw:] = 255
+    a = clear_hairlines(a)
     # a page with too little ink to set lines by (a blank page, specks) is not turned
     ang = skew_angle(a) if (a < INK).mean() > 0.005 else 0.0
     if abs(ang) >= 0.1:
