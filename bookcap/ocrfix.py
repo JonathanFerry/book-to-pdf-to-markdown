@@ -2610,6 +2610,10 @@ def relay_words(line: dict) -> None:
         return
     x0 = min(w["box"][0] for w in ws)
     x1 = max(w["box"][0] + w["box"][2] for w in ws)
+    if line.get("box") and x1 - x0 < 0.5 * line["box"][2]:
+        # words not placed yet (a line set from the reader's text, its words at the line's start): the
+        # line's own box is their span
+        x0, x1 = line["box"][0], line["box"][0] + line["box"][2]
     y, h = line["box"][1], line["box"][3]
     total = sum(len(w.get("text", "")) for w in ws) + (len(ws) - 1)
     unit = (x1 - x0) / max(1, total)
