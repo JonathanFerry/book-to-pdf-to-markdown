@@ -1698,6 +1698,43 @@ def ink_softness(rgb, box, sx: float = 1.0, sy: float = 1.0):
 _COMMON = set("a an and are as at be but by for from has have he her his i in is it its me my no not of on or our she so that the their them they this to us was we were what when which who will with you your".split())
 
 
+def drop_ghost_lines(ocr: dict, reader_text) -> int:
+    """A ghost: OCR sometimes reads a slanted band across several real lines ("84. theme eat sectorie one
+    mementon ..."): a low-confidence line at least 1.8 times the page's line height, lying over two or more
+    confident lines, whose words the reader's own text mostly lacks. It is dropped (the real lines under it
+    carry the text). Returns the number dropped."""
+    lines = ocr.get("lines", [])
+    if not reader_text or not lines:
+        return 0
+    hs = sorted(l["box"][3] for l in lines if l.get("box"))
+    if not hs:
+        return 0
+    mh = hs[len(hs) // 2]
+    flat = lambda t: re.sub(r"[\W_]", "", _rt_style(t)).lower()
+    joined = " ".join(str(x) for x in (reader_text if isinstance(reader_text, list) else [reader_text]))
+    rt = {flat(t) for t in _rt_tokens(joined)}
+    sure = lambda l: (l.get("confidence") if l.get("confidence") is not None else 1) > 0.5
+    drop = []
+    for l in lines:
+        if not l.get("box") or sure(l):
+            continue
+        x, y, w, h = l["box"]
+        if h < 1.8 * mh:
+            continue
+        toks = [flat(t) for t in _rt_tokens(l.get("text", "")) if len(flat(t)) >= 2]
+        if len(toks) < 3 or sum(t in rt for t in toks) / len(toks) >= 0.7:
+            continue
+        under = [m for m in lines if m is not l and m.get("box") and sure(m)
+                 and min(x + w, m["box"][0] + m["box"][2]) > max(x, m["box"][0])
+                 and min(y + h, m["box"][1] + m["box"][3]) > max(y, m["box"][1])]
+        if len(under) >= 2:
+            drop.append(l)
+    if drop:
+        ids = {id(l) for l in drop}
+        ocr["lines"] = [l for l in lines if id(l) not in ids]
+    return len(drop)
+
+
 def reader_text_lines(lines: list, reader_text) -> set:
     """ids of the lines the reader's own text (Apple Books' page text) has: the book's text however it is
     drawn, so they stay in the text layer. A line it has word for word in order (a table set in a light face:
