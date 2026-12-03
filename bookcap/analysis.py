@@ -553,6 +553,34 @@ def resolve_printed(pas: list[PageAnalysis], reach: int = 3) -> None:
             pa.printed_num, pa.printed_kind, pa.printed = best
         else:
             pa.printed_num = pa.printed = pa.printed_kind = None
+    _drop_off_run(pas, cands)
+
+
+def _drop_off_run(pas: list[PageAnalysis], cands: list, reach: int = 12) -> None:
+    """A short run of numbers that disagrees with the pages around it on both sides is not the page
+    number: figure pages that each carry one figure ("Figure 62" ... "Figure 65" three pages on) back
+    each other up as a run. Such a page takes a candidate that agrees with the run around it, or none.
+    A real missing page moves the numbers on one side only, so the gap it leaves stays visible."""
+    offs = [(pa.page - pa.printed_num) if pa.printed_kind == "arabic" and pa.printed_num is not None else None
+            for pa in pas]
+    for i, pa in enumerate(pas):
+        if offs[i] is None:
+            continue
+        before = [offs[j] for j in range(max(0, i - reach), i) if offs[j] is not None]
+        after = [offs[j] for j in range(i + 1, min(len(pas), i + reach + 1)) if offs[j] is not None]
+        for o in set(before) & set(after):
+            if o == offs[i]:
+                continue
+            main = before.count(o) + after.count(o)
+            mine = before.count(offs[i]) + after.count(offs[i]) + 1
+            if before.count(o) >= 2 and after.count(o) >= 2 and main >= 2 * mine + 2:
+                fit = [c for c in cands[i] if c[1] == "arabic" and pa.page - c[0] == o]
+                if fit:
+                    n, kind, _, t = fit[0]
+                    pa.printed_num, pa.printed_kind, pa.printed = n, kind, t
+                else:
+                    pa.printed_num = pa.printed = pa.printed_kind = None
+                break
 
 
 CONFUSABLE_SWAPS = [("f", "j"), ("j", "f"), ("t", "f"), ("f", "t"), ("l", "i"), ("i", "l"), ("t", "i"), ("i", "t")]
