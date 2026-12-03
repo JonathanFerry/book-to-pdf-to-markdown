@@ -2870,9 +2870,26 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
         if min(ax[0] + ax[2], bx[0] + bx[2]) - max(ax[0], bx[0]) < 0.5 * min(ax[2], bx[2]):
             continue                      # (not one column)
         i_end, j_start = amap.get(last_w[li]), amap.get(first_w[li + 1])
+        head = None
+        if i_end is None:
+            # the line above ends in a word broken at the line's end ("star-" / the reader's "staring"):
+            # anchor on the word before it, one for one; the broken word's rest starts the missing line
+            for j in range(last_w[li] - 1, max(first_w[li], last_w[li] - 2) - 1, -1):
+                if j in amap:
+                    i_end = amap[j] + (last_w[li] - j)
+                    break
+            stem = A[last_w[li]].rstrip("-\u00ad")
+            if i_end is not None and A[last_w[li]].endswith(("-", "\u00ad")) and i_end < len(B) \
+                    and _rt_style(B[i_end]).lower().startswith(_rt_style(stem).lower()) and len(B[i_end]) > len(stem):
+                head = B[i_end][len(stem):]
+        if j_start is None:
+            for j in range(first_w[li + 1] + 1, min(last_w[li + 1], first_w[li + 1] + 2) + 1):
+                if j in amap:
+                    j_start = amap[j] - (j - first_w[li + 1])
+                    break
         if i_end is None or j_start is None or j_start - i_end - 1 < 3:
             continue
-        missing = B[i_end + 1:j_start]
+        missing = ([head] if head else []) + B[i_end + 1:j_start]
         if not re.search(r"[A-Za-z]", " ".join(missing)):
             continue
         if sum(1 for t in missing if re.sub(r"[\W_]", "", t).lower() in figs) > 0.5 * len(missing):

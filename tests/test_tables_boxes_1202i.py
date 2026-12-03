@@ -65,6 +65,20 @@ class GapLines(unittest.TestCase):
             ocr = self._ocr()
             self.assertEqual(ocrfix.fill_gap_lines(ocr, self.READER, self._page(d, [100, 150, 200, 300, 350])), 0)
 
+    def test_line_above_ends_in_a_broken_word(self):
+        # Book 05 p. 75: the line above ends "star-" (the reader's "staring"); the missing line starts "ing at me"
+        texts = ["one two three four five six", "seven eight nine ten eleven twelve",
+                 "thirteen fourteen fifteen sixteen star-", "twenty twentyone twentytwo twentythree",
+                 "twentyfour twentyfive twentysix"]
+        ocr = {"width": 1000, "height": 800, "lines": [line(t, y) for t, y in zip(texts, [100, 150, 200, 300, 350])]}
+        reader = ["one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+                  "sixteen staring at me and a missing line twenty twentyone twentytwo twentythree "
+                  "twentyfour twentyfive twentysix"]
+        with tempfile.TemporaryDirectory() as d:
+            n = ocrfix.fill_gap_lines(ocr, reader, self._page(d, [100, 150, 200, 250, 300, 350]))
+        self.assertEqual(n, 1)
+        self.assertEqual([l for l in ocr["lines"] if l.get("from_reader_text")][0]["text"], "ing at me and a missing line")
+
 
 if __name__ == "__main__":
     unittest.main()
