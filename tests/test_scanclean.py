@@ -1,0 +1,116 @@
+"""12-03 (Jonathan): scanned books should come out like born-digital PDFs: white paper, straight and
+unwarped lines, the text block centred on pages of one size, nothing of the scanner's edge."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+from bookcap import scanclean
+
+
+def text_page(w=800, h=1100, bow=0.0, tilt=0.0, x0=120, edge=False, grey=False):
+    """Rows of word-like dashes; bow: px a line drops at the page's sides; tilt: degrees."""
+    im = Image.new("L", (w, h), 215 if grey else 255)
+    d = ImageDraw.Draw(im)
+    for r in range(25):
+        y = 80 + r * 36
+        x = x0
+        while x < x0 + 520:
+            ln = 20 + (x * 7 + r * 13) % 40
+            for xx in range(x, x + ln, 4):
+                dy = bow * ((xx - w / 2) / (w / 2)) ** 2
+                d.rectangle([xx, y + dy, xx + 4, y + 12 + dy], fill=20)
+            x += ln + 12
+    if tilt:
+        im = im.rotate(tilt, resample=Image.BICUBIC, fillcolor=215 if grey else 255)
+    a = np.asarray(im).copy()
+    if edge:
+        a[:, -30:] = 10
+    return a
+
+
+def first_line_rows(a, strips=(0.17, 0.5, 0.78)):
+    rows = []
+    for f in strips:
+        c = a[:, int(a.shape[1] * f) - 10:int(a.shape[1] * f) + 10] < 140
+        rows.append(int(np.argmax(c.any(1))))
+    return rows
+
+
+class Clean(unittest.TestCase):
+    def test_tilt_found(self):
+        self.assertAlmostEqual(scanclean.skew_angle(text_page(tilt=1.2)), -1.2, delta=0.25)
+
+    def test_edge_band_cleared_text_kept(self):
+        a = scanclean.clear_edges(text_page(edge=True, x0=40))
+        self.assertTrue((a[:, -25:] == 255).all())
+        self.assertTrue((a[:, 40:60] < 140).any())
+
+    def test_rule_near_top_kept(self):
+        # a masthead: words, then a thick rule, inside the top 6% of the page
+        a = text_page()
+        a = a.copy()
+        a[20:32, 100:400] = 20          # masthead words
+        a[40:52, 30:770] = 20           # a thick rule across the page
+        out = scanclean.clear_edges(a)
+        self.assertTrue((out[20:32, 100:400] < 140).any())
+        self.assertTrue((out[40:52, 30:770] < 140).any())
+
+    def test_grey_paper_whitened(self):
+        a = scanclean.whiten(text_page(grey=True))
+        self.assertGreater(np.median(a), 250)
+        self.assertLess(a.min(), 60)
+
+    def test_bowed_lines_set_straight(self):
+        a = text_page(bow=30)
+        before = first_line_rows(a)
+        self.assertGreater(max(before) - min(before), 6)
+        out, px = scanclean.dewarp(a)
+        after = first_line_rows(out)
+        self.assertGreater(px, 5)
+        self.assertLessEqual(max(after) - min(after), 3, (before, after))
+
+    def test_flat_page_left_alone(self):
+        a = text_page()
+        out, px = scanclean.dewarp(a)
+        self.assertEqual(px, 0.0)
+        self.assertTrue((out == a).all())
+
+    def test_columns_at_own_heights_left_alone(self):
+        im = Image.new("L", (900, 1100), 255)
+        d = ImageDraw.Draw(im)
+        for c, off in enumerate((0, 13, 25)):
+            for r in range(24):
+                y = 80 + off + r * 38
+                for x in range(60 + c * 280, 60 + c * 280 + 240, 30):
+                    d.rectangle([x, y, x + 22, y + 12], fill=20)
+        a = np.asarray(im)
+        out, px = scanclean.dewarp(a)
+        self.assertEqual(px, 0.0)
+
+    def test_book_laid_out_centred_one_size(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            srcs = []
+            for i, (x0, tilt) in enumerate([(60, 0), (180, 0.8), (120, -0.6)]):
+                p = d / f"s{i}.png"
+                Image.fromarray(text_page(x0=x0, tilt=tilt)).save(p)
+                srcs.append(p)
+            dsts = [d / "out" / p.name for p in srcs]
+            rep = scanclean.clean_book(srcs, dsts)
+            self.assertEqual(rep["straightened"], 2)
+            boxes = []
+            for p in dsts:
+                a = np.asarray(Image.open(p))
+                self.assertEqual(a.shape, (1100, 800))
+                boxes.append(scanclean.content_box(a))
+            for x0, y0, x1, y1 in boxes:
+                self.assertLessEqual(abs((x0 + x1) / 2 - 400), 3)
+            self.assertLessEqual(max(b[1] for b in boxes) - min(b[1] for b in boxes), 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
