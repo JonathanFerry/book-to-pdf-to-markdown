@@ -101,3 +101,11 @@ class AlphabetBarTextLayer(unittest.TestCase):
                                     {"text": "STUVWXYZ", "box": [650, 100, 230, 30]}]}]}
         ops, n = pdfbuild.text_layer_ops(ocr, 612, 245)
         self.assertIn(pdfbuild._hex(pdfbuild.ALPHABET), ops)
+
+
+class HeadingBackToShorterEntry(unittest.TestCase):
+    def test_heading_back_to_a_shorter_contents_entry_passes(self):
+        from bookcap import linkaudit
+        pages = [lined("Contents", "Introduction", "Thank You"), lined("THANK YOU FOR READING", "text")]
+        probs = linkaudit.audit([{"page": 2, "text": "THANK YOU FOR READING", "target": 1}], pages)["problems"]
+        self.assertEqual(probs, [])
