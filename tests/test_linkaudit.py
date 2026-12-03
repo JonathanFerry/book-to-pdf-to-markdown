@@ -89,7 +89,7 @@ class SplitAddresses(unittest.TestCase):
             (140, [(20, "nessinsider.com/a-while-microsofts-", True)]),
             (180, [(20, "zune-had-1.", True), (200, "Next", False), (270, "note", False)]),
         ])
-        whole = "www.businessinsider.com/a-while-microsofts-zune-had-1."
+        whole = "www.businessinsider.com/a-while-microsofts-zune-had-1"   # (the sentence's stop is not the address's)
         self.assertEqual([r["text"] for r in out], [whole] * 3)
         self.assertFalse(any(r.get("incomplete") for r in out))
 
@@ -99,8 +99,8 @@ class SplitAddresses(unittest.TestCase):
             (140, [(60, "iquote.org/wiki/Comedy.", True)]),
         ])
         texts = {r["shown"]: r["text"] for r in out}
-        self.assertEqual(texts["https://en.wik-"], "[book text removed].")
-        self.assertEqual(texts["iquote.org/wiki/Comedy."], "[book text removed].")
+        self.assertEqual(texts["https://en.wik-"], "[book text removed]")
+        self.assertEqual(texts["iquote.org/wiki/Comedy."], "[book text removed]")
 
     def test_continuation_drawn_black_is_read_from_the_text(self):
         out, _ = self.runs([
@@ -149,9 +149,9 @@ class SplitAddressNeighbours(unittest.TestCase):
             (180, [(20, "insey.com/x.", True)]),
         ])
         by = {r["shown"]: r["text"] for r in out}
-        self.assertEqual(by["panies;"], "www.imd.org/whybigcompanies;")
-        self.assertEqual(by["https://www.mck-"], "https://www.mckinsey.com/x.")
-        self.assertEqual(by["insey.com/x."], "https://www.mckinsey.com/x.")
+        self.assertEqual(by["panies;"], "www.imd.org/whybigcompanies")
+        self.assertEqual(by["https://www.mck-"], "https://www.mckinsey.com/x")
+        self.assertEqual(by["insey.com/x."], "https://www.mckinsey.com/x")
 
 
 class HyphenPlurals(unittest.TestCase):
