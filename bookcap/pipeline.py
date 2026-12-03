@@ -819,6 +819,13 @@ class Pipeline:
         st["figure_text_pages"] = fig_pages
         st["quote_repairs"] = ocrfix.repair_quotes(datas, self.cfg.ocr_languages)
         st["glyph_repairs"] = ocrfix.repair_glyphs(datas)
+        # pages with no reader text (pictures of pages, forms): a letter misread in rounded type
+        # ("taced" / "faced"), where one usual confusion explains the word and the spell checker agrees
+        if idx["route"] == "capture":
+            conf = ocrfix.correct_confusions([d for e, d in zip(todo, datas) if not e.get("page_text")],
+                                             ocrfix.book_vocabulary(datas), native.spell_unknown)
+            st["confusion_repairs"] = len(conf)
+            st["confusion_samples"] = conf[:40]
         # words OCR misread, corrected from the reader's own text of the screen ("Fabrenheit", "L" for "8")
         fixes = []
         st["reader_lines_set"] = 0
