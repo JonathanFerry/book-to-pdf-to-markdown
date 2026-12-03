@@ -1,0 +1,267 @@
+"""Clean pages of a scanned book (Jonathan, 2026-12-03): a scan should read like a born-digital PDF
+(Book 18, Book 09): white paper, straight lines of text, nothing of the scanner's edge or what
+lay under the page, the text block centred on pages of one size with running heads at one height.
+
+Each page is evened out (the paper's own shade divided away, then stretched to white), cleared of solid
+dark bands along its edges (a scanner's lid, a gutter's shadow), straightened by the angle that makes its
+lines of text sharpest, unwarped where its lines bow toward the spine (a photographed page, a book pressed
+on a scanner), and cut to its text block. The book is then laid out again: every block on a
+page of the book's usual size, centred across, its top at the book's usual top margin.
+
+The page's own content is never redrawn: pictures, handwriting and stray marks inside the text block stay
+as scanned."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageFilter
+
+INK = 140
+
+
+def whiten(a: np.ndarray) -> np.ndarray:
+    """Even the background: divide by the paper's shade (a wide max-then-blur), then paper -> white."""
+    im = Image.fromarray(a)
+    bg = np.asarray(im.filter(ImageFilter.MaxFilter(15)).filter(ImageFilter.GaussianBlur(25))).astype(float)
+    out = np.clip(a.astype(float) / np.maximum(bg, 1) * 255, 0, 255)
+    out = np.clip((out - 40) * 255 / (235 - 40), 0, 255)
+    return out.astype(np.uint8)
+
+
+def clear_edges(a: np.ndarray, frac: float = 0.06, dens: float = 0.6) -> np.ndarray:
+    """Solid dark bands along an edge (a scanner's lid, a shadow, a table under the page): whitened.
+    Text near an edge is far less dense than a band, so a running head or a column's first letters stay."""
+    a = a.copy()
+    h, w = a.shape
+    m = a < INK
+    for axis in (0, 1):
+        n = w if axis == 0 else h
+        prof = m.mean(axis=axis)
+        lim = int(n * frac)
+        for side in (0, 1):
+            idx = range(lim) if side == 0 else range(n - 1, n - 1 - lim, -1)
+            # the band runs in from the edge itself (a lighter row or two inside it allowed): a thick rule
+            # printed near the edge, with the page's own text beyond it, is not one
+            last, light = None, 0
+            for k in idx:
+                if prof[k] > dens:
+                    last, light = k, 0
+                else:
+                    light += 1
+                    if light > 2:
+                        break
+            if last is not None:
+                sl = slice(0, last + 3) if side == 0 else slice(max(0, last - 2), n)
+                if axis == 0:
+                    a[:, sl] = 255
+                else:
+                    a[sl, :] = 255
+    return a
+
+
+def skew_angle(a: np.ndarray, rng: float = 3.0, step: float = 0.1) -> float:
+    """The rotation (degrees) that makes the rows of text sharpest: the largest change between
+    neighbouring rows' ink."""
+    small = Image.fromarray(a).resize((max(1, a.shape[1] // 3), max(1, a.shape[0] // 3)))
+    best, score = 0.0, -1.0
+    for d in np.arange(-rng, rng + 1e-9, step):
+        r = np.asarray(small.rotate(float(d), resample=Image.BILINEAR, fillcolor=255))
+        p = (r < INK).sum(1).astype(float)
+        s = float(((p[1:] - p[:-1]) ** 2).sum())
+        if s > score:
+            best, score = float(d), s
+    return round(best, 2)
+
+
+def _line_period(prof: np.ndarray) -> float | None:
+    """The spacing of lines of text, from the profile's autocorrelation (its first peak)."""
+    p = prof - prof.mean()
+    if not p.any():
+        return None
+    ac = np.correlate(p, p, "full")[len(p) - 1:]
+    ac = ac / (ac[0] or 1)
+    for k in range(4, min(len(ac) - 1, 400)):
+        if ac[k] > 0.2 and ac[k] >= ac[k - 1] and ac[k] >= ac[k + 1]:
+            return float(k)
+    return None
+
+
+def _rel_shift(p: np.ndarray, q: np.ndarray, lim: int) -> tuple[int, float]:
+    """k that best lines q up with p: q(y + k) ~ p(y), and how alike the two are there (0-1)."""
+    best, score = 0, -np.inf
+    p = p - p.mean()
+    q = q - q.mean()
+    n = len(p)
+    for k in range(-lim, lim + 1):
+        a = p[max(0, -k):n - max(0, k)]
+        b = q[max(0, k):n - max(0, -k)] if k >= 0 else q[0:n + k]
+        if len(a) != len(b) or not len(a):
+            continue
+        sc = float((a * b).sum())
+        if sc > score:
+            best, score = k, sc
+    den = float(np.sqrt((p * p).sum() * (q * q).sum())) or 1.0
+    return best, score / den
+
+
+def warp_shifts(a: np.ndarray, strips: int = 16, bands: int = 3):
+    """Per band of rows, the vertical shift (px) of the text at each column: lines that bow toward a
+    book's spine (a photographed or face-down-scanned page) shift smoothly across the page. A band whose
+    shifts don't follow a smooth curve (columns set at their own heights, a picture) gets none.
+    Returns (band_centres, shifts[bands][W]) or None when nothing is bent."""
+    h, w = a.shape
+    m = (a < INK).astype(float)
+    sw = w // strips
+    centres_x = np.array([(i + 0.5) * sw for i in range(strips)])
+    out, centres_y, curv = [], [], []
+    for bi in range(bands):
+        y0, y1 = bi * h // bands, (bi + 1) * h // bands
+        profs = [m[y0:y1, i * sw:(i + 1) * sw].sum(1) for i in range(strips)]
+        inked = [p.sum() > 0.02 * sw * (y1 - y0) * 0.05 for p in profs]
+        per = _line_period(sum(profs))
+        shifts = np.full(strips, np.nan)
+        if per and sum(inked) >= strips // 2:
+            lim = max(1, int(per * 0.45))
+            mid = strips // 2
+            while mid < strips and not inked[mid]:
+                mid += 1
+            if mid < strips:
+                shifts[mid] = 0.0
+                for rng in (range(mid + 1, strips), range(mid - 1, -1, -1)):
+                    prev = mid
+                    for i in rng:
+                        if not inked[i]:
+                            continue
+                        k, sim = _rel_shift(profs[prev], profs[i], lim)
+                        if sim < 0.6:
+                            # not the same lines (another column set at its own heights, a picture, a
+                            # strip that only grazes the text): left unmeasured
+                            continue
+                        shifts[i] = shifts[prev] + k
+                        prev = i
+        ok = ~np.isnan(shifts)
+        row = np.zeros(w)
+        if ok.sum() >= max(5, strips // 2):
+            xs, ys = centres_x[ok], shifts[ok]
+            c = np.polyfit(xs, ys, 2)
+            fit = np.polyval(c, xs)
+            resid = float(np.sqrt(((fit - ys) ** 2).mean()))
+            curve = np.polyval(c, np.arange(w))
+            span = float(fit.max() - fit.min())
+            # a smooth bow of a few pixels or more; the straight part of it was the page's tilt (already
+            # taken out) and is kept out here too
+            lin = np.polyfit(xs, ys, 1)
+            bow = float(np.abs(fit - np.polyval(lin, xs)).max())
+            if resid <= 1.5 and span >= 2 and bow >= 1.5:
+                row = curve - curve[w // 2]
+                curv.append(np.sign(c[0]))
+        out.append(row)
+        centres_y.append((y0 + y1) / 2)
+    # a page bows the same way down its whole height: at least two bands, one direction
+    if len(curv) < 2 or len(set(curv)) > 1:
+        return None
+    return np.array(centres_y), np.array(out)
+
+
+def dewarp(a: np.ndarray):
+    """Lines bowed toward the spine set straight: each column moved up or down by its band's curve.
+    Returns (image, largest shift in px)."""
+    ws = warp_shifts(a)
+    if ws is None:
+        return a, 0.0
+    cy, rows = ws
+    h, w = a.shape
+    yy = np.arange(h)
+    # the shift at every pixel: across the bands, linearly by row
+    D = np.empty((h, w))
+    for x in range(0, w):
+        D[:, x] = np.interp(yy, cy, rows[:, x])
+    src = np.clip(yy[:, None] + D, 0, h - 1)
+    y0 = np.floor(src).astype(int)
+    f = src - y0
+    y1 = np.minimum(y0 + 1, h - 1)
+    af = a.astype(float)
+    cols = np.arange(w)[None, :]
+    out = af[y0, cols] * (1 - f) + af[y1, cols] * f
+    return out.astype(np.uint8), float(np.abs(rows).max())
+
+
+def _main_run(prof: np.ndarray, gap: int):
+    on = np.where(prof > 0)[0]
+    if not len(on):
+        return None
+    runs, s = [], on[0]
+    for x, y in zip(on[:-1], on[1:]):
+        if y - x > gap:
+            runs.append((s, x + 1))
+            s = y
+    runs.append((s, on[-1] + 1))
+    tot = prof.sum()
+    keep = [r for r in runs if prof[r[0]:r[1]].sum() > 0.01 * tot]
+    return (keep[0][0], keep[-1][1]) if keep else None
+
+
+def content_box(a: np.ndarray):
+    """(x0, y0, x1, y1) of the page's text block: specks and stray marks cut off by a wide margin left out."""
+    m = a < INK
+    r, c = m.sum(1), m.sum(0)
+    rr = _main_run(np.where(r > 3, r, 0), gap=int(a.shape[0] * 0.04))
+    cc = _main_run(np.where(c > 3, c, 0), gap=int(a.shape[1] * 0.03))
+    if not rr or not cc:
+        return None
+    return int(cc[0]), int(rr[0]), int(cc[1]), int(rr[1])
+
+
+def clean_page(a: np.ndarray):
+    a = clear_edges(whiten(a))
+    # the scan's own border (a hairline at the glass's edge): no page prints within 1% of its edge
+    bh, bw = max(1, a.shape[0] // 100), max(1, a.shape[1] // 100)
+    a[:bh, :] = 255; a[-bh:, :] = 255; a[:, :bw] = 255; a[:, -bw:] = 255
+    # a page with too little ink to set lines by (a blank page, specks) is not turned
+    ang = skew_angle(a) if (a < INK).mean() > 0.005 else 0.0
+    if abs(ang) >= 0.1:
+        a = np.asarray(Image.fromarray(a).rotate(ang, resample=Image.BICUBIC, fillcolor=255))
+        a = clear_edges(a)
+    a, warp = dewarp(a)
+    return a, ang, content_box(a), warp
+
+
+def clean_book(srcs: list[Path], dsts: list[Path]) -> dict:
+    """Clean every page and lay the book out again on pages of one size. Returns a report."""
+    done, warped = [], []
+    for s in srcs:
+        a, ang, box, warp = clean_page(np.asarray(Image.open(s).convert("L")))
+        done.append((a, ang, box))
+        if warp:
+            warped.append(round(warp, 1))
+    H = int(np.median([a.shape[0] for a, _, _ in done]))
+    W = int(np.median([a.shape[1] for a, _, _ in done]))
+    # the usual top margin: from pages whose block fills most of the page (body text, not a short page)
+    tops = [b[1] for a, _, b in done if b and (b[3] - b[1]) > 0.6 * a.shape[0]]
+    top = int(np.median(tops)) if tops else None
+    report = {"pages": len(done), "size": [W, H], "top": top, "straightened": 0, "max_angle": 0.0,
+              "blank": 0, "centred_vertically": 0, "unwarped": len(warped),
+              "max_warp_px": max(warped, default=0.0)}
+    for (a, ang, box), d in zip(done, dsts):
+        page = Image.new("L", (W, H), 255)
+        if abs(ang) >= 0.1:
+            report["straightened"] += 1
+            report["max_angle"] = max(report["max_angle"], abs(ang))
+        if box:
+            x0, y0, x1, y1 = box
+            bw, bh = min(x1 - x0, W), min(y1 - y0, H)
+            blk = Image.fromarray(a[y0:y0 + bh, x0:x0 + bw])
+            px = (W - bw) // 2
+            if top is not None and top + bh <= H:
+                py = top
+            else:
+                py = (H - bh) // 2
+                report["centred_vertically"] += 1
+            page.paste(blk, (px, py))
+        else:
+            report["blank"] += 1
+        d.parent.mkdir(parents=True, exist_ok=True)
+        page.save(d)
+    return report

@@ -57,7 +57,8 @@ def _register(cfg, src, opts, auth) -> int:
 
 def cmd_add_pdf(cfg, a):
     return _register(cfg, {"type": "pdf", "path": a.path, "title": a.title, "author": a.author},
-                     {"rescan": True} if getattr(a, "rescan", False) else {}, None)
+                     {**({"rescan": True} if getattr(a, "rescan", False) else {}),
+                      **({"clean_scan": True} if getattr(a, "clean_scan", False) else {})}, None)
 
 
 def cmd_add_epub(cfg, a):
@@ -112,11 +113,18 @@ def cmd_resume(cfg, a):
 def cmd_redo(cfg, a):
     b = library.resolve(cfg, a.book)
     with b.locked():
-        if a.stage == "acquire":
+        rescan = (b.m.get("source") or {}).get("type") == "pdf" and (b.m.get("options") or {}).get("rescan")
+        if getattr(a, "clean_scan", False):
+            if not rescan:
+                raise BookcapError("--clean-scan is for a rescanned PDF (add-pdf --rescan)")
+            b.m.setdefault("options", {})["clean_scan"] = True
+            b.save()
+        if a.stage == "acquire" and not rescan:
+            # a rescanned PDF's acquire only renders its pages again: nothing is captured
             raise BookcapError("use `bookcap recapture` to redo capture (it keeps the committed screens before the chosen one)")
         b.reset_stage(a.stage)
         if b.state in ("PDF_READY", "SUMMARY_PENDING", "READY_FOR_APPROVAL", "APPROVED", "COMPLETE", "NEEDS_REVIEW", "FAILED"):
-            target = "OCR" if a.stage in ("ocr", "analyze") else "VALIDATING"
+            target = "CAPTURING" if a.stage == "acquire" else "OCR" if a.stage in ("ocr", "analyze") else "VALIDATING"
             b.transition(target, f"operator redo from stage {a.stage}", force=True)
     return cmd_run(cfg, a)
 
@@ -440,7 +448,7 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="bookcap", description="Reliable, resumable book capture → searchable PDF")
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("doctor", help="check prerequisites and macOS permissions"); s.set_defaults(fn=cmd_doctor)
-    s = sub.add_parser("add-pdf", help="register an existing PDF"); s.add_argument("path"); s.add_argument("--title", required=True); s.add_argument("--author", default=""); s.add_argument("--rescan", action="store_true", help="render every page and process it like a captured book (OCR, figures, even selection)"); s.set_defaults(fn=cmd_add_pdf)
+    s = sub.add_parser("add-pdf", help="register an existing PDF"); s.add_argument("path"); s.add_argument("--title", required=True); s.add_argument("--author", default=""); s.add_argument("--rescan", action="store_true", help="render every page and process it like a captured book (OCR, figures, even selection)"); s.add_argument("--clean-scan", action="store_true", help="with --rescan, for a scanned book: white paper, straightened text, centred on pages of one size"); s.set_defaults(fn=cmd_add_pdf)
     s = sub.add_parser("add-epub", help="register a DRM-free EPUB (file or unpacked folder); it is preserved as is")
     s.add_argument("path"); s.add_argument("--title", required=True); s.add_argument("--author", default=""); s.set_defaults(fn=cmd_add_epub)
     s = sub.add_parser("add-photos", help="register a folder of page photos")
@@ -457,7 +465,7 @@ def main(argv=None) -> int:
     for name, fn, h in (("run", cmd_run, "process a book (resumes automatically)"), ("resume", cmd_resume, "resume a PAUSED/FAILED book after fixing the cause")):
         s = sub.add_parser(name, help=h); s.add_argument("book"); s.add_argument("--until", default="SUMMARY_PENDING", choices=["PDF_READY", "SUMMARY_PENDING"]); s.set_defaults(fn=fn)
     s = sub.add_parser("redo", help="re-run a stage and those after it (never re-captures)")
-    s.add_argument("book"); s.add_argument("--stage", required=True, choices=[x for x in STAGES if x != "summary"]); s.add_argument("--until", default="SUMMARY_PENDING"); s.set_defaults(fn=cmd_redo)
+    s.add_argument("book"); s.add_argument("--stage", required=True, choices=[x for x in STAGES if x != "summary"]); s.add_argument("--until", default="SUMMARY_PENDING"); s.add_argument("--clean-scan", action="store_true", help="a rescanned scanned book: clean its pages (use with --stage acquire)"); s.set_defaults(fn=cmd_redo)
     s = sub.add_parser("regress", help="rebuild the reviewed books from saved screens and compare with the answer key"); s.add_argument("--update", action="store_true", help="save the current results as the answer key"); s.add_argument("--set", nargs="+", help="choose the regression books (ids or titles)"); s.set_defaults(fn=cmd_regress)
     s = sub.add_parser("books-queue", help="capture several Apple Books titles from a queue file, one after another"); s.add_argument("queue"); s.set_defaults(fn=cmd_books_queue)
     s = sub.add_parser("rebuild-pages", help="re-derive a captured book's page images from its saved screens (no reader app)"); s.add_argument("book"); s.add_argument("--until", default="SUMMARY_PENDING"); s.set_defaults(fn=cmd_rebuild_pages)
