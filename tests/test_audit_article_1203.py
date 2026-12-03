@@ -1,0 +1,21 @@
+"""12-03: a contents-page link to a long name the target page prints mid-text without its article passes
+the audit (Book 12: "[book text removed]")."""
+
+import unittest
+
+from bookcap import linkaudit
+from tests.test_links_1202c import page
+
+
+class ArticleDropped(unittest.TestCase):
+    def test_long_name_without_its_article(self):
+        titles = ["Introduction", "Rising Early", "Working Late", "Resting Well", "Ending Strong"]
+        pages = [page("Contents", *titles)] + [page(t, "the text of " + t.lower()) for t in titles] + \
+            [page("a study from", "American Academy of Sleep Medicine, which found")]
+        placed = [{"page": 1, "text": t, "target": k + 2} for k, t in enumerate(titles)] + \
+            [{"page": 1, "text": "[book text removed]", "target": len(pages)}]
+        problems = linkaudit.audit(placed, pages)["problems"]
+        self.assertEqual(problems, [])
+
+if __name__ == "__main__":
+    unittest.main()
