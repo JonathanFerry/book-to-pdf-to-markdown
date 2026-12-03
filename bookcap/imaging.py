@@ -176,7 +176,9 @@ def save_page_from_capture(src, dst, crop=None, blank=True, aspect: float | None
 # Highlight fill colours as Apple Books draws them on a white page (measured from captures). Only these
 # are cleaned; any other tint is left in place and reported with its colour, so a publisher's own
 # coloured box is never repainted. Add a colour here once it has been seen in a real capture.
-BOOKS_HIGHLIGHTS = {"yellow": (249, 221, 74)}
+BOOKS_HIGHLIGHTS = {"yellow": (249, 221, 74),
+                    # two yellow highlights over each other: the yellow multiplied by itself (Book 15, Book 01: (244, 192, 22) seen 12-03)
+                    "yellow twice": (243, 191, 21)}
 
 
 def _runs_longest(mask_rows: np.ndarray) -> list[int]:
@@ -242,6 +244,7 @@ def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tup
             start = r
         prev = r
     bands.append((start, prev + 1))
+    done, rims = [], []
     for y0, y1 in bands:
         y0, y1 = max(0, y0 - 2), min(rgb.shape[0], y1 + 2)
         t = tint[y0:y1]
@@ -259,13 +262,30 @@ def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tup
                                                                 # (a fill has full rows above and below its letters)
         colour = tuple(int(c) for c in np.median(rgb[y0:y1, x0:x1][fill], axis=0))
         name = next((k for k, c in palette.items() if max(abs(a - b) for a, b in zip(colour, c)) <= 14), None)
+        paper = 255.0
+        if not name:
+            # a highlight over a publisher's grey shaded box: the reader multiplies its colour by the box's
+            # grey ((249, 221, 74) over 235 grey is (230, 204, 68)). Cleaned back to that grey only when the
+            # band shows the grey itself beside the fill (a yellow figure of that very colour has none).
+            for k_, c_ in palette.items():
+                r = np.array(colour, dtype=np.float32) / np.array(c_, dtype=np.float32)
+                under = float(r.mean()) * 255.0
+                if r.max() - r.min() <= 0.035 and 0.78 * 255 <= under <= 0.97 * 255:
+                    reg_ = rgb[y0:y1, x0:x1]
+                    neutral = (reg_.max(axis=-1) - reg_.min(axis=-1) <= 4) & (np.abs(reg_.mean(axis=-1) - under) <= 5)
+                    if neutral.mean() >= 0.03:
+                        name, paper = k_, under
+                        break
         if not name:
             if _undo_multiply(rgb, out, y0, y1, x0, x1, list(palette.values()), (s < 0.10) & (v > 0.85), stats):
+                continue
+            if y1 - y0 <= 12:
+                rims.append((y0, y1, x0, x1, main, colour, where))     # maybe a fill's thin rounded edge
                 continue
             stats["left"].append({**where, "reason": "not a known highlight colour", "rgb": list(colour)})
             continue
         family = (dh <= 12) & (s > 0.10)
-        white = (s < 0.10) & (v > 0.85)
+        white = (s < 0.10) & (v > 0.85 * paper / 255.0)
         dark = v < 0.55
         other = ~(family | white | dark)
         if other.mean() > 0.15 or (other.mean() > 0.03 and np.percentile(_runs_longest(other) or [0], 90) > 25):
@@ -276,8 +296,29 @@ def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tup
             continue
         bg = np.median(lum[y0:y1, x0:x1][fill])
         reg = out[y0:y1, x0:x1]
-        g = np.clip(lum[y0:y1, x0:x1] * (255.0 / max(bg, 1.0)), 0, 255)
+        g = np.clip(lum[y0:y1, x0:x1] * (paper / max(bg, 1.0)), 0, paper)
         sel = family | ((dh <= 20) & (s > 0.15) & dark)
+        for c in range(3):
+            ch = reg[..., c]
+            ch[sel] = g[sel]
+        stats["bands"] += 1
+        stats["pixels"] += int(sel.sum())
+        done.append((y0, y1, x0, x1, main, paper, bg))
+    for y0, y1, x0, x1, main, colour, where in rims:
+        # the thin rounded edge of a fill just cleaned (a few rows under it, a paler mix of the fill and the
+        # page): the same hue, cleaned the same way; otherwise left and reported
+        near = next((d for d in done if (abs(y0 - d[1]) <= 6 or abs(d[0] - y1) <= 6) and x0 < d[3] and d[2] < x1
+                     and abs(((main - d[4] + 128) % 256) - 128) <= 12), None)
+        if near is None:
+            stats["left"].append({**where, "reason": "not a known highlight colour", "rgb": list(colour)})
+            continue
+        _, _, _, _, nmain, paper, bg = near
+        h = hue[y0:y1, x0:x1]
+        dh = np.abs(((h - nmain + 128) % 256) - 128)
+        sel = (dh <= 12) & (sat[y0:y1, x0:x1] > 0.06)
+        reg = out[y0:y1, x0:x1]
+        g = np.clip(lum[y0:y1, x0:x1] * (paper / max(bg, 1.0)), 0, paper)
+        g = np.where(sel & (val[y0:y1, x0:x1] > 0.55), paper, g)   # the rim itself is fill over the page
         for c in range(3):
             ch = reg[..., c]
             ch[sel] = g[sel]
@@ -297,6 +338,12 @@ def ink_kept(before: "Image.Image", after: "Image.Image", dark: int = 140, new_s
     c = np.asarray(after.convert("L")) < dark
     if a.shape != c.shape:
         return False
+    # a letter's edge tinted by a yellow fill reads darker than the letter's own grey under it ((141, 125,
+    # 42) is grey 144 multiplied by the yellow): it lightens back to that grey and is not ink lost. Ink is
+    # black or a link's blue, which cleaning never touches.
+    rgb = np.asarray(before.convert("RGB")).astype(np.int16)
+    tinted = (rgb[..., 0] - rgb[..., 2] > 60) & (rgb[..., 1] - rgb[..., 2] > 40)
+    a, c = a & ~tinted, c & ~tinted
     core = a.copy()
     core[1:] &= a[:-1]
     core[:-1] &= a[1:]
