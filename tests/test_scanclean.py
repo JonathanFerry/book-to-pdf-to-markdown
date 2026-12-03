@@ -158,5 +158,15 @@ class Clean(unittest.TestCase):
                 self.assertEqual(im.convert("RGB").getpixel((400, 600)), (40, 110, 100))
 
 
+    def test_hairline_cleared_heading_at_edge_kept(self):
+        a = np.full((1100, 800), 255, np.uint8)
+        a[2, :] = 0                       # the glass's hairline along the top
+        for x in range(300, 500, 14):     # a running head touching the top: letters, not a bar
+            a[4:20, x:x + 9] = 20
+        out = scanclean.clear_hairlines(a)
+        self.assertTrue((out[2] == 255).all())
+        self.assertTrue((out[4:11, 300:500] < 140).any())
+
+
 if __name__ == "__main__":
     unittest.main()
