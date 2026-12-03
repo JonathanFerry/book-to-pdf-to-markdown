@@ -1097,6 +1097,11 @@ class Pipeline:
             self.log(f"stripped: {self._strip_report['lines_removed']} line(s) removed"
                      + (f"; {len(self._strip_report['kept'])} kept: {self._strip_report['kept'][:3]}"
                         if self._strip_report["kept"] else ""))
+        if rep.get("web_printed"):
+            self.book.stage("pdf")["web_printed"] = rep["web_printed"]
+            self.log(f"printed addresses linked: {rep['web_printed']}")
+        else:
+            self.book.stage("pdf").pop("web_printed", None)
         if rep.get("links"):
             self.book.stage("pdf")["links"] = {**rep["links"], "unresolved": rep["links"]["unresolved"][:50],
                                                "unplaced": rep["links"]["unplaced"][:50]}
