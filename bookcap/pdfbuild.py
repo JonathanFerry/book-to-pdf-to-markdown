@@ -587,11 +587,25 @@ _GLUED = re.compile(r"\b(chapter|part)(?=(?:\d{1,3}|one|two|three|four|five|six|
                     r"twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b)")
 
 
+_ROMAN_TOKEN = re.compile(r"^[ivxlc]{1,7}$")
+
+
+def _numbering(s: str) -> list[str]:
+    """A heading's numbers: digits, and roman numerals or number words standing after a label
+    ("chapter ii", "part three")."""
+    toks = s.split()
+    out = re.findall(r"\d+", s)
+    for a, b in zip(toks, toks[1:]):
+        if a in ("chapter", "part", "book", "section", "appendix") and (_ROMAN_TOKEN.match(b) or b in _NUMBER_WORDS):
+            out.append(b)
+    return out
+
+
 def _close(key: str, line: str) -> bool:
     """An OCR misread of the same heading: very similar letters, identical numbers ("IF TWERE YOU" is
-    "IF I WERE YOU"; "CHAPTER 2" is never "CHAPTER 1")."""
+    "IF I WERE YOU"; "CHAPTER 2" is never "CHAPTER 1", nor "CHAPTER II" "CHAPTER I")."""
     import difflib
-    return (abs(len(line) - len(key)) <= 4 and re.findall(r"\d+", key) == re.findall(r"\d+", line)
+    return (abs(len(line) - len(key)) <= 4 and _numbering(key) == _numbering(line)
             and difflib.SequenceMatcher(None, key, line).ratio() >= 0.85)
 
 
@@ -2026,6 +2040,9 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     # the chapter's own opener before a later page that prints the entry's words on one line
     for k in range(len(pending)):
         pending[k][3] = _earlier_opener(pending[k][2] or "", pending[k][3], pending[k][0], hubs, heads_top)
+        if pending[k][0] in hubs and _norm_words(pending[k][2] or "") in ("contents", "table of contents") \
+                and _norm_words(pending[k][2] or "") in heads_top[pending[k][0]]:
+            pending[k][3] = ("page", pending[k][0])     # the contents' own entry: this page
     on_hub = [k for k, e in enumerate(pending) if e[0] in hubs and (e[3] is None or e[3][0] == "page")]
     # Contents pages next to each other are one contents. A menu further on that the contents links to
     # (a P.S. section's own list) is a contents of its own, with its own reading order; any other page of

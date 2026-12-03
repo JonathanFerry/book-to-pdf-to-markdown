@@ -29,5 +29,14 @@ class Openers(unittest.TestCase):
         self.assertEqual(_earlier_opener("Chapter 4", ("page", 81), 7, {7}, heads), ("page", 81))
 
 
+
+class RomanChapters(unittest.TestCase):
+    def test_chapter_ii_is_not_close_to_chapter_i(self):
+        from bookcap.pdfbuild import _close
+        self.assertFalse(_close("chapter ii", "chapter i"))
+        self.assertFalse(_close("chapter viii", "chapter vii"))
+        self.assertTrue(_close("if i were you", "if twere you"))
+
+
 if __name__ == "__main__":
     unittest.main()
