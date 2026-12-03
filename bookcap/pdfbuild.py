@@ -2040,9 +2040,10 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             continue
         pending.append([t, list(line["box"]), line["text"], ("page", starts[pending[k][0]]), line["text"]])
     pending.sort(key=lambda e: (e[0], e[1][1], e[1][0]))
+    dead = []
     for i, box, text, tgt, shown in pending:
         if not tgt:
-            unresolved.append(shown[:60])
+            dead.append((i, box, text, shown))
             continue
         add(i, box, shown, tgt[:2], dest_y=tgt[2] if len(tgt) > 2 else None, meaning=text)
 
@@ -2082,6 +2083,32 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             if hit and hit[0] not in hubs and hit[0] != i:
                 add(i, box, shown_t, ("page", hit[0]), dest_y=hit[1], kind="note")
                 phrase_notes["linked"] += 1
+    # notes that start with a blue phrase of the text they comment on ("\u201creally have grit\u201d: Interview
+    # with...", Book 07, Book 21): each links back to the place that phrase is printed. Only on pages
+    # after the book's text where several such phrases sit (a notes section), never an index (its terms are
+    # alphabetical, not in the text's order); placed in the text's order, as phrase-keyed notes are.
+    per_page: dict = {}
+    for d in dead:
+        per_page.setdefault(d[0], []).append(d)
+    cut = int(0.5 * len(pages))
+    cand = [d for d in dead if d[0] >= cut and d[0] not in index and d[0] not in hubs and len(per_page[d[0]]) >= 3]
+    phrase_back = 0
+    if cand:
+        cand.sort(key=lambda d: (d[0], d[1][1], d[1][0]))
+        keys = []
+        for _, _, text, _ in cand:
+            k = _norm_words(re.sub(r"[:;,.\s]+$", "", text))
+            keys.append(k if len(k.split()) >= 2 else None)     # (one word is too common to place)
+        first = min(d[0] for d in cand)
+        hits = phrase_note_targets(keys, pages, range(0, first))
+        for d, hit in zip(cand, hits):
+            if hit and hit[0] not in hubs and hit[0] != d[0]:
+                add(d[0], d[1], d[3], ("page", hit[0]), dest_y=hit[1], kind="note")
+                dead.remove(d)
+                phrase_back += 1
+    phrase_notes["linked"] += phrase_back
+    phrase_notes["found"] += phrase_back
+    unresolved.extend(d[3][:60] for d in dead)
     for i, lst in annots.items():
         pdf.pages[i].obj.Annots = pikepdf.Array([pdf.make_indirect(a) for a in lst])
     # placed is in page order for verification
