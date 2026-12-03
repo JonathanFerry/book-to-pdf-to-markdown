@@ -1698,6 +1698,38 @@ def ink_softness(rgb, box, sx: float = 1.0, sy: float = 1.0):
 _COMMON = set("a an and are as at be but by for from has have he her his i in is it its me my no not of on or our she so that the their them they this to us was we were what when which who will with you your".split())
 
 
+def reader_text_lines(lines: list, reader_text) -> set:
+    """ids of the lines the reader's own text (Apple Books' page text) has: the book's text however it is
+    drawn, so they stay in the text layer. A line it has word for word in order (a table set in a light face:
+    Book 06' rosters, Book 01's company tables and sidebar boxes), or whose words sit close together in
+    it in whatever order (a table read across its columns, a diagram's labels the book also sets as text:
+    "No Story / Bitter / Waiting ..."). A picture's words are not in the reader's text."""
+    if not reader_text or not lines:
+        return set()
+    flat = lambda t: re.sub(r"[\W_]", "", _rt_style(t)).lower()
+    joined = " ".join(str(x) for x in (reader_text if isinstance(reader_text, list) else [reader_text]))
+    rt = flat(joined)
+    keep = {id(l) for l in lines if len(flat(l.get("text", ""))) >= 8 and flat(l.get("text", "")) in rt}
+    rtoks = [flat(t) for t in _rt_tokens(joined)]
+    where: dict = {}
+    for k_, t in enumerate(rtoks):
+        if t:
+            where.setdefault(t, []).append(k_)
+    for l in lines:
+        if id(l) in keep:
+            continue
+        toks = [flat(t) for t in _rt_tokens(l.get("text", "")) if len(flat(t)) >= 2]
+        if len(toks) < 2 or not all(t in where for t in toks):
+            continue
+        # some window of the reader's text, no more than three times the line's length, holds them all
+        span = 3 * len(toks) + 2
+        for s0 in where[toks[0]]:
+            if all(any(abs(k_ - s0) <= span for k_ in where[t]) for t in toks[1:]):
+                keep.add(id(l))
+                break
+    return keep
+
+
 def separate_figure_text(ocr: dict, reader_text: list[str] | None, image_path) -> int:
     """Words that are part of a picture (a book cover, a worksheet or diagram stored as an image, a logo,
     an advertisement) are not the book's text. On a reader capture the reader draws its own text crisp,
@@ -1732,31 +1764,7 @@ def separate_figure_text(ocr: dict, reader_text: list[str] | None, image_path) -
     moved = [l for l in lines if l.get("box") and (
         (soft.get(id(l)) or 0) >= SOFT_EDGES or (picture_page and (soft.get(id(l)) is None or off_paper(l))))]
     if moved and reader_text:
-        # a line the reader's own text has, word for word in order, is the book's text however it is drawn
-        # (a table set in a light face: Book 06' rosters, Book 01's company tables); a picture's words
-        # are not in the reader's text
-        flat = lambda t: re.sub(r"[\W_]", "", _rt_style(t)).lower()
-        rt = flat(" ".join(str(x) for x in (reader_text if isinstance(reader_text, list) else [reader_text])))
-        keep = {id(l) for l in moved if len(flat(l.get("text", ""))) >= 8 and flat(l.get("text", "")) in rt}
-        # or its words close together in the reader's text, in whatever order (a table read across its
-        # columns, a diagram's labels the book also sets as text: "No Story / Bitter / Waiting ...")
-        rtoks = [flat(t) for t in _rt_tokens(" ".join(str(x) for x in (reader_text if isinstance(reader_text, list) else [reader_text])))]
-        where: dict = {}
-        for k_, t in enumerate(rtoks):
-            if t:
-                where.setdefault(t, []).append(k_)
-        for l in moved:
-            if id(l) in keep:
-                continue
-            toks = [flat(t) for t in _rt_tokens(l.get("text", "")) if len(flat(t)) >= 2]
-            if len(toks) < 2 or not all(t in where for t in toks):
-                continue
-            # some window of the reader's text, no more than three times the line's length, holds them all
-            span = 3 * len(toks) + 2
-            for s0 in where[toks[0]]:
-                if all(any(abs(k_ - s0) <= span for k_ in where[t]) for t in toks[1:]):
-                    keep.add(id(l))
-                    break
+        keep = reader_text_lines(moved, reader_text)
         moved = [l for l in moved if id(l) not in keep]
         if picture_page and len(keep) > len(moved):
             ocr.pop("picture_page", None)
@@ -1811,14 +1819,15 @@ def caption_regions(ocr: dict, body_w: float) -> list[tuple[str, float, float]]:
     return out
 
 
-def figure_text_out(ocr: dict, figures: list, image_path, body_w: float = 0.0) -> int:
+def figure_text_out(ocr: dict, figures: list, image_path, body_w: float = 0.0, reader_text=None) -> int:
     """Words printed inside a figure (a diagram's labels, an infographic's numbers, a facsimile of an old
     page, a table's cells) are part of the picture, crisp or not: they move to `figure_lines`.
     - A captioned figure or table: every line in its area (caption_regions) except the caption.
     - Other figures: lines lying mostly inside a figure's box; kept are full lines of running text and the
       short last line of a paragraph, and type on a flat tinted panel (a chapter opener's tab).
     - A one- or two-letter label (a diagram's node) below or between paragraphs on a page with a figure.
-    Returns the number moved."""
+    A line the reader's own text has (`reader_text`, reader_text_lines) stays wherever it sits: it is the
+    book's text (a sidebar box, a table set as text). Returns the number moved."""
     import numpy as np
     from PIL import Image
     lines = ocr.get("lines", [])
@@ -1826,6 +1835,7 @@ def figure_text_out(ocr: dict, figures: list, image_path, body_w: float = 0.0) -
         return 0
     widest = max((l["box"][2] for l in lines if l.get("box")), default=0)
     body_w = body_w or widest
+    rkeep = reader_text_lines(lines, reader_text)
     regions = caption_regions(ocr, body_w)
     if not figures and not regions and len(ocr.get("figure_lines", [])) < 3:
         return 0
@@ -1837,7 +1847,7 @@ def figure_text_out(ocr: dict, figures: list, image_path, body_w: float = 0.0) -
     running = [l for l in lines if id(l) in body]
     hs_ = sorted(l["box"][3] for l in lines if l.get("box"))
     med_h = hs_[len(hs_) // 2] if hs_ else 0
-    giant = [l for l in lines if l.get("box") and med_h and l["box"][3] > 4 * med_h and len((l.get("text") or "").split()) <= 2]
+    giant = [l for l in lines if id(l) not in rkeep and l.get("box") and med_h and l["box"][3] > 4 * med_h and len((l.get("text") or "").split()) <= 2]
     if giant and not running:
         ids_ = {id(l) for l in giant}       # a logo's huge letters ("XY") over a title page: picture
         ocr["lines"] = [l for l in lines if id(l) not in ids_]
@@ -1846,7 +1856,7 @@ def figure_text_out(ocr: dict, figures: list, image_path, body_w: float = 0.0) -
     # an illustrated page with no running text (a page of drawings with their headings and captions):
     # the whole page is the picture, its title and headings included
     if not running and (len(ocr.get("figure_lines", [])) >= 3 or len(figures) >= 2):
-        keep = [l for l in lines if not l.get("box") or _CAPTION.match(l.get("text") or "")]
+        keep = [l for l in lines if not l.get("box") or _CAPTION.match(l.get("text") or "") or id(l) in rkeep]
         moved_all = [l for l in lines if l not in keep]
         if moved_all:
             ocr["lines"] = keep
@@ -1854,7 +1864,7 @@ def figure_text_out(ocr: dict, figures: list, image_path, body_w: float = 0.0) -
             return len(moved_all)
     moved = []
     for l in lines:
-        if not l.get("box") or id(l) in body or _CAPTION.match(l.get("text") or ""):
+        if not l.get("box") or id(l) in body or id(l) in rkeep or _CAPTION.match(l.get("text") or ""):
             continue
         x, y, w, h = l["box"]
         cy = y + h / 2.0
@@ -1937,7 +1947,7 @@ def body_width(ocrs) -> float:
     return ws[len(ws) // 2] if ws else 0.0
 
 
-def facing_figure_out(ocr: dict, next_ocr: dict | None, body_w: float) -> int:
+def facing_figure_out(ocr: dict, next_ocr: dict | None, body_w: float, reader_text=None) -> int:
     """The left half of a two-page figure (a facsimile spread): a page with no running text whose next
     page's captioned figure starts at the top of that page. Every line moves to `figure_lines`."""
     lines = [l for l in ocr.get("lines", []) if l.get("box")]
@@ -1951,7 +1961,9 @@ def facing_figure_out(ocr: dict, next_ocr: dict | None, body_w: float) -> int:
         return 0
     if not any(_CAPTION.match(l.get("text") or "") for l in nxt):
         return 0
-    ocr["lines"] = [l for l in ocr.get("lines", []) if not l.get("box")]
+    rkeep = reader_text_lines(lines, reader_text)       # the book's own text stays (reader_text_lines)
+    lines = [l for l in lines if id(l) not in rkeep]
+    ocr["lines"] = [l for l in ocr.get("lines", []) if not l.get("box") or id(l) in rkeep]
     ocr.setdefault("figure_lines", []).extend(lines)
     return len(lines)
 
