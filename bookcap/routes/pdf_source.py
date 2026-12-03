@@ -144,3 +144,15 @@ def text_layer_agreement(layer_pages: list[dict], ocr_results: dict[int, dict]) 
         if len(letters(ot)) >= 40:
             agree[p] = round(similarity(lt, ot), 4)
     return agree
+
+
+def is_bitonal(path) -> bool:
+    """Every image the PDF draws is black and white (1 bit): a scan made in pure black and white."""
+    import subprocess
+    try:
+        out = subprocess.run(["pdfimages", "-list", str(path)], capture_output=True, text=True, timeout=300).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    rows = [l.split() for l in out.splitlines()[2:] if l.strip()]
+    bpc = [r[6] for r in rows if len(r) > 6 and r[2] == "image"]
+    return bool(bpc) and all(b == "1" for b in bpc)

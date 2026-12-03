@@ -211,7 +211,7 @@ class Pipeline:
             from . import scanclean
             srcs = [self.absp(p["image"]) for p in pages]
             dsts = [out / "clean" / Path(p["image"]).name for p in pages]
-            st["scan_clean"] = scanclean.clean_book(srcs, dsts)
+            st["scan_clean"] = scanclean.clean_book(srcs, dsts, bitonal=pdf_source.is_bitonal(base))
             for p, d in zip(pages, dsts):
                 p["image"] = self.rel(d)
         atomic_write_json(b.root / "pages.json", {"route": "capture", "pages": pages})
