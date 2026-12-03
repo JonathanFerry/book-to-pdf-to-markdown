@@ -183,6 +183,9 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
                   or (key == "cover" and tgt == 1)
                   or _heading_run(key, tops[tgt - 1])
                   or (len(key.split()) >= 7 and key in whole[tgt - 1])
+                  # a name of four words or more the page prints without its article ("The American Academy
+                  # of Sleep Medicine" / "...by [book text removed],")
+                  or (len(key.split()) >= 4 and re.sub(r"^(?:the|a|an) ", "", key) in whole[tgt - 1])
                   or (key in _FRONT and tgt < first_chapter and len(lines[tgt - 1]) <= 20)
                   # a section heading set mid-page ("FEARS/WORRIES" under the previous section's text)
                   or any(l and len(l.split()) <= 4 and (l == key or _close(key, l)) for l in lines[tgt - 1]))
