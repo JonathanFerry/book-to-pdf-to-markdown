@@ -374,16 +374,26 @@ def repair_glyphs(ocrs: list[dict]) -> int:
     vocab = book_vocabulary(ocrs)
     known = lambda w: w.lower() in words or vocab.get(w, 0) >= 2
     n = 0
+
+    def fix(t: str) -> str:
+        t2 = DIGIT_TOKEN.sub(lambda m: m.group(0).translate(str.maketrans({"I": "1", "l": "1", "O": "0"})), t)
+        t2 = DIGIT_SUFFIX.sub(lambda m: m.group(0).translate(str.maketrans({"I": "1", "l": "1", "O": "0"})), t2)
+        return J_AS_F.sub(lambda m: ("J" + m.group(1)) if not known("F" + m.group(1)) and known("J" + m.group(1)) else m.group(0), t2)
+
     for o in ocrs:
         for ln in o.get("lines", []):
             t = ln.get("text", "")
-            t2 = DIGIT_TOKEN.sub(lambda m: m.group(0).translate(str.maketrans({"I": "1", "l": "1", "O": "0"})), t)
-            t2 = DIGIT_SUFFIX.sub(lambda m: m.group(0).translate(str.maketrans({"I": "1", "l": "1", "O": "0"})), t2)
-            t2 = J_AS_F.sub(lambda m: ("J" + m.group(1)) if not known("F" + m.group(1)) and known("J" + m.group(1)) else m.group(0), t2)
+            t2 = fix(t)
             if t2 != t:
                 n += sum(1 for a, b in zip(t.split(), t2.split()) if a != b) or 1
                 ln.setdefault("repairs", []).append({"kind": "glyph", "before": t})
                 ln["text"] = t2
+                # the text layer is drawn from the words: the same repair there ("I948" stayed in the PDF)
+                ws = ln.get("words") or []
+                if len(ws) == len(t2.split()):
+                    for w, nt in zip(ws, t2.split()):
+                        if w.get("text") != nt and fix(w.get("text", "")) == nt:
+                            w["text"] = nt
     return n
 
 
