@@ -832,6 +832,8 @@ class Pipeline:
                 # and lines OCR never read, set in the gap the page leaves for them
                 st["reader_lines_filled"] = st.get("reader_lines_filled", 0) + ocrfix.fill_gap_lines(
                     data, e["page_text"], self.absp(e.get("ocr_image") or e["image"]))
+                # last, the book's own dashes ("level\u2014listen") where OCR read hyphens
+                st["reader_typography"] = st.get("reader_typography", 0) + ocrfix.reader_typography(data, e["page_text"])
         st["reader_text_corrections"] = len(fixes)
         st["reader_text_samples"] = fixes[:40]
         for e, data in zip(todo, datas):
