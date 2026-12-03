@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 
-from .pdfbuild import _chapter_number, _close, _matter_score, _norm_words, index_pages
+from .pdfbuild import _NUMBER_WORDS, _chapter_number, _close, _matter_score, _norm_words, index_pages
 
 _WEB_OK = re.compile(r"^(https?://[^\s]+\.[A-Za-z]{2,}[^\s]*|mailto:[^\s@]+@[^\s@]+\.[A-Za-z]{2,})$")
 
@@ -199,7 +199,10 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
             n = int(mm.group(1)) if mm else _chapter_number(t)
             if n is not None and toc_chapter.get(n) == tgt:
                 pass
-            elif n is not None and not any(l in (f"chapter {n}", str(n)) or l.startswith(f"chapter {n} ") for l in tl):
+            elif n is not None and not any(l in (f"chapter {n}", str(n)) or l.startswith(f"chapter {n} ")
+                                           # an opener that spells its number ("two bouncing checks")
+                                           or (l.split() and len(l.split()) <= 6 and _NUMBER_WORDS.get(l.split()[0]) == n)
+                                           for l in tl):
                 bad(e, f"opens p. {tgt}, which doesn't start chapter {n}")
         elif len(key.split()) <= 2 and _notes_page(lines[tgt - 1]):
             kinds["note"] = kinds.get("note", 0) + 1      # a word carrying a note mark opens its note
