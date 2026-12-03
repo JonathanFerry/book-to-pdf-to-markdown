@@ -2037,7 +2037,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             e[3] = None
     label_targets(pending, caption_pages(pages))
     # Headings link back: the heading a contents entry points to (near the top of its page) links to the
-    # start of the contents, as the book's own chapter headings do. Not added where the reader already has
+    # contents page that lists it. Not added where the reader already has
     # a link on that heading.
     starts = {}
     for h in sorted(hubs):
@@ -2060,7 +2060,8 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 title.startswith(_norm_words(l.get("text", ""))) or _norm_words(l.get("text", "")).startswith(head))), None)
         if not line or any(e[0] == t and _overlap(e[1], line["box"]) > 0.3 for e in pending):
             continue
-        pending.append([t, list(line["box"]), line["text"], ("page", starts[pending[k][0]]), line["text"]])
+        # (to the contents page that lists it: with a contents over two pages, "Notes" is on the second)
+        pending.append([t, list(line["box"]), line["text"], ("page", pending[k][0]), line["text"]])
     pending.sort(key=lambda e: (e[0], e[1][1], e[1][0]))
     dead = []
     for i, box, text, tgt, shown in pending:
