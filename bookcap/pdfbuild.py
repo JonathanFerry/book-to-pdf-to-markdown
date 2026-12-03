@@ -618,6 +618,28 @@ def _real_tld(t: str) -> bool:
     return bool(re.fullmatch(r"[a-z]{3,6}", t)) and t not in _dict_words()
 
 
+def _under(ax: float, aw: float, bb) -> bool:
+    """A line below a heading's first half ("CHAP-") is its second half ("TER 1") when the two overlap
+    across at least half the narrower one: a title set beside it that grazes its edge is not."""
+    ov = min(ax + aw, bb[0] + bb[2]) - max(ax, bb[0])
+    return ov >= 0.5 * min(aw, bb[2])
+
+
+def _earlier_opener(text: str, tgt, i: int, hubs: set, heads_top: list):
+    """A contents entry "Chapter 11 Public Speaking" whose exact words only a later page prints on one
+    line (an answer key's "Chapter 11 Public Speaking") while the chapter itself opens with "CHAPTER 11"
+    (or "CHAP-" / "TER 11") over its title: the chapter's opener, the first page after the contents with
+    that label among its first lines, comes first."""
+    if not tgt or tgt[0] != "page" or i not in hubs:
+        return tgt
+    m = re.match(r"(chapter|part) (\d{1,3}|[ivxlc]{1,6}|[a-z]+)\b", _norm_words(text))
+    if not m:
+        return tgt
+    lab = m.group(0)
+    earlier = [j for j in range(i + 1, tgt[1]) if j not in hubs and lab in heads_top[j]]
+    return ("page", earlier[0]) if earlier else tgt
+
+
 def link_target(text: str, url: str, page_index: int, page_lines: list, hubs: set | None = None):
     """('uri', url) | ('page', index) | None. A reader that hides hrefs (Apple Books) leaves only the link's
     text. An address-shaped text is its own URL. Otherwise the target is a page with a line equal (or, for
@@ -686,7 +708,7 @@ def snap_link(ln: dict, ocr: dict | None):
         if ta.endswith("-") and len(ta) > 1 and ta[-2].isalpha() and a.get("box"):
             ax, ay, aw, ah = a["box"]
             below = [b for b in ocr.get("lines", []) if b.get("box") and ay + ah * 0.5 < b["box"][1] < ay + ah * 2.5
-                     and b["box"][0] < ax + aw and ax < b["box"][0] + b["box"][2]]
+                     and _under(ax, aw, b["box"])]
             if below:
                 b = min(below, key=lambda l: l["box"][1])
                 bx0, by0 = min(ax, b["box"][0]), ay
@@ -1657,7 +1679,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 continue
             ax, ay, aw, ah = a["box"]
             below = [b for b in shown if b.get("box") and ay + ah * 0.5 < b["box"][1] < ay + ah * 2.5
-                     and b["box"][0] < ax + aw and ax < b["box"][0] + b["box"][2]]
+                     and _under(ax, aw, b["box"])]
             if below:
                 b = min(below, key=lambda l: l["box"][1])
                 keys.add(_norm_words(ta[:-1] + (b.get("text") or "").strip()))
@@ -1671,7 +1693,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             if ta.endswith("-") and len(ta) > 1 and ta[-2].isalpha() and a.get("box"):
                 ax, ay, aw, ah = a["box"]
                 below = [b for b in shown[:6] if b.get("box") and ay + ah * 0.5 < b["box"][1] < ay + ah * 2.5
-                         and b["box"][0] < ax + aw and ax < b["box"][0] + b["box"][2]]
+                         and _under(ax, aw, b["box"])]
                 if below:
                     tops3.add(_norm_words(ta[:-1] + (min(below, key=lambda l: l["box"][1]).get("text") or "")))
         heads_top.append(tops3)
@@ -1684,7 +1706,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             if ta.endswith("-") and len(ta) > 1 and ta[-2].isalpha() and a.get("box"):
                 ax, ay, aw, ah = a["box"]
                 below = [b for b in shown[:8] if b.get("box") and ay + ah * 0.5 < b["box"][1] < ay + ah * 2.5
-                         and b["box"][0] < ax + aw and ax < b["box"][0] + b["box"][2]]
+                         and _under(ax, aw, b["box"])]
                 if below:
                     b = min(below, key=lambda l: l["box"][1])
                     skip.add(id(b))
@@ -1880,6 +1902,16 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                     bx, by, bw, bh = bar[0]["box"]
                     k = ord(ln["text"].strip()) - ord("A")
                     snapped = ([bx + bw * k / 26, by, bw / 26, bh], ln["text"].strip())
+            if not snapped and not (ln.get("text") or "").strip() and lines and ln.get("box"):
+                # a link the reader reported with no text (a contents entry known only by its address,
+                # "...chapter9.xhtml"): the first line that starts inside its frame, read from the page
+                x, y, w, h = ln["box"]
+                inside = [l for l in lines if l.get("box") and y - 0.3 * l["box"][3] <= l["box"][1] <= y + h - 0.5 * l["box"][3]
+                          and x - 2 * l["box"][3] <= l["box"][0] <= x + w]
+                if inside:
+                    l0 = min(inside, key=lambda l: (round(l["box"][1] / max(1.0, 0.5 * l["box"][3])), l["box"][0]))
+                    snapped = (list(l0["box"]), l0.get("text") or "")
+                    ln = {**ln, "text": l0.get("text") or ""}
             if not snapped:
                 unplaced.append(ln.get("text", "")[:60])
                 continue
@@ -1990,6 +2022,10 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     for e in pending:
         if e[0] in hubs and e[3] is None and (_URL.match((e[2] or "").strip()) or _EMAIL.match((e[2] or "").strip())):
             e[3] = link_target(e[2], "", e[0], page_lines, hubs)      # an address on a contents page is a web link
+    # every contents entry, however it was found (a reader link, a blue run the reader didn't report):
+    # the chapter's own opener before a later page that prints the entry's words on one line
+    for k in range(len(pending)):
+        pending[k][3] = _earlier_opener(pending[k][2] or "", pending[k][3], pending[k][0], hubs, heads_top)
     on_hub = [k for k, e in enumerate(pending) if e[0] in hubs and (e[3] is None or e[3][0] == "page")]
     # Contents pages next to each other are one contents. A menu further on that the contents links to
     # (a P.S. section's own list) is a contents of its own, with its own reading order; any other page of
