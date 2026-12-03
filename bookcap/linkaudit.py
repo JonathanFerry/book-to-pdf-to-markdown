@@ -206,6 +206,8 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
             kinds["note"] = kinds.get("note", 0) + 1      # a note reference and its note, which links back
         else:
             kinds["other"] = kinds.get("other", 0) + 1
-            if key and not any(key in l or _close(key, l) for l in lines[tgt - 1]) and not _heading_run(key, tops[tgt - 1]):
+            # (or a heading linking back to its shorter contents entry: "THANK YOU FOR READING" / "Thank You")
+            if key and not any(key in l or _close(key, l) or (len(l.split()) >= 2 and key.startswith(l + " "))
+                               for l in lines[tgt - 1]) and not _heading_run(key, tops[tgt - 1]):
                 bad(e, f"opens p. {tgt}, which doesn't contain that text")
     return {"checked": len(placed), "kinds": kinds, "problems": problems}
