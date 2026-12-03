@@ -1735,6 +1735,47 @@ def drop_ghost_lines(ocr: dict, reader_text) -> int:
     return len(drop)
 
 
+def reader_typography(ocr: dict, page_text) -> int:
+    """The book's own dashes: OCR reads an em or en dash as a hyphen ("level-listen", "-ALBERT POPE"); the
+    reader's text has the printed character ("level\u2014listen"). Where an OCR word matches the reader's but
+    for its dashes (one for one, so the word's box still fits), it takes the reader's dashes. Quotes and
+    apostrophes stay straight: Preview's search matches what a keyboard types ("I've"), and a curly
+    "I\u2019ve" in the text layer is not found. Words and the line's text both. Returns the words changed."""
+    import difflib
+    if not page_text:
+        return 0
+    texts = page_text if isinstance(page_text, list) else [page_text]
+    B = [w for s in texts for w in _rt_tokens(str(s))]
+    slots, A = [], []
+    for line in ocr.get("lines", []):
+        words = line.get("words") or []
+        toks = _rt_tokens(line.get("text", ""))
+        if words and len(words) == len(toks) and all(_rt_style(w.get("text", "")) == _rt_style(t) for w, t in zip(words, toks)):
+            for k, w in enumerate(words):
+                slots.append((line, k))
+                A.append(w.get("text", ""))
+    if not A or not B:
+        return 0
+    sm = difflib.SequenceMatcher(None, [_rt_style(a) for a in A], [_rt_style(b) for b in B], autojunk=False)
+    changed, lines = 0, {}
+    for op, a0, a1, b0, b1 in sm.get_opcodes():
+        if op != "equal":
+            continue
+        for d in range(a1 - a0):
+            a, b = A[a0 + d], B[b0 + d]
+            if a != b and len(a) == len(b) and _rt_style(a) == _rt_style(b):
+                new = "".join(y if y in "\u2014\u2013" else x for x, y in zip(a, b))
+                if new == a:
+                    continue
+                line, k = slots[a0 + d]
+                line["words"][k]["text"] = new
+                lines[id(line)] = line
+                changed += 1
+    for line in lines.values():
+        line["text"] = " ".join(w.get("text", "") for w in line["words"])
+    return changed
+
+
 def reader_text_lines(lines: list, reader_text) -> set:
     """ids of the lines the reader's own text (Apple Books' page text) has: the book's text however it is
     drawn, so they stay in the text layer. A line it has word for word in order (a table set in a light face:
