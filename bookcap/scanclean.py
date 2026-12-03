@@ -228,8 +228,10 @@ def clean_page(a: np.ndarray):
     return a, ang, content_box(a), warp
 
 
-def clean_book(srcs: list[Path], dsts: list[Path]) -> dict:
-    """Clean every page and lay the book out again on pages of one size. Returns a report."""
+def clean_book(srcs: list[Path], dsts: list[Path], bitonal: bool = False) -> dict:
+    """Clean every page and lay the book out again on pages of one size. Returns a report.
+    bitonal: the scan is black and white only (a 1-bit PDF): pages are kept that way, so they are stored
+    losslessly instead of as a JPEG of resampling's greys."""
     done, warped = [], []
     for s in srcs:
         a, ang, box, warp = clean_page(np.asarray(Image.open(s).convert("L")))
@@ -239,11 +241,12 @@ def clean_book(srcs: list[Path], dsts: list[Path]) -> dict:
     H = int(np.median([a.shape[0] for a, _, _ in done]))
     W = int(np.median([a.shape[1] for a, _, _ in done]))
     # the usual top margin: from pages whose block fills most of the page (body text, not a short page)
-    tops = [b[1] for a, _, b in done if b and (b[3] - b[1]) > 0.6 * a.shape[0]]
+    full = lambda a, b: b and (b[3] - b[1]) > 0.6 * a.shape[0]
+    tops = [b[1] for a, _, b in done if full(a, b)]
     top = int(np.median(tops)) if tops else None
     report = {"pages": len(done), "size": [W, H], "top": top, "straightened": 0, "max_angle": 0.0,
               "blank": 0, "centred_vertically": 0, "unwarped": len(warped),
-              "max_warp_px": max(warped, default=0.0)}
+              "max_warp_px": max(warped, default=0.0), "bitonal": bitonal}
     for (a, ang, box), d in zip(done, dsts):
         page = Image.new("L", (W, H), 255)
         if abs(ang) >= 0.1:
@@ -254,8 +257,10 @@ def clean_book(srcs: list[Path], dsts: list[Path]) -> dict:
             bw, bh = min(x1 - x0, W), min(y1 - y0, H)
             blk = Image.fromarray(a[y0:y0 + bh, x0:x0 + bw])
             px = (W - bw) // 2
-            if top is not None and top + bh <= H:
+            if top is not None and full(a, box) and top + bh <= H:
                 py = top
+            elif not full(a, box) and y0 + bh <= H:
+                py = y0             # a short page (a portrait, a part title) keeps its place on the page
             else:
                 py = (H - bh) // 2
                 report["centred_vertically"] += 1
@@ -263,5 +268,7 @@ def clean_book(srcs: list[Path], dsts: list[Path]) -> dict:
         else:
             report["blank"] += 1
         d.parent.mkdir(parents=True, exist_ok=True)
+        if bitonal:
+            page = page.point(lambda v: 255 if v >= 128 else 0).convert("1")
         page.save(d)
     return report

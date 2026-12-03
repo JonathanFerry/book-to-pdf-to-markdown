@@ -112,5 +112,36 @@ class Clean(unittest.TestCase):
             self.assertLessEqual(max(b[1] for b in boxes) - min(b[1] for b in boxes), 3)
 
 
+    def test_bitonal_book_stays_black_and_white(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            src = d / "s.png"
+            Image.fromarray(text_page(tilt=0.7)).save(src)
+            dst = d / "out" / "s.png"
+            rep = scanclean.clean_book([src], [dst], bitonal=True)
+            self.assertTrue(rep["bitonal"])
+            with Image.open(dst) as im:
+                self.assertEqual(im.mode, "1")
+
+    def test_short_page_keeps_its_place(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            srcs = []
+            for i in range(3):
+                p = d / f"s{i}.png"
+                Image.fromarray(text_page()).save(p)
+                srcs.append(p)
+            # a portrait page: one small block low on the page
+            a = np.full((1100, 800), 255, np.uint8)
+            a[600:760, 300:500] = 30
+            p = d / "short.png"
+            Image.fromarray(a).save(p)
+            srcs.append(p)
+            dsts = [d / "out" / q.name for q in srcs]
+            scanclean.clean_book(srcs, dsts)
+            box = scanclean.content_box(np.asarray(Image.open(dsts[-1])))
+            self.assertAlmostEqual(box[1], 600, delta=4)
+
+
 if __name__ == "__main__":
     unittest.main()
