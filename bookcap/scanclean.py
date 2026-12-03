@@ -242,55 +242,31 @@ def rule_tracks(m: np.ndarray, min_span: float = 0.3):
     return out
 
 
-def _field(tracks, n_across: int, n_along: int, taper: float = 60.0, reach: float = 50.0) -> np.ndarray:
+def _field(tracks, n_across: int, n_along: int, taper: float = 60.0, reach: float = 30.0) -> np.ndarray:
     """Displacement across the lines (rows x columns, for horizontal rules) that sets each rule straight at
-    its mean height. Between two rules that face each other (a box's top and bottom, a chart's frame:
-    their lengths mostly overlap) the move goes over in proportion, carrying what the box holds; anywhere
-    else a rule's move fades out within `reach` px, so text away from it keeps its own straight lines.
-    Along a rule's length it applies only where the rule runs, tapering off past its ends."""
+    its mean height, fading out within `reach` px of it: the rule is set straight where it is, and text
+    beside it, straight already, is not carried along (a crooked frame squared by moving everything
+    inside it slanted the text it held: Book 30 p18). Along a rule's length it applies only where the
+    rule runs, tapering off past its ends."""
     field = np.zeros((n_across, n_along), dtype=np.float32)
-    if not tracks:
-        return field
-    rules = []
+    along = np.arange(n_along, dtype=np.float32)
+    across = np.arange(n_across, dtype=np.float32)
     for tr in tracks:
         xs = np.array([p[0] for p in tr]); ys = np.array([p[1] for p in tr])
         ys_s = np.convolve(np.pad(ys, 1, mode="edge"), np.ones(3) / 3, mode="valid")   # a dash's wobble is not the page's
-        rules.append((xs, ys_s - ys_s.mean(), float(ys_s.mean())))
-    rules.sort(key=lambda r: r[2])
-    along = np.arange(n_along, dtype=np.float32)
-    across = np.arange(n_across, dtype=np.float32)
-    dev = [np.interp(along, xs, dv) * np.clip(1.0 - np.maximum(xs[0] - along, along - xs[-1]) / taper, 0.0, 1.0)
-           for xs, dv, _ in rules]
-    span = [(xs[0], xs[-1]) for xs, _, _ in rules]
-
-    def facing(i, j):
-        a0, a1 = span[i]; b0, b1 = span[j]
-        ov = min(a1, b1) - max(a0, b0)
-        return ov >= 0.8 * min(a1 - a0, b1 - b0)
-
-    for i in range(len(rules)):
-        mu = rules[i][2]
-        # fade above and below this rule
+        mu = float(ys_s.mean())
+        dev = np.interp(along, xs, ys_s - mu) * np.clip(1.0 - np.maximum(xs[0] - along, along - xs[-1]) / taper, 0.0, 1.0)
         w = np.clip(1.0 - np.abs(across - mu) / reach, 0.0, 1.0)
-        field += w[:, None] * dev[i][None, :]
-        # a facing rule below: the band between them goes over in proportion
-        for j in range(i + 1, len(rules)):
-            if facing(i, j):
-                mj = rules[j][2]
-                band = (across > mu) & (across < mj)
-                t = ((across - mu) / max(1.0, mj - mu))[band]
-                lin = (1 - t)[:, None] * dev[i][None, :] + t[:, None] * dev[j][None, :]
-                fade = (np.clip(1.0 - (across[band] - mu) / reach, 0, 1)[:, None] * dev[i][None, :]
-                        + np.clip(1.0 - (mj - across[band]) / reach, 0, 1)[:, None] * dev[j][None, :])
-                field[band] += lin - fade
-                break
+        # where two rules' reaches overlap, the nearer one wins
+        near = w[:, None] * dev[None, :]
+        field = np.where(np.abs(near) > np.abs(field), near, field)
     return field
 
 
 def straighten_rules(a: np.ndarray):
     """Printed rules, borders and table lines set straight (Jonathan, 2026-12-03: a box round a portrait
-    that wasn't a rectangle): horizontal ones by moving each column up or down, vertical ones by moving
-    each row sideways, the text between them carried along smoothly. Returns (image, largest move px)."""
+    that wasn't a rectangle): horizontal ones by moving the pixels near them up or down, vertical ones
+    sideways; the text between them stays where it is. Returns (image, largest move px)."""
     m = a < INK
     h, w = a.shape
     hz = rule_tracks(m)
