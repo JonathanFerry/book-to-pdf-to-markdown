@@ -2213,6 +2213,8 @@ def measure_baselines(ocr: dict, image_path) -> int:
     sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
     sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
     n = 0
+    hs = sorted(l["box"][3] for l in ocr.get("lines", []) if l.get("box"))
+    med_h = hs[len(hs) // 2] if len(hs) >= 5 else 0.0
     for ln in ocr.get("lines", []):
         if not ln.get("box"):
             continue
@@ -2242,7 +2244,14 @@ def measure_baselines(ocr: dict, image_path) -> int:
                 runs.append((st, i)); st = None
         if st is not None:
             runs.append((st, len(hot)))
+        # the body nearest where this line's baseline should be: a box that takes in a drop cap spans two
+        # rows of text, and the row above it has a body just as long (Book 05 p. 101: "first obtaining..."
+        # was given the line above's baseline, and its words were laid among that line's)
         a, b = max(runs, key=lambda r: r[1] - r[0])
+        if med_h and h >= 1.6 * med_h:
+            top = b - a
+            expect = (y + 0.75 * h) * sy - r0
+            a, b = min((r for r in runs if r[1] - r[0] >= 0.7 * top), key=lambda r: abs(r[1] - expect))
         xh = (b - a) / sy
         if xh < 0.2 * h or xh > 0.8 * h:
             continue                                    # no clear body of small letters (a rule, digits only)
