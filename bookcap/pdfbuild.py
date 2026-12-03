@@ -350,17 +350,23 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
         pen = 0.0
         for k, w in enumerate(words):
             last = k == len(words) - 1
-            text = w["text"] if last else w["text"] + " "
             start = starts[k]
-            span = (starts[k + 1] - start) if not last else (ends[k] - start)
-            if span <= 0.5:
-                span = max(0.5, ends[k] - start)
-            tz = 100.0 * span / (len(text) * _ADV / 1000.0 * fs)
+            # the word's letters span exactly its own box (a reader highlights each letter's advance: a
+            # word stretched together with its space lost its last letter, "Indian|a"), then the space
+            # spans the gap to the next word on its own scale
+            span = max(0.5, ends[k] - start)
+            if not last and starts[k + 1] - start > 0.5:
+                span = min(span, starts[k + 1] - start)
+            tz = 100.0 * span / (len(w["text"]) * _ADV / 1000.0 * fs)
             th = tz / 100.0
             gap = start - pen
             adj = -gap * 1000.0 / (fs * th) if abs(gap) > 0.01 else 0.0
-            parts.append(f"{tz:.3f} Tz [{adj:.2f} {_hex(text)}] TJ")
+            parts.append(f"{tz:.3f} Tz [{adj:.2f} {_hex(w['text'])}] TJ")
             pen = start + span
+            if not last:
+                sp = max(0.05 * fs, starts[k + 1] - pen)
+                parts.append(f"{100.0 * sp / (_ADV / 1000.0 * fs):.3f} Tz [{_hex(' ')}] TJ")
+                pen += sp
             nwords += 1
         if it.get("space_after"):
             # the space to the next line of the row, drawn after the last word (not squeezed into it)
