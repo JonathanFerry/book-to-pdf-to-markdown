@@ -83,7 +83,7 @@ class TextLayer(unittest.TestCase):
             dict(L("sometimes get a feeling", 130, 400, 400, 20), baseline=416, x_height=8),
             dict(L("la:", 80, 401, 20, 18), baseline=416, x_height=7)]}
         ops, _ = pdfbuild.text_layer_ops(ocr, 600, 800, level=True)
-        self.assertLess(ops.index(pdfbuild._hex("la:")), ops.index(pdfbuild._hex("sometimes ")))
+        self.assertLess(ops.index(pdfbuild._hex("la:")), ops.index(pdfbuild._hex("sometimes")))
 
     def test_tab_label_and_title_get_separate_bands(self):
         ocr = {"width": 600, "height": 800, "lines": [
