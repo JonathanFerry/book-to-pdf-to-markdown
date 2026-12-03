@@ -188,6 +188,129 @@ def dewarp(a: np.ndarray):
     return out.astype(np.uint8), float(np.abs(rows).max())
 
 
+def _thin(m: np.ndarray, gap: int = 4) -> np.ndarray:
+    """Ink at a row with paper `gap` rows above and below it: the trace of a printed rule, a box's border
+    or a table line, not the body of a letter."""
+    t = np.zeros_like(m)
+    t[gap:-gap] = m[gap:-gap] & ~m[:-2 * gap] & ~m[2 * gap:]
+    return t
+
+
+def rule_tracks(m: np.ndarray, min_span: float = 0.3):
+    """Printed horizontal rules and borders on a page (m: ink mask): each as samples [(x, y)] along it.
+    A rule is a thin line found in band after band across at least `min_span` of the page, never moving
+    more than 3 px between neighbouring bands, nearly level overall (a chart's data line climbs)."""
+    h, w = m.shape
+    t = _thin(m)
+    bw = max(16, w // 40)
+    peaks = []
+    for x0 in range(0, w - bw + 1, bw):
+        sv = t[:, x0:x0 + bw].sum(1)
+        on = np.flatnonzero(sv >= 0.45 * bw)
+        groups, cur = [], []
+        for y in on:
+            if cur and y - cur[-1] > 1:
+                groups.append(cur)
+                cur = []
+            cur.append(int(y))
+        if cur:
+            groups.append(cur)
+        peaks.append((x0 + bw / 2.0, [float(np.mean(g)) for g in groups if len(g) <= 6]))
+    tracks = []
+    for x, ys in peaks:
+        for y in ys:
+            best = None
+            for tr in tracks:
+                lx, ly = tr[-1]
+                if 0 < x - lx <= 2 * bw + 1 and abs(y - ly) <= 3 and (best is None or abs(y - ly) < abs(best[-1][1] - y)):
+                    best = tr
+            if best is not None and best[-1][0] < x:
+                best.append((x, y))
+            else:
+                tracks.append([(x, y)])
+    out = []
+    for tr in tracks:
+        if len(tr) < 6 or tr[-1][0] - tr[0][0] < min_span * w:
+            continue
+        xs = np.array([p[0] for p in tr]); ys = np.array([p[1] for p in tr])
+        slope = np.polyfit(xs, ys, 1)[0]
+        if abs(np.degrees(np.arctan(slope))) > 1.2:
+            continue
+        if not (0.018 * h <= ys.mean() <= 0.982 * h):
+            continue                # the scan's own page edge, not something printed
+        out.append(tr)
+    return out
+
+
+def _field(tracks, n_across: int, n_along: int, taper: float = 60.0, reach: float = 50.0) -> np.ndarray:
+    """Displacement across the lines (rows x columns, for horizontal rules) that sets each rule straight at
+    its mean height. Between two rules that face each other (a box's top and bottom, a chart's frame:
+    their lengths mostly overlap) the move goes over in proportion, carrying what the box holds; anywhere
+    else a rule's move fades out within `reach` px, so text away from it keeps its own straight lines.
+    Along a rule's length it applies only where the rule runs, tapering off past its ends."""
+    field = np.zeros((n_across, n_along), dtype=np.float32)
+    if not tracks:
+        return field
+    rules = []
+    for tr in tracks:
+        xs = np.array([p[0] for p in tr]); ys = np.array([p[1] for p in tr])
+        ys_s = np.convolve(np.pad(ys, 1, mode="edge"), np.ones(3) / 3, mode="valid")   # a dash's wobble is not the page's
+        rules.append((xs, ys_s - ys_s.mean(), float(ys_s.mean())))
+    rules.sort(key=lambda r: r[2])
+    along = np.arange(n_along, dtype=np.float32)
+    across = np.arange(n_across, dtype=np.float32)
+    dev = [np.interp(along, xs, dv) * np.clip(1.0 - np.maximum(xs[0] - along, along - xs[-1]) / taper, 0.0, 1.0)
+           for xs, dv, _ in rules]
+    span = [(xs[0], xs[-1]) for xs, _, _ in rules]
+
+    def facing(i, j):
+        a0, a1 = span[i]; b0, b1 = span[j]
+        ov = min(a1, b1) - max(a0, b0)
+        return ov >= 0.8 * min(a1 - a0, b1 - b0)
+
+    for i in range(len(rules)):
+        mu = rules[i][2]
+        # fade above and below this rule
+        w = np.clip(1.0 - np.abs(across - mu) / reach, 0.0, 1.0)
+        field += w[:, None] * dev[i][None, :]
+        # a facing rule below: the band between them goes over in proportion
+        for j in range(i + 1, len(rules)):
+            if facing(i, j):
+                mj = rules[j][2]
+                band = (across > mu) & (across < mj)
+                t = ((across - mu) / max(1.0, mj - mu))[band]
+                lin = (1 - t)[:, None] * dev[i][None, :] + t[:, None] * dev[j][None, :]
+                fade = (np.clip(1.0 - (across[band] - mu) / reach, 0, 1)[:, None] * dev[i][None, :]
+                        + np.clip(1.0 - (mj - across[band]) / reach, 0, 1)[:, None] * dev[j][None, :])
+                field[band] += lin - fade
+                break
+    return field
+
+
+def straighten_rules(a: np.ndarray):
+    """Printed rules, borders and table lines set straight (Jonathan, 2026-12-03: a box round a portrait
+    that wasn't a rectangle): horizontal ones by moving each column up or down, vertical ones by moving
+    each row sideways, the text between them carried along smoothly. Returns (image, largest move px)."""
+    m = a < INK
+    h, w = a.shape
+    hz = rule_tracks(m)
+    vt = rule_tracks(m.T)                     # samples (row, column): along the rule, across it
+    big = max([max(abs(p[1] - np.mean([q[1] for q in tr])) for p in tr) for tr in hz + vt] or [0.0])
+    if big < 1.5 or big > 25:
+        return a, 0.0
+    dy = _field(hz, h, w)                     # rows x cols
+    dx = _field(vt, w, h).T                   # (cols x rows) -> rows x cols
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    sy = np.clip(yy + dy, 0, h - 1); sx = np.clip(xx + dx, 0, w - 1)
+    y0 = np.floor(sy).astype(int); x0 = np.floor(sx).astype(int)
+    y1 = np.minimum(y0 + 1, h - 1); x1 = np.minimum(x0 + 1, w - 1)
+    fy = sy - y0; fx = sx - x0
+    af = a.astype(np.float32)
+    out = (af[y0, x0] * (1 - fx) * (1 - fy) + af[y0, x1] * fx * (1 - fy)
+           + af[y1, x0] * (1 - fx) * fy + af[y1, x1] * fx * fy)
+    return out.astype(np.uint8), float(big)
+
+
 def _main_run(prof: np.ndarray, gap: int):
     on = np.where(prof > 0)[0]
     if not len(on):
@@ -269,8 +392,9 @@ def clean_page(a: np.ndarray):
     if abs(ang) >= 0.1:
         a = np.asarray(Image.fromarray(a).rotate(ang, resample=Image.BICUBIC, fillcolor=255))
         a = clear_edges(a)
+    a, ruled = straighten_rules(a)
     a, warp = dewarp(a)
-    return a, ang, content_box(a), warp
+    return a, ang, content_box(a), max(warp, ruled)
 
 
 def clean_book(srcs: list[Path], dsts: list[Path], bitonal: bool = False) -> dict:
