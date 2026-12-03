@@ -59,6 +59,12 @@ class GapLines(unittest.TestCase):
         added = [l for l in ocr["lines"] if l.get("from_reader_text")]
         self.assertEqual(added[0]["text"], "eighteen nineteen and a missing line")
         self.assertEqual(added[0]["box"][1], 250)
+        # its words laid out across the line, left to right, none of them empty (Book 05 p. 75 drew every word
+        # of a filled line on top of the others)
+        xs = [w["box"][0] for w in added[0]["words"]]
+        self.assertEqual(xs, sorted(xs))
+        self.assertTrue(all(w["box"][2] > 5 for w in added[0]["words"]))
+        self.assertGreater(xs[-1] - xs[0], 0.5 * added[0]["box"][2])
 
     def test_no_ink_no_line(self):
         with tempfile.TemporaryDirectory() as d:
