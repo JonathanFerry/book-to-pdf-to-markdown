@@ -43,8 +43,9 @@ _DICT: set[str] | None = None
 
 
 def dictionary() -> set[str]:
-    """The system word list (macOS /usr/share/dict/words); empty where absent. Used only to
-    decide that a token is NOT an English word, never to replace one word by another."""
+    """The system word list (macOS /usr/share/dict/words); empty where absent. Used to decide that a
+    token is NOT an English word; it picks a replacement only in `correct_confusions`, on pages with no
+    reader text, and only where a single usual misreading of one letter explains the word."""
     global _DICT
     if _DICT is None:
         try:
@@ -280,6 +281,60 @@ def recover_folio(ocr: dict, image: Path, expected: int, native_exe: Path, bands
 DIGIT_TOKEN = re.compile(r"(?<![A-Za-z])(?=[0-9IlO]*[0-9])[0-9IlO]{2,}(?![A-Za-z])")
 DIGIT_SUFFIX = re.compile(r"(?<=[a-z])(?=[0-9IlO]*[0-9])[0-9IlO]{2,}\b")   # "pubI53" (a URL or code)
 J_AS_F = re.compile(r"\bF([a-z]{2,})\b")
+
+
+# letters OCR confuses in rounded or small type ("taced" / "faced", "reincarnotion" / "reincarnation")
+_CONFUSIONS = (("a", "o"), ("o", "a"), ("t", "f"), ("f", "t"), ("c", "e"), ("e", "c"), ("l", "i"), ("i", "l"),
+               ("rn", "m"), ("m", "rn"), ("cl", "d"), ("d", "cl"), ("h", "b"), ("b", "h"), ("u", "n"), ("n", "u"),
+               ("u", "v"), ("v", "u"), ("vv", "w"), ("ii", "u"))
+
+
+def correct_confusions(ocrs: list[dict], vocab: dict[str, int], unknown) -> list[dict]:
+    """Words misread on pages with no reader text to check them against (pictures of pages, forms):
+    a word the spell checker doesn't know becomes the one word that a single usual OCR confusion of its
+    letters makes, and only where that word is a known one the book itself uses (or, at seven letters or
+    more, any word the spell checker knows). Never a word broken at a line's end, never under four
+    letters, never where two words fit ("loue": "love" or "lone"). `unknown(words)` returns the words
+    the spell checker doesn't know. Only the text layer's lines; returns the corrections made."""
+    found = []                            # (line, token index, word, prefix, suffix, candidate)
+    for o in ocrs:
+        lines = [l for l in o.get("lines", []) if l.get("text", "").strip()]
+        for li, l in enumerate(lines):
+            toks = l["text"].split()
+            broken_before = li > 0 and re.search(r"[-­]$", lines[li - 1]["text"].strip())
+            for ti, tok in enumerate(toks):
+                m = re.match(r"^([^\w]*)([A-Za-z]{4,})([^\w-]*)$", tok)
+                if not m or (ti == 0 and broken_before):
+                    continue
+                w = m.group(2)
+                if known_word(w) or vocab.get(w.lower(), 0) >= 2:
+                    continue
+                cands = set()
+                for a, c in _CONFUSIONS:
+                    for k in (x.start() for x in re.finditer(re.escape(a), w)):
+                        cw = w[:k] + c + w[k + len(a):]
+                        if known_word(cw) and (vocab.get(cw.lower(), 0) >= 2 or len(cw) >= 7):
+                            cands.add(cw)
+                if len(cands) == 1:
+                    found.append((l, ti, w, m.group(1), m.group(3), cands.pop()))
+    if not found:
+        return []
+    unk = unknown(sorted({f[2] for f in found} | {f[5] for f in found}))
+    made = []
+    for l, ti, w, pre, suf, cw in found:
+        if w not in unk or cw in unk:
+            continue
+        toks = l["text"].split()
+        new = pre + cw + suf
+        if l.get("words"):
+            if len(l["words"]) != len(toks) or l["words"][ti].get("text") != toks[ti]:
+                continue                  # (the text layer is drawn from the words: both or neither)
+            l["words"][ti]["text"] = new
+        toks[ti] = new
+        l["text"] = " ".join(toks)
+        l.setdefault("repairs", []).append({"kind": "ocr_confusion", "from": w, "to": cw})
+        made.append({"from": w, "to": cw})
+    return made
 
 
 def repair_glyphs(ocrs: list[dict]) -> int:
@@ -2728,6 +2783,10 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
             # the reader's word, after the part on the line before
             whole, part = span[0], lines[li - 1]["words"][-1].get("text", "")[:-1]
             rest = whole[len(part):] if len(whole) > len(part) else ""
+            # (a compound broken at its own hyphen, "second-lowest-" / "paid": the hyphen is the line
+            # before's already, not the start of this line's part)
+            if rest[:1] in ("-", "‐", "‑"):
+                rest = rest[1:]
             first_w = l["words"][0].get("text", "")
             if rest and rest != first_w and _rt_lev(rest.lower(), first_w.lower()) <= 1:
                 head_fix = rest
@@ -2762,8 +2821,9 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
         if li + 1 < len(lines) and amap[starts[li + 1] - 1] is None and span:
             nxt_first = _rt_core(lines[li + 1]["words"][0].get("text", "")).lower()
             last_b, last_a = _rt_core(span[-1]).lower(), _rt_core(body[-1]).lower()
+            # (a web address broken after a slash: "…/site/" then "newsweek/")
             if last_a and nxt_first and last_b.startswith(last_a) and len(last_a) < len(last_b) and \
-                    last_b[len(last_a):].startswith(nxt_first[:3]):
+                    last_b[len(last_a):].lstrip("/.-_").startswith(nxt_first[:3]):
                 span = span[:-1]
                 body = body[:-1]
                 words_to -= 1
@@ -2810,12 +2870,32 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
             # address that runs on to the next line is not put into its first part's box)
             la, lb = sum(len(_rt_core(x)) for x in seg_a), sum(len(_rt_core(y)) for y in seg_b)
             if not (0.6 <= lb / max(1, la) <= 1.6) and not (la <= 3 and lb <= 6):
+                if len(seg_a) == len(seg_b):
+                    # word for word, each where it fits on its own: a web address the reader has whole
+                    # beside a misread word ("newsweek/" "inactivel," / "www.…/newsweek/" "[inactive],")
+                    # (only a misread letter or two: not a list's number glued on, "YOUR" / "6.YOUR", nor
+                    # punctuation alone)
+                    for d, (x, y) in enumerate(zip(seg_a, seg_b)):
+                        ax, ay = re.sub(r"[\W_]", "", x), re.sub(r"[\W_]", "", y)
+                        same_len = len(ax) == len(ay) or (len(ax) == len(ay) + 1 >= 5 and ax.isalpha() and ay.isalpha()
+                                                          and ax.lower().startswith(ay.lower()))
+                        if ax and ay and ax != ay and same_len and _rt_lev(ax.lower(), ay.lower()) <= 2 and not _rt_benign(x, y):
+                            new[a0 + d] = y
+                            did = True
                 continue
             if len(seg_a) == len(seg_b):
                 repl = [y if not _rt_benign(x, y) else x for x, y in zip(seg_a, seg_b)]
             else:
                 m = len(seg_a)
                 repl = seg_b[:m - 1] + [" ".join(seg_b[m - 1:])] if len(seg_b) >= m else seg_b + [""] * (m - len(seg_b))
+            if a1 == len(body) and words_to == n and li + 1 < len(lines) and repl:
+                # the line's last word is not given the next line's start: a web address broken after a
+                # slash ("…/site/" then "newsweek/") keeps its first part here, or the next line repeats it
+                nxt_first = _rt_core(lines[li + 1]["words"][0].get("text", "")).lower()
+                x_, y_ = _rt_core(seg_a[-1]).lower(), _rt_core(repl[-1]).lower()
+                if nxt_first and x_ and len(x_) < len(y_) and y_.startswith(x_) and \
+                        y_[len(x_):].lstrip("/.-_ ").startswith(nxt_first):
+                    repl[-1] = seg_a[-1]
             new[a0:a1] = repl
             did = True
         if not did:
