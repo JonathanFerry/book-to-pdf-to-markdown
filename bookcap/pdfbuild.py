@@ -523,16 +523,14 @@ def build_searchable_pdf(out: Path, pages: list[dict], title: str, author: str, 
         report.append({"page": i + 1, "words": nwords, "width_pt": round(pw, 2), "height_pt": round(ph, 2)})
     link_report = add_links(pdf, pages)
     printed = link_printed_addresses(pdf, pages)
-    if printed:
-        link_report = dict(link_report or {})
-        link_report["web_printed"] = printed
     _finish(pdf, title, author, subject, keywords, page_labels, outline, extra_info, created)
     tmp = out.with_name(f".{out.name}.tmp")
     # Same inputs -> same bytes (fixed dates, deterministic /ID), so reruns are verifiable.
     pdf.save(tmp, compress_streams=True, object_stream_mode=pikepdf.ObjectStreamMode.generate, deterministic_id=True)
     pdf.close()
     tmp.replace(out)
-    return {"pages": report, "bytes": out.stat().st_size, **({"links": link_report} if link_report else {})}
+    return {"pages": report, "bytes": out.stat().st_size, **({"links": link_report} if link_report else {}),
+            **({"web_printed": printed} if printed else {})}
 
 
 _URL = re.compile(r"^(?:https?://|www\.)[^\s]+$|^(?:[a-z0-9-]+\.)+(?:com|org|net|edu|gov|io|co|uk)(?:/[^\s]*)?$", re.I)
@@ -1525,6 +1523,11 @@ def _address_goes_on(addr: str, nxt: str) -> bool:
     return a[-1] in "/._=&?-~" or tail.startswith("/") or bool(re.search(r"[/_-]", tail)) and tail[0].islower()
 
 
+# the name (/NM) on links made over printed addresses: they are not among the reader's links that
+# verify_links counts page by page
+PRINTED_LINK_NAME = "bookcap:printed-address"
+
+
 def link_printed_addresses(pdf, pages: list[dict]) -> int:
     """Web links over addresses printed as plain text ("(www.yogaclimber.com)", "http://www.usc.edu/...")
     that the reader didn't make links. An address broken at a line end ("www.fourhour-" / "blog.com/verge")
@@ -1611,7 +1614,8 @@ def link_printed_addresses(pdf, pages: list[dict]) -> int:
                 for b in pieces:
                     a = pikepdf.Dictionary(Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Link,
                                            Rect=_rect(b, sx, sy, ph), Border=[0, 0, 0],
-                                           A=pikepdf.Dictionary(S=pikepdf.Name.URI, URI=pikepdf.String(url)))
+                                           A=pikepdf.Dictionary(S=pikepdf.Name.URI, URI=pikepdf.String(url)),
+                                           NM=pikepdf.String(PRINTED_LINK_NAME))
                     new.append(pdf.make_indirect(a))
                 added += 1
         if new:
@@ -2301,7 +2305,11 @@ def verify_links(pdf_path, expected: dict) -> list[str]:
         index = {pg.objgen: n + 1 for n, pg in enumerate(pdf.pages)}
         found = 0
         for n, pg in enumerate(pdf.pages, 1):
-            annots = [a for a in pg.obj.get("/Annots", []) if a.get("/Subtype") == pikepdf.Name.Link]
+            links_ = [a for a in pg.obj.get("/Annots", []) if a.get("/Subtype") == pikepdf.Name.Link]
+            annots = [a for a in links_ if str(a.get("/NM", "")) != PRINTED_LINK_NAME]
+            for a in links_:
+                if str(a.get("/NM", "")) == PRINTED_LINK_NAME and not str((a.get("/A") or {}).get("/URI", "")):
+                    problems.append(f"page {n}: a printed-address link has no web address")
             want = by_page.get(n, [])
             if len(annots) != len(want):
                 problems.append(f"page {n}: {len(annots)} link(s) in the PDF, {len(want)} expected")
