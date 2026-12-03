@@ -1,0 +1,46 @@
+"""12-03 rebuild g: the links made over printed addresses (PR #70) were counted by verify_links as
+extra reader links ("page 218: 2 link(s) in the PDF, 0 expected", 26 books held for review), and on a
+book with no reader links the build report gained a links entry with no "unresolved" (KeyError)."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+import pikepdf
+
+from bookcap.pdfbuild import PRINTED_LINK_NAME, verify_links
+
+
+def _pdf(path, name, uri="http://www.example.com"):
+    pdf = pikepdf.new()
+    pdf.add_blank_page(page_size=(300, 400))
+    a = pikepdf.Dictionary(Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Link, Rect=[10, 10, 80, 20],
+                           Border=[0, 0, 0], A=pikepdf.Dictionary(S=pikepdf.Name.URI, URI=pikepdf.String(uri)))
+    if name:
+        a.NM = pikepdf.String(name)
+    pdf.pages[0].obj.Annots = pikepdf.Array([pdf.make_indirect(a)])
+    pdf.save(path)
+
+
+class PrintedLinksNotCounted(unittest.TestCase):
+    def test_printed_link_is_not_an_extra_reader_link(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.pdf"
+            _pdf(p, PRINTED_LINK_NAME)
+            self.assertEqual(verify_links(p, {"placed": []}), [])
+
+    def test_unnamed_extra_link_still_caught(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.pdf"
+            _pdf(p, None)
+            self.assertEqual(verify_links(p, {"placed": []}), ["page 1: 1 link(s) in the PDF, 0 expected"])
+
+    def test_printed_link_without_address_flagged(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.pdf"
+            _pdf(p, PRINTED_LINK_NAME, uri="")
+            self.assertTrue(any("no web address" in x for x in verify_links(p, {"placed": []})))
+
+
+if __name__ == "__main__":
+    unittest.main()
