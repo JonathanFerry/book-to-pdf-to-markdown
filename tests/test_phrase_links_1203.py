@@ -23,5 +23,18 @@ class PhraseBackLinks(unittest.TestCase):
         self.assertEqual(back, {"really have grit:": 1, "lazy and the stupid:": 3, "habit of practice:": 4})
 
 
+
+class NumberOnlyOpeners(unittest.TestCase):
+    def test_chapter_entries_open_number_only_pages(self):
+        pages = [page("Contents", "Chapter 1", "Chapter 2", "Chapter 3", links=["Chapter 1", "Chapter 2", "Chapter 3"]),
+                 page("[book text removed]"),
+                 page("more of the first chapter goes here"),
+                 page("[book text removed] room"),
+                 page("[book text removed]")]
+        rep = run(pages)
+        got = {e["text"]: e["target"] for e in rep["placed"] if e["page"] == 1}
+        self.assertEqual(got, {"Chapter 1": 2, "Chapter 2": 4, "Chapter 3": 5})
+
+
 if __name__ == "__main__":
     unittest.main()
