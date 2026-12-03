@@ -289,13 +289,27 @@ _CONFUSIONS = (("a", "o"), ("o", "a"), ("t", "f"), ("f", "t"), ("c", "e"), ("e",
                ("u", "v"), ("v", "u"), ("vv", "w"), ("ii", "u"))
 
 
-def correct_confusions(ocrs: list[dict], vocab: dict[str, int], unknown) -> list[dict]:
+def book_bigrams(ocrs: list[dict]) -> dict[tuple, int]:
+    """How often each pair of neighbouring words appears in the book's text (lower case, within a line)."""
+    big: dict[tuple, int] = {}
+    for o in ocrs:
+        for l in o.get("lines", []):
+            ws = [w.lower() for w in re.findall(r"[A-Za-z]+", l.get("text", ""))]
+            for a, b in zip(ws, ws[1:]):
+                big[(a, b)] = big.get((a, b), 0) + 1
+    return big
+
+
+def correct_confusions(ocrs: list[dict], vocab: dict[str, int], unknown, bigrams: dict | None = None) -> list[dict]:
     """Words misread on pages with no reader text to check them against (pictures of pages, forms):
     a word the spell checker doesn't know becomes the one word that a single usual OCR confusion of its
     letters makes, and only where that word is a known one the book itself uses (or, at seven letters or
     more, any word the spell checker knows). Never a word broken at a line's end, never under four
     letters, never where two words fit ("loue": "love" or "lone"). `unknown(words)` returns the words
-    the spell checker doesn't know. Only the text layer's lines; returns the corrections made."""
+    the spell checker doesn't know. A short lower-case word ("out ot it") is corrected the same way when
+    the book's own word pairs settle which word it is ("out of" and "of it", not "out at"): the one fit
+    used at least three times as often as any other, given `bigrams` (book_bigrams). Only the text layer's
+    lines; returns the corrections made."""
     found = []                            # (line, token index, word, prefix, suffix, candidate)
     for o in ocrs:
         lines = [l for l in o.get("lines", []) if l.get("text", "").strip()]
@@ -303,6 +317,23 @@ def correct_confusions(ocrs: list[dict], vocab: dict[str, int], unknown) -> list
             toks = l["text"].split()
             broken_before = li > 0 and re.search(r"[-­]$", lines[li - 1]["text"].strip())
             for ti, tok in enumerate(toks):
+                if bigrams and not (ti == 0 and broken_before):
+                    sm = re.match(r"^([^\w]*)([a-z]{2,3})([^\w-]*)$", tok)
+                    if sm and not known_word(sm.group(2)) and vocab.get(sm.group(2), 0) < 2:
+                        w = sm.group(2)
+                        cands = set()
+                        for a, c in _CONFUSIONS:
+                            for k in (x.start() for x in re.finditer(re.escape(a), w)):
+                                cw = w[:k] + c + w[k + len(a):]
+                                if cw != w and known_word(cw) and vocab.get(cw, 0) >= 5:
+                                    cands.add(cw)
+                        prev_w = re.sub(r"[^a-z]", "", toks[ti - 1].lower()) if ti else ""
+                        next_w = re.sub(r"[^a-z]", "", toks[ti + 1].lower()) if ti + 1 < len(toks) else ""
+                        score = {c: bigrams.get((prev_w, c), 0) + bigrams.get((c, next_w), 0) for c in cands}
+                        ranked = sorted(score.items(), key=lambda kv: -kv[1])
+                        if ranked and ranked[0][1] >= 3 and (len(ranked) == 1 or ranked[0][1] >= 3 * ranked[1][1]):
+                            found.append((l, ti, w, sm.group(1), sm.group(3), ranked[0][0]))
+                        continue
                 m = re.match(r"^([^\w]*)([A-Za-z]{4,})([^\w-]*)$", tok)
                 if not m or (ti == 0 and broken_before):
                     continue
@@ -3026,3 +3057,153 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
     if added:
         ocr["lines"] = sorted(ocr["lines"] + added, key=lambda l: (l.get("box") or [0, 0])[1])
     return len(added)
+
+
+def _ink_columns(gray, y0: int, y1: int, x0: int, x1: int, thr: float):
+    """Which columns of the band [y0, y1) x [x0, x1) hold ink (darker than thr)."""
+    band = gray[max(0, y0):max(max(0, y0) + 1, y1), max(0, x0):max(max(0, x0) + 1, x1)]
+    return (band < thr).any(axis=0)
+
+
+def fit_word_boxes(ocr: dict, image_path) -> int:
+    """Snap each word's box to the word's own ink, so selecting a word selects all of it and no more.
+    OCR's word boxes, and words set from the reader's text over them, can sit a letter short ("in" ending
+    inside the n) or slid along the line ("human resources" boxed as "an resourc"). In each level line the
+    spaces between words are the gaps in the ink at least about a space wide: when there is one such gap
+    per word break the boxes take them in order; otherwise each break moves to the nearest such gap close
+    to where it was. The line's first word reaches left over ink that touches it (a drop cap's "I" in
+    "In"), its last word right to its own last stroke. A line whose result doesn't fit its words (a gap
+    count far off, a word squeezed or stretched past half or twice its width) keeps its boxes. Returns how
+    many lines moved."""
+    import numpy as np
+    lines = [l for l in ocr.get("lines", []) if l.get("words") and l.get("box")
+             and all(w.get("box") for w in l["words"]) and not l.get("exclude_from_text_layer")]
+    if not lines:
+        return 0
+    try:
+        with Image.open(image_path) as im:
+            g = np.asarray(im.convert("L"), dtype=np.int16)
+    except Exception:
+        return 0
+    W, H = float(ocr.get("width") or g.shape[1]), float(ocr.get("height") or g.shape[0])
+    kx, ky = g.shape[1] / W, g.shape[0] / H
+    thr = float(np.percentile(g, 95)) - 60
+    moved = 0
+    for ln in lines:
+        q = ln.get("quad")
+        if q and len(q) == 8 and abs(q[5] - q[7]) > 0.03 * max(1.0, abs(q[4] - q[6])):
+            continue                                  # a tilted line: its boxes aren't level runs of ink
+        words = ln["words"]
+        lx, ly, lw, lh = ln["box"]
+        if lh <= 4 or lw <= 4:
+            continue
+        # the band: the line's middle (x-height and caps), clear of the lines above and below
+        y0, y1 = int((ly + 0.2 * lh) * ky), int((ly + 0.8 * lh) * ky)
+        pad = 1.2 * lh
+        X0 = int(max(0, (lx - pad) * kx)); X1 = int(min(g.shape[1], (lx + lw + pad) * kx))
+        cols = _ink_columns(g, y0, y1, X0, X1, thr)
+        if not cols.any():
+            continue
+        to_px = lambda x: x * kx - X0
+        to_oc = lambda c: (c + X0) / kx
+        # gaps in the ink: (start, end) column ranges with no ink
+        gaps, c, n = [], 0, len(cols)
+        while c < n:
+            if not cols[c]:
+                s = c
+                while c < n and not cols[c]:
+                    c += 1
+                gaps.append((s, c))
+            else:
+                c += 1
+        hpx = lh * ky
+        space = [gp for gp in gaps if gp[1] - gp[0] >= 0.13 * hpx and gp[0] > 0 and gp[1] < n]
+        starts = [to_px(w["box"][0]) for w in words]
+        ends = [to_px(w["box"][0] + w["box"][2]) for w in words]
+        inner = [gp for gp in space if starts[0] < (gp[0] + gp[1]) / 2 < ends[-1]]
+        breaks = []
+        if len(words) > 1 and len(inner) == len(words) - 1:
+            breaks = inner
+        elif len(words) > 1:
+            prev = -1
+            for k in range(len(words) - 1):
+                b = (ends[k] + starts[k + 1]) / 2
+                cand = [gp for gp in gaps if gp[1] - gp[0] >= 0.08 * hpx and (gp[0] + gp[1]) / 2 > prev
+                        and abs((gp[0] + gp[1]) / 2 - b) <= 0.9 * hpx]
+                if not cand:
+                    breaks = []
+                    break
+                gp = min(cand, key=lambda gp: abs((gp[0] + gp[1]) / 2 - b) - 0.5 * (gp[1] - gp[0]))
+                breaks.append(gp)
+                prev = (gp[0] + gp[1]) / 2
+            if len(breaks) != len(words) - 1 or len(set(breaks)) != len(breaks):
+                breaks = []
+        if len(words) > 1 and not breaks:
+            continue
+        # each word's span of columns: from the break before it to the break after it
+        lefts = [None] + [gp[1] for gp in breaks]
+        rights = [gp[0] for gp in breaks] + [None]
+        # the line's ends: ink touching the first word's box (gaps under a space wide), within reach
+        def reach(c, step, limit, gap=0.13):
+            last, blank = c, 0
+            c += step
+            while 0 <= c < n and blank < gap * hpx and (c - limit) * step <= 0:
+                if cols[c]:
+                    last, blank = c, 0
+                else:
+                    blank += 1
+                c += step
+            return last
+        ink_in = lambda a, b: np.nonzero(cols[max(0, int(a)):max(0, int(b))])[0]
+        first = ink_in(starts[0] - 0.15 * hpx, ends[0] if len(words) == 1 else lefts[1] if lefts[1] else ends[0])
+        last = ink_in(starts[-1] if len(words) == 1 else rights[-2], ends[-1] + 0.15 * hpx)
+        if not len(first) or not len(last):
+            continue
+        f0 = int(max(0, starts[0] - 0.15 * hpx)) + int(first[0])
+        l1 = int(rights[-2] if len(words) > 1 else starts[-1]) + int(last[-1])
+        # a drop cap sits a little apart from the rest of its word ("I" + "n a 200-year-old..."): reach it
+        # when it stands taller than the line
+        lefts[0] = reach(f0, -1, int(max(0, starts[0] - pad * kx)))
+        if lefts[0] == f0 and words[0].get("text", "")[:1].isupper():
+            # a column of ink taller than one and a half lines, unbroken: a drop cap, not the line above
+            probe = int(max(0, f0 - 0.6 * hpx))
+            ya, yb = int(max(0, (ly - 1.5 * lh) * ky)), int(min(g.shape[0], (ly + lh) * ky))
+            blk = g[ya:yb, X0 + probe:X0 + f0] < thr
+            tall = []
+            for cc in range(blk.shape[1]):
+                col, best, run = blk[:, cc], 0, 0
+                for v in col:
+                    run = run + 1 if v else 0
+                    best = max(best, run)
+                tall.append(best >= 1.4 * hpx)
+            near = [cc for cc, t_ in enumerate(tall) if t_]
+            if near and f0 - (probe + near[-1]) < 0.45 * hpx:
+                lefts[0] = probe + near[0]
+        rights[-1] = reach(l1, 1, int(min(n - 1, ends[-1] + 0.6 * hpx))) + 1
+        new, ok = [], True
+        for k, w in enumerate(words):
+            a, b = lefts[k], rights[k]
+            seg = ink_in(a, b)
+            if not len(seg):
+                ok = False
+                break
+            a2, b2 = a + int(seg[0]), a + int(seg[-1]) + 1
+            ow = ends[k] - starts[k]
+            if ow > 0 and not (0.5 * ow <= b2 - a2 <= 2.0 * ow + 0.3 * hpx):
+                ok = False
+                break
+            new.append((max(0, a2 - 1), min(n, b2 + 1)))
+        if not ok:
+            continue
+        changed = False
+        for w, (a, b) in zip(words, new):
+            nb = [round(to_oc(a), 1), w["box"][1], round(to_oc(b) - to_oc(a), 1), w["box"][3]]
+            if abs(nb[0] - w["box"][0]) > 0.5 or abs(nb[2] - w["box"][2]) > 0.5:
+                w["box"] = nb
+                changed = True
+        if changed:
+            xs = [w["box"][0] for w in words]
+            xe = [w["box"][0] + w["box"][2] for w in words]
+            ln["box"] = [min(xs), ly, max(xe) - min(xs), lh]
+            moved += 1
+    return moved
