@@ -206,6 +206,14 @@ class Pipeline:
                           **({"print_label": str(lab)} if lab else {}),
                           "source_ref": {"pdf_page": i, "verified": True}})
         st["rescan"] = {"pages": n, "dpi": RESCAN_DPI, "labels": bool(labels)}
+        if b.m.get("options", {}).get("clean_scan"):
+            # a scanned book: white paper, straight text, centred on pages of one size; the renders stay
+            from . import scanclean
+            srcs = [self.absp(p["image"]) for p in pages]
+            dsts = [out / "clean" / Path(p["image"]).name for p in pages]
+            st["scan_clean"] = scanclean.clean_book(srcs, dsts)
+            for p, d in zip(pages, dsts):
+                p["image"] = self.rel(d)
         atomic_write_json(b.root / "pages.json", {"route": "capture", "pages": pages})
 
     def _acquire_pdf(self, st: dict) -> None:
