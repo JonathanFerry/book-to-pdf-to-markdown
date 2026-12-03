@@ -1987,6 +1987,28 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     # (for pairing notes) where each chapter ends: the next chapter, or the next back-matter part the contents lists
     part_starts = sorted({pending[k][3][1] for k in on_hub if pending[k][3] and pending[k][3][0] == "page"
                           and _NOTES_OTHER.match(pending[k][2] or "")})
+    # a contents entry "Chapter 7" with no heading to match: the chapter opens on a page whose first line is
+    # its number alone ("7", "SEVEN", "Chapter Seven") - Book 47. Only when such openers run in
+    # order through the book (at least three), each the first after the one before.
+    after_hub = max(hubs) if hubs else -1
+    openers: dict = {}
+    for j in range(after_hub + 1, len(pages)):
+        ls = sorted(((pages[j].get("ocr") or {}).get("lines") or []), key=lambda l: (l.get("box") or [0, 0])[1])
+        if not ls:
+            continue
+        t = _norm_words(ls[0].get("text", ""))
+        t = re.sub(r"^chapter ", "", t)
+        n = int(t) if re.fullmatch(r"\d{1,3}", t) else _NUMBER_WORDS.get(t)
+        if n and n not in openers and (not openers or (n > max(openers) and j > openers[max(openers)])):
+            openers[n] = j
+    if len(openers) >= 3:
+        for e in pending:              # (the contents page's entries, and "see chapter 7" in the text)
+            if e[3]:
+                continue
+            m = re.match(r"\s*chapters?\s+(\d{1,3})\b", e[2] or "", re.I)
+            n = int(m.group(1)) if m else _chapter_number(e[2] or "")
+            if n in openers and openers[n] != e[0]:
+                e[3] = ("page", openers[n])
     chap_start = {}
     for k in on_hub:
         tgt = pending[k][3]
