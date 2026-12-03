@@ -143,5 +143,20 @@ class Clean(unittest.TestCase):
             self.assertAlmostEqual(box[1], 600, delta=4)
 
 
+    def test_colour_cover_kept_as_scanned(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            cover = Image.new("RGB", (800, 1100), (205, 225, 220))      # a pale teal cover
+            ImageDraw.Draw(cover).rectangle([100, 300, 700, 900], fill=(40, 110, 100))
+            c, t = d / "c.png", d / "t.png"
+            cover.save(c)
+            Image.fromarray(text_page()).save(t)
+            dsts = [d / "out" / "c.png", d / "out" / "t.png"]
+            rep = scanclean.clean_book([c, t], dsts)
+            self.assertEqual(rep["colour_kept"], 1)
+            with Image.open(dsts[0]) as im:
+                self.assertEqual(im.convert("RGB").getpixel((400, 600)), (40, 110, 100))
+
+
 if __name__ == "__main__":
     unittest.main()
