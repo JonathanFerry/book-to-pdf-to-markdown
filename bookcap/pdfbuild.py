@@ -535,16 +535,23 @@ _URL = re.compile(r"^(?:https?://|www\.)[^\s]+$|^(?:[a-z0-9-]+\.)+(?:com|org|net
 _EMAIL = re.compile(r"^[\w.+-]+@[\w-]+(?:\.[\w-]+)+$")
 
 
+def _trim_address(t: str) -> str:
+    """An address without the sentence's punctuation after it or a closing bracket it doesn't open
+    ("www.rescuetime.com)" is www.rescuetime.com; "en.wikipedia.org/wiki/X_(film)" keeps its bracket)."""
+    while t and (t[-1] in ".,;:!?\u201d\u2019\"'" or (t[-1] in ")]}" and t.count(t[-1]) > t.count({")": "(", "]": "[", "}": "{"}[t[-1]]))):
+        t = t[:-1]
+    return t
+
+
 def bare_address(text: str) -> str | None:
     """An address as a link's text shows it in running prose ("(www.doodle.com)", "Donorschoose.org.",
     "(www.skype.com.)", "(www.rescuetime.-" broken at a line end): the address alone, or None when the
     text is not one address."""
     t = (text or "").strip()
     if _URL.match(t) or _EMAIL.match(t):
-        return t
+        return t if t.endswith("-") else (_trim_address(t) or t)
     s = t.lstrip("([{\u201c\u2018\"'")
-    while s and s[-1] in ".,;:!?)]}\u201d\u2019\"'":
-        s = s[:-1]
+    s = s if s.endswith("-") else _trim_address(s)
     if s and (_URL.match(s) or _EMAIL.match(s)) and s != t:
         return s
     return None
@@ -585,6 +592,21 @@ def _line_hits(key: str, page_lines: list, exclude: int, fuzzy: bool) -> list[in
     return [j for j, lines in enumerate(page_lines) if j != exclude and any(_close(key, ln) for ln in lines)]
 
 
+_TLDS = set("com org net edu gov mil int info biz name pro aero coop museum mobi asia tel travel jobs io co ai app "
+             "dev me tv fm ly gl to ws cc la am im is it xyz online site blog news tech store shop media live life "
+             "world today global email link club space website page cloud agency digital network solutions".split())
+
+
+def _real_tld(t: str) -> bool:
+    """A host's last label is a real top-level domain: a common one, two letters (a country), or a short
+    name that isn't an English word."""
+    t = t.lower()
+    if t in _TLDS or re.fullmatch(r"[a-z]{2}", t):
+        return True
+    # a newer one (".nyc", ".berlin"): a short name that is not an English word ("www.the", "www.fool")
+    return bool(re.fullmatch(r"[a-z]{3,6}", t)) and t not in _dict_words()
+
+
 def link_target(text: str, url: str, page_index: int, page_lines: list, hubs: set | None = None):
     """('uri', url) | ('page', index) | None. A reader that hides hrefs (Apple Books) leaves only the link's
     text. An address-shaped text is its own URL. Otherwise the target is a page with a line equal (or, for
@@ -595,8 +617,12 @@ def link_target(text: str, url: str, page_index: int, page_lines: list, hubs: se
         return ("uri", url)
     t = (text or "").strip()
     if _URL.match(t):
-        t = t.rstrip(".,;:!?)\u201d\u2019\"'")    # the sentence's full stop is not part of the address
-        return ("uri", t if t.lower().startswith("http") else "http://" + t)
+        t = _trim_address(t)                    # the sentence's full stop is not part of the address
+        u = t if t.lower().startswith("http") else "http://" + t
+        host = re.sub(r"^https?://", "", u, flags=re.I).split("/")[0].split("?")[0].split(":")[0]
+        if "." not in host or not _real_tld(host.rsplit(".", 1)[1]):
+            return None          # half an address broken without a hyphen ("www.the" / "atlantic.com"): unlinked
+        return ("uri", u)
     if _EMAIL.match(t):
         return ("uri", "mailto:" + t)
     key = _norm_words(t)
@@ -1048,6 +1074,15 @@ def _chain_addresses(runs: list, ocr) -> None:
     "zune-had-1.") the whole address. A chain whose last piece still ends in a break hyphen at the
     bottom of the page is marked incomplete (continue_across_pages finishes it or leaves it unlinked)."""
     used = set()
+    opening = lambda t: t.lstrip("([{\u201c\u2018\"'")
+    looks = lambda w: bool(bare_address(w)) or bool(_URL.match(opening(w).rstrip(".,;:)]}\u201d\u2019\"'"))) \
+        or (opening(w).lower().startswith(("www.", "http")) and _ends_open(w))
+    # a run holding addresses among other words ("([book text removed])", "Hostels.com
+    # (www.hostels.com)"): each word is a run of its own, so each address can be one link
+    for r in list(runs):
+        if len(r["words"]) > 1 and len(r.get("wboxes", [])) == len(r["words"]) and any(looks(w) for w in r["words"]):
+            while len(r["words"]) > 1:
+                runs.append(_split_run(r, len(r["words"]) - 1))
     # a run whose last word starts an address ("see www.x.com/a-"): the address is a run of its own
     for r in list(runs):
         if len(r["words"]) > 1 and len(r.get("wboxes", [])) == len(r["words"]) and \
@@ -1059,9 +1094,9 @@ def _chain_addresses(runs: list, ocr) -> None:
     while n + 1 < len(order):
         n += 1
         r = order[n]
-        t = " ".join(r["words"]).strip()
-        if id(r) in used or not (_URL.match(t) and _ends_open(t)):
-            continue
+        t = opening(" ".join(r["words"]).strip())      # "(www.rescuetime.-": the bracket isn't the address
+        if id(r) in used or not ((_URL.match(t) or re.fullmatch(r"(?:[A-Za-z0-9-]+\.)+-", t)) and _ends_open(t)):
+            continue                                    # ("expowest.-" / "com)": a bare name broken at its dot)
         pieces, addr = [r], t
         used.add(id(r))
         while _ends_open(addr) and len(pieces) < 6:
@@ -1079,6 +1114,8 @@ def _chain_addresses(runs: list, ocr) -> None:
                 order.append(rest)
             addr = join_address(addr, nxt["words"][0].strip())
             pieces.append(nxt)
+        if not _ends_open(addr):
+            addr = _trim_address(addr) or addr          # "www.rescuetime.com)": the closing bracket goes
         for p in pieces:
             p["address"], p["chain"] = addr, n
             if _ends_open(addr):
