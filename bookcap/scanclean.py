@@ -353,6 +353,48 @@ def clear_hairlines(a: np.ndarray, frac: float = 0.01, cover: float = 0.5) -> np
     return a
 
 
+def clear_edge_strays(a: np.ndarray, frac: float = 0.03, gap: int = 10) -> np.ndarray:
+    """A scanner's edge left as a dashed or slanting line along the top or bottom (Book 30 p18): the rows
+    nearest the edge, cut off from the page by `gap` blank rows, inked across more than half the width
+    but thinly in every row. A page number (narrow) or a footer line of text (dense) is kept."""
+    a = a.copy()
+    h, w = a.shape
+    m = a < INK
+    inked = m.sum(1)
+    inked = np.where(inked <= 2, 0, inked)      # a pixel or two (the end of an edge line) is not a bridge
+    lim = max(1, int(h * frac))
+    for rows in (list(range(lim)), list(range(h - 1, h - 1 - lim, -1))):
+        group, blank = [], 0
+        for r in rows:
+            if inked[r]:
+                if group and blank >= gap:
+                    break
+                group.append(r)
+                blank = 0
+            elif group:
+                blank += 1
+        if not group:
+            continue
+        # it must be cut off from the page: blank rows beyond it
+        nxt = rows[-1] + (1 if rows[0] == 0 else -1)
+        beyond = range(min(group[-1], nxt), max(group[-1], nxt) + 1)
+        if any(inked[r] for r in beyond if 0 <= r < h and abs(r - group[-1]) > 0 and abs(r - group[-1]) <= gap):
+            continue
+        cols = np.flatnonzero(m[min(group):max(group) + 1].any(0))
+        wide = len(cols) and (cols[-1] - cols[0]) > 0.5 * w
+        thin = max(inked[r] for r in group) < 0.12 * w
+        # made of long strokes, as a line is: even the clipped bottoms of a running head's letters break
+        # into short pieces (Book 30 p58 "The Wave Principle 49")
+        runs = []
+        for r in group:
+            d = np.diff(np.concatenate(([0], m[r].astype(np.int8), [0])))
+            runs.extend((np.flatnonzero(d == -1) - np.flatnonzero(d == 1)).tolist())
+        long_strokes = bool(runs) and float(np.median(runs)) >= 0.02 * w
+        if wide and thin and long_strokes:
+            a[min(group):max(group) + 1, :] = 255
+    return a
+
+
 def is_colour(rgb: np.ndarray) -> bool:
     """A page printed in colour: a twentieth of it or more clearly coloured (not the grey or cream of
     paper and ink)."""
@@ -362,7 +404,7 @@ def is_colour(rgb: np.ndarray) -> bool:
 
 def clean_page(a: np.ndarray):
     a = clear_edges(whiten(a))
-    a = clear_hairlines(a)
+    a = clear_edge_strays(clear_hairlines(a))
     # a page with too little ink to set lines by (a blank page, specks) is not turned
     ang = skew_angle(a) if (a < INK).mean() > 0.005 else 0.0
     if abs(ang) >= 0.1:
