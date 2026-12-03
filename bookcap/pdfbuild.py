@@ -629,6 +629,14 @@ def link_target(text: str, url: str, page_index: int, page_lines: list, hubs: se
     if len(key) < 3:
         return None
     hits = _line_hits(key, page_lines, page_index, fuzzy=True)
+    if not hits and ":" in t:
+        # a contents entry with its subtitle where the chapter prints only the title ("Outsourcing Life:
+        # Off-loading the Rest..." / "Outsourcing Life"): the title alone, two words or more
+        k2 = _norm_words(t.split(":", 1)[0])
+        # (not a label many entries share: "Case Study: The Boy", "[book text removed]")
+        if len(k2.split()) >= 2 and not re.search(r"\d", k2) and k2 not in ("case study", "case studies"):
+            key = k2
+            hits = _line_hits(key, page_lines, page_index, fuzzy=False)
     if not hits:
         return None
     hubs = hubs or set()
@@ -1496,6 +1504,8 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             if below:
                 b = min(below, key=lambda l: l["box"][1])
                 keys.add(_norm_words(ta[:-1] + (b.get("text") or "").strip()))
+        # a heading with a note number stuck on ("A. AUTHOR PROCESSING RULES90") also reads without it
+        keys |= {re.sub(r"(?<=[a-z])\d{1,3}$", "", k) for k in keys}
         page_lines.append(keys)
         body_lines.append({_norm_words(ln.get("text", "")) for ln in ocr.get("lines", [])})
         tops3 = {_norm_words(ln.get("text", "")) for ln in shown[:3]}

@@ -60,5 +60,17 @@ class RealAddressesOnly(unittest.TestCase):
             self.assertEqual(pdfbuild.link_target(t, "", 0, []), ("uri", u))
 
 
+
+class ContentsTargets(unittest.TestCase):
+    def test_title_before_the_colon(self):
+        lines = [{"contents"}, {"[book text removed]", "rough start"}]
+        self.assertEqual(pdfbuild.link_target("[book text removed]", "", 0, lines), ("page", 1))
+
+    def test_generic_or_numbered_prefix_is_not_used(self):
+        lines = [{"contents"}, {"case study"}, {"habit 5"}]
+        self.assertIsNone(pdfbuild.link_target("Case Study: The Boy", "", 0, lines))
+        self.assertIsNone(pdfbuild.link_target("[book text removed]", "", 0, lines))
+
+
 if __name__ == "__main__":
     unittest.main()
