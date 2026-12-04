@@ -24,6 +24,7 @@ bookcap/
   validate.py       completeness and quality gate → PDF_READY or NEEDS_REVIEW
   review.py         multimodal review queue with import guardrails and token estimates
   structure.py      chapter divisions from the PDF outline or the printed contents page
+  structure_text.py divisions from a contents page without page numbers: entries matched to their opener pages
   textexport.py     derived source text (summary-framework part A) with division headings and page markers
   produce.py        summary production: source gate, write, check, validate, correct, recheck, decide, approve
   agents.py         isolated agent tasks; cli (headless `claude -p`) and session runners; cost ledger; audit
