@@ -828,6 +828,9 @@ class Pipeline:
                 st["cover"] = cov
         st["figure_text_pages"] = fig_pages
         st["quote_repairs"] = ocrfix.repair_quotes(datas, self.cfg.ocr_languages)
+        # the mark before each closing quote, read from the ink (OCR drops or misreads it: '."' -> '"')
+        st["quote_punct_restored"] = sum(ocrfix.restore_quote_punctuation(d, self.absp(e.get("ocr_image") or e["image"]))
+                                         for e, d in zip(todo, datas)) if self.cfg.ocr_languages.lower().startswith("en") else 0
         st["glyph_repairs"] = ocrfix.repair_glyphs(datas)
         # pages with no reader text (pictures of pages, forms): a letter misread in rounded type
         # ("taced" / "faced"), where one usual confusion explains the word and the spell checker agrees
