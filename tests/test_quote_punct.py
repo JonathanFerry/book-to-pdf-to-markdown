@@ -104,6 +104,31 @@ class RestoreTest(unittest.TestCase):
             self.assertEqual(ocrfix.restore_quote_punctuation(ocr, f), 0)
             self.assertEqual(ocr["lines"][0]["text"], 'meadow!"')
 
+    def test_one_word_line_uses_the_pages_x_height(self):
+        with tempfile.TemporaryDirectory() as d:
+            ocr, f = _page(d, "apostle.\u2019", "apostle?'")
+            line = ocr["lines"][0]
+            good = line["x_height"]
+            line["x_height"] = good * 0.55                      # mismeasured on a lone word
+            others = [{"text": "a b c", "words": [{"text": "a"}, {"text": "b"}, {"text": "c"}], "x_height": good}] * 3
+            ocr["lines"] = others + [line]
+            self.assertEqual(ocrfix.restore_quote_punctuation(ocr, f), 1)
+            self.assertEqual(line["text"], "apostle.'")
+
+    def test_mark_ocr_read_right_is_kept_with_what_precedes_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            ocr, f = _page(d, "Rover!,\u201d", 'Rover!,"')
+            self.assertEqual(ocrfix.restore_quote_punctuation(ocr, f), 0)
+            ocr, f = _page(d, "hollow,", "hollow,", raw="hollow,\u1ea0",
+                           repairs=[{"kind": "garbled_quote", "from": "\u1ea0", "to": ""}])
+            self.assertEqual(ocrfix.restore_quote_punctuation(ocr, f), 0)
+
+    def test_footnote_number_after_the_quote_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as d:
+            ocr, f = _page(d, "harbour.\u201d1", 'harbour."1', raw='harbour."1',
+                           repairs=[{"kind": "garbled_quote", "from": "\u1ea0", "to": '"'}])
+            self.assertEqual(ocrfix.restore_quote_punctuation(ocr, f), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

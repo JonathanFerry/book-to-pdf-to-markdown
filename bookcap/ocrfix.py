@@ -205,6 +205,7 @@ def repair_quotes(ocrs: list[dict], language: str = "en") -> int:
 # taller than wide), then the glyph before them, whose shape and place against the baseline say
 # period, comma, ! or ?. Only that mark is set; a quote is added only where OCR's own reading had a
 # garbled run or a ?/! the ink does not show, and punctuation OCR read is never deleted.
+_QP_NOTE = re.compile(r"[.,?!;:\"'\u201d\u2019][0-9]+$")
 _QP_TAIL = re.compile(r"^(.*?)([.,?!;:—]*)([\"'”’]*)$", re.S)
 
 
@@ -242,6 +243,12 @@ def quote_tail_from_ink(gray, base: float, xh: float):
     bg = int(np.median(gray))
     ink = gray < min(150, bg - 70)
     comps = [c for c in _ink_components(ink) if c[4] >= max(3, int(0.02 * xh * xh))]
+    # the baseline from the letters themselves (a measured line baseline can be off on a short line):
+    # the bottom most letter-sized marks share, descenders left out; ties go to the higher one
+    bots = [k[1] for k in comps if k[1] - k[0] >= 0.6 * xh and base - 0.5 * xh <= k[1] <= base + 0.6 * xh]
+    if len(bots) >= 2:
+        tol = max(1.0, 0.15 * xh)
+        base = max(bots, key=lambda b: (sum(abs(b2 - b) <= tol for b2 in bots), -b))
 
     def quote_like(k):
         hh, ww = k[1] - k[0], k[3] - k[2]
@@ -272,12 +279,6 @@ def quote_tail_from_ink(gray, base: float, xh: float):
         else:
             groups.append([c])
     groups.sort(key=lambda g: max(k[3] for k in g))
-    # the baseline from the letters before the mark (descenders left out); ties go to the higher one
-    bots = [b for b in (max(k[1] for k in g) for g in groups[:-1] if max(k[1] for k in g) - min(k[0] for k in g) >= 0.6 * xh)
-            if base - 0.5 * xh <= b <= base + 0.4 * xh]
-    if len(bots) >= 2:
-        tol = max(1.0, 0.15 * xh)
-        base = max(bots, key=lambda b: (sum(abs(b2 - b) <= tol for b2 in bots), -b))
     g = sorted(groups[-1], key=lambda k: k[0])
 
     def dot(k):
@@ -312,22 +313,27 @@ def restore_quote_punctuation(ocr: dict, image_path) -> int:
         g = np.asarray(im.convert("L"))
     sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
     sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
+    # the page's usual x-height: a line of one short word measures its own badly ("harder?'" -> 10 for 17)
+    xhs = sorted(l["x_height"] for l in ocr.get("lines", []) if l.get("x_height") and len(l.get("words") or []) >= 3)
+    page_xh = xhs[len(xhs) // 2] if xhs else None
     n = 0
     for ln in ocr.get("lines", []):
         ws = ln.get("words") or []
         base, xh = ln.get("baseline"), ln.get("x_height")
         if not ws or not base or not xh:
             continue
+        if page_xh and len(ws) < 3 and abs(xh - page_xh) > 0.25 * page_xh:
+            xh = page_xh
         garbled_line = any(r.get("kind") == "garbled_quote" for r in ln.get("repairs", []))
         raw = (ln.get("text_raw") or "").split()
         gmap = [bool(GARBAGE.search(t)) for t in raw] if len(raw) == len(ws) else None
         for wi, w in enumerate(ws):
             t = w.get("text", "")
             core, op, oq = _QP_TAIL.match(t).groups()
-            if not core or not core[-1].isalnum() or not w.get("box"):
-                continue
+            if not core or not core[-1].isalnum() or not w.get("box") or _QP_NOTE.search(core):
+                continue                         # (a footnote number after the quote: 'said."12')
             gw = garbled_line and (gmap[wi] if gmap else True)
-            if not (op or oq or gw) or "..." in op or "…" in op or "—" in op:
+            if not (op or oq or gw) or ".." in op or "…" in op or "—" in op:
                 continue
             x, y, bw, bh = w["box"]
             nxt = ws[wi + 1]["box"][0] if wi + 1 < len(ws) and ws[wi + 1].get("box") else x + bw + 2.0 * xh
@@ -340,8 +346,8 @@ def restore_quote_punctuation(ocr: dict, image_path) -> int:
             if r is None:
                 continue
             p_, nq = r
-            if not p_ and op:
-                continue                         # never delete punctuation OCR read
+            if (not p_ and op) or (op and op[-1] == p_):
+                continue                         # never delete punctuation OCR read; agreed: leave it
             if not oq and not gw and not (set(op) & set("?!") and p_ != op[-1:]):
                 continue                         # a quote is added only where OCR's reading was garbled
             qs = oq or {1: "'", 2: '"', 3: "'\""}.get(nq)
