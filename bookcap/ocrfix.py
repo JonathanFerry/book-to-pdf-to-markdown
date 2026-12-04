@@ -198,6 +198,176 @@ def repair_quotes(ocrs: list[dict], language: str = "en") -> int:
     return n
 
 
+# ---------------------------------------------------------------- punctuation before a closing quote
+# Vision reads the small mark before a curly closing quote badly: '."' comes out as one garbled run
+# (removed above, taking the period with it), '.’' as "?'" (a statement made a question) or ".?'".
+# The page shows which mark it is, so it is read from the ink: the trailing quote marks (small, high,
+# taller than wide), then the glyph before them, whose shape and place against the baseline say
+# period, comma, ! or ?. Only that mark is set; a quote is added only where OCR's own reading had a
+# garbled run or a ?/! the ink does not show, and punctuation OCR read is never deleted.
+_QP_TAIL = re.compile(r"^(.*?)([.,?!;:—]*)([\"'”’]*)$", re.S)
+
+
+def _ink_components(ink) -> list[list[int]]:
+    """8-connected components of a small boolean array: [y0, y1, x0, x1, pixels] each (ends exclusive)."""
+    import numpy as np
+    h, w = ink.shape
+    lab = np.zeros((h, w), np.int32)
+    out, n = [], 0
+    for y, x in zip(*np.nonzero(ink)):
+        if lab[y, x]:
+            continue
+        n += 1
+        lab[y, x] = n
+        st, y0, y1, x0, x1, c = [(y, x)], y, y, x, x, 0
+        while st:
+            cy, cx = st.pop()
+            c += 1
+            y0, y1, x0, x1 = min(y0, cy), max(y1, cy), min(x0, cx), max(x1, cx)
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    ny, nx = cy + dy, cx + dx
+                    if 0 <= ny < h and 0 <= nx < w and ink[ny, nx] and not lab[ny, nx]:
+                        lab[ny, nx] = n
+                        st.append((ny, nx))
+        out.append([int(y0), int(y1) + 1, int(x0), int(x1) + 1, c])
+    return out
+
+
+def quote_tail_from_ink(gray, base: float, xh: float):
+    """The end of a word: (mark before the closing quote, number of quote marks), read from a grayscale
+    crop whose baseline is at row `base` (x-height `xh` px). The mark is "." "," "!" "?" "—" or ""
+    (a letter). None when there is no closing quote or the shapes don't settle it."""
+    import numpy as np
+    bg = int(np.median(gray))
+    ink = gray < min(150, bg - 70)
+    comps = [c for c in _ink_components(ink) if c[4] >= max(3, int(0.02 * xh * xh))]
+
+    def quote_like(k):
+        hh, ww = k[1] - k[0], k[3] - k[2]
+        return (k[1] <= base - 0.45 * xh and k[0] <= base - 0.95 * xh and 0.25 * xh <= hh <= 0.85 * xh
+                and ww <= 0.7 * xh and hh >= 1.05 * ww)
+
+    comps.sort(key=lambda k: k[3])
+    popped = []
+    while comps and quote_like(comps[-1]):
+        popped.append(comps.pop())
+    # a mark standing over a dot is the stroke of a slanted ! or ?, not a quote
+    if popped and comps:
+        q = popped[-1]
+        if any(k[1] - k[0] <= 0.5 * xh and k[0] > q[1] and min(q[3], k[3]) - max(q[2], k[2]) > 0.3 * (k[3] - k[2])
+               for k in comps):
+            comps.append(popped.pop())
+            comps.sort(key=lambda k: k[3])
+    nq = len(popped)
+    if not nq or not comps:
+        return None
+    groups: list[list] = []                       # glyphs: components stacked over each other (! ? i)
+    for c in sorted(comps, key=lambda k: k[2]):
+        for g in groups:
+            gx0, gx1 = min(k[2] for k in g), max(k[3] for k in g)
+            if min(gx1, c[3]) - max(gx0, c[2]) > 0.5 * min(gx1 - gx0, c[3] - c[2]):
+                g.append(c)
+                break
+        else:
+            groups.append([c])
+    groups.sort(key=lambda g: max(k[3] for k in g))
+    # the baseline from the letters before the mark (descenders left out); ties go to the higher one
+    bots = [b for b in (max(k[1] for k in g) for g in groups[:-1] if max(k[1] for k in g) - min(k[0] for k in g) >= 0.6 * xh)
+            if base - 0.5 * xh <= b <= base + 0.4 * xh]
+    if len(bots) >= 2:
+        tol = max(1.0, 0.15 * xh)
+        base = max(bots, key=lambda b: (sum(abs(b2 - b) <= tol for b2 in bots), -b))
+    g = sorted(groups[-1], key=lambda k: k[0])
+
+    def dot(k):
+        hh, ww = k[1] - k[0], k[3] - k[2]
+        return hh <= 0.5 * xh and ww <= 0.55 * xh and hh <= 1.35 * ww and abs(k[1] - base) <= 0.3 * xh
+
+    if len(g) == 1:
+        y0, y1, x0, x1, _ = g[0]
+        hh, ww = y1 - y0, x1 - x0
+        if dot(g[0]):
+            return ".", nq
+        if y0 >= base - 0.5 * xh and y1 >= base + 0.15 * xh and hh <= 1.1 * xh and ww <= 0.55 * xh and hh > 1.35 * ww:
+            return ",", nq
+        if hh <= 0.3 * xh and ww >= 0.9 * xh and base - 0.85 * xh <= (y0 + y1) / 2 <= base - 0.1 * xh:
+            return "—", nq
+        return ("", nq) if hh >= 0.6 * xh else None
+    if len(g) == 2:
+        up, lo = g
+        if dot(lo) and up[0] <= base - 1.1 * xh and up[1] <= base - 0.2 * xh:
+            return ("!" if (up[3] - up[2]) <= 0.38 * xh else "?"), nq
+    if any(dot(k) for k in g):
+        return None                              # a mark joined to a letter (italic): can't tell
+    return ("", nq) if max(k[1] - k[0] for k in g) >= 0.6 * xh else None
+
+
+def restore_quote_punctuation(ocr: dict, image_path) -> int:
+    """Set the mark before each closing quote from the page's ink (see above). Run after repair_quotes,
+    on lines with a measured baseline. Records a `quote_punct` repair per change; returns how many."""
+    import numpy as np
+    from PIL import Image
+    with Image.open(image_path) as im:
+        g = np.asarray(im.convert("L"))
+    sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
+    sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
+    n = 0
+    for ln in ocr.get("lines", []):
+        ws = ln.get("words") or []
+        base, xh = ln.get("baseline"), ln.get("x_height")
+        if not ws or not base or not xh:
+            continue
+        garbled_line = any(r.get("kind") == "garbled_quote" for r in ln.get("repairs", []))
+        raw = (ln.get("text_raw") or "").split()
+        gmap = [bool(GARBAGE.search(t)) for t in raw] if len(raw) == len(ws) else None
+        for wi, w in enumerate(ws):
+            t = w.get("text", "")
+            core, op, oq = _QP_TAIL.match(t).groups()
+            if not core or not core[-1].isalnum() or not w.get("box"):
+                continue
+            gw = garbled_line and (gmap[wi] if gmap else True)
+            if not (op or oq or gw) or "..." in op or "…" in op or "—" in op:
+                continue
+            x, y, bw, bh = w["box"]
+            nxt = ws[wi + 1]["box"][0] if wi + 1 < len(ws) and ws[wi + 1].get("box") else x + bw + 2.0 * xh
+            x0, x1 = max(x, x + bw - 4 * xh), min(x + bw + (2.0 if gw else 0.8) * xh, nxt - 1)
+            y0, y1 = base - 1.9 * xh, base + 0.8 * xh
+            crop = g[max(0, int(y0 * sy)):int(y1 * sy), max(0, int(x0 * sx)):int(x1 * sx)]
+            if crop.size == 0 or crop.shape[1] < 3:
+                continue
+            r = quote_tail_from_ink(crop, (base - max(0.0, y0)) * sy, xh * sy)
+            if r is None:
+                continue
+            p_, nq = r
+            if not p_ and op:
+                continue                         # never delete punctuation OCR read
+            if not oq and not gw and not (set(op) & set("?!") and p_ != op[-1:]):
+                continue                         # a quote is added only where OCR's reading was garbled
+            qs = oq or {1: "'", 2: '"', 3: "'\""}.get(nq)
+            if not qs:
+                continue
+            if op in ("?", "!") and p_ in ("?", "!") and p_ != op:
+                p_ = op + p_                     # "?!"
+            new = core + p_ + qs
+            if new == t:
+                continue
+            toks = ln.get("text", "").split(" ")
+            idx = [i for i, tk in enumerate(toks) if tk == t]
+            if len(toks) == len(ws) and toks[wi] == t:
+                toks[wi] = new
+            elif len(idx) == 1:
+                toks[idx[0]] = new
+            else:
+                continue                         # can't place it in the line's text: leave both alone
+            ln.setdefault("text_raw", ln.get("text", ""))
+            ln["text"] = " ".join(toks)
+            w["text"] = new
+            ln.setdefault("repairs", []).append({"kind": "quote_punct", "from": t, "to": new})
+            n += 1
+    return n
+
+
 def _folio_token(tok: str) -> str | None:
     if 1 <= len(tok) <= 4 and re.fullmatch(r"[0-9IliO|o]+", tok) and re.search(r"[0-9]", tok + ("1" if len(tok) >= 2 else "")):
         return tok.translate(CONFUSABLE)
