@@ -7,7 +7,10 @@ part openers all look like headings. So divisions come, in order of preference, 
 1. the PDF's own outline (bookmarks), when it has one;
 2. the printed contents page: "Title ........ 17" lines, with printed page numbers resolved to PDF pages
    through the analysed folios, and each entry confirmed against the lines at the top of its page;
-3. nothing: the book is flagged `structure_unresolved` and needs an operator (or `bookcap structure set`).
+3. a contents page without page numbers (reflowable ebooks captured from Apple Books): each entry is matched
+   to the page after the contents that prints it at the top, in contents order, only where the match is
+   unambiguous (structure_text.py; method `contents_titles`, with the matched lines as evidence);
+4. nothing: the book is flagged `structure_unresolved` and needs an operator (or `bookcap structure set`).
 
 EPUB books keep the publisher's own h1-h3 headings (their table of contents is checked by the EPUB route).
 
@@ -279,7 +282,8 @@ def detect(pl) -> dict:
         else:
             lines_c = lines
         pages.append({"index": e["index"], "printed": pr, "lines": lines_c,
-                      "top": (heads[:6] + lines[:4])})
+                      "top": (heads[:6] + lines[:4]),
+                      "rows": [(l["text"], l["box"]) for l in o["lines"] if l.get("text") and l.get("box")]})
     n = len(pages)
     src = Path(b.m["source"].get("path", ""))
     outline = pdf_outline(src) if src.suffix.lower() == ".pdf" and src.exists() else []
@@ -296,13 +300,62 @@ def detect(pl) -> dict:
         res["ok"] = not res["problems"]
         return res
     cpages, entries = find_contents(pages)
+    printed_res = None
     if entries:
-        res = assemble(resolve(entries, pages), n, cpages)
-        res["method"] = "contents_page"
-        res["printed_inferred"] = inferred
+        printed_res = assemble(resolve(entries, pages), n, cpages)
+        printed_res["method"] = "contents_page"
+        printed_res["printed_inferred"] = inferred
+        if printed_res["ok"]:
+            return printed_res
+    from .structure_text import match_contents
+    tm = match_contents(pages)
+    if tm is not None:
+        res = from_contents_titles(tm, pages)
+        if printed_res is not None:
+            res["printed_contents_attempt"] = printed_res["problems"]
         return res
+    if printed_res is not None:
+        return printed_res
     return {"method": "none", "ok": False, "divisions": [], "contents_pages": [], "pages": n,
-            "problems": ["no PDF outline and no printed contents page with page numbers was found"]}
+            "problems": ["no PDF outline and no contents page was found"]}
+
+
+def from_contents_titles(tm: dict, pages: list[dict]) -> dict:
+    """Structure from structure_text.match_contents: a division for every contents entry whose opener page
+    was found (unambiguously and in order); every entry left unresolved that is not navigation, a text-less
+    part heading or a numbered chapter's tagline is a problem, so the structure is not `ok`."""
+    printed = {p["index"]: p.get("printed") or "" for p in pages}
+    divs, problems, notes = [], [], []
+    by_i = {}
+    for i, e in enumerate(tm["entries"]):
+        if e["status"] == "resolved":
+            title, kind = canonical_title(e["contents_title"])
+            d = {"title": title, "kind": kind, "printed": printed.get(e["pdf_page"], ""), "pdf_page": e["pdf_page"],
+                 "confirmation": "confirmed_by_opener_title", "contents_title": e["contents_title"],
+                 "evidence": {"contents_page": e["contents_page"], **e["evidence"]}}
+            by_i[i] = d
+            divs.append(d)
+        elif e["status"] == "same_page" and e.get("joins") in by_i:
+            d = by_i[e["joins"]]
+            if " " not in d["title"] or re.fullmatch(r"(Chapter|Part) \S+", d["title"]):
+                d["title"] = canonical_title(d["contents_title"] + " " + e["contents_title"])[0]
+            d["contents_title"] += " / " + e["contents_title"]
+            d["evidence"].setdefault("same_page_lines", []).append(e["evidence"])
+        elif e.get("blocking"):
+            why = {"none": "no page after the contents prints it at the top",
+                   "ambiguous": f"more than one page fits (pages {e.get('candidates')})",
+                   "out_of_order": f"its only openers (pages {e.get('candidates')}) contradict the contents order",
+                   "repeated": f"printed at the top of many pages (a running head?): {e.get('candidates')}"}
+            problems.append(f"contents entry '{e['contents_title'][:60]}' not placed: {why.get(e['status'], e['status'])}")
+        else:
+            notes.append(f"'{e['contents_title'][:60]}' left out: {e.get('note', e['status'])}")
+    res = assemble(divs, len(pages), tm["contents_pages"])
+    res["method"] = "contents_titles"
+    res["problems"] = problems + res["problems"]
+    res["ok"] = not res["problems"]
+    res["notes"] = notes
+    res["entries_detail"] = [{k: v for k, v in e.items() if k != "optional"} for e in tm["entries"]]
+    return res
 
 
 def load_override(path: Path) -> dict | None:
