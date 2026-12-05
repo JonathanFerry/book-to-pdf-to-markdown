@@ -195,6 +195,10 @@ def vote_page(passes: list[dict], unknown: set[str]) -> dict:
             continue
         if rs[0] is not None and _all_plausible(rs[0], unknown) and not _all_plausible(best, unknown):
             continue                       # a word the spell checker knows is never voted into a garbled one
+        if rs[0] is not None and len(best.split()) != len(rs[0].split()) and \
+                abs(len(best.replace(" ", "")) - len(rs[0].replace(" ", ""))) > 1:
+            continue                       # a slot chained across words another pass read out of line: the
+            #                                same characters split differently ("1942(21") is all it may change
         if rs[0] is not None and _dashes(rs[0]) == _dashes(best):
             continue                       # "--" and "-" differ only in how a dash's halves joined up
         donor = next(p for p in range(1, n) if rs[p] == best)
