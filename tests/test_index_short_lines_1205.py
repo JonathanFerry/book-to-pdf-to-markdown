@@ -70,7 +70,7 @@ class IndexOneWordLines(unittest.TestCase):
         for k, (t, x, w) in enumerate(ENTRIES):
             if t in UNREAD:
                 bx = got[t]["box"]
-                self.assertEqual(bx[1], 100 + STEP * k)
+                self.assertAlmostEqual(bx[1], 100 + STEP * k, delta=2)
                 # boxed to the row's own ink, not the width of the entries around it
                 self.assertAlmostEqual(bx[0], x, delta=2)
                 self.assertAlmostEqual(bx[2], w + 1, delta=2)
@@ -109,6 +109,32 @@ class IndexOneWordLines(unittest.TestCase):
             n = ocrfix.fill_gap_lines(ocr, READER, page(d, ink()))
         self.assertEqual(n, 1)
         self.assertIn("wombat", [l["text"] for l in ocr["lines"]])
+
+    def test_a_short_last_line_in_a_paragraph_gap_is_set_where_its_ink_is(self):
+        # a paragraph's last line ("plinthal.") above extra space before the next paragraph: two rows of room,
+        # one line of ink; the word goes where the ink is
+        texts = ["Alder Vanta ombril", "tessil from", "yarrow quill", "Corvid Lume drennet", "Dunlin Moss"]
+        ys = [100, 140, 180, 300, 340]
+        ocr = {"width": 900, "height": 900, "lines": [line(t, y) for t, y in zip(texts, ys)]}
+        reader = ["Alder Vanta ombril tessil from yarrow quill plinthal.", "Corvid Lume drennet Dunlin Moss"]
+        with tempfile.TemporaryDirectory() as d:
+            n = ocrfix.fill_gap_lines(ocr, reader, page(d, [(y, 100, 150) for y in ys] + [(220, 100, 70)]))
+        self.assertEqual(n, 1)
+        got = [l for l in ocr["lines"] if l.get("from_reader_text")][0]
+        self.assertEqual(got["text"], "plinthal.")
+        self.assertAlmostEqual(got["box"][1], 220, delta=2)
+
+    def test_a_drop_cap_under_a_title_still_goes_onto_its_line(self):
+        # a chapter's first line with its drop cap "I" unread, a folio far above at the right and a title's
+        # ink between: not a skipped line of its own, so the "I" still starts the line
+        lines = [line("Nine", 40, x=700, w=50), line("remember the zorbit quill vantage ombril", 300, w=600),
+                 line("tessil from yarrow plinth quaver drennet", 340, w=600)]
+        ocr = {"width": 900, "height": 900, "lines": lines}
+        reader = ["Nine", "I remember the zorbit quill vantage ombril tessil from yarrow plinth quaver drennet"]
+        with tempfile.TemporaryDirectory() as d:
+            ocrfix.correct_from_reader_text(ocr, reader, page(d, [(40, 700, 50), (150, 200, 400), (300, 100, 600),
+                                                                  (340, 100, 600)]))
+        self.assertTrue(ocr["lines"][1]["text"].startswith("I remember"))
 
     def test_short_fill_needs_both_lines_read_exactly(self):
         # the line above ends in a misread word: one or two reader words between loose anchors could be that

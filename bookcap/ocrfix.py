@@ -2931,8 +2931,10 @@ def correct_from_reader_text(ocr: dict, page_text, image_path=None) -> list[dict
         ax_, bx_ = a["box"], b["box"]
         lh_ = min(ax_[3], bx_[3])
         y0_, y1_ = int((ax_[1] + ax_[3]) * sy_), int(bx_[1] * sy_)
-        if y1_ - y0_ < 0.6 * lh_ * sy_:
-            return False
+        if y1_ - y0_ < 0.6 * lh_ * sy_ or y1_ - y0_ > 4 * lh_ * sy_:
+            return False                  # (no room, or a heading's or a picture's space, not a skipped line)
+        if min(ax_[0] + ax_[2], bx_[0] + bx_[2]) - max(ax_[0], bx_[0]) < 0.5 * min(ax_[2], bx_[2]):
+            return False                  # (not one column: a folio above a chapter's first line)
         x0_, x1_ = int(min(ax_[0], bx_[0]) * sx_), int(max(ax_[0] + ax_[2], bx_[0] + bx_[2]) * sx_)
         if x1_ - x0_ < 2:
             return False
@@ -2947,7 +2949,9 @@ def correct_from_reader_text(ocr: dict, page_text, image_path=None) -> list[dict
         host = nxt[0] if nxt is not None and (prev_line is None or prev_line is not nxt[0]) else (slots[a0 - 1][0] if a0 > 0 else None)
         if host is None or not fits(host, t):
             continue
-        if prev_line is not None and nxt is not None and prev_line is not nxt[0] and own_line_between(prev_line, nxt[0]):
+        # (only words fill_gap_lines can set: a page range alone, "117-29.", stays beside its neighbour)
+        if prev_line is not None and nxt is not None and prev_line is not nxt[0] and re.search(r"[A-Za-z]", t) \
+                and own_line_between(prev_line, nxt[0]):
             continue
         if nxt is not None and (prev_line is None or prev_line is not nxt[0]):
             line, wi, ti = nxt
@@ -3395,7 +3399,7 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
         # lines both read exactly, and no more rows than words: one or two words loosely anchored could be a
         # misread word of a neighbouring line
         short = j_start - i_end - 1 < 3
-        if short and (not exact or head or j_start - i_end - 1 < rows):
+        if short and (not exact or head):
             continue
         missing = ([head] if head else []) + B[i_end + 1:j_start]
         if not re.search(r"[A-Za-z]", " ".join(missing)):
@@ -3407,24 +3411,32 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
         y0, y1 = int((ax[1] + ax[3]) * sy), int(bx[1] * sy)
         if y1 - y0 < 0.6 * lh * sy:
             continue
-        inked = ((g[y0:y1, x0:x1] < 140).sum(axis=1) > 0.02 * (x1 - x0)).sum()
-        if inked < 0.4 * rows * lh * sy:
-            continue
+        spans = None
         if short:
-            # each row of a short fill is a line of ink of its own, where the row falls: its box is that ink
-            # (searched across the column and as far again to the right, a long entry under short ones)
-            spans = []
+            # a word or two: each printed line of ink in the gap (searched across the column and as far again
+            # to the right, a long entry under short ones) is a row, no more rows than words; a speck or
+            # an empty gap sets nothing. Each row is boxed to its own ink.
             sx0, sx1 = max(0, x0 - int(0.5 * lh * sx)), min(g.shape[1], x1 + int(max(ax[2], bx[2]) * sx))
-            for r in range(rows):
-                ry0 = int((ax[1] + step * (r + 1)) * sy)
-                ry0, ry1 = max(ry0, y0), min(int(ry0 + lh * sy), y1)
-                band = g[ry0:ry1, sx0:sx1] < 140
-                cols = np.where(band.sum(axis=0) > 0)[0]
-                if ry1 - ry0 < 0.3 * lh * sy or (band.sum(axis=1) > 0).sum() < 0.3 * lh * sy or not len(cols):
-                    spans = None
-                    break
-                spans.append(((sx0 + cols[0]) / sx, (sx0 + cols[-1] + 1) / sx))
-            if spans is None:
+            region = g[y0:y1, sx0:sx1] < 140
+            on = np.where(region.sum(axis=1) > 0)[0]
+            bands_ = []
+            for r_ in on:
+                if bands_ and r_ - bands_[-1][1] <= 2:
+                    bands_[-1][1] = r_
+                else:
+                    bands_.append([r_, r_])
+            bands_ = [b_ for b_ in bands_ if b_[1] + 1 - b_[0] >= 0.3 * lh * sy]
+            if not bands_ or len(bands_) > len(missing) or any(b_[1] + 1 - b_[0] > 1.6 * lh * sy for b_ in bands_):
+                continue
+            spans = []
+            for r0_, r1_ in bands_:
+                cols = np.where(region[r0_:r1_ + 1].sum(axis=0) > 0)[0]
+                mid = (y0 + (r0_ + r1_ + 1) / 2) / sy
+                spans.append((float((sx0 + cols[0]) / sx), float(mid - lh / 2), float((sx0 + cols[-1] + 1) / sx)))
+            rows = len(spans)
+        else:
+            inked = ((g[y0:y1, x0:x1] < 140).sum(axis=1) > 0.02 * (x1 - x0)).sum()
+            if inked < 0.4 * rows * lh * sy:
                 continue
         # the words shared out over the missing rows by letters, each row a line of its own
         total = sum(len(t) + 1 for t in missing)
@@ -3444,8 +3456,9 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
             n_ = sum(len(t) for t in ch) + len(ch) - 1
             w_ = width * (n_ / max(1, per)) if r == len(chunks) - 1 else width
             box = [left, y, min(width, w_), lh]
-            if short and r < len(spans):
-                box = [spans[r][0], y, spans[r][1] - spans[r][0], lh]
+            if spans and r < len(spans):
+                y = spans[r][1]
+                box = [spans[r][0], y, spans[r][2] - spans[r][0], lh]
             ln = {"text": " ".join(ch), "box": box, "from_reader_text": True,
                   "words": [{"text": t, "box": [box[0], y, 1, lh]} for t in ch]}
             relay_words(ln)
