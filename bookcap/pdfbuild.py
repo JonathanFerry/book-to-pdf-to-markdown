@@ -257,57 +257,6 @@ def column_order_blocks(flat: list[dict], med: float, H: float, rules: list | No
     return [[flat[i] for i in blk] for blk in blocks]
 
 
-GUTTER_MIN = 2.2   # blank between side-by-side blocks, in line heights (measured: poppler joins 1.8 apart)
-
-
-def _part_blocks(blocks: list[list[dict]]) -> int:
-    """Keep side-by-side blocks of the text layer apart for readers that rebuild the layout from glyph
-    positions (poppler's pdftotext without -raw pulls a word into a block when it lies within 0.7 of a
-    font size of the block's side, on any of the block's lines): where a line of one block and a line of
-    another sit side by side, at about the same height, with less than GUTTER_MIN line heights between
-    them, each gives up a little at its facing end (never more than half a line height or a third of
-    the word), so selection still covers the word. Returns how many line ends moved."""
-    owner = {}
-    flat = []
-    for b, mem in enumerate(blocks):
-        for it in mem:
-            owner[id(it)] = b
-            flat.append(it)
-    moved = 0
-    for u in flat:
-        for v in flat:
-            if owner[id(u)] == owner[id(v)] or not (u["right"] <= v["left"]):
-                continue
-            h = max(u["hgt"], v["hgt"])
-            if min(u["top"] + u["hgt"], v["top"] + v["hgt"]) - max(u["top"], v["top"]) < -1.0 * h:
-                continue                                  # not near the same height
-            gap = v["left"] - u["right"]
-            need = GUTTER_MIN * h
-            if gap >= need:
-                continue
-            d = (need - gap) / 2.0
-            for it, side in ((u, "r"), (v, "l")):
-                if not it.get("own_words"):
-                    it["words"] = [dict(w, box=list(w["box"])) for w in it["words"]]
-                    it["own_words"] = True
-                ws = it["words"]
-                w = ws[-1] if side == "r" else ws[0]
-                taken = it.get("cut_" + side, 0.0)
-                cut = min(d, 0.5 * it["hgt"] - taken, w["box"][2] / 3.0)
-                if cut <= 0:
-                    continue
-                it["cut_" + side] = taken + cut
-                if side == "r":
-                    w["box"][2] -= cut
-                    it["right"] -= cut
-                else:
-                    w["box"][0] += cut
-                    w["box"][2] -= cut
-                    it["left"] += cut
-                moved += 1
-    return moved
-
-
 def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FBC", level: bool = False) -> tuple[str, int]:
     """PDF operators drawing every OCR word invisibly inside its box.
 
@@ -432,8 +381,6 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
                     rank[id(it)] = (b, r, j)
                     it["block"] = b
                     it["space_after"] = j < len(mem) - 1
-        if len(blocks) > 1:
-            _part_blocks(blocks)
         items = sorted(items, key=lambda i: rank.get(id(i), (-1, -1, 0)) if not i["angle"] else
                        (0, min((r for b_, r, _ in rank.values() if b_ == 0), default=0), -1))
     for it in items:
