@@ -141,6 +141,27 @@ class WordAt(unittest.TestCase):
         self.assertEqual(sum(l["text"] == "2" for l in ocr["lines"]), 3)
         self.assertEqual(caption_sizes(ocr), before)
 
+    def _fixed_num(self, text, x, y):
+        l = line(text, x, y, 50, h=92)
+        l["fixed_box"] = True
+        return l
+
+    def test_a_number_beside_its_caption_reads_before_the_captions_first_line(self):
+        lines = [line("Running head words here", 2000, 60, 1000)]
+        lines += [line(f"cap zorbel {k} plim tarrock wem", 400, 400 + k * 60, 1000) for k in range(6)]
+        lines += [line(f"other column {k} quindle fasp morrow", 2000, 400 + k * 60, 1000) for k in range(6)]
+        lines.append(self._fixed_num("3", 250, 440))                 # level with the caption's 2nd line
+        got = drawn_order({"width": 3400, "height": 2200, "lines": lines})
+        self.assertEqual(got.index("3") + 1, got.index("cap zorbel 0 plim tarrock wem"), got)
+
+    def test_a_number_under_its_caption_reads_before_it(self):
+        lines = [line("Running head words here", 2000, 60, 1000)]
+        lines += [line(f"cap zorbel {k} plim tarrock wem", 400, 400 + k * 60, 1000) for k in range(4)]
+        lines += [line(f"other column {k} quindle fasp morrow", 2000, 400 + k * 60, 1000) for k in range(8)]
+        lines.append(self._fixed_num("4", 500, 680))                 # just under the caption
+        got = drawn_order({"width": 3400, "height": 2200, "lines": lines})
+        self.assertEqual(got.index("4") + 1, got.index("cap zorbel 0 plim tarrock wem"), got)
+
     def test_valid_corrections_accepts_at(self):
         self.assertTrue(valid_corrections([{"page": 3, "at": [1, 2, 3, 4], "text": "4"}]))
         self.assertFalse(valid_corrections([{"page": 3, "at": [1, 2], "text": "4"}]))

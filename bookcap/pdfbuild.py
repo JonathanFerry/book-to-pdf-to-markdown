@@ -255,38 +255,50 @@ def column_order_blocks(flat: list[dict], med: float, H: float, rules: list | No
                            rules=list(rules or []) + rule_marks([it["line"] for it in flat], med))
     if not blocks:
         return [flat]
-    return _steps_before_captions([[flat[i] for i in blk] for blk in blocks], med)
+    return [[flat[i] for i in blk] for blk in blocks]
 
 
-def _steps_before_captions(blocks: list[list[dict]], med: float) -> list[list[dict]]:
-    """A step's number set large in its ring over a photo, with the caption under the photo: read right
-    before that caption (the first block below it that it stands over), not with the other steps' numbers
-    in a row of their own above the photos."""
+def _step_captions(flat: list[dict], med: float, multi: bool) -> dict:
+    """Each step's number set large in its ring (a corrected one, or any on a page in columns) and the
+    first line of the caption it heads: {id(number item): caption's first item}. The caption is the text
+    beside the number (to its right, level with it), else the nearest text below it in its column (the
+    caption under the photo the number stands over), else the text just above it (a number set under its
+    caption). From the line found, up to its paragraph's first line."""
     from .analysis import text_box
     box = lambda it: text_box(it["line"])
-    is_num = lambda it: bool(re.fullmatch(r"\d{1,2}", (it["line"].get("text") or "").strip())) and box(it)[3] >= 1.4 * med
-    out = [list(b) for b in blocks]
-    for b in list(out):
-        for it in [i for i in b if is_num(i)]:
+    num = lambda it: (bool(re.fullmatch(r"\d{1,2}", (it["line"].get("text") or "").strip()))
+                      and box(it)[3] >= 1.4 * med and (multi or bool(it["line"].get("fixed_box"))))
+    nums = [it for it in flat if num(it)]
+    text = [it for it in flat if not num(it) and re.search(r"\w", it["line"].get("text") or "")]
+    out = {}
+
+    def first_of_paragraph(it):
+        while True:
             x, y, w, h = box(it)
-            cx = x + w / 2.0
-            best = None
-            for tb in out:
-                text = [i for i in tb if not is_num(i)]
-                if not text:
-                    continue
-                top = min(box(i)[1] for i in text)
-                left = min(box(i)[0] for i in text)
-                right = max(box(i)[0] + box(i)[2] for i in text)
-                if top < y or not (left - med <= cx <= right + med):
-                    continue
-                if best is None or top < best[0]:
-                    best = (top, tb)
-            if best is None or best[1] is b:
-                continue
-            b.remove(it)
-            best[1].insert(0, it)
-    return [b for b in out if b]
+            up = [o for o in text if o is not it and abs(box(o)[0] - x) <= 2 * med
+                  and 0 <= y - (box(o)[1] + box(o)[3]) <= 0.8 * med]
+            if not up:
+                return it
+            it = max(up, key=lambda o: box(o)[1])
+
+    for n in nums:
+        x, y, w, h = box(n)
+        cx = x + w / 2.0
+        beside = [o for o in text if 0 <= box(o)[0] - (x + w) <= 3 * med
+                  and box(o)[1] < y + h + 0.5 * med and box(o)[1] + box(o)[3] > y - 0.5 * med]
+        cover = lambda o: box(o)[0] - med <= cx <= box(o)[0] + box(o)[2] + med
+        below = [o for o in text if box(o)[1] >= y and cover(o)]
+        above = [o for o in text if 0 <= y - (box(o)[1] + box(o)[3]) <= 4 * med and cover(o)]
+        if beside:
+            hit = min(beside, key=lambda o: box(o)[1])
+        elif below:
+            hit = min(below, key=lambda o: box(o)[1])
+        elif above:
+            hit = max(above, key=lambda o: box(o)[1])
+        else:
+            continue
+        out[id(n)] = first_of_paragraph(hit)
+    return out
 
 
 def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FBC", level: bool = False) -> tuple[str, int]:
@@ -415,6 +427,12 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
                     rank[id(it)] = (b, r, j)
                     it["block"] = b
                     it["space_after"] = j < len(mem) - 1
+        # a step's number read right before the caption it heads
+        for n_id, cap in _step_captions(flat, med, len(blocks) > 1).items():
+            if id(cap) in rank and n_id in rank:
+                b_, r_, _ = rank[id(cap)]
+                rank[n_id] = (b_, r_, -1)
+                next(i for i in flat if id(i) == n_id)["space_after"] = False
         items = sorted(items, key=lambda i: rank.get(id(i), (-1, -1, 0)) if not i["angle"] else
                        (0, min((r for b_, r, _ in rank.values() if b_ == 0), default=0), -1))
     for it in items:
