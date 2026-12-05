@@ -110,6 +110,25 @@ def cmd_resume(cfg, a):
     return cmd_run(cfg, a)
 
 
+def parse_pages(spec: str) -> list[int]:
+    """"198-202,205" -> [198, 199, 200, 201, 202, 205]; "" -> [] (none)."""
+    out: set[int] = set()
+    for part in (spec or "").replace(" ", "").split(","):
+        if not part:
+            continue
+        try:
+            if "-" in part:
+                lo, hi = (int(v) for v in part.split("-", 1))
+                if hi < lo:
+                    raise ValueError
+                out.update(range(lo, hi + 1))
+            else:
+                out.add(int(part))
+        except ValueError:
+            raise BookcapError(f"page list wants numbers and ranges like 198-202,205 (got {part!r})")
+    return sorted(out)
+
+
 def cmd_redo(cfg, a):
     b = library.resolve(cfg, a.book)
     with b.locked():
@@ -139,6 +158,9 @@ def cmd_redo(cfg, a):
                 opts["ocr_passes"] = a.ocr_passes
             else:
                 opts.pop("ocr_passes", None)
+            b.save()
+        if getattr(a, "handwriting_pages", None) is not None:
+            b.m.setdefault("options", {})["handwriting_pages"] = parse_pages(a.handwriting_pages)
             b.save()
         if a.stage == "acquire" and not rescan:
             # a rescanned PDF's acquire only renders its pages again: nothing is captured
@@ -486,7 +508,7 @@ def main(argv=None) -> int:
     for name, fn, h in (("run", cmd_run, "process a book (resumes automatically)"), ("resume", cmd_resume, "resume a PAUSED/FAILED book after fixing the cause")):
         s = sub.add_parser(name, help=h); s.add_argument("book"); s.add_argument("--until", default="SUMMARY_PENDING", choices=["PDF_READY", "SUMMARY_PENDING"]); s.set_defaults(fn=fn)
     s = sub.add_parser("redo", help="re-run a stage and those after it (never re-captures)")
-    s.add_argument("book"); s.add_argument("--stage", required=True, choices=[x for x in STAGES if x != "summary"]); s.add_argument("--until", default="SUMMARY_PENDING"); s.add_argument("--clean-scan", action="store_true", help="a rescanned scanned book: clean its pages (use with --stage acquire)"); s.add_argument("--swap-pages", action="append", metavar="A,B", help="a rescanned PDF whose pages A and B are in the wrong order: swap them (use with --stage acquire; repeatable)"); s.add_argument("--ocr-passes", type=int, metavar="N", help="an old scan OCR misreads: read each page N more times from varied images and vote word by word (0 turns it off; use with --stage ocr)"); s.set_defaults(fn=cmd_redo)
+    s.add_argument("book"); s.add_argument("--stage", required=True, choices=[x for x in STAGES if x != "summary"]); s.add_argument("--until", default="SUMMARY_PENDING"); s.add_argument("--clean-scan", action="store_true", help="a rescanned scanned book: clean its pages (use with --stage acquire)"); s.add_argument("--swap-pages", action="append", metavar="A,B", help="a rescanned PDF whose pages A and B are in the wrong order: swap them (use with --stage acquire; repeatable)"); s.add_argument("--ocr-passes", type=int, metavar="N", help="an old scan OCR misreads: read each page N more times from varied images and vote word by word (0 turns it off; use with --stage ocr)"); s.add_argument("--handwriting-pages", metavar="PAGES", help="pages carrying a reader's handwriting (e.g. 198-202): kept on the page images, left out of the text layer (use with --stage ocr; \"\" clears)"); s.set_defaults(fn=cmd_redo)
     s = sub.add_parser("regress", help="rebuild the reviewed books from saved screens and compare with the answer key"); s.add_argument("--update", action="store_true", help="save the current results as the answer key"); s.add_argument("--set", nargs="+", help="choose the regression books (ids or titles)"); s.set_defaults(fn=cmd_regress)
     s = sub.add_parser("books-queue", help="capture several Apple Books titles from a queue file, one after another"); s.add_argument("queue"); s.set_defaults(fn=cmd_books_queue)
     s = sub.add_parser("rebuild-pages", help="re-derive a captured book's page images from its saved screens (no reader app)"); s.add_argument("book"); s.add_argument("--until", default="SUMMARY_PENDING"); s.set_defaults(fn=cmd_rebuild_pages)
