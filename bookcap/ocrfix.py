@@ -1196,11 +1196,42 @@ def _edits(a: str, b: str) -> int:
     return prev[-1]
 
 
+def _dot_before_digits(g, box, sx: float, sy: float) -> bool:
+    """A decimal point inside a number's box, left of its digits, that OCR left out (".45" read "45"): the
+    first blob of ink from the left is small (under a third of the digits' height and width), sits on
+    their baseline and stands apart from them. On paper only."""
+    import numpy as np
+    x, y, w, h = box
+    reg = g[max(0, int(y * sy)):int((y + h) * sy), max(0, int((x - 0.1 * h) * sx)):int((x + w) * sx)]
+    if reg.size == 0 or float(np.median(reg)) < 200:
+        return False
+    ink = reg < 140
+    cols = np.where(ink.any(axis=0))[0]
+    rows = np.where(ink.any(axis=1))[0]
+    if len(cols) < 4 or len(rows) < 4:
+        return False
+    top, bot = rows[0], rows[-1]
+    dh = bot - top + 1
+    # the first run of ink columns from the left
+    c0 = cols[0]
+    c1 = c0
+    while c1 + 1 < ink.shape[1] and ink[:, c1 + 1].any():
+        c1 += 1
+    blob = ink[:, c0:c1 + 1]
+    br = np.where(blob.any(axis=1))[0]
+    bw, bh = c1 - c0 + 1, br[-1] - br[0] + 1
+    rest = cols[cols > c1]
+    if not len(rest) or rest[0] - c1 < 2:
+        return False                                    # nothing after it, or touching the next glyph
+    return bh <= dh / 3.0 and bw <= dh / 3.0 and bot - br[-1] <= 0.15 * dh and bh >= 2
+
+
 def reread_suspects(ocr: dict, image_path, unknown: set, extra: set = frozenset(), known=None,
                     vocab: set = frozenset()) -> list[dict]:
     """Words OCR most likely misread, read again from the ink with their neighbours at three sizes: a word
     the spell checker doesn't know ("moder", "ner"), a two- or three-digit number before a capitalised word
-    (a caliber whose leading dot was lost: "45 ACP"), a three-letter pair like "SSW" (S&W), and words a
+    or "caliber" (a caliber whose leading dot was lost: "45 ACP"; a point seen in the ink counts as a
+    reading), a three-letter pair like "SSW" (S&W), and words a
     book lists as seen misread (`extra`). A reading replaces the word only when two of the three sizes
     agree on it and it is a small change that makes sense: a known word one or two letters away ("her"
     for "ner"), the same number with its leading dot (".45"), or a letter-ampersand-letter pair ("S&W").
@@ -1221,7 +1252,8 @@ def reread_suspects(ocr: dict, image_path, unknown: set, extra: set = frozenset(
                 continue
             nxt = ws[k + 1]["text"] if k + 1 < len(ws) else ""
             if (c in unknown or c in extra or _SW.match(c) and c != "S&W" and c[0] == "S" and c[-1] == "W"
-                    or re.fullmatch(r"\d{2,3}", c) and not w["text"].startswith(".") and re.match(r"[A-Z]", nxt)):
+                    or re.fullmatch(r"\d{2,3}", c) and not w["text"].startswith(".")
+                    and (re.match(r"[A-Z]", nxt) or nxt.lower().startswith("caliber"))):
                 todo.append((l, k))
     if not todo:
         return []
@@ -1273,9 +1305,12 @@ def reread_suspects(ocr: dict, image_path, unknown: set, extra: set = frozenset(
                             break
                 if tok is not None:
                     votes.append(tok)
+            c_old = core(old)
+            if re.fullmatch(r"\d{2,3}", c_old) and not any(t.startswith("." + c_old) for t in votes) and \
+                    _dot_before_digits(g, ws[k]["box"], sx, sy):
+                votes.append("." + c_old)                   # the point is there in the ink
             if not votes:
                 continue
-            c_old = core(old)
 
             def fits(tok) -> bool:
                 c_new = core(tok)

@@ -392,6 +392,18 @@ class SuspectWords(unittest.TestCase):
         ch, t = self.run_with(["zap", "ner", "gun"], ["zap quindle gun"] * 3, unknown={"ner"})
         self.assertEqual(t, "zap ner gun")
 
+    def test_a_decimal_point_seen_in_the_ink(self):
+        im = Image.new("L", (400, 200), 255)
+        d = ImageDraw.Draw(im)
+        d.rectangle([105, 132, 111, 138], fill=0)                 # the point, on the baseline
+        d.rectangle([120, 100, 140, 138], fill=0)                 # "4"
+        d.rectangle([146, 100, 166, 138], fill=0)                 # "5"
+        g = np.asarray(im)
+        self.assertTrue(ocrfix._dot_before_digits(g, [100, 95, 70, 48], 1, 1))
+        im2 = Image.new("L", (400, 200), 255)
+        ImageDraw.Draw(im2).rectangle([120, 100, 140, 138], fill=0)
+        self.assertFalse(ocrfix._dot_before_digits(np.asarray(im2), [100, 95, 70, 48], 1, 1))
+
 
 class PageList(unittest.TestCase):
     def test_parse(self):
