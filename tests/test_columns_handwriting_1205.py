@@ -1,0 +1,221 @@
+"""Column-aware reading order, clipped line starts read again, and handwriting kept out of the text
+(2026-12-05). Fixtures are drawn at run time with invented words."""
+
+import re
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+from bookcap import analysis, handwriting, ocrfix, pdfbuild
+from bookcap.cli import parse_pages
+from bookcap.util import BookcapError
+
+LH = 50
+
+
+def line(text, x, y, w, h=LH):
+    ws = text.split()
+    step = w / max(1, len(ws))
+    return {"text": text, "box": [x, y, w, h],
+            "words": [{"text": t, "box": [x + k * step, y, step * 0.8, h]} for k, t in enumerate(ws)]}
+
+
+def two_columns(n=10, head=True):
+    lines = [line("Running head words", 2400, 60, 700)] if head else []
+    for k in range(n):
+        lines.append(line(f"left zorbel {k} quindle fasp morrow", 100, 300 + k * 60, 1400))
+        lines.append(line(f"right yavel {k} plim tarrock wem", 1800, 300 + k * 60, 1400))
+    lines.append(line("21", 3200, 2100, 40))
+    return {"width": 3400, "height": 2200, "lines": lines}
+
+
+def drawn_order(ocr):
+    ops, _ = pdfbuild.text_layer_ops(ocr, 600, 400, level=True)
+    out = []
+    for row in ops.split("\n"):
+        hexes = re.findall(r"<([0-9A-F]+)>", row)
+        t = "".join(chr(int(h[i:i + 4], 16)) for h in hexes for i in range(0, len(h), 4)).strip()
+        if t:
+            out.append(t)
+    return out
+
+
+class ColumnBlocks(unittest.TestCase):
+    def test_two_columns_read_column_by_column(self):
+        ocr = two_columns()
+        got = drawn_order(ocr)
+        self.assertEqual(got[0], "Running head words")
+        lefts = [i for i, t in enumerate(got) if t.startswith("left")]
+        rights = [i for i, t in enumerate(got) if t.startswith("right")]
+        self.assertEqual(len(lefts), 10)
+        self.assertLess(max(lefts), min(rights))               # the whole left column first
+        self.assertEqual(got[-1], "21")
+
+    def test_single_column_page_is_unchanged(self):
+        lines = [line(f"one wide line {k} of plain text here", 100, 300 + k * 60, 3000) for k in range(12)]
+        ocr = {"width": 3400, "height": 2200, "lines": lines}
+        boxes = [l["box"] for l in lines]
+        self.assertIsNone(analysis.column_blocks(boxes, LH, 2200, [l["text"] for l in lines]))
+        with mock.patch.object(analysis, "column_blocks", lambda *a, **k: None):
+            before = drawn_order(ocr)
+        self.assertEqual(drawn_order(ocr), before)
+
+    def test_contents_labels_beside_titles_stay_in_rows(self):
+        # "CHAPTER 1" labels beside their titles: a table read across, not two columns
+        lines = []
+        for k in range(8):
+            lines.append(line(f"CHAPTER {k + 1}", 200, 300 + k * 120, 400))
+            lines.append(line(f"THE ZORBEL PROBLEM {k}", 1000, 300 + k * 120, 900))
+        texts = [l["text"] for l in lines]
+        self.assertIsNone(analysis.column_blocks([l["box"] for l in lines], LH, 2200, texts))
+
+    def test_narrow_numbers_are_not_a_column(self):
+        lines = []
+        for k in range(8):
+            lines.append(line(f"a long contents entry about zorbels {k}", 200, 300 + k * 60, 1600))
+            lines.append(line(f"{k + 10}", 3000, 300 + k * 60, 60))
+        self.assertIsNone(analysis.column_blocks([l["box"] for l in lines], LH, 2200, [l["text"] for l in lines]))
+
+    def test_three_caption_columns(self):
+        lines = []
+        for c in range(3):
+            for k in range(6):
+                lines.append(line(f"cap{c} line {k} with some words", 100 + c * 1100, 1200 + k * 60, 950))
+        got = analysis.column_blocks([l["box"] for l in lines], LH, 2200, [l["text"] for l in lines])
+        self.assertIsNotNone(got)
+        order = [lines[i]["text"][:4] for blk in got for i in blk]
+        self.assertEqual(order, ["cap0"] * 6 + ["cap1"] * 6 + ["cap2"] * 6)
+
+    def test_table_rows_read_row_by_row(self):
+        lines = []
+        y = 300
+        for r in range(4):
+            for k in range(3):
+                lines.append(line(f"cell{r} left {k} words here", 100, y + k * 60, 1300))
+            for k in range(2):
+                lines.append(line(f"cell{r} right {k} more words", 1800, y + k * 60, 1300))
+            y += 3 * 60 + 80
+        got = analysis.column_blocks([l["box"] for l in lines], LH, 2200, [l["text"] for l in lines])
+        order = [lines[i]["text"].split()[0:2] for blk in got for i in blk]
+        self.assertEqual([o[0] for o in order], [f"cell{r}" for r in range(4) for _ in range(5)])
+        self.assertEqual(order[:5], [["cell0", "left"]] * 3 + [["cell0", "right"]] * 2)
+
+    def test_analysis_order_uses_columns(self):
+        ocr = two_columns(head=False)
+        lines = ocr["lines"]
+        roles, _, _ = analysis.classify_roles(lines, 3400, 2200)
+        order, cols = analysis.reading_order(lines, 3400, 2200, roles)
+        texts = [lines[i]["text"] for i in order if lines[i]["text"] != "21"]
+        self.assertTrue(all(t.startswith("left") for t in texts[:10]))
+        self.assertEqual(cols, 2)
+
+
+class ClippedStarts(unittest.TestCase):
+    def page(self, d):
+        im = Image.new("L", (1200, 400), 255)
+        dr = ImageDraw.Draw(im)
+        for y in (100, 170, 240):
+            dr.rectangle([150, y, 900, y + 30], fill=0)          # three lines of "letters"
+        f = Path(d) / "p.png"
+        im.save(f)
+        return f
+
+    def ocr(self):
+        mk = lambda t, x, y: {"text": t, "box": [x, y - 10, 900 - x, 50],
+                              "words": [{"text": w, "box": [x + 120 * k, y - 10, 100, 50]} for k, w in enumerate(t.split())]}
+        return {"width": 1200, "height": 400,
+                "lines": [mk("inted so that", 190, 170), mk("a full line here", 150, 100), mk("another line here", 150, 240)]}
+
+    def test_lost_letters_are_read_again(self):
+        fake = lambda band, td, tag: [("pointed so that", [0, 10, band.shape[1], 30], [])]
+        ocr = self.ocr()
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", fake), \
+                mock.patch.object(ocrfix, "known_word", lambda w, v=None: w.lower() in {"pointed"}):
+            n = ocrfix.reread_clipped_starts(ocr, self.page(d))
+        self.assertEqual(n, 1)
+        ln = ocr["lines"][0]
+        self.assertEqual(ln["text"], "pointed so that")
+        self.assertEqual(ln["words"][0]["text"], "pointed")
+        self.assertLess(ln["box"][0], 190)
+
+    def test_a_different_reading_is_not_glued_on(self):
+        fake = lambda band, td, tag: [("zap inted so", [0, 10, band.shape[1], 30], [])]
+        ocr = self.ocr()
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", fake), \
+                mock.patch.object(ocrfix, "known_word", lambda w, v=None: False):
+            self.assertEqual(ocrfix.reread_clipped_starts(ocr, self.page(d)), 0)
+        self.assertEqual(ocr["lines"][0]["text"], "inted so that")
+
+    def test_no_ink_before_the_word_no_reread(self):
+        calls = []
+        ocr = self.ocr()
+        ocr["lines"][0]["box"][0] = ocr["lines"][0]["words"][0]["box"][0] = 150
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", lambda *a: calls.append(1) or []):
+            self.assertEqual(ocrfix.reread_clipped_starts(ocr, self.page(d)), 0)
+        self.assertEqual(calls, [])
+
+
+class Handwriting(unittest.TestCase):
+    def page(self):
+        im = Image.new("L", (1600, 600), 255)
+        dr = ImageDraw.Draw(im)
+        for row in range(3):                                      # printed "letters": 30 px blobs in rows
+            for k in range(25):
+                x = 100 + k * 32
+                dr.rectangle([x, 100 + row * 80, x + 20, 130 + row * 80], fill=0)
+        for k in range(8):                                        # a title: 8 tall blobs in a row
+            dr.rectangle([100 + k * 70, 20, 150 + k * 70, 85], fill=0)
+        dr.ellipse([1000, 90, 1060, 200], outline=0, width=5)    # a pen bracket, tall
+        dr.rectangle([1070, 140, 1090, 165], fill=0)              # a small pen digit inside the mark
+        dr.ellipse([1100, 90, 1160, 200], outline=0, width=5)
+        return np.asarray(im)
+
+    def test_pen_strokes_masked_print_and_titles_kept(self):
+        g = self.page()
+        mask, st = handwriting.pen_mask(g)
+        self.assertTrue(mask[145, 1003])                          # the bracket
+        self.assertTrue(mask[150, 1080])                          # what it encloses
+        self.assertFalse(mask[110:130, 100:900].any())            # printed letters untouched
+        self.assertFalse(mask[20:85, 100:700].any())              # the title untouched
+        self.assertGreaterEqual(st["pen_marks"], 1)
+
+    def test_erase_writes_a_copy_and_keeps_the_original(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "p.png", Path(d) / "out" / "p.png"
+            Image.fromarray(self.page()).save(src)
+            st = handwriting.erase_pen(src, dst)
+            a = np.asarray(Image.open(dst).convert("L"))
+            self.assertEqual(a[145, 1003], 255)
+            self.assertEqual(np.asarray(Image.open(src))[145, 1003], 0)
+            self.assertGreater(st["pixels_erased"], 0)
+
+    def test_words_left_of_a_mark_drop_but_words_stay(self):
+        ocr = {"width": 1600, "lines": [
+            {"text": "Plain zorbel 2/10 2022", "box": [100, 100, 900, 40],
+             "words": [{"text": "Plain", "box": [100, 100, 100, 40]}, {"text": "zorbel", "box": [220, 100, 120, 40]},
+                       {"text": "2/10", "box": [700, 100, 80, 40]}, {"text": "2022", "box": [790, 100, 90, 40]}]},
+            {"text": "12. A question here", "box": [100, 300, 500, 40],
+             "words": [{"text": "12.", "box": [100, 300, 40, 40]}, {"text": "A", "box": [150, 300, 20, 40]},
+                       {"text": "question", "box": [180, 300, 160, 40]}, {"text": "here", "box": [350, 300, 80, 40]}]}]}
+        marks = [[690, 95, 30, 60], [110, 290, 30, 60]]
+        with mock.patch.object(ocrfix, "known_word", lambda w, v=None: w.lower() in {"plain", "question", "here"}):
+            n = handwriting.drop_pen_words(ocr, marks, 29, 1600)
+        self.assertEqual(n, 2)
+        self.assertEqual(ocr["lines"][0]["text"], "Plain zorbel")
+        self.assertEqual(ocr["lines"][1]["text"], "12. A question here")
+
+
+class PageList(unittest.TestCase):
+    def test_parse(self):
+        self.assertEqual(parse_pages("198-202,5"), [5, 198, 199, 200, 201, 202])
+        self.assertEqual(parse_pages(""), [])
+        with self.assertRaises(BookcapError):
+            parse_pages("9-3")
+
+
+if __name__ == "__main__":
+    unittest.main()

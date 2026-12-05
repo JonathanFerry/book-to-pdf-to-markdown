@@ -88,6 +88,139 @@ def _box(line: dict) -> tuple[float, float, float, float]:
     return float(b[0]), float(b[1]), float(b[2]), float(b[3])
 
 
+def column_blocks(boxes: list, lh: float, H: float = 0.0, texts: list | None = None) -> list[list[int]] | None:
+    """Blocks of a page laid out in columns, in reading order: column by column, and within a column
+    block by block (the text above a line that spans the columns, then that line, then what is below).
+    `boxes` are [x, y, w, h] (one per line, any units), `lh` the page's usual line height, `H` the page
+    height (lines in its top or bottom tenth, a running head or folio, come first or last).
+
+    A column gutter is an upright band at least half a line wide that no line crosses (one line in
+    twelve may span it: a title across both columns), with at least three lines on each side, side by
+    side over at least two lines of height, and the lines on each side mostly at least four line heights
+    long (so a list's numbers, a speaker's labels or a contents page's page numbers are not a column)
+    and, given the lines' `texts`, running text: at least three lines in ten on each side starting with a
+    small letter (a contents page's titles beside their chapter labels, or a table's rows, read across).
+    Each side is split again (several step captions side by side). Returns None when the page has no
+    such gutter: its lines keep the order they had."""
+    ids = [i for i, b in enumerate(boxes) if b and b[2] > 0 and b[3] > 0]
+    if len(ids) < 6 or lh <= 0:
+        return None
+    X0 = np.array([float(b[0]) if b else 0.0 for b in boxes])
+    X1 = np.array([float(b[0]) + float(b[2]) if b else 0.0 for b in boxes])
+    Y0 = np.array([float(b[1]) if b else 0.0 for b in boxes])
+    Y1 = np.array([float(b[1]) + float(b[3]) if b else 0.0 for b in boxes])
+    first = [re.search(r"[^\W\d_]", t or "") for t in (texts or [])]
+    LOW = np.array([bool(m and m.group(0).islower()) for m in first]) if texts is not None else None
+
+    def gutter(sub: list[int]):
+        if len(sub) < 6:
+            return None
+        s = np.array(sub)
+        x0, x1 = X0[s], X1[s]
+        cx = (x0 + x1) / 2.0
+        best = None
+        allowed = max(1, len(sub) // 12)
+        for g in np.arange(x0.min() + lh, x1.max() - lh, lh / 4.0):
+            cross = (x0 < g - 2) & (x1 > g + 2)
+            if cross.sum() > allowed:
+                continue
+            left, right = ~cross & (cx < g), ~cross & (cx >= g)
+            if left.sum() < 3 or right.sum() < 3:
+                continue
+            gap = x0[right].min() - x1[left].max()
+            if gap < 0.5 * lh:
+                continue
+            if np.median(x1[left] - x0[left]) < 4 * lh or np.median(x1[right] - x0[right]) < 4 * lh:
+                continue
+            if LOW is not None and (LOW[s][left].mean() < 0.3 or LOW[s][right].mean() < 0.3):
+                continue
+            ly0, ly1 = Y0[s][left].min(), Y1[s][left].max()
+            ry0, ry1 = Y0[s][right].min(), Y1[s][right].max()
+            if min(ly1, ry1) - max(ly0, ry0) < 2 * lh:
+                continue
+            key = (int(cross.sum()), -gap, -min(left.sum(), right.sum()))
+            if best is None or key < best[0]:
+                best = (key, [int(i) for i in s[left]], [int(i) for i in s[right]], [int(i) for i in s[cross]])
+        return best
+
+    def bands(sub: list[int]) -> list[list[int]]:
+        """`sub` cut at every blank band at least 0.6 of a line high that runs across all of it."""
+        out: list[list[int]] = []
+        bottom = None
+        for i in sorted(sub, key=lambda i: Y0[i]):
+            if out and Y0[i] - bottom < 0.6 * lh:
+                out[-1].append(i)
+                bottom = max(bottom, Y1[i])
+            else:
+                out.append([i])
+                bottom = Y1[i]
+        return out
+
+    def cut(sub: list[int], depth: int) -> list[list[int]]:
+        found = gutter(sub) if depth < 8 else None
+        if not found:
+            return [sorted(sub, key=lambda i: (Y0[i], X0[i]))]
+        _, left, right, span = found
+        # a table: rows of cells on both sides, each row set apart by blank space across the page; read
+        # row by row, each row's cells left then right (prose columns rarely break together three times)
+        rows = bands(sub)
+        L, R = set(left), set(right)
+        if sum(1 for r in rows if L & set(r) and R & set(r)) >= 3:
+            out: list[list[int]] = []
+            for r in rows:
+                out += sections([i for i in r if i in L], [i for i in r if i in R], [i for i in r if i not in L and i not in R],
+                                lambda part: [sorted(part, key=lambda i: (Y0[i], X0[i]))])
+            return out
+        return sections(left, right, span, lambda part: cut(part, depth + 1))
+
+    def sections(left, right, span, inner) -> list[list[int]]:
+        """Left side, then right side, between the lines that span both (titles across the columns)."""
+        span = sorted(span, key=lambda i: Y0[i])
+        out: list[list[int]] = []
+        edges = [-1e18] + [Y0[i] for i in span] + [1e18]
+        for k in range(len(edges) - 1):
+            lo, hi = edges[k], edges[k + 1]
+            if k > 0:
+                out.append([span[k - 1]])
+            for side in (left, right):
+                part = [i for i in side if lo <= Y0[i] < hi]
+                if part:
+                    out += inner(part)
+        return out
+
+    # a running head or folio: in the page's top or bottom tenth, a clear line's height from the lines
+    # under (over) it, so a column's last line near the foot of the page stays in its column
+    def apart(i, up: bool) -> bool:
+        near = [o for o in ids if o != i and X0[o] < X1[i] and X1[o] > X0[i]]
+        if up:
+            return all(Y0[o] - Y1[i] >= 0.5 * lh for o in near if Y0[o] >= Y0[i])
+        return all(Y0[i] - Y1[o] >= 0.5 * lh for o in near if Y0[o] <= Y0[i])
+    head = [i for i in ids if H and Y1[i] < 0.12 * H and apart(i, True)]
+    foot = [i for i in ids if H and Y0[i] > 0.9 * H and i not in head and apart(i, False)]
+    rest = [i for i in ids if i not in head and i not in foot]
+    if not gutter(rest):
+        return None
+    blocks = cut(rest, 0)
+    if len(blocks) <= 1:
+        return None
+    return ([sorted(head, key=lambda i: (Y0[i], X0[i]))] if head else []) + blocks + \
+        ([sorted(foot, key=lambda i: (Y0[i], X0[i]))] if foot else [])
+
+
+def _rows_order(lines: list[dict], idx: list[int]) -> list[int]:
+    """Lines top to bottom; lines on the same visual row left to right."""
+    rows: list[list[int]] = []
+    for i in sorted(idx, key=lambda i: (_box(lines[i])[1], _box(lines[i])[0])):
+        x, y, w, h = _box(lines[i])
+        if rows:
+            rx, ry, rw, rh = _box(lines[rows[-1][0]])
+            if abs((y + h / 2) - (ry + rh / 2)) < min(h, rh) * 0.4:
+                rows[-1].append(i)
+                continue
+        rows.append([i])
+    return [i for r in rows for i in sorted(r, key=lambda j: _box(lines[j])[0])]
+
+
 def reading_order(lines: list[dict], W: float, H: float, roles: dict[int, str]) -> tuple[list[int], int]:
     """Order lines top-to-bottom, splitting the page into a header band, column
     sections and a footer band. Two columns are recognised when a vertical gutter
@@ -99,6 +232,15 @@ def reading_order(lines: list[dict], W: float, H: float, roles: dict[int, str]) 
 
     def top(i):
         return _box(lines[i])[1]
+
+    # columns (two or more: step captions side by side, a sidebar beside the text), each read in turn (step captions side by side, a sidebar beside the text)
+    hs = sorted(_box(lines[i])[3] for i in body if _box(lines[i])[3] > 0)
+    if len(body) >= 6 and hs:
+        blocks = column_blocks([list(_box(lines[i])) for i in body], hs[len(hs) // 2],
+                               texts=[lines[i].get("text") or "" for i in body])
+        if blocks:
+            body_order = [i for blk in blocks for i in _rows_order(lines, [body[k] for k in blk])]
+            return sorted(head, key=lambda i: (top(i), _box(lines[i])[0])) + body_order + sorted(foot, key=top), 2
 
     columns = 1
     if len(body) >= 10:
