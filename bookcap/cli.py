@@ -186,7 +186,7 @@ def cmd_redo(cfg, a):
                 except (OSError, ValueError) as ex:
                     raise BookcapError(f"--ocr-corrections wants a JSON list file ({ex})")
                 if not isinstance(corr, list) or not all(isinstance(c, dict) and "page" in c and
-                                                         ("find" in c and "replace" in c or "below" in c and "text" in c)
+                                                         ("find" in c and "replace" in c or "below" in c and "text" in c or "drop" in c)
                                                          for c in corr):
                     raise BookcapError("--ocr-corrections: each entry needs page and find/replace or below/text")
                 opts["ocr_corrections"] = corr
