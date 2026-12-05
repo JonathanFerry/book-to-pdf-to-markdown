@@ -238,6 +238,17 @@ def alphabet_bar(text: str) -> bool:
 SPACE_MIN = 0.12    # the narrowest space between two words of a line, in font sizes (pdftotext breaks words at 0.1)
 
 
+def column_order_blocks(flat: list[dict], med: float, H: float) -> list[list[dict]]:
+    """The text layer's level lines grouped into the page's columns, in reading order (see
+    analysis.column_blocks); one group holding every line when the page isn't set in columns."""
+    from .analysis import column_blocks
+    blocks = column_blocks([[it["left"], it["top"], it["right"] - it["left"], it["hgt"]] for it in flat], med, H,
+                           texts=[it["line"].get("text") or "" for it in flat])
+    if not blocks:
+        return [flat]
+    return [[flat[i] for i in blk] for blk in blocks]
+
+
 def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FBC", level: bool = False) -> tuple[str, int]:
     """PDF operators drawing every OCR word invisibly inside its box.
 
@@ -311,21 +322,25 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
                 dn["top"] = m
         # lines sharing a row are drawn left to right with a space between them: drawn out of order (a
         # speaker's label after its line), PDFKit measured the line from the wrong end
-        rows: list[list] = []
-        for it in sorted(flat, key=lambda i: i["top"] + i["hgt"] / 2.0):
-            c = it["top"] + it["hgt"] / 2.0
-            if rows and abs(c - rows[-1][0]) <= 0.5 * min(it["hgt"], rows[-1][1]["hgt"]):
-                rows[-1][2].append(it)
-            else:
-                rows.append([c, it, [it]])
+        # a page set in columns (two columns of text, step captions side by side) is read column by column:
+        # each column's lines form their rows on their own, or a reader runs the columns' lines together
+        blocks = column_order_blocks(flat, med, H)
         rank = {}
-        for r, (_, _, mem) in enumerate(rows):
-            mem.sort(key=lambda i: i["left"])
-            for j, it in enumerate(mem):
-                rank[id(it)] = (r, j)
-                it["space_after"] = j < len(mem) - 1
-        items = sorted(items, key=lambda i: rank.get(id(i), (-1, 0)) if not i["angle"] else
-                       (min((r for r, _ in rank.values()), default=0), -1))
+        for b, members in enumerate(blocks):
+            rows: list[list] = []
+            for it in sorted(members, key=lambda i: i["top"] + i["hgt"] / 2.0):
+                c = it["top"] + it["hgt"] / 2.0
+                if rows and abs(c - rows[-1][0]) <= 0.5 * min(it["hgt"], rows[-1][1]["hgt"]):
+                    rows[-1][2].append(it)
+                else:
+                    rows.append([c, it, [it]])
+            for r, (_, _, mem) in enumerate(rows):
+                mem.sort(key=lambda i: i["left"])
+                for j, it in enumerate(mem):
+                    rank[id(it)] = (b, r, j)
+                    it["space_after"] = j < len(mem) - 1
+        items = sorted(items, key=lambda i: rank.get(id(i), (-1, -1, 0)) if not i["angle"] else
+                       (0, min((r for b_, r, _ in rank.values() if b_ == 0), default=0), -1))
     for it in items:
         line, words, angle, q = it["line"], it["words"], it["angle"], it["q"]
         c, s = math.cos(angle), math.sin(angle)

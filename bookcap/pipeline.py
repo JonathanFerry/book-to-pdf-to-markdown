@@ -745,6 +745,20 @@ class Pipeline:
             st["note"] = "not applicable (EPUB)"
             return
         todo = [e for e in idx["pages"] if e.get("ocr_kind") == "vision"]
+        # pages carrying a reader's handwriting (named per book): OCR reads a copy with the pen whited out,
+        # so the text layer holds the printed text only; the page image keeps the handwriting
+        hand = set((b.m.get("options") or {}).get("handwriting_pages") or [])
+        pen: dict[int, dict] = {}
+        for e in todo:
+            if e.get("ocr_image_for") == "handwriting":
+                e.pop("ocr_image", None)
+                e.pop("ocr_image_for", None)
+            if e["index"] in hand:
+                from . import handwriting
+                dst = b.d("work") / "ocr-no-handwriting" / f"page_{e['index']:04d}.png"
+                pen[e["index"]] = handwriting.erase_pen(self.absp(e.get("ocr_image") or e["image"]), dst)
+                e["ocr_image"] = self.rel(dst)
+                e["ocr_image_for"] = "handwriting"
         # A page whose reader highlights were removed is read from its original capture (same geometry;
         # OCR reads it as well as any page), so cleaning the picture never changes the searchable text.
         imgs = [self.absp(e.get("ocr_image") or e["image"]) for e in todo]
@@ -753,7 +767,9 @@ class Pipeline:
         for e, img in zip(todo, imgs):
             data = json.loads(json.dumps(res[img]))          # copy: the cache keeps the raw OCR
             data["image_sha256"] = sha256_file(img)
-            if e.get("ocr_image"):
+            if e.get("ocr_image_for") == "handwriting":
+                data["read_from"] = "a copy with the reader's handwriting whited out (the page image keeps it)"
+            elif e.get("ocr_image"):
                 data["read_from"] = "original capture (highlights removed from the page image only)"
             datas.append(data)
         passes = (b.m.get("options") or {}).get("ocr_passes")
@@ -772,6 +788,19 @@ class Pipeline:
                                 "words_added": sum(v["added"] for v in vs),
                                 "pages_changed": [e["index"] for e, v in zip(todo, vs) if v["replaced"] or v["added"]],
                                 "samples": [[e["index"], o, n] for e, v in zip(todo, vs) for o, n in v["samples"]][:60]}
+        # what OCR (and any voting) still read of the pen marks leaves the text
+        for e, data, img in zip(todo, datas, imgs):
+            if e.get("ocr_image_for") == "handwriting":
+                from . import handwriting
+                from PIL import Image as _Image
+                with _Image.open(img) as im_:
+                    iw = im_.width
+                pm = pen[e["index"]]
+                pm["words_dropped"] = handwriting.drop_pen_words(data, pm["marks"], pm["x_height_px"], iw)
+        if hand:
+            st["handwriting"] = {"pages": sorted(pen), "pen_marks": sum(p["pen_marks"] for p in pen.values()),
+                                 "pixels_erased": sum(p["pixels_erased"] for p in pen.values()),
+                                 "words_dropped": sum(p.get("words_dropped", 0) for p in pen.values())}
         st["ornaments_dropped"] = sum(ocrfix.drop_ornaments(d) for d in datas)
         st["lookalikes_fixed"] = sum(ocrfix.fix_lookalikes(d) for d in datas)
         rec = 0
@@ -816,6 +845,9 @@ class Pipeline:
         # a skipped line just re-read: read again on its own
         st["marked_lines_reread"] = sum(ocrfix.reread_marked_lines(d, self.absp(e.get("ocr_image") or e["image"]))
                                         for e, d in zip(todo, datas))
+        # the first letters of a line OCR left off ("inted" for "pointed"): read again with the word
+        st["clipped_starts_reread"] = sum(ocrfix.reread_clipped_starts(d, self.absp(e.get("ocr_image") or e["image"]))
+                                          for e, d in zip(todo, datas))
         # list numbers, bullets and blanks OCR left off the start of a line
         st["line_starts_attached"] = sum(ocrfix.attach_line_starts(d, self.absp(e.get("ocr_image") or e["image"]))
                                          for e, d in zip(todo, datas))
