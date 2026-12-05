@@ -266,7 +266,7 @@ def _part_blocks(blocks: list[list[dict]]) -> int:
     positions (poppler's pdftotext without -raw pulls a word into a block when it lies within 0.7 of a
     font size of the block's side, on any of the block's lines): where a line of one block and a line of
     another sit side by side, at about the same height, with less than GUTTER_MIN line heights between
-    them, each gives up a little at its facing end (never more than 0.4 of a line height or a third of
+    them, each gives up a little at its facing end (never more than half a line height or a third of
     the word), so selection still covers the word. Returns how many line ends moved."""
     owner = {}
     flat = []
@@ -294,7 +294,7 @@ def _part_blocks(blocks: list[list[dict]]) -> int:
                 ws = it["words"]
                 w = ws[-1] if side == "r" else ws[0]
                 taken = it.get("cut_" + side, 0.0)
-                cut = min(d, 0.4 * it["hgt"] - taken, w["box"][2] / 3.0)
+                cut = min(d, 0.5 * it["hgt"] - taken, w["box"][2] / 3.0)
                 if cut <= 0:
                     continue
                 it["cut_" + side] = taken + cut
