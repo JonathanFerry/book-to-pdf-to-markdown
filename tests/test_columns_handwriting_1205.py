@@ -133,6 +133,49 @@ class ColumnBlocks(unittest.TestCase):
         firsts = [order.index(f"{k}.") for k in range(1, 15)]
         self.assertEqual(firsts, sorted(firsts))                   # 1 .. 6 then 7 .. 14
 
+    def test_a_line_reaching_into_the_gutter_stays_in_its_column(self):
+        ocr = two_columns(head=False)
+        # a stray blank read before a right-hand line, reaching well into the gutter
+        r = ocr["lines"][3]
+        r["words"].insert(0, {"text": "__", "box": [1450, r["box"][1], 60, LH]})
+        r["text"] = "__ " + r["text"]
+        r["box"] = [1450, r["box"][1], r["box"][0] + r["box"][2] - 1450, LH]
+        got = drawn_order(ocr)
+        lefts = [i for i, t in enumerate(got) if t.startswith("left")]
+        rights = [i for i, t in enumerate(got) if "right" in t]
+        self.assertLess(max(lefts), min(rights))
+
+    def test_a_printed_rule_makes_capitalised_lists_columns(self):
+        lines = []
+        for k in range(8):
+            lines.append(line(f"Zorbel entry {k} 12", 100, 300 + k * 60, 600))
+        for k in range(8):
+            ln = line(f"Credit Name {k} Here", 1300, 290 + k * 75, 700)
+            if k % 2:
+                ln["words"].insert(0, {"text": "\u2022", "box": [1230, ln["box"][1], 20, LH]})
+            lines.append(ln)
+        boxes = [analysis.text_box(l) for l in lines]
+        texts = [l["text"] for l in lines]
+        self.assertIsNone(analysis.column_blocks(boxes, LH, 2200, texts))           # capitals both sides
+        rules = analysis.rule_marks(lines, LH)
+        self.assertEqual(len(rules), 1)
+        got = analysis.column_blocks(boxes, LH, 2200, texts, rules=rules)
+        order = [lines[i]["text"].split()[0] for blk in got for i in blk]
+        self.assertEqual(order, ["Zorbel"] * 8 + ["Credit"] * 8)
+
+    def test_a_portrait_caption_comes_after_the_text_beside_it(self):
+        lines = [line(f"left full width line {k} of the story", 100, 300 + k * 60, 1400) for k in range(4)]
+        for k in range(10):
+            lines.append(line(f"wrapped text {k} goes", 700, 560 + k * 60, 800))
+        for k, t in enumerate(("General", "Ambrose", "Burnside")):
+            lines.append(line(t, 120, 700 + k * 60, 160))
+        for k in range(16):
+            lines.append(line(f"right column {k} words here", 1800, 300 + k * 60, 1400))
+        got = analysis.column_blocks([l["box"] for l in lines], LH, 2200, [l["text"] for l in lines])
+        order = [lines[i]["text"] for blk in got for i in blk]
+        self.assertLess(order.index("wrapped text 9 goes"), order.index("General"))
+        self.assertLess(order.index("Burnside"), order.index("right column 0 words here"))
+
 
 class ClippedStarts(unittest.TestCase):
     def page(self, d):
@@ -177,6 +220,27 @@ class ClippedStarts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", lambda *a: calls.append(1) or []):
             self.assertEqual(ocrfix.reread_clipped_starts(ocr, self.page(d)), 0)
         self.assertEqual(calls, [])
+
+    def test_a_first_letter_half_outside_is_read_again(self):
+        fake = lambda band, td, tag: [("Youth so that", [0, 10, band.shape[1], 30], [])]
+        ocr = self.ocr()
+        ocr["lines"][0]["text"] = "louth so that"
+        ocr["lines"][0]["words"][0]["text"] = "louth"
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", fake), \
+                mock.patch.object(ocrfix, "known_word", lambda w, v=None: w.lower() in {"youth"}):
+            n = ocrfix.reread_clipped_starts(ocr, self.page(d))
+        self.assertEqual(n, 1)
+        self.assertEqual(ocr["lines"][0]["text"], "Youth so that")
+
+    def test_an_acronym_is_not_changed_by_a_first_letter_reading(self):
+        fake = lambda band, td, tag: [("IRA so that", [0, 10, band.shape[1], 30], [])]
+        ocr = self.ocr()
+        ocr["lines"][0]["text"] = "Book 09 so that"
+        ocr["lines"][0]["words"][0]["text"] = "Book 09"
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", fake), \
+                mock.patch.object(ocrfix, "known_word", lambda w, v=None: w.lower() in {"ira"}):
+            self.assertEqual(ocrfix.reread_clipped_starts(ocr, self.page(d)), 0)
+        self.assertEqual(ocr["lines"][0]["text"], "Book 09 so that")
 
 
 class Handwriting(unittest.TestCase):

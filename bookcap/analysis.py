@@ -88,7 +88,43 @@ def _box(line: dict) -> tuple[float, float, float, float]:
     return float(b[0]), float(b[1]), float(b[2]), float(b[3])
 
 
-def column_blocks(boxes: list, lh: float, H: float = 0.0, texts: list | None = None) -> list[list[int]] | None:
+_MARK_ONLY = re.compile(r"^[\u2022\u00b7\u25aa\u25a0\u25cf_\-\u2013\u2014*|.,:;'\"]+$")
+
+
+def text_box(line: dict) -> list:
+    """A line's box from its first to its last word that is more than a mark: a bullet or a blank OCR
+    read off a dotted rule or out of the gutter beside it isn't where the line's text starts."""
+    x, y, w, h = _box(line)
+    ws = [wd for wd in (line.get("words") or []) if wd.get("box") and (wd.get("text") or "").strip()]
+    core = [wd for wd in ws if not _MARK_ONLY.match(wd["text"].strip())]
+    if not core:
+        return [x, y, w, h]
+    x0 = min(wd["box"][0] for wd in core)
+    x1 = max(wd["box"][0] + wd["box"][2] for wd in core)
+    return [x0, y, max(1.0, x1 - x0), h]
+
+
+def rule_marks(lines: list[dict], lh: float) -> list[float]:
+    """Where a printed upright rule (a dotted line between columns) runs: OCR reads its dots as
+    bullets at the start of the lines beside it, three or more one above another at one x, over at
+    least four lines' height. Returns the rules' x positions."""
+    marks = []
+    for ln in lines:
+        ws = [wd for wd in (ln.get("words") or []) if wd.get("box") and (wd.get("text") or "").strip()]
+        if len(ws) >= 2 and _MARK_ONLY.match(ws[0]["text"].strip()) and not _MARK_ONLY.match(ws[1]["text"].strip()):
+            b = ws[0]["box"]
+            marks.append((b[0] + b[2] / 2.0, b[1]))
+    out = []
+    for x, _ in sorted(marks):
+        near = [m for m in marks if abs(m[0] - x) <= 0.3 * lh]
+        if len(near) >= 3 and max(m[1] for m in near) - min(m[1] for m in near) >= 4 * lh:
+            if not out or abs(out[-1] - x) > 0.3 * lh:
+                out.append(x)
+    return out
+
+
+def column_blocks(boxes: list, lh: float, H: float = 0.0, texts: list | None = None,
+                  rules: list | None = None) -> list[list[int]] | None:
     """Blocks of a page laid out in columns, in reading order: column by column, and within a column
     block by block (the text above a line that spans the columns, then that line, then what is below).
     `boxes` are [x, y, w, h] (one per line, any units), `lh` the page's usual line height, `H` the page
@@ -113,49 +149,75 @@ def column_blocks(boxes: list, lh: float, H: float = 0.0, texts: list | None = N
     LOW = np.array([bool(m and m.group(0).islower()) for m in first]) if texts is not None else None
     LET = np.array([bool(m) for m in first]) if texts is not None else None
 
+    def large(sel) -> bool:
+        """At least half the lines set in type a quarter larger than the page's usual line or more."""
+        return bool(np.mean((Y1[sel] - Y0[sel]) >= 1.25 * lh) >= 0.5)
+
     def running(sel) -> bool:
         """At least three lines in ten of those with letters start with a small letter."""
         n = int(LET[sel].sum())
         return n > 0 and LOW[sel].sum() >= 0.3 * n
 
-    def gutter(sub: list[int]):
-        if len(sub) < 6:
+    def gutter(sub: list[int], nested: bool = False):
+        if len(sub) < (6 if not nested else 4):
             return None
+        # inside a column found already, a short caption (two lines, a few words each, a name) is a column too
+        least, wmin = (2, 2.5) if nested else (3, 4.0)
         s = np.array(sub)
         x0, x1 = X0[s], X1[s]
+        w = x1 - x0
         cx = (x0 + x1) / 2.0
         best = None
         allowed = max(1, len(sub) // 12)
         for g in np.arange(x0.min() + lh, x1.max() - lh, lh / 4.0):
             cross = (x0 < g - 2) & (x1 > g + 2)
-            if cross.sum() > allowed:
+            # a line reaching only a little way over the gutter (a stray mark read with it, a box set a
+            # letter wide) belongs to the side it mostly lies on; one well into both sides spans them
+            lp, rp = g - x0, x1 - g
+            to_left = cross & ((rp < 0.25 * w) | (rp < 2 * lh))
+            to_right = cross & ~to_left & ((lp < 0.25 * w) | (lp < 2 * lh))
+            span = cross & ~to_left & ~to_right
+            pl, pr = ~cross & (cx < g), ~cross & (cx >= g)
+            left, right = pl | to_left, pr | to_right
+            if left.sum() < least or right.sum() < least or not pl.any() or not pr.any():
                 continue
-            left, right = ~cross & (cx < g), ~cross & (cx >= g)
-            if left.sum() < 3 or right.sum() < 3:
+            if (to_left | to_right).sum() > allowed:
                 continue
-            gap = x0[right].min() - x1[left].max()
+            if span.sum() > allowed:
+                # more lines across than a title or two: only as a block above (or below) the columns, as a
+                # paragraph set full width over a picture with text wrapped beside it
+                side_top = min(Y0[s][left].min(), Y0[s][right].min())
+                side_bot = max(Y1[s][left].max(), Y1[s][right].max())
+                if not (Y1[s][span].max() <= side_top + 0.5 * lh or Y0[s][span].min() >= side_bot - 0.5 * lh):
+                    continue
+            gap = x0[pr].min() - x1[pl].max()
             if gap < 0.5 * lh:
                 continue
-            if np.median(x1[left] - x0[left]) < 4 * lh or np.median(x1[right] - x0[right]) < 4 * lh:
+            if np.median(w[left]) < wmin * lh or np.median(w[right]) < wmin * lh:
                 continue
-            if LOW is not None and not (running(s[left]) and running(s[right])):
-                continue
+            if LOW is not None and not nested and not (running(s[left]) and running(s[right])):
+                # not running text on both sides: columns all the same when a printed rule runs down the
+                # gutter, or when one side is running text and the other a title set large beside it
+                ruled = any(x1[pl].max() <= r <= x0[pr].min() for r in (rules or []))
+                titled = (running(s[left]) and large(s[right])) or (running(s[right]) and large(s[left]))
+                if not (ruled or titled):
+                    continue
             ly0, ly1 = Y0[s][left].min(), Y1[s][left].max()
             ry0, ry1 = Y0[s][right].min(), Y1[s][right].max()
-            if min(ly1, ry1) - max(ly0, ry0) < 2 * lh:
+            if min(ly1, ry1) - max(ly0, ry0) < min(2 * lh, 0.8 * min(ly1 - ly0, ry1 - ry0)):
                 continue
             # the most even split first (two columns before the narrow ones inside them), then the widest gap
             key = (int(cross.sum()), -min(left.sum(), right.sum()), -gap)
             if best is None or key < best[0]:
-                best = (key, [int(i) for i in s[left]], [int(i) for i in s[right]], [int(i) for i in s[cross]])
+                best = (key, [int(i) for i in s[left]], [int(i) for i in s[right]], [int(i) for i in s[span]])
         return best
 
-    def bands(sub: list[int]) -> list[list[int]]:
-        """`sub` cut at every blank band at least 0.6 of a line high that runs across all of it."""
+    def bands(sub: list[int], gap: float = 0.6) -> list[list[int]]:
+        """`sub` cut at every blank band at least `gap` lines high that runs across all of it."""
         out: list[list[int]] = []
         bottom = None
         for i in sorted(sub, key=lambda i: Y0[i]):
-            if out and Y0[i] - bottom < 0.6 * lh:
+            if out and Y0[i] - bottom < gap * lh:
                 out[-1].append(i)
                 bottom = max(bottom, Y1[i])
             else:
@@ -163,54 +225,75 @@ def column_blocks(boxes: list, lh: float, H: float = 0.0, texts: list | None = N
                 bottom = Y1[i]
         return out
 
-    def cut(sub: list[int], depth: int) -> list[list[int]]:
-        found = gutter(sub) if depth < 8 else None
+    split = [False]
+
+    def cut(sub: list[int], depth: int, nested: bool = False) -> list[list[int]]:
+        # parts of the page set well apart (a picture's height of blank paper across the whole width, as
+        # between a heading block and the step captions under the photos) are read one after the other
+        parts = bands(sub, 2.5) if depth < 8 else [sub]
+        if len(parts) > 1:
+            return [blk for part in parts for blk in cut(part, depth + 1, nested)]
+        found = gutter(sub, nested) if depth < 8 else None
         if not found:
             return [sorted(sub, key=lambda i: (Y0[i], X0[i]))]
+        split[0] = True
         _, left, right, span = found
         # a table: rows of cells on both sides, each row set apart by blank space across the page; read
         # row by row, each row's cells left then right
         rows = bands(sub)
         L, R = set(left), set(right)
-        both = sum(1 for r in rows if L & set(r) and R & set(r))
+        shared = [r for r in rows if L & set(r) and R & set(r)]
+        both = len(shared)
+        # each row's cells start level with one another
+        level = sum(1 for r in shared if abs(min(Y0[i] for i in r if i in L) - min(Y0[i] for i in r if i in R)) <= 0.5 * lh)
         # every break on either side shared by the other (two columns of text break together only now and then)
-        if both >= 3 and both >= 0.8 * max(len(bands(left)), len(bands(right))):
+        if both >= 3 and both >= 0.8 * max(len(bands(left)), len(bands(right))) and level >= 0.8 * both:
             out: list[list[int]] = []
             for r in rows:
                 out += sections([i for i in r if i in L], [i for i in r if i in R], [i for i in r if i not in L and i not in R],
                                 lambda part: [sorted(part, key=lambda i: (Y0[i], X0[i]))])
             return out
-        return sections(left, right, span, lambda part: cut(part, depth + 1))
+        # inside a column, a short narrow caption beside the text it sits in (a portrait's name) comes after
+        # that text, not in the middle of its sentence
+        if nested and len(left) * 3 <= len(right) and \
+                np.median(X1[left] - X0[left]) < 0.6 * np.median(X1[right] - X0[right]):
+            left, right = right, left
+        return sections(left, right, span, lambda part: cut(part, depth + 1, True))
 
     def sections(left, right, span, inner) -> list[list[int]]:
-        """Left side, then right side, between the lines that span both (titles across the columns)."""
+        """Left side, then right side, between the lines that span both (titles across the columns). A
+        side's run of lines (no blank line's height inside it) stays whole, in the section it starts in:
+        a heading set beside a sidebar doesn't cut the sidebar in two."""
         span = sorted(span, key=lambda i: Y0[i])
+        edges = [Y0[i] for i in span]
+        sec = lambda y: sum(1 for e in edges if e <= y)
+        parts: dict = {}
+        for k, side in enumerate((left, right)):
+            for run in bands(side):
+                parts.setdefault((sec(min(Y0[i] for i in run)), k), []).extend(run)
         out: list[list[int]] = []
-        edges = [-1e18] + [Y0[i] for i in span] + [1e18]
-        for k in range(len(edges) - 1):
-            lo, hi = edges[k], edges[k + 1]
-            if k > 0:
-                out.append([span[k - 1]])
-            for side in (left, right):
-                part = [i for i in side if lo <= Y0[i] < hi]
-                if part:
-                    out += inner(part)
+        for n in range(len(span) + 1):
+            if n > 0:
+                out.append([span[n - 1]])
+            for k in (0, 1):
+                if (n, k) in parts:
+                    out += inner(parts[(n, k)])
         return out
 
     # a running head or folio: in the page's top or bottom tenth, a clear line's height from the lines
     # under (over) it, so a column's last line near the foot of the page stays in its column
     def apart(i, up: bool) -> bool:
-        near = [o for o in ids if o != i and X0[o] < X1[i] and X1[o] > X0[i]]
+        # lines on the same row (the head's other half) don't count
+        near = [o for o in ids if o != i and X0[o] < X1[i] and X1[o] > X0[i]
+                and min(Y1[o], Y1[i]) - max(Y0[o], Y0[i]) < 0.5 * min(Y1[o] - Y0[o], Y1[i] - Y0[i])]
         if up:
             return all(Y0[o] - Y1[i] >= 0.5 * lh for o in near if Y0[o] >= Y0[i])
         return all(Y0[i] - Y1[o] >= 0.5 * lh for o in near if Y0[o] <= Y0[i])
     head = [i for i in ids if H and Y1[i] < 0.12 * H and apart(i, True)]
     foot = [i for i in ids if H and Y0[i] > 0.9 * H and i not in head and apart(i, False)]
     rest = [i for i in ids if i not in head and i not in foot]
-    if not gutter(rest):
-        return None
     blocks = cut(rest, 0)
-    if len(blocks) <= 1:
+    if not split[0] or len(blocks) <= 1:
         return None
     return ([sorted(head, key=lambda i: (Y0[i], X0[i]))] if head else []) + blocks + \
         ([sorted(foot, key=lambda i: (Y0[i], X0[i]))] if foot else [])
@@ -245,8 +328,9 @@ def reading_order(lines: list[dict], W: float, H: float, roles: dict[int, str]) 
     # columns (two or more: step captions side by side, a sidebar beside the text), each read in turn (step captions side by side, a sidebar beside the text)
     hs = sorted(_box(lines[i])[3] for i in body if _box(lines[i])[3] > 0)
     if len(body) >= 6 and hs:
-        blocks = column_blocks([list(_box(lines[i])) for i in body], hs[len(hs) // 2],
-                               texts=[lines[i].get("text") or "" for i in body])
+        blocks = column_blocks([text_box(lines[i]) for i in body], hs[len(hs) // 2],
+                               texts=[lines[i].get("text") or "" for i in body],
+                               rules=rule_marks([lines[i] for i in body], hs[len(hs) // 2]))
         if blocks:
             body_order = [i for blk in blocks for i in _rows_order(lines, [body[k] for k in blk])]
             return sorted(head, key=lambda i: (top(i), _box(lines[i])[0])) + body_order + sorted(foot, key=top), 2
