@@ -60,6 +60,16 @@ def _garbled(line: str) -> bool:
 RESCAN_DPI = 200            # a rescanned PDF page: about the size of a Books capture
 
 
+def rescan_page_order(n: int, swaps) -> list[int]:
+    """Source page for each output position of a rescanned PDF, after swapping pairs bound out of order."""
+    order = list(range(1, n + 1))
+    for a, b in swaps or []:
+        if not (1 <= a <= n and 1 <= b <= n) or a == b:
+            raise BookcapError(f"page swap {a},{b} is outside the book's {n} pages")
+        order[a - 1], order[b - 1] = order[b - 1], order[a - 1]
+    return order
+
+
 class Pipeline:
     def __init__(self, cfg: Config, book: Book, log: Callable[[str], None] | None = None,
                  driver_factory: Callable[[Book], object] | None = None):
@@ -131,6 +141,11 @@ class Pipeline:
                     if until == "CAPTURED_ONLY" and name == "acquire":
                         return b.state
                 if b.state == "VALIDATING":
+                    v = b.m.get("validation") or {}
+                    if v.get("status") not in (None, "PDF_READY") and not v.get("accepted_by_operator"):
+                        # a later stage redone on a book validation stopped: the stop still stands
+                        b.transition("NEEDS_REVIEW", "; ".join(v.get("blocking", [])[:5]) or "validation needs review")
+                        return b.state
                     b.advance_to("PDF_READY", "validation passed")
                 if until in ("SUMMARY_PENDING", "COMPLETE") and b.state == "PDF_READY":
                     with b.running_stage("summary") as st:
@@ -194,18 +209,29 @@ class Pipeline:
         n = st["pdf_info"]["pages"]
         labels = pdf_source.page_labels(base) or {}
         out = b.d("pages")
+        order = rescan_page_order(n, b.m.get("options", {}).get("swap_pages"))
+        made = out / "rendered_from.json"           # which source page each render holds (a swap changes it)
+        try:
+            prev = {int(k): v for k, v in json.loads(made.read_text()).items()}
+        except (OSError, ValueError):
+            prev = {}
         pages = []
         for i in range(1, n + 1):
+            srcp = order[i - 1]
             dst = out / f"page_{i:04d}.png"
-            if not dst.exists():
+            if not dst.exists() or prev.get(i, i) != srcp:
                 prefix = out / f"page_{i:04d}"
-                run(["pdftoppm", "-hide-annotations", "-r", str(RESCAN_DPI), "-f", str(i), "-l", str(i), "-png",
+                run(["pdftoppm", "-hide-annotations", "-r", str(RESCAN_DPI), "-f", str(srcp), "-l", str(srcp), "-png",
                      "-singlefile", str(base), str(prefix)], timeout=600)
+            # the printed label belongs to the position: the swapped pages were bound in the wrong order
             lab = labels.get(i) if isinstance(labels, dict) else (labels[i - 1] if i - 1 < len(labels) else None)
             pages.append({"index": i, "image": self.rel(dst), "dpi": RESCAN_DPI, "ocr_kind": "vision",
                           **({"print_label": str(lab)} if lab else {}),
-                          "source_ref": {"pdf_page": i, "verified": True}})
-        st["rescan"] = {"pages": n, "dpi": RESCAN_DPI, "labels": bool(labels)}
+                          "source_ref": {"pdf_page": srcp, "verified": True}})
+        atomic_write_json(made, {str(i): order[i - 1] for i in range(1, n + 1)})
+        st["rescan"] = {"pages": n, "dpi": RESCAN_DPI, "labels": bool(labels),
+                        **({"swapped": [[a, b2] for a, b2 in b.m["options"]["swap_pages"]]}
+                           if b.m.get("options", {}).get("swap_pages") else {})}
         if b.m.get("options", {}).get("clean_scan"):
             # a scanned book: white paper, straight text, centred on pages of one size; the renders stay
             from . import scanclean
