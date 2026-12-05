@@ -405,6 +405,47 @@ class SuspectWords(unittest.TestCase):
         self.assertFalse(ocrfix._dot_before_digits(np.asarray(im2), [100, 95, 70, 48], 1, 1))
 
 
+class LabelsAndCorrections(unittest.TestCase):
+    def test_a_picture_label_beside_the_text_is_read_last(self):
+        lines = [line(f"body line {k} of zorbel quindle text", 1100, 300 + k * 60, 1800) for k in range(8)]
+        lines.append(line("Casing", 800, 300 + 4 * 60, 120))                # beside line 4, alone
+        ocr = {"width": 3400, "height": 2200, "lines": lines}
+        self.assertEqual(ocrfix.mark_labels(ocr), 1)
+        self.assertTrue(lines[-1].get("label"))
+        got = drawn_order(ocr)
+        self.assertEqual(got[-1], "Casing")
+        roles, _, _ = analysis.classify_roles(lines, 3400, 2200)
+        order, _ = analysis.reading_order(lines, 3400, 2200, roles)
+        self.assertEqual(lines[order[-1]]["text"], "Casing")
+
+    def test_a_sentence_end_or_a_number_is_not_a_label(self):
+        lines = [line(f"body line {k} of zorbel quindle text", 1100, 300 + k * 60, 1800) for k in range(8)]
+        lines.append(line("an inch.", 800, 300 + 4 * 60, 120))
+        lines.append(line("21.", 800, 300 + 6 * 60, 60))
+        self.assertEqual(ocrfix.mark_labels({"width": 3400, "height": 2200, "lines": lines}), 0)
+
+    def test_find_replace_word_for_word(self):
+        ocr = {"width": 1000, "height": 400, "lines": [line("Gun sates are", 100, 100, 600)]}
+        done = ocrfix.apply_corrections(ocr, None, 24, [{"page": 24, "find": "Gun sates are", "replace": "Gun safes are"},
+                                                        {"page": 25, "find": "Gun", "replace": "Pistol"}])
+        self.assertEqual(len(done), 1)
+        self.assertEqual(ocr["lines"][0]["text"], "Gun safes are")
+
+    def test_a_missed_line_is_added_only_when_the_ink_reads_so(self):
+        im = Image.new("L", (1000, 400), 255)
+        ImageDraw.Draw(im).rectangle([100, 175, 180, 200], fill=0)          # the missed line's ink
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "p.png"
+            im.save(f)
+            for reading, n in (("alm.", 1), ("zap", 0)):
+                ocr = {"width": 1000, "height": 400, "lines": [line("the point of", 100, 100, 600)]}
+                with mock.patch.object(ocrfix, "_read_band", lambda *a, r=reading: [(r, [0, 0, 10, 10], [])]):
+                    done = ocrfix.apply_corrections(ocr, f, 7, [{"page": 7, "below": "the point of", "text": "aim."}])
+                self.assertEqual(len(done), n)
+                if n:
+                    self.assertEqual(ocr["lines"][-1]["text"], "aim.")
+
+
 class PageList(unittest.TestCase):
     def test_parse(self):
         self.assertEqual(parse_pages("198-202,5"), [5, 198, 199, 200, 201, 202])
