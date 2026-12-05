@@ -3358,7 +3358,69 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
         g = np.asarray(im.convert("L"))
     sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
     sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
+    flat = lambda t: re.sub(r"[\W_]", "", _rt_style(t)).lower()
+
+    def ink_rows(y0, y1, x0, x1, wmax, left, nmax):
+        # each printed line of ink in [y0, y1) (searched across the column and as far again to the right, a
+        # long entry under short ones) as (x0, y, x1) in page units, at most nmax of them, each a line's
+        # height and starting at the column's edge (an entry or a sub-entry's indent, not an ornament centred
+        # under a heading); None for a speck, an empty gap, or anything else
+        sx0, sx1 = max(0, x0 - int(0.5 * lh * sx)), min(g.shape[1], x1 + int(wmax * sx))
+        region = g[max(0, y0):y1, sx0:sx1] < 140
+        on = np.where(region.sum(axis=1) > 0)[0]
+        bands_ = []
+        for r_ in on:
+            if bands_ and r_ - bands_[-1][1] <= 2:
+                bands_[-1][1] = r_
+            else:
+                bands_.append([r_, r_])
+        bands_ = [b_ for b_ in bands_ if b_[1] + 1 - b_[0] >= 0.3 * lh * sy]
+        if not bands_ or len(bands_) > nmax or any(b_[1] + 1 - b_[0] > 1.6 * lh * sy for b_ in bands_):
+            return None
+        out = []
+        for r0_, r1_ in bands_:
+            cols = np.where(region[r0_:r1_ + 1].sum(axis=0) > 0)[0]
+            mid = (max(0, y0) + (r0_ + r1_ + 1) / 2) / sy
+            out.append((float((sx0 + cols[0]) / sx), float(mid - lh / 2), float((sx0 + cols[-1] + 1) / sx)))
+        if any(sp[0] > left + 2 * lh for sp in out):
+            return None
+        return out
+
+    def place(missing, spans):
+        # one or two words over the rows found: one row each, the rest with the last
+        n = len(spans)
+        chunks = [[t] for t in missing[:n - 1]] + [missing[n - 1:]]
+        for (x0_, y_, x1_), ch in zip(spans, chunks):
+            ln = {"text": " ".join(ch), "box": [x0_, y_, x1_ - x0_, lh], "from_reader_text": True,
+                  "words": [{"text": t, "box": [x0_, y_, 1, lh]} for t in ch]}
+            relay_words(ln)
+            added.append(ln)
+
+    def edge_words(words):
+        return (1 <= len(words) <= 2 and re.search(r"[A-Za-z]", " ".join(words))
+                and not any(re.sub(r"[\W_]", "", t).lower() in figs for t in words))
+
     added = []
+    # an index's first or last entry OCR skipped, above the first line read or below the last: the reader's
+    # words before or after that line's exact match, set on the lines of ink right there
+    fl, ll = lines[0], lines[-1]
+    cx0 = min(l["box"][0] for l in lines)
+    cx1 = max(l["box"][0] + l["box"][2] for l in lines)
+    wmax = max(l["box"][2] for l in lines)
+    k = amap.get(first_w[0])
+    if k is not None and flat(A[first_w[0]]) == flat(B[k]) and edge_words(B[:k]):
+        y1 = int(fl["box"][1] * sy)
+        spans = ink_rows(int(y1 - (k + 0.5) * step * sy), y1, int(cx0 * sx), int(cx1 * sx), wmax, cx0, k)
+        if spans:
+            place(B[:k], spans)
+    k = amap.get(last_w[len(lines) - 1])
+    if k is not None and flat(A[last_w[len(lines) - 1]]) == flat(B[k]) and edge_words(B[k + 1:]):
+        y0 = int((ll["box"][1] + ll["box"][3]) * sy)
+        n_ = len(B) - k - 1
+        spans = ink_rows(y0, min(g.shape[0], int(y0 + (n_ + 0.5) * step * sy)), int(cx0 * sx), int(cx1 * sx),
+                         wmax, cx0, n_)
+        if spans:
+            place(B[k + 1:], spans)
     for li in range(len(lines) - 1):
         a, b = lines[li], lines[li + 1]
         gap = b["box"][1] - a["box"][1]
@@ -3366,8 +3428,9 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
         if rows < 1 or gap > 6 * step:
             continue
         ax, bx = a["box"], b["box"]
-        if min(ax[0] + ax[2], bx[0] + bx[2]) - max(ax[0], bx[0]) < 0.5 * min(ax[2], bx[2]):
-            continue                      # (not one column)
+        if min(ax[0] + ax[2], bx[0] + bx[2]) - max(ax[0], bx[0]) < 0.5 * min(ax[2], bx[2]) \
+                and abs(ax[0] - bx[0]) > 2 * lh:
+            continue                      # (not one column; an index's short heading over an indented entry is)
         i_end, j_start = amap.get(last_w[li]), amap.get(first_w[li + 1])
         head = None
         if i_end is None:
@@ -3386,7 +3449,6 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
                 if j in amap:
                     j_start = amap[j] - (j - first_w[li + 1])
                     break
-        flat = lambda t: re.sub(r"[\W_]", "", _rt_style(t)).lower()
         # a one-word line whose word OCR read with a stray comma ("world," for the reader's "world"): anchored
         # by its neighbouring word on the next or previous line, when the letters agree
         if j_start is None and first_w[li + 1] + 1 in amap:
@@ -3423,26 +3485,8 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
             # a word or two: each printed line of ink in the gap (searched across the column and as far again
             # to the right, a long entry under short ones) is a row, no more rows than words; a speck or
             # an empty gap sets nothing. Each row is boxed to its own ink.
-            sx0, sx1 = max(0, x0 - int(0.5 * lh * sx)), min(g.shape[1], x1 + int(max(ax[2], bx[2]) * sx))
-            region = g[y0:y1, sx0:sx1] < 140
-            on = np.where(region.sum(axis=1) > 0)[0]
-            bands_ = []
-            for r_ in on:
-                if bands_ and r_ - bands_[-1][1] <= 2:
-                    bands_[-1][1] = r_
-                else:
-                    bands_.append([r_, r_])
-            bands_ = [b_ for b_ in bands_ if b_[1] + 1 - b_[0] >= 0.3 * lh * sy]
-            if not bands_ or len(bands_) > len(missing) or any(b_[1] + 1 - b_[0] > 1.6 * lh * sy for b_ in bands_):
-                continue
-            spans = []
-            for r0_, r1_ in bands_:
-                cols = np.where(region[r0_:r1_ + 1].sum(axis=0) > 0)[0]
-                mid = (y0 + (r0_ + r1_ + 1) / 2) / sy
-                spans.append((float((sx0 + cols[0]) / sx), float(mid - lh / 2), float((sx0 + cols[-1] + 1) / sx)))
-            # each row starts at the column's edge (an entry, a sub-entry's indent), not mid-page: an ornament
-            # centred under a heading ("x NAME x") is not where a skipped word is printed
-            if any(sp[0] > min(ax[0], bx[0]) + 2 * lh for sp in spans):
+            spans = ink_rows(y0, y1, x0, x1, max(ax[2], bx[2]), min(ax[0], bx[0]), len(missing))
+            if spans is None:
                 continue
             rows = len(spans)
         else:
