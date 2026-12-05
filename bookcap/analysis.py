@@ -107,11 +107,13 @@ def text_box(line: dict) -> list:
 def rule_marks(lines: list[dict], lh: float) -> list[float]:
     """Where a printed upright rule (a dotted line between columns) runs: OCR reads its dots as
     bullets at the start of the lines beside it, three or more one above another at one x, over at
-    least four lines' height. Returns the rules' x positions."""
+    least four lines' height. Returns the rules' x positions. (A rule's dot is one mark: a run of dots
+    before a phone number, "..", is the end of a dotted leader, not a rule.)"""
     marks = []
     for ln in lines:
         ws = [wd for wd in (ln.get("words") or []) if wd.get("box") and (wd.get("text") or "").strip()]
-        if len(ws) >= 2 and _MARK_ONLY.match(ws[0]["text"].strip()) and not _MARK_ONLY.match(ws[1]["text"].strip()):
+        if len(ws) >= 2 and len(ws[0]["text"].strip()) == 1 and _MARK_ONLY.match(ws[0]["text"].strip()) \
+                and not _MARK_ONLY.match(ws[1]["text"].strip()):
             b = ws[0]["box"]
             marks.append((b[0] + b[2] / 2.0, b[1]))
     out = []
@@ -206,6 +208,11 @@ def column_blocks(boxes: list, lh: float, H: float = 0.0, texts: list | None = N
                 core_r = sum(1 for i in ro_ if np.any((Y0[lo_] < Y1[i]) & (Y1[lo_] > Y0[i])))
                 if min(core_l, core_r) < least:
                     continue
+                # each side a column: a run of lines one under another, not lines dotted down the page (a
+                # form's blanks at the ends of the lines across)
+                if min(max(len(r) for r in bands([int(i) for i in lo_])),
+                       max(len(r) for r in bands([int(i) for i in ro_]))) < least:
+                    continue
             gap = x0[pr].min() - x1[pl].max()
             if gap < 0.5 * lh:
                 continue
@@ -276,33 +283,6 @@ def column_blocks(boxes: list, lh: float, H: float = 0.0, texts: list | None = N
                 out += sections([i for i in r if i in L], [i for i in r if i in R], [i for i in r if i not in L and i not in R],
                                 lambda part: [sorted(part, key=lambda i: (Y0[i], X0[i]))])
             return out
-        # text set full width above that runs on into one side only (wrapped round a picture): that side is
-        # read next, and what stands on the other side (the picture's caption or sidebar) at the page's end
-        above = [i for i in span if Y1[i] <= min(Y0[j] for j in left + right) + 0.5 * lh]
-        if above and left and right:
-            lsb = max(Y1[i] for i in above)
-            dl, dr = min(Y0[i] for i in left) - lsb, min(Y0[i] for i in right) - lsb
-            if dr <= 1.0 * lh and dl > 3 * lh:
-                later.append(sorted(left, key=lambda i: (Y0[i], X0[i])))
-                left = []
-            elif dl <= 1.0 * lh and dr > 3 * lh:
-                later.append(sorted(right, key=lambda i: (Y0[i], X0[i])))
-                right = []
-        # a picture's text and its caption on one side, starting well down the page, beside the running text
-        # that starts at the top (going on from the page before): the running text first, the rest at the end
-        if left and right:
-            tl, tr = min(Y0[i] for i in left), min(Y0[i] for i in right)
-            # (the running text has lines of its own above the other side's start: not a lone logo)
-            # (lines clear of the other side's width: a title centred across both doesn't count)
-            lx1, rx0 = max(X1[i] for i in left), min(X0[i] for i in right)
-            above_l = sum(1 for i in right if Y1[i] <= tl - 0.5 * lh and X0[i] >= lx1 - 0.5 * lh)
-            above_r = sum(1 for i in left if Y1[i] <= tr - 0.5 * lh and X1[i] <= rx0 + 0.5 * lh)
-            if tl - tr > 3 * lh and len(left) * 2 <= len(right) and above_l >= 3:
-                later.append(sorted(left, key=lambda i: (Y0[i], X0[i])))
-                left = []
-            elif tr - tl > 3 * lh and len(right) * 2 <= len(left) and above_r >= 3:
-                later.append(sorted(right, key=lambda i: (Y0[i], X0[i])))
-                right = []
         # inside a column, a short narrow caption beside the text it sits in (a portrait's name) comes after
         # that text, not in the middle of its sentence
         if left and right and nested and len(left) * 3 <= len(right) and \
