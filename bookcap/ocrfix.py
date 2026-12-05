@@ -1358,13 +1358,23 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
     - {"page", "find", "replace"}: words of a line, exactly as OCR read them, replaced word for word (the
       same number of words, so each keeps its box);
     - {"page", "below", "text"}: a line OCR missed under the line `below`: the band of ink under it is read
-      again, and the line is added only when that reading is `text`.
+      again, and the line is added only when that reading is `text`;
+    - {"page", "drop"}: a line of picture text (exactly as read) moved out of the text layer.
     Returns what was applied."""
     done = []
     for c in corrections or []:
         if int(c.get("page", -1)) != page:
             continue
-        if "find" in c:
+        if "drop" in c:
+            # picture text checked on the image (a magazine cover's lettering, a portrait's name beside the
+            # text): out of the text layer, kept with the page's picture text
+            for l in list(ocr.get("lines", [])):
+                if (l.get("text") or "").strip() == c["drop"].strip():
+                    ocr["lines"].remove(l)
+                    ocr.setdefault("figure_lines", []).append(l)
+                    done.append({"page": page, "old": c["drop"], "new": ""})
+                    break
+        elif "find" in c:
             f, r = c["find"].split(), c["replace"].split()
             if len(f) != len(r):
                 continue
@@ -1436,13 +1446,23 @@ def mark_labels(ocr: dict) -> int:
     """A picture's labels set beside the text ("Case" pointing into a cut-away drawing, on the row of a line
     of the text): short lines (three words at most, under four line heights long) with a line of text on
     their row at least one and a half line heights away and no line stacked just above or below them. The
-    reading order puts them at the page's end, where they don't split a sentence. Returns how many."""
+    reading order puts them at the page's end, where they don't split a sentence. A step's single-digit
+    number set large beside its caption leaves the text layer. Returns how many lines it changed."""
     lines = [l for l in ocr.get("lines", []) if l.get("box") and (l.get("text") or "").strip()]
     if len(lines) < 3:
         return 0
     hs = sorted(l["box"][3] for l in lines)
     lh = hs[len(hs) // 2]
     n = 0
+    # a step's number set large in a circle beside its caption ("2"): the picture's numbering, out of the
+    # text layer (wherever a reader put it, it would land inside a caption's sentence)
+    for l in list(lines):
+        t = (l.get("text") or "").strip()
+        if re.fullmatch(r"\d", t) and l["box"][3] >= 1.4 * lh:
+            ocr["lines"].remove(l)
+            lines.remove(l)
+            ocr.setdefault("figure_lines", []).append({**l, "step_number": True})
+            n += 1
     for l in lines:
         x, y, w, h = l["box"]
         t = (l.get("text") or "").strip()

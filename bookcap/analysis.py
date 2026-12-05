@@ -292,10 +292,13 @@ def column_blocks(boxes: list, lh: float, H: float = 0.0, texts: list | None = N
         # that starts at the top (going on from the page before): the running text first, the rest at the end
         if left and right:
             tl, tr = min(Y0[i] for i in left), min(Y0[i] for i in right)
-            if tl - tr > 3 * lh and len(left) * 2 <= len(right):
+            # (the running text has lines of its own above the other side's start: not a lone logo)
+            above_l = sum(1 for i in right if Y1[i] <= tl - 0.5 * lh)
+            above_r = sum(1 for i in left if Y1[i] <= tr - 0.5 * lh)
+            if tl - tr > 3 * lh and len(left) * 2 <= len(right) and above_l >= 3:
                 later.append(sorted(left, key=lambda i: (Y0[i], X0[i])))
                 left = []
-            elif tr - tl > 3 * lh and len(right) * 2 <= len(left):
+            elif tr - tl > 3 * lh and len(right) * 2 <= len(left) and above_r >= 3:
                 later.append(sorted(right, key=lambda i: (Y0[i], X0[i])))
                 right = []
         # inside a column, a short narrow caption beside the text it sits in (a portrait's name) comes after
