@@ -108,6 +108,26 @@ class Voting(unittest.TestCase):
         self.assertEqual(ocrvote.reading(joined, 0), "fish swim")
         self.assertEqual(ocrvote.reading(joined, 1), "fish,swim")
 
+    def test_a_slot_that_gains_other_words_is_left_alone(self):
+        # other passes read a longer stretch over the base's one word (a line read out of place)
+        base = page(("the zorb sat", 50))
+        def longer():
+            d = page(("the zorb sat", 50))
+            d["lines"][0]["words"][1] = {"text": "quiet blue orbit", "box": [150, 50, 40, 20]}
+            return d
+        ocrvote.vote_page([base] + [longer() for _ in range(6)], UNKNOWN)
+        self.assertEqual(texts(base), ["the zorb sat"])
+
+    def test_same_characters_split_differently_may_change(self):
+        base = page(("by 1942(21 then", 50))
+        def split():
+            d = page(("by 1942(21 then", 50))
+            ln = d["lines"][0]
+            ln["words"][1:2] = [{"text": "1942", "box": [150, 50, 25, 20]}, {"text": "(21", "box": [178, 50, 12, 20]}]
+            return d
+        ocrvote.vote_page([base] + [split() for _ in range(6)], UNKNOWN)
+        self.assertEqual(texts(base), ["by 1942 (21 then"])
+
     def test_too_few_passes_change_nothing(self):
         base = page(("the zorb", 50))
         ocrvote.vote_page([base, page(("the orbit", 50))], UNKNOWN)
