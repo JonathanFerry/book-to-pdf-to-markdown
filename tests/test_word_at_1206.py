@@ -125,6 +125,22 @@ class WordAt(unittest.TestCase):
         for k in range(3):
             self.assertEqual(got.index(f"cap{k} zorbel 0 plim tarrock wem") - 1, got.index(str(k + 1)), got)
 
+    def test_added_numbers_leave_the_captions_type_alone(self):
+        # a page of few lines: three numbers set large must not become the page's usual type size
+        ocr = {"width": 3400, "height": 2200,
+               "lines": [line(f"cap{c} zorbel plim tarrock", 300 + c * 1100, 700, 950, h=70) for c in range(3)]}
+
+        def caption_sizes(o):
+            ops = pdfbuild.text_layer_ops(o, 600, 400, level=True)[0].split("\n")
+            return [re.search(r"/FBC ([0-9.]+) Tf", r).group(1) for r in ops if "/FBC" in r and "<0063006100700031>" in r]
+        before = caption_sizes(ocr)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", lambda *a: [("2", None, [])]):
+            img = ringed_page(d, CENTRES)
+            for cx, cy in CENTRES:
+                ocrfix.apply_corrections(ocr, img, 7, [{"page": 7, "at": inner(cx, cy), "text": "2"}])
+        self.assertEqual(sum(l["text"] == "2" for l in ocr["lines"]), 3)
+        self.assertEqual(caption_sizes(ocr), before)
+
     def test_valid_corrections_accepts_at(self):
         self.assertTrue(valid_corrections([{"page": 3, "at": [1, 2, 3, 4], "text": "4"}]))
         self.assertFalse(valid_corrections([{"page": 3, "at": [1, 2], "text": "4"}]))

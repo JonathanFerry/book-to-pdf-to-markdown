@@ -127,7 +127,8 @@ def _paragraph_grid(lines: list, med: float) -> dict:
     pitch = gaps[len(gaps) // 2]
     # a taller line that sits at the paragraph's spacing (a first line with a drop cap, whose OCR box
     # reaches into the next line) belongs to the paragraph too, so it gets the same band
-    tall = [l for l in lines if l.get("box") and 1.5 * med < l["box"][3] <= 2.2 * med]
+    # (not a word boxed on its own ink by a correction: a step's number in its ring over a caption)
+    tall = [l for l in lines if l.get("box") and 1.5 * med < l["box"][3] <= 2.2 * med and not l.get("fixed_box")]
     if tall:
         add = [t for t in tall if any(0.75 * pitch <= abs(_text_centre(t) - c) <= 1.35 * pitch for c in centres)]
         if add:
@@ -305,7 +306,9 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
     # level=True (a screen capture: nothing is ever tilted): every line is drawn level, and body lines get
     # the page's typical line height, centred on their own, so selection looks even; headings and other
     # clearly larger or smaller lines keep their own height.
-    heights = sorted(l["box"][3] for l in ocr.get("lines", []) if l.get("box") and l["box"][3] > 0)
+    # (a word boxed on its own ink by a correction, a step's number in its ring, is not the page's type)
+    heights = sorted(l["box"][3] for l in ocr.get("lines", []) if l.get("box") and l["box"][3] > 0
+                     and not l.get("fixed_box"))
     med = heights[len(heights) // 2] if heights else 0
     grid = _paragraph_grid(ocr.get("lines", []), med) if level and med else {}
     items = []
