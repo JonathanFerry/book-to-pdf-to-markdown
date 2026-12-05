@@ -147,6 +147,14 @@ class IndexOneWordLines(unittest.TestCase):
             ocrfix.correct_from_reader_text(ocr, reader, page(d, [(100, 100, 600), (140, 100, 90), (180, 100, 600)]))
         self.assertIn("wombat", " ".join(l["text"] for l in ocr["lines"]))
 
+    def test_ink_mid_page_is_not_a_skipped_word(self):
+        # an ornament centred in the gap, not at the column's edge: nothing is set there
+        with tempfile.TemporaryDirectory() as d:
+            rows = [r for r, (t, _, _) in zip(ink(), ENTRIES) if t != "wombat"] + [(100 + STEP * 6, 500, 60)]
+            ocr = ocr_without({"wombat"})
+            n = ocrfix.fill_gap_lines(ocr, READER, page(d, rows))
+        self.assertEqual(n, 0)
+
     def test_short_fill_needs_both_lines_read_exactly(self):
         # the line above ends in a misread word: one or two reader words between loose anchors could be that
         # word's, so nothing is set

@@ -3440,6 +3440,10 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
                 cols = np.where(region[r0_:r1_ + 1].sum(axis=0) > 0)[0]
                 mid = (y0 + (r0_ + r1_ + 1) / 2) / sy
                 spans.append((float((sx0 + cols[0]) / sx), float(mid - lh / 2), float((sx0 + cols[-1] + 1) / sx)))
+            # each row starts at the column's edge (an entry, a sub-entry's indent), not mid-page: an ornament
+            # centred under a heading ("x NAME x") is not where a skipped word is printed
+            if any(sp[0] > min(ax[0], bx[0]) + 2 * lh for sp in spans):
+                continue
             rows = len(spans)
         else:
             inked = ((g[y0:y1, x0:x1] < 140).sum(axis=1) > 0.02 * (x1 - x0)).sum()
