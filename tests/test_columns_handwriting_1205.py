@@ -293,6 +293,41 @@ class Handwriting(unittest.TestCase):
         self.assertEqual(ocr["lines"][1]["text"], "12. A question here")
 
 
+class RuleDots(unittest.TestCase):
+    def run_on(self, draw, lines):
+        im = Image.new("L", (1200, 800), 255)
+        draw(ImageDraw.Draw(im))
+        ocr = {"width": 1200, "height": 800, "lines": lines}
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "p.png"
+            im.save(f)
+            return ocrfix.drop_rule_dots(ocr, f), ocr
+
+    def dotline(self, text, x, y):
+        return {"text": "\u2022 " + text, "box": [x, y, 500, 40],
+                "words": [{"text": "\u2022", "box": [x, y, 12, 40]}] +
+                         [{"text": t, "box": [x + 40 + 90 * k, y, 80, 40]} for k, t in enumerate(text.split())]}
+
+    def test_dots_of_a_rule_leave_the_text(self):
+        def draw(d):
+            for y in range(100, 700, 12):
+                d.rectangle([300, y, 304, y + 4], fill=0)          # a dotted upright rule
+        lines = [self.dotline("zorbel words here", 296, 200), self.dotline("quindle more words", 296, 400),
+                 {"text": "plain line", "box": [340, 300, 400, 40], "words": [{"text": "plain", "box": [340, 300, 80, 40]}]}]
+        n, ocr = self.run_on(draw, lines)
+        self.assertEqual(n, 2)
+        self.assertEqual(ocr["lines"][0]["text"], "zorbel words here")
+
+    def test_a_list_s_own_bullets_stay(self):
+        def draw(d):
+            for y in (215, 415):
+                d.ellipse([298, y, 308, y + 10], fill=0)            # bullets with blank paper between
+        lines = [self.dotline("zorbel words here", 296, 200), self.dotline("quindle more words", 296, 400)]
+        n, ocr = self.run_on(draw, lines)
+        self.assertEqual(n, 0)
+        self.assertTrue(ocr["lines"][0]["text"].startswith("\u2022"))
+
+
 class PageList(unittest.TestCase):
     def test_parse(self):
         self.assertEqual(parse_pages("198-202,5"), [5, 198, 199, 200, 201, 202])

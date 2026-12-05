@@ -884,6 +884,9 @@ class Pipeline:
         for _ in range(2):
             st["line_starts_attached"] += sum(ocrfix.attach_line_starts(d, self.absp(e.get("ocr_image") or e["image"]))
                                               for e, d in zip(todo, datas))
+        # the dots of a printed upright rule that OCR read as bullets at the start of the lines beside it
+        st["rule_dots_dropped"] = sum(ocrfix.drop_rule_dots(d, self.absp(e.get("ocr_image") or e["image"]))
+                                      for e, d in zip(todo, datas))
         # each line's baseline from its ink: selection is centred on the text, not on OCR's box
         st["baselines_measured"] = sum(ocrfix.measure_baselines(d, self.absp(e.get("ocr_image") or e["image"]))
                                        for e, d in zip(todo, datas))

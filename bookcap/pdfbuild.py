@@ -238,16 +238,15 @@ def alphabet_bar(text: str) -> bool:
 SPACE_MIN = 0.12    # the narrowest space between two words of a line, in font sizes (pdftotext breaks words at 0.1)
 
 
-def column_order_blocks(flat: list[dict], med: float, H: float) -> list[list[dict]]:
+def column_order_blocks(flat: list[dict], med: float, H: float, rules: list | None = None) -> list[list[dict]]:
     """The text layer's level lines grouped into the page's columns, in reading order (see
     analysis.column_blocks); one group holding every line when the page isn't set in columns."""
     from .analysis import column_blocks, rule_marks, text_box
-    boxes = []
-    for it in flat:
-        x0, _, w, _ = text_box(it["line"])
-        boxes.append([x0, it["top"], w, it["hgt"]])
+    # the lines as OCR found them (not as evened out for selection): the same layout the analysis sees,
+    # with a title's large type still large
+    boxes = [text_box(it["line"]) for it in flat]
     blocks = column_blocks(boxes, med, H, texts=[it["line"].get("text") or "" for it in flat],
-                           rules=rule_marks([it["line"] for it in flat], med))
+                           rules=list(rules or []) + rule_marks([it["line"] for it in flat], med))
     if not blocks:
         return [flat]
     return [[flat[i] for i in blk] for blk in blocks]
@@ -328,7 +327,7 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
         # speaker's label after its line), PDFKit measured the line from the wrong end
         # a page set in columns (two columns of text, step captions side by side) is read column by column:
         # each column's lines form their rows on their own, or a reader runs the columns' lines together
-        blocks = column_order_blocks(flat, med, H)
+        blocks = column_order_blocks(flat, med, H, [r["x"] for r in ocr.get("rules", [])])
         rank = {}
         for b, members in enumerate(blocks):
             rows: list[list] = []
