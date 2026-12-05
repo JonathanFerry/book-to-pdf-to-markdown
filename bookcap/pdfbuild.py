@@ -241,9 +241,13 @@ SPACE_MIN = 0.12    # the narrowest space between two words of a line, in font s
 def column_order_blocks(flat: list[dict], med: float, H: float) -> list[list[dict]]:
     """The text layer's level lines grouped into the page's columns, in reading order (see
     analysis.column_blocks); one group holding every line when the page isn't set in columns."""
-    from .analysis import column_blocks
-    blocks = column_blocks([[it["left"], it["top"], it["right"] - it["left"], it["hgt"]] for it in flat], med, H,
-                           texts=[it["line"].get("text") or "" for it in flat])
+    from .analysis import column_blocks, rule_marks, text_box
+    boxes = []
+    for it in flat:
+        x0, _, w, _ = text_box(it["line"])
+        boxes.append([x0, it["top"], w, it["hgt"]])
+    blocks = column_blocks(boxes, med, H, texts=[it["line"].get("text") or "" for it in flat],
+                           rules=rule_marks([it["line"] for it in flat], med))
     if not blocks:
         return [flat]
     return [[flat[i] for i in blk] for blk in blocks]
