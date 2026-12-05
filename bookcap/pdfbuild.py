@@ -254,7 +254,38 @@ def column_order_blocks(flat: list[dict], med: float, H: float, rules: list | No
                            rules=list(rules or []) + rule_marks([it["line"] for it in flat], med))
     if not blocks:
         return [flat]
-    return [[flat[i] for i in blk] for blk in blocks]
+    return _steps_before_captions([[flat[i] for i in blk] for blk in blocks], med)
+
+
+def _steps_before_captions(blocks: list[list[dict]], med: float) -> list[list[dict]]:
+    """A step's number set large in its ring over a photo, with the caption under the photo: read right
+    before that caption (the first block below it that it stands over), not with the other steps' numbers
+    in a row of their own above the photos."""
+    from .analysis import text_box
+    box = lambda it: text_box(it["line"])
+    is_num = lambda it: bool(re.fullmatch(r"\d{1,2}", (it["line"].get("text") or "").strip())) and box(it)[3] >= 1.4 * med
+    out = [list(b) for b in blocks]
+    for b in list(out):
+        for it in [i for i in b if is_num(i)]:
+            x, y, w, h = box(it)
+            cx = x + w / 2.0
+            best = None
+            for tb in out:
+                text = [i for i in tb if not is_num(i)]
+                if not text:
+                    continue
+                top = min(box(i)[1] for i in text)
+                left = min(box(i)[0] for i in text)
+                right = max(box(i)[0] + box(i)[2] for i in text)
+                if top < y or not (left - med <= cx <= right + med):
+                    continue
+                if best is None or top < best[0]:
+                    best = (top, tb)
+            if best is None or best[1] is b:
+                continue
+            b.remove(it)
+            best[1].insert(0, it)
+    return [b for b in out if b]
 
 
 def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FBC", level: bool = False) -> tuple[str, int]:
