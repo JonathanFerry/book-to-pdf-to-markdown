@@ -130,5 +130,50 @@ class RestoreTest(unittest.TestCase):
             self.assertEqual(ocrfix.restore_quote_punctuation(ocr, f), 0)
 
 
+class PrecisionTest(unittest.TestCase):
+    """Audit 12-05: three wrong-change patterns of the first version."""
+
+    def test_opening_quote_of_the_next_word_is_not_a_closing_quote(self):
+        # P1: "Lincoln, “he": a garbled run stood for the opening quote; no closing quote to add
+        with tempfile.TemporaryDirectory() as d:
+            printed = "Lincoln, \u201che"
+            g, _, base, xh = _render(printed)
+            font = _font(SIZE)
+            w1 = font.getbbox("Lincoln", anchor="ls")
+            w2x = X + font.getlength("Lincoln, \u201c")       # OCR's next word starts after the quote
+            w2 = font.getbbox("he", anchor="ls")
+            f = Path(d, "p.png")
+            Image.fromarray(g).save(f)
+            words = [{"text": "Lincoln", "box": [X + w1[0], BASE + w1[1], w1[2] - w1[0], w1[3] - w1[1]]},
+                     {"text": "he", "box": [w2x + w2[0], BASE + w2[1], w2[2] - w2[0], w2[3] - w2[1]]}]
+            line = {"text": "Lincoln he", "text_raw": "Lincoln\u1ea0\u1ea1 he", "words": words, "baseline": base,
+                    "x_height": xh, "box": words[0]["box"],
+                    "repairs": [{"kind": "garbled_quote", "from": "\u1ea0\u1ea1", "to": ""}]}
+            ocr = {"width": g.shape[1], "height": g.shape[0], "lines": [line]}
+            self.assertEqual(ocrfix.restore_quote_punctuation(ocr, f), 0)
+            self.assertEqual(ocr["lines"][0]["text"], "Lincoln he")
+
+    def test_question_mark_before_a_comma_is_kept(self):
+        # P2: "You?,”" (an endnote title): the ink's last mark is the comma; OCR's ? stays
+        with tempfile.TemporaryDirectory() as d:
+            ocr, f = _page(d, "You?,\u201d", 'You?"')
+            self.assertEqual(ocrfix.restore_quote_punctuation(ocr, f), 0)
+            self.assertEqual(ocr["lines"][0]["text"], 'You?"')
+
+    def test_period_is_never_made_a_question_mark(self):
+        # P3: OCR's "." is kept even where the ink reading says "?"
+        with tempfile.TemporaryDirectory() as d:
+            ocr, f = _page(d, "pebble?\u201d", 'pebble."')
+            self.assertEqual(ocrfix.restore_quote_punctuation(ocr, f), 0)
+            self.assertEqual(ocr["lines"][0]["text"], 'pebble."')
+
+    def test_quote_read_as_question_mark_after_a_comma(self):
+        # "that,?" where the ? was the closing quote: the comma stays, the quote comes back
+        with tempfile.TemporaryDirectory() as d:
+            ocr, f = _page(d, "lantern,\u201d", "lantern,?")
+            self.assertEqual(ocrfix.restore_quote_punctuation(ocr, f), 1)
+            self.assertEqual(ocr["lines"][0]["text"], 'lantern,"')
+
+
 if __name__ == "__main__":
     unittest.main()
