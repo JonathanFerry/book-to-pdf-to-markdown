@@ -155,6 +155,32 @@ class IndexOneWordLines(unittest.TestCase):
             n = ocrfix.fill_gap_lines(ocr, READER, page(d, rows))
         self.assertEqual(n, 0)
 
+    def test_first_and_last_entries_ocr_skipped_are_set_at_the_page_edges(self):
+        with tempfile.TemporaryDirectory() as d:
+            ocr = ocr_without({"Alder Vanta", "Dunlin Moss"})
+            n = ocrfix.fill_gap_lines(ocr, READER, page(d, ink()))
+        texts = [l["text"] for l in sorted(ocr["lines"], key=lambda l: l["box"][1])]
+        self.assertEqual(texts[0], "Alder Vanta")
+        self.assertEqual(texts[-1], "Dunlin Moss")
+        self.assertAlmostEqual(sorted(ocr["lines"], key=lambda l: l["box"][1])[-1]["box"][1], 100 + STEP * 10, delta=2)
+
+    def test_no_ink_below_the_last_line_no_edge_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            ocr = ocr_without({"Dunlin Moss"})
+            n = ocrfix.fill_gap_lines(ocr, READER, page(d, ink()[:-1]))
+        self.assertEqual(n, 0)
+        self.assertNotIn("Dunlin Moss", [l["text"] for l in ocr["lines"]])
+
+    def test_short_heading_over_an_indented_entry_is_one_column(self):
+        # a one-word heading barely overlapping the indented entry below it is still the same column
+        with tempfile.TemporaryDirectory() as d:
+            ocr = ocr_without({"ombril and"})
+            for l in ocr["lines"]:
+                if l["text"] == "Alder Vanta":
+                    l["box"][2] = 40
+            n = ocrfix.fill_gap_lines(ocr, READER, page(d, ink()))
+        self.assertEqual(n, 1)
+
     def test_short_fill_needs_both_lines_read_exactly(self):
         # the line above ends in a misread word: one or two reader words between loose anchors could be that
         # word's, so nothing is set
