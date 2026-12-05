@@ -313,7 +313,8 @@ def _rows_order(lines: list[dict], idx: list[int]) -> list[int]:
     return [i for r in rows for i in sorted(r, key=lambda j: _box(lines[j])[0])]
 
 
-def reading_order(lines: list[dict], W: float, H: float, roles: dict[int, str]) -> tuple[list[int], int]:
+def reading_order(lines: list[dict], W: float, H: float, roles: dict[int, str],
+                  rules: list | None = None) -> tuple[list[int], int]:
     """Order lines top-to-bottom, splitting the page into a header band, column
     sections and a footer band. Two columns are recognised when a vertical gutter
     near the centre is crossed by no body line and both sides hold text."""
@@ -330,7 +331,7 @@ def reading_order(lines: list[dict], W: float, H: float, roles: dict[int, str]) 
     if len(body) >= 6 and hs:
         blocks = column_blocks([text_box(lines[i]) for i in body], hs[len(hs) // 2],
                                texts=[lines[i].get("text") or "" for i in body],
-                               rules=rule_marks([lines[i] for i in body], hs[len(hs) // 2]))
+                               rules=list(rules or []) + rule_marks([lines[i] for i in body], hs[len(hs) // 2]))
         if blocks:
             body_order = [i for blk in blocks for i in _rows_order(lines, [body[k] for k in blk])]
             return sorted(head, key=lambda i: (top(i), _box(lines[i])[0])) + body_order + sorted(foot, key=top), 2
@@ -517,7 +518,7 @@ def analyze_page(page: int, ocr: dict, image: Path | None = None, crop=None,
     lines = ocr.get("lines", [])
     W, H = float(ocr.get("width", 1)), float(ocr.get("height", 1))
     roles, printed, headings, cands = classify_roles_ex(lines, W, H)
-    order, columns = reading_order(lines, W, H, roles)
+    order, columns = reading_order(lines, W, H, roles, [r["x"] for r in ocr.get("rules", [])])
     confs = [float(l.get("confidence", 1.0)) for l in lines if l.get("text", "").strip()]
     chars = sum(len(l.get("text", "")) for l in lines)
     mean_conf = float(np.mean(confs)) if confs else 0.0

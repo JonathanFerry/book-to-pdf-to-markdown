@@ -1182,6 +1182,66 @@ def reread_marked_lines(ocr: dict, image_path) -> int:
     return n
 
 
+def drop_rule_dots(ocr: dict, image_path) -> int:
+    """Dots of a printed upright rule (a dotted line between columns or beside a caption) that OCR read as
+    a bullet at the start of the lines beside it ("\u2022 the non-firing hand"): marks one above another
+    at one x where the image has dots all the way down between them (no blank run as tall as half a line,
+    as a list's bullets have between items; a single mark needs the dots to run on a line and a half
+    above or below it) leave the text. Returns how many."""
+    import numpy as np
+    from PIL import Image
+    dot = re.compile(r"^[\u2022\u00b7\u2219\u25cf.]$")
+    lines = [l for l in ocr.get("lines", []) if l.get("box") and len(l.get("words") or []) >= 2
+             and dot.match((l["words"][0].get("text") or "").strip()) and l["words"][0].get("box")]
+    if len(lines) < 2:
+        return 0
+    hs = sorted(l["box"][3] for l in ocr.get("lines", []) if l.get("box"))
+    med = hs[len(hs) // 2]
+    with Image.open(image_path) as im:
+        g = np.asarray(im.convert("L"))
+    sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
+    sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
+    cx = lambda l: l["words"][0]["box"][0] + l["words"][0]["box"][2] / 2.0
+    n = 0
+    done: set = set()
+    for l in sorted(lines, key=cx):
+        if id(l) in done:
+            continue
+        grp = [m for m in lines if abs(cx(m) - cx(l)) <= 0.3 * med and id(m) not in done]
+        x = float(np.median([cx(m) for m in grp]))
+        y0 = min(m["box"][1] for m in grp)
+        y1 = max(m["box"][1] + m["box"][3] for m in grp)
+        a, b = max(0, int((x - 0.15 * med) * sx)), min(g.shape[1], int((x + 0.15 * med) * sx) + 1)
+
+        def dotted(t0, t1) -> bool:
+            win = g[max(0, int(t0 * sy)):int(t1 * sy), a:b]
+            if not win.size or float(np.median(win)) < 200:
+                return False                            # not on paper (a slide, a photograph)
+            band = (win < 160).any(axis=1)
+            if band.mean() > 0.75:
+                return False                            # a solid line or a letter's stroke, not dots
+            run = longest = 0
+            for v in band:
+                run = 0 if v else run + 1
+                longest = max(longest, run)
+            return bool(band.any()) and longest / sy < 0.5 * med   # blank paper between: a list's bullets
+        # one mark alone: the rule must run on above or below it for a line and a half
+        spans = [(y0, y1)] if len(grp) >= 2 else [(y0 - 1.5 * med, y1), (y0, y1 + 1.5 * med)]
+        if not any(dotted(t0, t1) for t0, t1 in spans):
+            continue
+        # the rule stays known to the page's layout (its dots no longer mark the gutter in the text)
+        ocr.setdefault("rules", []).append({"x": round(x, 1), "y0": round(y0, 1), "y1": round(y1, 1)})
+        for m in grp:
+            done.add(id(m))
+            m["words"] = m["words"][1:]
+            m["text"] = " ".join(w["text"] for w in m["words"])
+            x0 = min(w["box"][0] for w in m["words"]); x1 = max(w["box"][0] + w["box"][2] for w in m["words"])
+            m["box"] = [x0, m["box"][1], x1 - x0, m["box"][3]]
+            m["rule_dot_dropped"] = True
+            n += 1
+    return n
+
+
 def reread_clipped_starts(ocr: dict, image_path) -> int:
     """A line whose first letters OCR left off ("inted so that" for "pointed so that", "eep in mind"): Vision
     sometimes places a line on a coarse grid that starts a letter or two inside the line, and reads only
