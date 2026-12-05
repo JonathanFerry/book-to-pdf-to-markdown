@@ -98,7 +98,7 @@ def column_blocks(boxes: list, lh: float, H: float = 0.0, texts: list | None = N
     twelve may span it: a title across both columns), with at least three lines on each side, side by
     side over at least two lines of height, and the lines on each side mostly at least four line heights
     long (so a list's numbers, a speaker's labels or a contents page's page numbers are not a column)
-    and, given the lines' `texts`, running text: at least three lines in ten on each side starting with a
+    and, given the lines' `texts`, running text: at least three in ten of the lines with letters on each side starting with a
     small letter (a contents page's titles beside their chapter labels, or a table's rows, read across).
     Each side is split again (several step captions side by side). Returns None when the page has no
     such gutter: its lines keep the order they had."""
@@ -111,6 +111,12 @@ def column_blocks(boxes: list, lh: float, H: float = 0.0, texts: list | None = N
     Y1 = np.array([float(b[1]) + float(b[3]) if b else 0.0 for b in boxes])
     first = [re.search(r"[^\W\d_]", t or "") for t in (texts or [])]
     LOW = np.array([bool(m and m.group(0).islower()) for m in first]) if texts is not None else None
+    LET = np.array([bool(m) for m in first]) if texts is not None else None
+
+    def running(sel) -> bool:
+        """At least three lines in ten of those with letters start with a small letter."""
+        n = int(LET[sel].sum())
+        return n > 0 and LOW[sel].sum() >= 0.3 * n
 
     def gutter(sub: list[int]):
         if len(sub) < 6:
@@ -132,13 +138,14 @@ def column_blocks(boxes: list, lh: float, H: float = 0.0, texts: list | None = N
                 continue
             if np.median(x1[left] - x0[left]) < 4 * lh or np.median(x1[right] - x0[right]) < 4 * lh:
                 continue
-            if LOW is not None and (LOW[s][left].mean() < 0.3 or LOW[s][right].mean() < 0.3):
+            if LOW is not None and not (running(s[left]) and running(s[right])):
                 continue
             ly0, ly1 = Y0[s][left].min(), Y1[s][left].max()
             ry0, ry1 = Y0[s][right].min(), Y1[s][right].max()
             if min(ly1, ry1) - max(ly0, ry0) < 2 * lh:
                 continue
-            key = (int(cross.sum()), -gap, -min(left.sum(), right.sum()))
+            # the most even split first (two columns before the narrow ones inside them), then the widest gap
+            key = (int(cross.sum()), -min(left.sum(), right.sum()), -gap)
             if best is None or key < best[0]:
                 best = (key, [int(i) for i in s[left]], [int(i) for i in s[right]], [int(i) for i in s[cross]])
         return best
@@ -162,10 +169,12 @@ def column_blocks(boxes: list, lh: float, H: float = 0.0, texts: list | None = N
             return [sorted(sub, key=lambda i: (Y0[i], X0[i]))]
         _, left, right, span = found
         # a table: rows of cells on both sides, each row set apart by blank space across the page; read
-        # row by row, each row's cells left then right (prose columns rarely break together three times)
+        # row by row, each row's cells left then right
         rows = bands(sub)
         L, R = set(left), set(right)
-        if sum(1 for r in rows if L & set(r) and R & set(r)) >= 3:
+        both = sum(1 for r in rows if L & set(r) and R & set(r))
+        # every break on either side shared by the other (two columns of text break together only now and then)
+        if both >= 3 and both >= 0.8 * max(len(bands(left)), len(bands(right))):
             out: list[list[int]] = []
             for r in rows:
                 out += sections([i for i in r if i in L], [i for i in r if i in R], [i for i in r if i not in L and i not in R],
