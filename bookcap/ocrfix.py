@@ -3078,6 +3078,12 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
                 if 0 < a0 < len(body) and re.search(r"[^\W_]", t):
                     new[a0 - 1] = new[a0 - 1] + " " + t
                     did = True
+                elif a0 == len(body) and words_to == n and re.fullmatch(r"[’”]+(?: [’”]+)*", t) \
+                        and not (li + 1 < len(lines) and lines[li + 1]["words"][0].get("text", "")[:1] in "’”\"'"):
+                    # the outer quote of a nested close ('end.’ ”', a no-break space between): a token of
+                    # its own in the reader's text, it closes this line, never opens the next
+                    new[a0 - 1] = new[a0 - 1] + " " + t
+                    did = True
                 continue
             seg_a, seg_b = body[a0:a1], span[b0:b1]
             # (at the line's ends, no more words than OCR read there, unless the line on that side ends or
