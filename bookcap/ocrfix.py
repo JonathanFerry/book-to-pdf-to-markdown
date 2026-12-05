@@ -1240,7 +1240,11 @@ def reread_clipped_starts(ocr: dict, image_path) -> int:
                 else:
                     blank += 1
                 c -= 1
-            if start is None or (len(ink) - start) / sx < 0.25 * hm:
+            # a word that isn't one ("mportance") may have lost a single thin letter; a real word ("corporate"
+            # of "incorporate") needs a little more ink before it to be worth reading again
+            fw = core(first["text"])
+            least = 0.08 if not known_word(fw) else 0.1
+            if start is None or (len(ink) - start) / sx < least * hm:
                 continue
             # the ink must touch the word: its nearest column within a letter gap of the word's edge
             near = np.nonzero(ink)[0]
@@ -1269,6 +1273,20 @@ def reread_clipped_starts(ocr: dict, image_path) -> int:
             # second after one word OCR left off whole
             j = next((j for j, t in enumerate(tok[:2]) if old and core(t).lower().endswith(old.lower())), None)
             if j is None:
+                # the first letter half outside the box and misread ("lake" for "Take", "lou" for "You"):
+                # the reading has the same word but for its first letter, and that word is a real one
+                t0 = core(tok[0]) if tok else ""
+                if (old and len(t0) == len(old) >= 2 and t0[1:].lower() == old[1:].lower() and t0[0] != old[0]
+                        and t0.isalpha() and known(t0) and first["text"].startswith(old[0])
+                        and not old.isupper()                # an acronym or a logo's letters: leave them
+                        and (not known_word(old) or (old[0].islower() and t0[0].isupper()))):
+                    fb = first["box"]
+                    first["text"] = t0[0] + first["text"][1:]
+                    first["box"] = [min(ix, fb[0]), fb[1], fb[0] + fb[2] - min(ix, fb[0]), fb[3]]
+                    l["text"] = t0[0] + (l.get("text") or "")[1:]
+                    l["box"] = [min(x, ix), y, x + w - min(x, ix), h]
+                    l["start_reread"] = t0[0] + "/" + old[0]
+                    n += 1
                 continue
             new = core(tok[j])
             prefix = new[:len(new) - len(old)]
