@@ -235,7 +235,7 @@ def _ink_components(ink) -> list[list[int]]:
     return out
 
 
-def quote_tail_from_ink(gray, base: float, xh: float):
+def quote_tail_from_ink(gray, base: float, xh: float, tight: bool = False):
     """The end of a word: (mark before the closing quote, number of quote marks), read from a grayscale
     crop whose baseline is at row `base` (x-height `xh` px). The mark is "." "," "!" "?" "—" or ""
     (a letter). None when there is no closing quote or the shapes don't settle it."""
@@ -268,6 +268,10 @@ def quote_tail_from_ink(gray, base: float, xh: float):
             comps.sort(key=lambda k: k[3])
     nq = len(popped)
     if not nq or not comps:
+        return None
+    # a closing quote sits against the mark or letter before it; one a word space away opens the next
+    # word ("Lincoln, “he"): there is no closing quote here
+    if tight and min(k[2] for k in popped) - max(k[3] for k in comps) > 0.5 * xh:
         return None
     groups: list[list] = []                       # glyphs: components stacked over each other (! ? i)
     for c in sorted(comps, key=lambda k: k[2]):
@@ -342,12 +346,17 @@ def restore_quote_punctuation(ocr: dict, image_path) -> int:
             crop = g[max(0, int(y0 * sy)):int(y1 * sy), max(0, int(x0 * sx)):int(x1 * sx)]
             if crop.size == 0 or crop.shape[1] < 3:
                 continue
-            r = quote_tail_from_ink(crop, (base - max(0.0, y0)) * sy, xh * sy)
+            # (no quote OCR read: the one in the ink must sit against the word, not open the next one)
+            r = quote_tail_from_ink(crop, (base - max(0.0, y0)) * sy, xh * sy, tight=not oq)
             if r is None:
                 continue
             p_, nq = r
             if (not p_ and op) or (op and op[-1] == p_):
                 continue                         # never delete punctuation OCR read; agreed: leave it
+            if op and not ((op[-1] in "?!," and p_ == ".")                       # "?'" / ",\"" for ".'"
+                           or (len(op) >= 2 and op[-1] in "?!" and op[-2] == p_)    # "that,?": the ? was the quote
+                           or (op in ("?", "!") and p_ in ("?", "!"))):             # "?!"
+                continue                         # never a "." made a "?", nor a "?" a "," ("You?," titles)
             if not oq and not gw and not (set(op) & set("?!") and p_ != op[-1:]):
                 continue                         # a quote is added only where OCR's reading was garbled
             qs = oq or {1: "'", 2: '"', 3: "'\""}.get(nq)
