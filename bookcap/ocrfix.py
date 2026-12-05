@@ -2938,6 +2938,13 @@ def correct_from_reader_text(ocr: dict, page_text, image_path=None) -> list[dict
         x0_, x1_ = int(min(ax_[0], bx_[0]) * sx_), int(max(ax_[0] + ax_[2], bx_[0] + bx_[2]) * sx_)
         if x1_ - x0_ < 2:
             return False
+        for o_ in ocr.get("lines", []):
+            ob = o_.get("box")
+            if o_ is a or o_ is b or not ob:
+                continue
+            if ob[1] < bx_[1] and ob[1] + ob[3] > ax_[1] + ax_[3] \
+                    and ob[0] < max(ax_[0] + ax_[2], bx_[0] + bx_[2]) and ob[0] + ob[2] > min(ax_[0], bx_[0]) - lh_:
+                return False              # (another line reaches into the room: a drop cap beside the two)
         inked_ = ((gray[y0_:y1_, x0_:x1_] < 140).sum(axis=1) > 0.02 * (x1_ - x0_)).sum()
         return inked_ >= 0.4 * lh_ * sy_
 

@@ -136,6 +136,17 @@ class IndexOneWordLines(unittest.TestCase):
                                                                   (340, 100, 600)]))
         self.assertTrue(ocr["lines"][1]["text"].startswith("I remember"))
 
+    def test_a_word_beside_a_drop_cap_still_goes_onto_its_line(self):
+        # a paragraph's one-word second line beside a drop cap OCR read as a line of its own reaching into
+        # the room: not a line fill_gap_lines can set, so the word stays beside its neighbour
+        lines = [line("Alder Vanta ombril quill", 100, w=600), line("tessil from yarrow plinth", 180, w=600),
+                 {"text": "Q", "box": [40, 100, 50, 100], "words": [{"text": "Q", "box": [40, 100, 50, 100]}]}]
+        ocr = {"width": 900, "height": 900, "lines": lines}
+        reader = ["Alder Vanta ombril quill wombat tessil from yarrow plinth"]
+        with tempfile.TemporaryDirectory() as d:
+            ocrfix.correct_from_reader_text(ocr, reader, page(d, [(100, 100, 600), (140, 100, 90), (180, 100, 600)]))
+        self.assertIn("wombat", " ".join(l["text"] for l in ocr["lines"]))
+
     def test_short_fill_needs_both_lines_read_exactly(self):
         # the line above ends in a misread word: one or two reader words between loose anchors could be that
         # word's, so nothing is set
