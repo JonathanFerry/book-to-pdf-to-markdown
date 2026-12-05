@@ -293,8 +293,10 @@ def column_blocks(boxes: list, lh: float, H: float = 0.0, texts: list | None = N
         if left and right:
             tl, tr = min(Y0[i] for i in left), min(Y0[i] for i in right)
             # (the running text has lines of its own above the other side's start: not a lone logo)
-            above_l = sum(1 for i in right if Y1[i] <= tl - 0.5 * lh)
-            above_r = sum(1 for i in left if Y1[i] <= tr - 0.5 * lh)
+            # (lines clear of the other side's width: a title centred across both doesn't count)
+            lx1, rx0 = max(X1[i] for i in left), min(X0[i] for i in right)
+            above_l = sum(1 for i in right if Y1[i] <= tl - 0.5 * lh and X0[i] >= lx1 - 0.5 * lh)
+            above_r = sum(1 for i in left if Y1[i] <= tr - 0.5 * lh and X1[i] <= rx0 + 0.5 * lh)
             if tl - tr > 3 * lh and len(left) * 2 <= len(right) and above_l >= 3:
                 later.append(sorted(left, key=lambda i: (Y0[i], X0[i])))
                 left = []
