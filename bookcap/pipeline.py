@@ -954,6 +954,14 @@ class Pipeline:
                     sus.append({**c, "page": e["index"]})
             st["suspects_reread"] = len(sus)
             st["suspect_samples"] = sus[:80]
+        if opts.get("ocr_corrections"):
+            fixed = []
+            for e, data in zip(todo, datas):
+                fixed += ocrfix.apply_corrections(data, self.absp(e.get("ocr_image") or e["image"]), e["index"],
+                                                  opts["ocr_corrections"])
+            st["corrections_applied"] = fixed
+        if opts.get("labels_last"):
+            st["labels_marked"] = sum(ocrfix.mark_labels(d) for d in datas)
         # last, each word's box snapped to its own ink, so a selection takes whole words and no more
         st["word_boxes_fitted"] = sum(ocrfix.fit_word_boxes(data, self.absp(e.get("ocr_image") or e["image"]))
                                       for e, data in zip(todo, datas) if e.get("image") or e.get("ocr_image"))

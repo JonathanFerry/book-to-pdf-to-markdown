@@ -169,6 +169,28 @@ def cmd_redo(cfg, a):
                 opts["reread_suspects"] = True
                 opts["reread_words"] = words
             b.save()
+        if getattr(a, "labels_last", None) is not None:
+            opts = b.m.setdefault("options", {})
+            if a.labels_last == "on":
+                opts["labels_last"] = True
+            else:
+                opts.pop("labels_last", None)
+            b.save()
+        if getattr(a, "ocr_corrections", None) is not None:
+            opts = b.m.setdefault("options", {})
+            if a.ocr_corrections in ("", "off"):
+                opts.pop("ocr_corrections", None)
+            else:
+                try:
+                    corr = json.loads(Path(a.ocr_corrections).read_text())
+                except (OSError, ValueError) as ex:
+                    raise BookcapError(f"--ocr-corrections wants a JSON list file ({ex})")
+                if not isinstance(corr, list) or not all(isinstance(c, dict) and "page" in c and
+                                                         ("find" in c and "replace" in c or "below" in c and "text" in c)
+                                                         for c in corr):
+                    raise BookcapError("--ocr-corrections: each entry needs page and find/replace or below/text")
+                opts["ocr_corrections"] = corr
+            b.save()
         if getattr(a, "handwriting_pages", None) is not None:
             b.m.setdefault("options", {})["handwriting_pages"] = parse_pages(a.handwriting_pages)
             b.save()
@@ -518,7 +540,7 @@ def main(argv=None) -> int:
     for name, fn, h in (("run", cmd_run, "process a book (resumes automatically)"), ("resume", cmd_resume, "resume a PAUSED/FAILED book after fixing the cause")):
         s = sub.add_parser(name, help=h); s.add_argument("book"); s.add_argument("--until", default="SUMMARY_PENDING", choices=["PDF_READY", "SUMMARY_PENDING"]); s.set_defaults(fn=fn)
     s = sub.add_parser("redo", help="re-run a stage and those after it (never re-captures)")
-    s.add_argument("book"); s.add_argument("--stage", required=True, choices=[x for x in STAGES if x != "summary"]); s.add_argument("--until", default="SUMMARY_PENDING"); s.add_argument("--clean-scan", action="store_true", help="a rescanned scanned book: clean its pages (use with --stage acquire)"); s.add_argument("--swap-pages", action="append", metavar="A,B", help="a rescanned PDF whose pages A and B are in the wrong order: swap them (use with --stage acquire; repeatable)"); s.add_argument("--ocr-passes", type=int, metavar="N", help="an old scan OCR misreads: read each page N more times from varied images and vote word by word (0 turns it off; use with --stage ocr)"); s.add_argument("--reread-suspects", metavar="WORDS", help="a scan OCR misreads the same way often: read its suspect words again from the ink at three sizes (WORDS: extra words seen misread, comma-separated, may be empty; 'off' turns it off; use with --stage ocr)"); s.add_argument("--handwriting-pages", metavar="PAGES", help="pages carrying a reader's handwriting (e.g. 198-202): kept on the page images, left out of the text layer (use with --stage ocr; \"\" clears)"); s.set_defaults(fn=cmd_redo)
+    s.add_argument("book"); s.add_argument("--stage", required=True, choices=[x for x in STAGES if x != "summary"]); s.add_argument("--until", default="SUMMARY_PENDING"); s.add_argument("--clean-scan", action="store_true", help="a rescanned scanned book: clean its pages (use with --stage acquire)"); s.add_argument("--swap-pages", action="append", metavar="A,B", help="a rescanned PDF whose pages A and B are in the wrong order: swap them (use with --stage acquire; repeatable)"); s.add_argument("--ocr-passes", type=int, metavar="N", help="an old scan OCR misreads: read each page N more times from varied images and vote word by word (0 turns it off; use with --stage ocr)"); s.add_argument("--reread-suspects", metavar="WORDS", help="a scan OCR misreads the same way often: read its suspect words again from the ink at three sizes (WORDS: extra words seen misread, comma-separated, may be empty; 'off' turns it off; use with --stage ocr)"); s.add_argument("--labels-last", choices=["on", "off"], help="a book with picture labels beside its text (parts of a drawing): read them at the end of their page (use with --stage ocr)"); s.add_argument("--ocr-corrections", metavar="FILE", help="a JSON list of this book's corrections checked against the page images: {page, find, replace} or {page, below, text} ('off' clears; use with --stage ocr)"); s.add_argument("--handwriting-pages", metavar="PAGES", help="pages carrying a reader's handwriting (e.g. 198-202): kept on the page images, left out of the text layer (use with --stage ocr; \"\" clears)"); s.set_defaults(fn=cmd_redo)
     s = sub.add_parser("regress", help="rebuild the reviewed books from saved screens and compare with the answer key"); s.add_argument("--update", action="store_true", help="save the current results as the answer key"); s.add_argument("--set", nargs="+", help="choose the regression books (ids or titles)"); s.set_defaults(fn=cmd_regress)
     s = sub.add_parser("books-queue", help="capture several Apple Books titles from a queue file, one after another"); s.add_argument("queue"); s.set_defaults(fn=cmd_books_queue)
     s = sub.add_parser("rebuild-pages", help="re-derive a captured book's page images from its saved screens (no reader app)"); s.add_argument("book"); s.add_argument("--until", default="SUMMARY_PENDING"); s.set_defaults(fn=cmd_rebuild_pages)
