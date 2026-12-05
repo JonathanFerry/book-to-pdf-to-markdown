@@ -92,6 +92,34 @@ def _iou(a, b) -> float:
     return inter / union if union > 0 else 0.0
 
 
+def extractor_only(name: str, low: list, expected: list[str], extractors: dict[str, list[str]]) -> list:
+    """The pages of `low` (1-based page first) where `name` is short of letters that every other extractor
+    (at least two) finds in full: that extractor's reading (pdftotext on a facsimile printed sideways), not
+    text missing from the layer."""
+    others = [o for o in extractors if o != name]
+    if len(others) < 2:
+        return []
+    return [x for x in low if all(
+        content_overlap(expected[x[0] - 1], extractors[o][x[0] - 1] if x[0] - 1 < len(extractors[o]) else "") >= 0.99
+        for o in others)]
+
+
+def misplaced_pages(expected: list[str], got: list[str]) -> list[int]:
+    """1-based pages whose extracted text matches a neighbour's OCR better than its own. A page that holds
+    every letter of its own OCR is in place, only read in another order (a facsimile retyped next door)."""
+    misplaced = []
+    for i in range(len(expected)):
+        if len(letters(expected[i])) < 60 or i >= len(got):
+            continue
+        if content_overlap(expected[i], got[i]) >= 0.99:
+            continue
+        own = similarity(expected[i], got[i])
+        for j in (i - 1, i + 1):
+            if 0 <= j < len(expected) and len(letters(expected[j])) >= 60 and similarity(expected[j], got[i]) > own + 0.05:
+                misplaced.append(i + 1)
+    return misplaced
+
+
 def verify_pdf(pdf: Path, pages: list[dict], title: str, author: str, *, sample: int = 6,
                min_similarity: float = 0.97, full_visual: bool = False, seed: int = 1) -> dict:
     """pages: the same list given to build_searchable_pdf ({"image","ocr","dpi"}).
@@ -128,6 +156,7 @@ def verify_pdf(pdf: Path, pages: list[dict], title: str, author: str, *, sample:
         problems.append(f"PDFKit could not open the PDF: {e}")
         kit = None
     per_page = []
+    lows: dict[str, list] = {}
     for name, got in extractors.items():
         low = []
         reordered = []
@@ -150,19 +179,18 @@ def verify_pdf(pdf: Path, pages: list[dict], title: str, author: str, *, sample:
                                    "mean": round(float(np.mean(sims)), 4) if sims else None,
                                    "pages_below": low[:20], "n_below": len(low),
                                    "pages_order_only": reordered[:20]}
+        per_page.append(sims)
+        lows[name] = low
+    # One extractor short of letters that the other two find in full: that extractor's reading (pdftotext
+    # on a facsimile printed sideways), not text missing from the layer. Reported, not failed.
+    for name, low in lows.items():
+        alone = extractor_only(name, low, expected, extractors)
+        checks[f"text_{name}"]["pages_extractor_only"] = alone[:20]
+        low = [x for x in low if x not in alone]
         if low:
             problems.append(f"{name}: {len(low)} page(s) whose extracted text differs from OCR (first: {low[:3]})")
-        per_page.append(sims)
     # Order: each page's text must match its own OCR better than its neighbours'
-    misplaced = []
-    pt = extractors["pdftotext"]
-    for i in range(len(expected)):
-        if len(letters(expected[i])) < 60 or i >= len(pt):
-            continue
-        own = similarity(expected[i], pt[i])
-        for j in (i - 1, i + 1):
-            if 0 <= j < len(expected) and len(letters(expected[j])) >= 60 and similarity(expected[j], pt[i]) > own + 0.05:
-                misplaced.append(i + 1)
+    misplaced = misplaced_pages(expected, extractors["pdftotext"])
     checks["page_order"] = {"misplaced": misplaced}
     if misplaced:
         problems.append(f"pages out of order or scrambled: {misplaced[:10]}")
