@@ -756,6 +756,22 @@ class Pipeline:
             if e.get("ocr_image"):
                 data["read_from"] = "original capture (highlights removed from the page image only)"
             datas.append(data)
+        passes = (b.m.get("options") or {}).get("ocr_passes")
+        if passes:
+            # an old scan misread differently from one picture of the page to the next: read every page a few
+            # more times (enlarged, thickened, softened) and keep, word by word, what most readings agree on
+            from . import ocrvote
+            names = ocrvote.variant_names(passes)
+            extra = ocrvote.run_passes(imgs, b.d("work") / "ocr_passes", names,
+                                       lambda ps: ocr_mod.ocr_images(ps, b.d("ocr") / "cache", self.cfg.ocr_languages,
+                                                                     self.cfg.limits.max_ocr_workers))
+            allp = [[d] + [ocrvote.scaled(x, s) for s, x in ex] for d, ex in zip(datas, extra)]
+            unknown = native.spell_unknown(ocrvote.vocabulary(allp), self.cfg.ocr_languages.split(",")[0].split("-")[0])
+            vs = [ocrvote.vote_page(ps, unknown) for ps in allp]
+            st["ocr_passes"] = {"passes": ["base"] + names, "words_replaced": sum(v["replaced"] for v in vs),
+                                "words_added": sum(v["added"] for v in vs),
+                                "pages_changed": [e["index"] for e, v in zip(todo, vs) if v["replaced"] or v["added"]],
+                                "samples": [[e["index"], o, n] for e, v in zip(todo, vs) for o, n in v["samples"]][:60]}
         st["ornaments_dropped"] = sum(ocrfix.drop_ornaments(d) for d in datas)
         st["lookalikes_fixed"] = sum(ocrfix.fix_lookalikes(d) for d in datas)
         rec = 0
