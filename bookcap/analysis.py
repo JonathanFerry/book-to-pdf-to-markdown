@@ -184,12 +184,13 @@ def column_blocks(boxes: list, lh: float, H: float = 0.0, texts: list | None = N
             if (to_left | to_right).sum() > allowed:
                 continue
             if span.sum() > allowed:
-                # more lines across than a title or two: only as a block above (or below) the columns, as a
-                # paragraph set full width over a picture with text wrapped beside it
+                # more lines across than a title or two: only as blocks above and below the columns, as a
+                # paragraph set full width over a picture with text wrapped beside it, or a caption under them
                 side_top = min(Y0[s][left].min(), Y0[s][right].min())
                 side_bot = max(Y1[s][left].max(), Y1[s][right].max())
-                if not (Y1[s][span].max() <= side_top + 0.5 * lh or Y0[s][span].min() >= side_bot - 0.5 * lh):
-                    continue
+                ys0, ys1 = Y0[s][span], Y1[s][span]
+                if not np.all((ys1 <= side_top + 0.5 * lh) | (ys0 >= side_bot - 0.5 * lh)):
+                    continue                            # lines across in the middle of the columns
             gap = x0[pr].min() - x1[pl].max()
             if gap < 0.5 * lh:
                 continue
@@ -205,7 +206,10 @@ def column_blocks(boxes: list, lh: float, H: float = 0.0, texts: list | None = N
             ly0, ly1 = Y0[s][left].min(), Y1[s][left].max()
             ry0, ry1 = Y0[s][right].min(), Y1[s][right].max()
             if min(ly1, ry1) - max(ly0, ry0) < min(2 * lh, 0.8 * min(ly1 - ly0, ry1 - ry0)):
-                continue
+                # not side by side: inside a column layout already found, blocks well apart across (the
+                # last step's caption set higher than the others) are still read left to right
+                if not (nested and gap >= lh):
+                    continue
             # the most even split first (two columns before the narrow ones inside them), then the widest gap
             key = (int(cross.sum()), -min(left.sum(), right.sum()), -gap)
             if best is None or key < best[0]:
@@ -226,6 +230,7 @@ def column_blocks(boxes: list, lh: float, H: float = 0.0, texts: list | None = N
         return out
 
     split = [False]
+    later: list[list[int]] = []
 
     def cut(sub: list[int], depth: int, nested: bool = False) -> list[list[int]]:
         # parts of the page set well apart (a picture's height of blank paper across the whole width, as
@@ -257,7 +262,9 @@ def column_blocks(boxes: list, lh: float, H: float = 0.0, texts: list | None = N
         # that text, not in the middle of its sentence
         if nested and len(left) * 3 <= len(right) and \
                 np.median(X1[left] - X0[left]) < 0.6 * np.median(X1[right] - X0[right]):
-            left, right = right, left
+            # read at the end of the page: anywhere inside the text it would break a sentence
+            later.append(sorted(left, key=lambda i: (Y0[i], X0[i])))
+            left = []
         return sections(left, right, span, lambda part: cut(part, depth + 1, True))
 
     def sections(left, right, span, inner) -> list[list[int]]:
@@ -293,9 +300,9 @@ def column_blocks(boxes: list, lh: float, H: float = 0.0, texts: list | None = N
     foot = [i for i in ids if H and Y0[i] > 0.9 * H and i not in head and apart(i, False)]
     rest = [i for i in ids if i not in head and i not in foot]
     blocks = cut(rest, 0)
-    if not split[0] or len(blocks) <= 1:
+    if not split[0] or len(blocks) + len(later) <= 1:
         return None
-    return ([sorted(head, key=lambda i: (Y0[i], X0[i]))] if head else []) + blocks + \
+    return ([sorted(head, key=lambda i: (Y0[i], X0[i]))] if head else []) + blocks + later + \
         ([sorted(foot, key=lambda i: (Y0[i], X0[i]))] if foot else [])
 
 
