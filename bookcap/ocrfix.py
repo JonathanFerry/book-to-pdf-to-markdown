@@ -3603,6 +3603,11 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
             reach(last[li] + 1, [A[j] for j in range(starts[li + 1] - trail, starts[li + 1])], False) if last[li] is not None else None)
         if lo is None or hi is None or hi <= lo:
             continue
+        if nxt is None and last[li] is not None and trail == 0 and hi < len(B) and \
+                all(re.fullmatch(r"[’”]+", t) for t in B[hi:]):
+            # the page's last line ending on a matched word, the reader's text ending with closing quotes
+            # after it (a nested close, 'end.’ ”'): they are this line's
+            hi = len(B)
         if anch:
             # the line's own matched words bound its share on their side when no neighbour does
             lo = min(lo, first[li])
@@ -3623,10 +3628,12 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
             first_w = l["words"][0].get("text", "")
             if rest and rest != first_w and _rt_lev(rest.lower(), first_w.lower()) <= 1:
                 head_fix = rest
+            head_ok = bool(rest) and _rt_lev(rest.lower(), first_w.lower()) <= 1
             span = span[1:]
             words_from = 1
         else:
             words_from = 0
+            head_ok = False
         words_to = n
         tail_fix = None
         if re.search(r"[-­]$", words[-1]) and amap[starts[li + 1] - 1] is None and span:
@@ -3647,6 +3654,17 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
                 l["words"][-1]["text"] = tail_fix
             l["text"] = " ".join(w.get("text", "") for w in l["words"])
             changed.append({"from": before, "to": l["text"]})
+        if not body and span and n == 1 and words_from == 1 and head_ok and \
+                not re.search(r"[-­]$", words[-1]) and re.fullmatch(r"[’”]+(?: [’”]+)*", " ".join(span)) \
+                and not (li + 1 < len(lines) and lines[li + 1]["words"][0].get("text", "")[:1] in "’”"):
+            # a line holding only the rest of a broken word ("resched-" / "ule.’") and the outer quote of
+            # a nested close after it: the quote closes this line
+            before = l.get("text", "")
+            l["words"][0]["text"] = l["words"][0].get("text", "") + " " + " ".join(span)
+            l["text"] = " ".join(w.get("text", "") for w in l["words"])
+            l.setdefault("repairs", []).append({"kind": "reader_line"})
+            changed.append({"from": before, "to": l["text"]})
+            continue
         if not body or not span:
             continue
         # a word OCR read without its line-end hyphen ("park" / next line "ing lot"): the reader's whole
@@ -3682,6 +3700,12 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
                 # only between two of the line's words, and only words: at the line's ends they may be the
                 # neighbouring line's, and dots spaced out (". . .") are OCR's "..." already
                 t = " ".join(span[b0:b1])
+                op_m = re.fullmatch(r"([’”]+(?: [’”]+)*)(?: [“‘]+)+", t)
+                if a0 == len(body) and op_m and li + 1 < len(lines) and amap[starts[li + 1]] is None and \
+                        not re.search(r"[^\W_]", lines[li + 1]["words"][0].get("text", "")):
+                    # the next paragraph's opening quote after it ("’ ” “"), which OCR read as a mark of its
+                    # own at the next line's start ("«"): that one is the next line's
+                    t = op_m.group(1)
                 if 0 < a0 < len(body) and re.search(r"[^\W_]", t):
                     new[a0 - 1] = new[a0 - 1] + " " + t
                     did = True
