@@ -1456,8 +1456,20 @@ def mark_labels(ocr: dict) -> int:
     n = 0
     # a step's number set large in a circle beside its caption ("2"): the picture's numbering, out of the
     # text layer (wherever a reader put it, it would land inside a caption's sentence)
+    import math
     for l in list(lines):
         t = (l.get("text") or "").strip()
+        q = l.get("quad")
+        # a drawing's labels set on a slant ("Lead round nose" over each bullet): a reader spells them out a
+        # letter to a line; they leave the text layer with the picture
+        if q and len(q) == 8 and len(t.split()) <= 4 and abs(q[4] - q[6]) > 1e-6:
+            ang = abs(math.degrees(math.atan2(q[5] - q[7], q[4] - q[6])))
+            if 15 <= ang <= 165:
+                ocr["lines"].remove(l)
+                lines.remove(l)
+                ocr.setdefault("figure_lines", []).append({**l, "slanted_label": True})
+                n += 1
+                continue
         if re.fullmatch(r"\d", t) and l["box"][3] >= 1.4 * lh:
             ocr["lines"].remove(l)
             lines.remove(l)
