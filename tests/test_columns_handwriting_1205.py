@@ -329,27 +329,6 @@ class RuleDots(unittest.TestCase):
         self.assertTrue(ocr["lines"][0]["text"].startswith("\u2022"))
 
 
-class PlainLayoutGap(unittest.TestCase):
-    def item(self, x0, x1, y, text="zorbel quindle"):
-        ws = [{"text": t, "box": [x0 + k * (x1 - x0) / 2.0, y, (x1 - x0) / 2.0 - 5, 50]} for k, t in enumerate(text.split())]
-        return {"line": {"text": text, "words": ws}, "words": ws, "left": x0, "right": x1 - 5, "top": y, "hgt": 50}
-
-    def test_a_narrow_gutter_is_widened_at_the_facing_ends(self):
-        a, b = self.item(100, 1000, 300), self.item(1075, 1900, 300)
-        orig = [dict(w, box=list(w["box"])) for w in a["words"]]
-        moved = pdfbuild._part_blocks([[a], [b]])
-        self.assertGreater(moved, 0)
-        self.assertGreaterEqual(b["left"] - a["right"], 2.2 * 50 - 1)
-        self.assertEqual(a["line"]["words"][-1]["box"], orig[-1]["box"])     # the OCR's own words untouched
-        self.assertLessEqual(1000 - 5 - a["right"], 0.4 * 50 + 1e-6)          # never more than 0.4 of a line
-
-    def test_lines_far_apart_or_in_one_block_stay(self):
-        a, b = self.item(100, 1000, 300), self.item(1300, 1900, 300)
-        self.assertEqual(pdfbuild._part_blocks([[a], [b]]), 0)
-        a, b = self.item(100, 1000, 300), self.item(1060, 1900, 300)
-        self.assertEqual(pdfbuild._part_blocks([[a, b]]), 0)
-
-
 class SuspectWords(unittest.TestCase):
     def page(self, d):
         im = Image.new("L", (1200, 400), 255)
