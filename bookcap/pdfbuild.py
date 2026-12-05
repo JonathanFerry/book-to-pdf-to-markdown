@@ -257,7 +257,6 @@ def column_order_blocks(flat: list[dict], med: float, H: float, rules: list | No
     return [[flat[i] for i in blk] for blk in blocks]
 
 
-BLOCK_SIZES = (1.0, 1.06, 0.94)
 GUTTER_MIN = 2.2   # blank between side-by-side blocks, in line heights (measured: poppler joins 1.8 apart)
 
 
@@ -382,14 +381,8 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
                 for run_ in runs_:
                     hs_ = sorted(i["hgt"] for i in run_)
                     m_ = hs_[len(hs_) // 2]
-                    tol, size_of = 0.2, (lambda i: i["hgt"])
-                    # a title set large (OCR's own boxes well above the page's usual line): its own size, so
-                    # its lines stay close enough together for a reader to keep them as one block
-                    oh_ = sorted(i["line"]["box"][3] for i in run_)
-                    if len(run_) >= 2 and oh_[len(oh_) // 2] >= 1.15 * med:
-                        m_, tol, size_of = oh_[len(oh_) // 2], 0.3, (lambda i: i["line"]["box"][3])
                     for i in run_:
-                        if i["hgt"] != m_ and abs(size_of(i) - m_) <= tol * m_:
+                        if i["hgt"] != m_ and abs(i["hgt"] - m_) <= 0.2 * m_:
                             c_ = i["top"] + i["hgt"] / 2.0
                             i["top"], i["hgt"] = c_ - m_ / 2.0, m_
         # side by side at different heights (a chapter opener's tab label beside its title): split the
@@ -441,7 +434,6 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
                     it["space_after"] = j < len(mem) - 1
         if len(blocks) > 1:
             _part_blocks(blocks)
-        n_blocks = len(blocks)
         items = sorted(items, key=lambda i: rank.get(id(i), (-1, -1, 0)) if not i["angle"] else
                        (0, min((r for b_, r, _ in rank.values() if b_ == 0), default=0), -1))
     for it in items:
@@ -458,10 +450,6 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
         else:
             top, hgt, left = it["top"], it["hgt"], it["left"]
             fs = max(1.0, hgt * sy)
-            if it.get("block") is not None and n_blocks > 1:
-                # neighbouring blocks of a page in columns in type sizes 6% apart: a reader that rebuilds
-                # blocks from glyphs (poppler) grows a block only into lines within 5% of its size
-                fs *= BLOCK_SIZES[it["block"] % len(BLOCK_SIZES)]
             ox = left * sx
             oy = page_h - (top + hgt) * sy + lift_k * fs
             starts = [w["box"][0] * sx - ox for w in words]
