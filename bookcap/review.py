@@ -72,7 +72,7 @@ def build_review_queue(pl, ana: dict) -> dict:
                         continue
                     tasks.append({"id": tid, "page": p["page"], "kind": "transcribe_line", "line": li, "reason": kind,
                                   "hint": f.get("detail") if kind != "low_confidence_lines" else None,
-                                  "ocr_text": line["text"], "confidence": line["confidence"],
+                                  "ocr_text": line["text"], "confidence": line.get("confidence", 1.0),
                                   "crop": str(out), "est_tokens": w * h // IMAGE_TOKENS_DIV + OUTPUT_TOKENS + PROMPT_TOKENS})
             elif kind == "figure" and p["page"] == 1 and b.m.get("cover"):
                 continue        # the cover: its title and author are read from its OCR instead
