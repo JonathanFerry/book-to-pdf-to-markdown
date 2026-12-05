@@ -424,9 +424,18 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
                     rows[-1][2].append(it)
                 else:
                     rows.append([c, it, [it]])
+            # a step's number set large beside its caption (a circled "2") is read before the caption, not
+            # inside the caption's line it happens to sit level with
+            big_num = (lambda i: len(blocks) > 1 and re.fullmatch(r"\d{1,2}", (i["line"].get("text") or "").strip())
+                       and i["line"]["box"][3] >= 1.4 * med)
             for r, (_, _, mem) in enumerate(rows):
                 mem.sort(key=lambda i: i["left"])
                 for j, it in enumerate(mem):
+                    if big_num(it) and len(mem) > 1:
+                        rank[id(it)] = (b, -1, 0)
+                        it["block"] = b
+                        it["space_after"] = False
+                        continue
                     rank[id(it)] = (b, r, j)
                     it["block"] = b
                     it["space_after"] = j < len(mem) - 1
