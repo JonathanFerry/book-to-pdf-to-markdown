@@ -113,6 +113,26 @@ class ColumnBlocks(unittest.TestCase):
         self.assertTrue(all(t.startswith("left") for t in texts[:10]))
         self.assertEqual(cols, 2)
 
+    def test_numbered_items_in_two_columns_read_column_by_column(self):
+        # items "1." .. beside their statements, two columns of them, breaks not shared: not a table
+        lines = []
+        y = 300
+        for k in range(6):
+            lines.append(line(f"{k + 1}.", 50, y, 60))
+            n = 2 + k % 2
+            for j in range(n):
+                lines.append(line(f"left statement {k} goes on here", 300, y + j * 60, 1250))
+            y += n * 60 + 70
+        y = 300
+        for k in range(8):
+            lines.append(line(f"{k + 7}.", 1700, y, 60))
+            lines.append(line(f"right statement {k} words go on", 1950, y, 1250))
+            y += 60 + 100
+        got = analysis.column_blocks([l["box"] for l in lines], LH, 2200, [l["text"] for l in lines])
+        order = [lines[i]["text"] for blk in got for i in blk]
+        firsts = [order.index(f"{k}.") for k in range(1, 15)]
+        self.assertEqual(firsts, sorted(firsts))                   # 1 .. 6 then 7 .. 14
+
 
 class ClippedStarts(unittest.TestCase):
     def page(self, d):
