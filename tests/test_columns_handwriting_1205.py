@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from bookcap import analysis, handwriting, ocrfix, pdfbuild
-from bookcap.cli import parse_pages
+from bookcap.cli import parse_pages, valid_corrections
 from bookcap.util import BookcapError
 
 LH = 50
@@ -530,6 +530,12 @@ class Round5(unittest.TestCase):
 
 
 class PageList(unittest.TestCase):
+    def test_corrections_file_kinds(self):
+        self.assertTrue(valid_corrections([{"page": 3, "find": "a", "replace": "b"}, {"page": 4, "below": "x", "text": "y"},
+                                           {"page": 5, "drop": "z"}, {"page": 6, "label": "w"}]))
+        self.assertFalse(valid_corrections([{"page": 3, "find": "a"}]))
+        self.assertFalse(valid_corrections({"page": 3}))
+
     def test_parse(self):
         self.assertEqual(parse_pages("198-202,5"), [5, 198, 199, 200, 201, 202])
         self.assertEqual(parse_pages(""), [])
