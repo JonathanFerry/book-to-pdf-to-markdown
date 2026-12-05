@@ -105,5 +105,22 @@ class OuterQuoteFromInk(unittest.TestCase):
         self.assertEqual(_run("dusk.’", "dusk.’ ”", "night.’")[0], 0)
 
 
+class AfterReaderDashes(unittest.TestCase):
+    """12-06: the ink's quote added before reader_typography made the line's words no longer match the
+    reader's one for one, so its dashes stayed hyphens ("said\u2014very" read "said-very")."""
+
+    def test_dash_kept_when_run_after_reader_typography(self):
+        with tempfile.TemporaryDirectory() as d:
+            ocr, f = _page(d, "moor-dusk.\u2019", "moor\u2014dusk.\u2019 \u201d")
+            reader = ["orsolya walked home along the quay " + LEAD + " moor\u2014dusk.\u2019 Then the bells rang"]
+            ocrfix.reader_typography(ocr, reader)
+            self.assertEqual(ocrfix.outer_quote_from_ink(ocr, reader, f), 1)
+            self.assertTrue(ocr["lines"][-1]["text"].endswith("moor\u2014dusk.\u2019 \u201d"), ocr["lines"][-1]["text"])
+
+    def test_pipeline_runs_it_after_reader_typography(self):
+        src = (Path(ocrfix.__file__).parent / "pipeline.py").read_text()
+        self.assertLess(src.index("ocrfix.reader_typography(data"), src.index("ocrfix.outer_quote_from_ink("))
+
+
 if __name__ == "__main__":
     unittest.main()
