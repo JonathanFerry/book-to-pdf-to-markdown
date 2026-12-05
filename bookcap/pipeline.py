@@ -931,12 +931,13 @@ class Pipeline:
                 # and lines OCR never read, set in the gap the page leaves for them
                 st["reader_lines_filled"] = st.get("reader_lines_filled", 0) + ocrfix.fill_gap_lines(
                     data, e["page_text"], self.absp(e.get("ocr_image") or e["image"]))
-                # the outer quote of a nested close the reader's text left out ('said.\u2019' printed
-                # 'said.\u2019 \u201d'), read from the ink
-                st["outer_quotes_from_ink"] = st.get("outer_quotes_from_ink", 0) + ocrfix.outer_quote_from_ink(
-                    data, e["page_text"], self.absp(e.get("ocr_image") or e["image"]))
                 # last, the book's own dashes ("level\u2014listen") where OCR read hyphens
                 st["reader_typography"] = st.get("reader_typography", 0) + ocrfix.reader_typography(data, e["page_text"])
+                # then the outer quote of a nested close the reader's text left out ('said.\u2019' printed
+                # 'said.\u2019 \u201d'), read from the ink: after the dashes, which are set only on lines whose
+                # words still match the reader's one for one (an added quote the reader lacks breaks that)
+                st["outer_quotes_from_ink"] = st.get("outer_quotes_from_ink", 0) + ocrfix.outer_quote_from_ink(
+                    data, e["page_text"], self.absp(e.get("ocr_image") or e["image"]))
         st["reader_text_corrections"] = len(fixes)
         st["reader_text_samples"] = fixes[:40]
         # a book with misreads OCR repeats (named per book): its suspect words read again from the ink
