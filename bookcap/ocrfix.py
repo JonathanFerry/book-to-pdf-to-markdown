@@ -1359,7 +1359,8 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
       same number of words, so each keeps its box);
     - {"page", "below", "text"}: a line OCR missed under the line `below`: the band of ink under it is read
       again, and the line is added only when that reading is `text`;
-    - {"page", "drop"}: a line of picture text (exactly as read) moved out of the text layer.
+    - {"page", "drop"}: a line of picture text (exactly as read) moved out of the text layer;
+    - {"page", "label"}: a line of picture text (exactly as read) kept, read at the page's end (see mark_labels).
     Returns what was applied."""
     done = []
     for c in corrections or []:
@@ -1373,6 +1374,12 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
                     ocr["lines"].remove(l)
                     ocr.setdefault("figure_lines", []).append(l)
                     done.append({"page": page, "old": c["drop"], "new": ""})
+                    break
+        elif "label" in c:
+            for l in ocr.get("lines", []):
+                if (l.get("text") or "").strip() == c["label"].strip() and not l.get("label"):
+                    l["label"] = True
+                    done.append({"page": page, "old": c["label"], "new": c["label"], "label": True})
                     break
         elif "find" in c:
             f, r = c["find"].split(), c["replace"].split()
@@ -1443,50 +1450,84 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
 
 
 def mark_labels(ocr: dict) -> int:
-    """A picture's labels set beside the text ("Case" pointing into a cut-away drawing, on the row of a line
-    of the text): short lines (three words at most, under four line heights long) with a line of text on
-    their row at least one and a half line heights away and no line stacked just above or below them. The
-    reading order puts them at the page's end, where they don't split a sentence. A step's single-digit
-    number set large beside its caption leaves the text layer. Returns how many lines it changed."""
+    """A picture's labels, read at the page's end where they split no sentence (they stay in the text layer):
+    - a name set beside the text ("Case" pointing into a cut-away drawing, on the row of a line of the text):
+      a short line (three words at most, under four line heights long) with a line of text on its row at
+      least one and a half line heights away and no line stacked just above or below it;
+    - a drawing's labels set on a slant ("Lead round nose" over each bullet);
+    - a row of names over the photos under the text ("Slide-Mounted Decocker", "Frame-Mounted Safety"): two
+      or more on one row, well apart, none with a line of text just under it;
+    - the words and numbers around a diagram ("Locking", "7", "Feeding" round a wheel): on a page with
+      three or more, each a word (not in capitals: a logo, a contents page's INDEX) or a digit standing
+      alone, no line of text just above or below it, in type no larger than the text's.
+    A step's number set large beside its caption stays where it is (read before its caption). Returns how
+    many lines it marked."""
     lines = [l for l in ocr.get("lines", []) if l.get("box") and (l.get("text") or "").strip()]
     if len(lines) < 3:
         return 0
     hs = sorted(l["box"][3] for l in lines)
     lh = hs[len(hs) // 2]
+    H = float(ocr.get("height") or 0)
     n = 0
-    # a step's number set large in a circle beside its caption ("2"): the picture's numbering, out of the
-    # text layer (wherever a reader put it, it would land inside a caption's sentence)
     import math
-    for l in list(lines):
+    name = re.compile(r"[A-Z][A-Za-z'’-]+(?: \(?[A-Za-z'’-]+\)?){0,2}")
+
+    def near(l, o, above=True, below=True) -> bool:
+        x, y, w, h = l["box"]
+        if not (o["box"][0] < x + w + 0.5 * lh and o["box"][0] + o["box"][2] > x - 0.5 * lh):
+            return False
+        return (below and -0.5 * lh <= o["box"][1] - (y + h) <= 1.5 * lh) or \
+            (above and -0.5 * lh <= y - (o["box"][1] + o["box"][3]) <= 1.5 * lh)
+
+    # a drawing's labels set on a slant ("Lead round nose" over each bullet)
+    for l in lines:
         t = (l.get("text") or "").strip()
         q = l.get("quad")
-        # a drawing's labels set on a slant ("Lead round nose" over each bullet): a reader spells them out a
-        # letter to a line; they leave the text layer with the picture
         if q and len(q) == 8 and len(t.split()) <= 4 and abs(q[4] - q[6]) > 1e-6:
             ang = abs(math.degrees(math.atan2(q[5] - q[7], q[4] - q[6])))
             if 15 <= ang <= 165:
-                ocr["lines"].remove(l)
-                lines.remove(l)
-                ocr.setdefault("figure_lines", []).append({**l, "slanted_label": True})
+                l["label"] = True
                 n += 1
-                continue
-        if re.fullmatch(r"\d", t) and l["box"][3] >= 1.4 * lh:
-            ocr["lines"].remove(l)
-            lines.remove(l)
-            ocr.setdefault("figure_lines", []).append({**l, "step_number": True})
-            n += 1
-    for l in lines:
+    free = [l for l in lines if not l.get("label")]
+    for l in free:
         x, y, w, h = l["box"]
         t = (l.get("text") or "").strip()
         # a name for a part: capitalised words, no sentence's end, no number
-        if len(t.split()) > 3 or w >= 4 * lh or not re.fullmatch(r"[A-Z][A-Za-z'’-]+(?: [A-Za-z'’-]+){0,2}", t):
+        # (not the running head's logo, in the page's top or bottom tenth)
+        if len(t.split()) > 3 or w >= 4 * lh or not name.fullmatch(t) or (H and not 0.1 * H < y < 0.9 * H):
             continue
+        # (a line of text: not a letter set huge as a picture)
         row = [o for o in lines if o is not l and min(y + h, o["box"][1] + o["box"][3]) - max(y, o["box"][1]) >= 0.5 * min(h, o["box"][3])
                and (o["box"][0] - (x + w) >= 1.5 * lh or x - (o["box"][0] + o["box"][2]) >= 1.5 * lh)
-               and o["box"][2] >= 4 * lh]
-        stacked = [o for o in lines if o is not l and o["box"][0] < x + w + 0.5 * lh and o["box"][0] + o["box"][2] > x - 0.5 * lh
-                   and (-0.5 * lh <= o["box"][1] - (y + h) <= 1.5 * lh or -0.5 * lh <= y - (o["box"][1] + o["box"][3]) <= 1.5 * lh)]
+               and o["box"][2] >= 4 * lh and o["box"][3] <= 1.5 * lh]
+        stacked = [o for o in lines if o is not l and near(l, o)]
         if row and not stacked:
+            l["label"] = True
+            n += 1
+    # a row of names over the photos: each a name, two or more level and well apart, nothing just under them
+    free = [l for l in lines if not l.get("label")]
+    cand = [l for l in free if len((l.get("text") or "").split()) <= 3 and name.fullmatch((l.get("text") or "").strip())
+            and l["box"][3] <= 1.3 * lh and (not H or 0.1 * H < l["box"][1] < 0.9 * H)
+            and not any(near(l, o, above=False) for o in lines if o is not l)]
+    for l in cand:
+        x, y, w, h = l["box"]
+        mates = [o for o in cand if o is not l and abs((o["box"][1] + o["box"][3] / 2) - (y + h / 2)) <= 0.5 * lh
+                 and (o["box"][0] - (x + w) >= 1.5 * lh or x - (o["box"][0] + o["box"][2]) >= 1.5 * lh)]
+        if mates:
+            l["label"] = True
+            n += 1
+    # the words and numbers round a diagram
+    # (two of them stacked, a number over its word, still stand alone: only a line of text near counts)
+    free = [l for l in lines if not l.get("label")]
+    words = [l for l in free if (re.fullmatch(r"[1-9]", (l.get("text") or "").strip())
+                                 or (len((l.get("text") or "").split()) == 1 and name.fullmatch((l.get("text") or "").strip().rstrip(","))
+                                     and not (l.get("text") or "").strip().isupper()))
+             and l["box"][3] <= 1.3 * lh
+             and (not H or 0.1 * H < l["box"][1] < 0.9 * H)]
+    lone = [l for l in words if not any(near(l, o) for o in lines
+                                        if o is not l and not o.get("label") and not any(o is m for m in words))]
+    if len(lone) >= 3:
+        for l in lone:
             l["label"] = True
             n += 1
     return n
