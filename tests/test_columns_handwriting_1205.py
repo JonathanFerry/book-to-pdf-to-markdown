@@ -174,7 +174,8 @@ class ColumnBlocks(unittest.TestCase):
         got = analysis.column_blocks([l["box"] for l in lines], LH, 2200, [l["text"] for l in lines])
         order = [lines[i]["text"] for blk in got for i in blk]
         self.assertLess(order.index("wrapped text 9 goes"), order.index("General"))
-        self.assertLess(order.index("Burnside"), order.index("right column 0 words here"))
+        # at the end of the page: anywhere inside the text it would break a sentence
+        self.assertGreater(order.index("General"), order.index("right column 15 words here"))
 
 
 class ClippedStarts(unittest.TestCase):
@@ -326,6 +327,70 @@ class RuleDots(unittest.TestCase):
         n, ocr = self.run_on(draw, lines)
         self.assertEqual(n, 0)
         self.assertTrue(ocr["lines"][0]["text"].startswith("\u2022"))
+
+
+class PlainLayoutGap(unittest.TestCase):
+    def item(self, x0, x1, y, text="zorbel quindle"):
+        ws = [{"text": t, "box": [x0 + k * (x1 - x0) / 2.0, y, (x1 - x0) / 2.0 - 5, 50]} for k, t in enumerate(text.split())]
+        return {"line": {"text": text, "words": ws}, "words": ws, "left": x0, "right": x1 - 5, "top": y, "hgt": 50}
+
+    def test_a_narrow_gutter_is_widened_at_the_facing_ends(self):
+        a, b = self.item(100, 1000, 300), self.item(1075, 1900, 300)
+        orig = [dict(w, box=list(w["box"])) for w in a["words"]]
+        moved = pdfbuild._part_blocks([[a], [b]])
+        self.assertGreater(moved, 0)
+        self.assertGreaterEqual(b["left"] - a["right"], 2.2 * 50 - 1)
+        self.assertEqual(a["line"]["words"][-1]["box"], orig[-1]["box"])     # the OCR's own words untouched
+        self.assertLessEqual(1000 - 5 - a["right"], 0.4 * 50 + 1e-6)          # never more than 0.4 of a line
+
+    def test_lines_far_apart_or_in_one_block_stay(self):
+        a, b = self.item(100, 1000, 300), self.item(1300, 1900, 300)
+        self.assertEqual(pdfbuild._part_blocks([[a], [b]]), 0)
+        a, b = self.item(100, 1000, 300), self.item(1060, 1900, 300)
+        self.assertEqual(pdfbuild._part_blocks([[a, b]]), 0)
+
+
+class SuspectWords(unittest.TestCase):
+    def page(self, d):
+        im = Image.new("L", (1200, 400), 255)
+        ImageDraw.Draw(im).rectangle([100, 200, 900, 230], fill=0)
+        f = Path(d) / "p.png"
+        im.save(f)
+        return f
+
+    def run_with(self, words, readings, unknown=frozenset(), vocab=frozenset()):
+        ws = [{"text": t, "box": [100 + 150 * k, 195, 120, 40]} for k, t in enumerate(words)]
+        ocr = {"width": 1200, "height": 400, "lines": [{"text": " ".join(words), "box": [100, 195, 800, 40], "words": ws}]}
+        calls = []
+        fake = lambda *a, **k: calls.append(1) or {"lines": [{"text": readings[(len(calls) - 1) % 3]}]}
+        with tempfile.TemporaryDirectory() as d, mock.patch("bookcap.native.call", fake):
+            ch = ocrfix.reread_suspects(ocr, self.page(d), set(unknown), vocab=set(vocab),
+                                        known=lambda w: w.lower() in {"her", "gun", "modern", "modem"})
+        return ch, ocr["lines"][0]["text"]
+
+    def test_two_sizes_agree_on_a_known_word(self):
+        ch, t = self.run_with(["ner", "gun."], ["her gun.", "her gun.", "ner gun."], unknown={"ner"})
+        self.assertEqual(t, "her gun.")
+
+    def test_a_lost_leading_dot_from_one_size(self):
+        ch, t = self.run_with(["the", "45", "Zorb"], ["the 45 Zorb", "the .45 Zorb", "the 45 Zorb"])
+        self.assertEqual(t, "the .45 Zorb")
+
+    def test_an_ampersand_pair(self):
+        ch, t = self.run_with(["40", "SSW", "and"], ["40 SSW and", "40 S&W and", "40 S8W and"])
+        self.assertIn("S&W", t)
+
+    def test_a_split_vote_without_the_book_s_word_stays(self):
+        ch, t = self.run_with(["with", "moder", "zorb"], ["with modern zorb", "with moder zorb", "with modem zorb"],
+                              unknown={"moder"})
+        self.assertEqual(t, "with moder zorb")
+        ch, t = self.run_with(["with", "moder", "zorb"], ["with modern zorb", "with moder zorb", "with modem zorb"],
+                              unknown={"moder"}, vocab={"modern"})
+        self.assertEqual(t, "with modern zorb")
+
+    def test_a_different_word_is_not_taken(self):
+        ch, t = self.run_with(["zap", "ner", "gun"], ["zap quindle gun"] * 3, unknown={"ner"})
+        self.assertEqual(t, "zap ner gun")
 
 
 class PageList(unittest.TestCase):

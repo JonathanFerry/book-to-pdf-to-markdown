@@ -935,6 +935,25 @@ class Pipeline:
                 st["reader_typography"] = st.get("reader_typography", 0) + ocrfix.reader_typography(data, e["page_text"])
         st["reader_text_corrections"] = len(fixes)
         st["reader_text_samples"] = fixes[:40]
+        # a book with misreads OCR repeats (named per book): its suspect words read again from the ink
+        opts = b.m.get("options") or {}
+        if opts.get("reread_suspects"):
+            from collections import Counter
+            core = lambda t: re.sub(r"^[^\w&]+|[^\w&]+$", "", t or "")
+            cnt = Counter(core(w.get("text")).lower() for d in datas for l in d.get("lines", [])
+                          for w in (l.get("words") or []))
+            letters = sorted({core(w.get("text")) for d in datas for l in d.get("lines", [])
+                              for w in (l.get("words") or []) if re.search(r"[A-Za-z]", w.get("text") or "")})
+            unknown = native.spell_unknown(letters, self.cfg.ocr_languages.split(",")[0].split("-")[0])
+            vocab = {w for w, c in cnt.items() if c >= 2}
+            extra = set(opts.get("reread_words") or [])
+            sus = []
+            for e, data in zip(todo, datas):
+                for c in ocrfix.reread_suspects(data, self.absp(e.get("ocr_image") or e["image"]), unknown, extra,
+                                                vocab=vocab):
+                    sus.append({**c, "page": e["index"]})
+            st["suspects_reread"] = len(sus)
+            st["suspect_samples"] = sus[:80]
         # last, each word's box snapped to its own ink, so a selection takes whole words and no more
         st["word_boxes_fitted"] = sum(ocrfix.fit_word_boxes(data, self.absp(e.get("ocr_image") or e["image"]))
                                       for e, data in zip(todo, datas) if e.get("image") or e.get("ocr_image"))
