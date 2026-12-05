@@ -1182,6 +1182,140 @@ def reread_marked_lines(ocr: dict, image_path) -> int:
     return n
 
 
+_SW = re.compile(r"^[A-Z][A-Z0-9$&]{1}[A-Z]$")
+
+
+def _edits(a: str, b: str) -> int:
+    """Levenshtein distance."""
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+def reread_suspects(ocr: dict, image_path, unknown: set, extra: set = frozenset(), known=None,
+                    vocab: set = frozenset()) -> list[dict]:
+    """Words OCR most likely misread, read again from the ink with their neighbours at three sizes: a word
+    the spell checker doesn't know ("moder", "ner"), a two- or three-digit number before a capitalised word
+    (a caliber whose leading dot was lost: "45 ACP"), a three-letter pair like "SSW" (S&W), and words a
+    book lists as seen misread (`extra`). A reading replaces the word only when two of the three sizes
+    agree on it and it is a small change that makes sense: a known word one or two letters away ("her"
+    for "ner"), the same number with its leading dot (".45"), or a letter-ampersand-letter pair ("S&W").
+    Returns the changes made [{"old", "new", "line"}]."""
+    import tempfile
+    import numpy as np
+    from pathlib import Path
+    from PIL import Image
+    from . import native
+    known = known or (lambda w: known_word(w))
+    core = lambda t: re.sub(r"^[^\w&]+|[^\w&]+$", "", t or "")
+    todo = []
+    for l in ocr.get("lines", []):
+        ws = l.get("words") or []
+        for k, w in enumerate(ws):
+            c = core(w.get("text"))
+            if not c or not w.get("box"):
+                continue
+            nxt = ws[k + 1]["text"] if k + 1 < len(ws) else ""
+            if (c in unknown or c in extra or _SW.match(c) and c != "S&W" and c[0] == "S" and c[-1] == "W"
+                    or re.fullmatch(r"\d{2,3}", c) and not w["text"].startswith(".") and re.match(r"[A-Z]", nxt)):
+                todo.append((l, k))
+    if not todo:
+        return []
+    with Image.open(image_path) as im:
+        g = np.asarray(im.convert("L"))
+    sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
+    sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
+    changes = []
+    with tempfile.TemporaryDirectory() as td:
+        for n, (l, k) in enumerate(todo):
+            ws = l["words"]
+            a, b = max(0, k - 1), min(len(ws), k + 2)
+            x0 = ws[a]["box"][0] - 20
+            x1 = ws[b - 1]["box"][0] + ws[b - 1]["box"][2] + 20
+            y0, y1 = l["box"][1] - 8, l["box"][1] + l["box"][3] + 8
+            crop = g[max(0, int(y0 * sy)):int(y1 * sy), max(0, int(x0 * sx)):int(x1 * sx)]
+            if crop.size == 0:
+                continue
+            old = ws[k]["text"]
+            votes = []
+            for sc in (1, 2, 3):
+                im = Image.fromarray(crop)
+                if sc != 1:
+                    im = im.resize((im.width * sc, im.height * sc), Image.LANCZOS)
+                cv = Image.new("L", (im.width + 120, im.height + 120), 255)
+                cv.paste(im, (60, 60))
+                f = Path(td) / f"s{n}_{sc}.png"
+                cv.save(f)
+                try:
+                    got = native.call("ocr", str(f), timeout=60).get("lines", [])
+                except Exception:
+                    continue
+                toks = [t for t in " ".join(x.get("text") or "" for x in got).split() if core(t)]
+                # find the word by its neighbours: the token after the one matching the word before it
+                want = [core(x["text"]).lower() for x in ws[a:b]]
+                pos = k - a
+                tok = None
+                if len(toks) == len(want):
+                    tok = toks[pos]
+                elif pos > 0:
+                    for i in range(len(toks) - 1):
+                        if core(toks[i]).lower() == want[0]:
+                            tok = toks[i + 1]
+                            break
+                elif len(want) > 1:
+                    for i in range(1, len(toks)):
+                        if core(toks[i]).lower() == want[1]:
+                            tok = toks[i - 1]
+                            break
+                if tok is not None:
+                    votes.append(tok)
+            if not votes:
+                continue
+            c_old = core(old)
+
+            def fits(tok) -> bool:
+                c_new = core(tok)
+                if re.fullmatch(r"\d{2,3}", c_old):
+                    return tok.startswith("." + c_old) and c_new == c_old
+                if _SW.match(c_old):
+                    return bool(re.fullmatch(r"[A-Z]&[A-Z]", c_new)) and c_new[0] == c_old[0] and c_new[-1] == c_old[-1]
+                return (c_new.lower() != c_old.lower() and bool(re.fullmatch(r"[A-Za-z][A-Za-z'-]*", c_new))
+                        and _edits(c_new.lower(), c_old.lower()) <= 2
+                        and all(known(p) or p.lower() in vocab for p in c_new.split("-") if p))
+            cands = [t for t in votes if fits(t)]
+            if not cands:
+                continue
+            best = max(set(cands), key=cands.count)
+            if re.fullmatch(r"\d{2,3}", c_old) or _SW.match(c_old):
+                # a lost dot or ampersand: one size that sees it is evidence (OCR never adds them from nothing
+                # here: the other sizes read the same word without it)
+                pass
+            elif cands.count(best) < 2:
+                # one size only: take it if it is the only sensible reading and the book uses that word
+                distinct = set(core(t).lower() for t in cands)
+                in_book = [t for t in distinct if t in vocab]
+                if len(in_book) != 1:
+                    continue
+                best = next(t for t in cands if core(t).lower() == in_book[0])
+            c_new = core(best)
+            new = best
+            # keep the old word's surrounding marks where the reading lost them
+            lead = re.match(r"^[^\w&.]*", old).group(0)
+            trail = re.search(r"[^\w&]*$", old).group(0)
+            if not re.fullmatch(r"\d{2,3}", c_old):
+                new = lead + c_new + trail
+            else:
+                new = lead + "." + c_old + trail
+            ws[k]["text"] = new
+            l["text"] = " ".join(x["text"] for x in ws)
+            changes.append({"old": old, "new": new, "line": l["text"][:80]})
+    return changes
+
+
 def drop_rule_dots(ocr: dict, image_path) -> int:
     """Dots of a printed upright rule (a dotted line between columns or beside a caption) that OCR read as
     a bullet at the start of the lines beside it ("\u2022 the non-firing hand"): marks one above another
@@ -1204,10 +1338,23 @@ def drop_rule_dots(ocr: dict, image_path) -> int:
     cx = lambda l: l["words"][0]["box"][0] + l["words"][0]["box"][2] / 2.0
     n = 0
     done: set = set()
+    groups = []
     for l in sorted(lines, key=cx):
         if id(l) in done:
             continue
-        grp = [m for m in lines if abs(cx(m) - cx(l)) <= 0.3 * med and id(m) not in done]
+        col = sorted([m for m in lines if abs(cx(m) - cx(l)) <= 0.3 * med and id(m) not in done],
+                     key=lambda m: m["box"][1])
+        for m in col:
+            done.add(id(m))
+        # a rule broken off (two sidebars one above the other) is two rules: split where marks are far apart
+        run = [col[0]]
+        for m in col[1:]:
+            if m["box"][1] - (run[-1]["box"][1] + run[-1]["box"][3]) > 3 * med:
+                groups.append(run)
+                run = []
+            run.append(m)
+        groups.append(run)
+    for grp in groups:
         x = float(np.median([cx(m) for m in grp]))
         y0 = min(m["box"][1] for m in grp)
         y1 = max(m["box"][1] + m["box"][3] for m in grp)
@@ -1232,7 +1379,6 @@ def drop_rule_dots(ocr: dict, image_path) -> int:
         # the rule stays known to the page's layout (its dots no longer mark the gutter in the text)
         ocr.setdefault("rules", []).append({"x": round(x, 1), "y0": round(y0, 1), "y1": round(y1, 1)})
         for m in grp:
-            done.add(id(m))
             m["words"] = m["words"][1:]
             m["text"] = " ".join(w["text"] for w in m["words"])
             x0 = min(w["box"][0] for w in m["words"]); x1 = max(w["box"][0] + w["box"][2] for w in m["words"])
