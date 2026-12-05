@@ -446,6 +446,89 @@ class LabelsAndCorrections(unittest.TestCase):
                     self.assertEqual(ocr["lines"][-1]["text"], "aim.")
 
 
+class Round5(unittest.TestCase):
+    """Labels read last instead of dropped, leaders that are not rules, a form's blanks that are not a column,
+    one type size for every column (2026-12-05, round 5)."""
+
+    def test_dotted_leaders_are_not_a_rule(self):
+        lines = []
+        for k in range(8):
+            y = 300 + k * 90
+            lines.append(line(f"ZORBEL OFFICE {k}", 100, y, 500))
+            num = line(f".. (555) 010-{k:04d}", 1250, y, 400)
+            lines.append(num)
+            lines.append(line(f"QUINDLE DESK {k}", 1800, y + 10, 500))
+            lines.append(line(f"{'..' if k % 2 else '...'} (555) 020-{k:04d}", 2900, y + 10, 330))
+        self.assertEqual(analysis.rule_marks(lines, LH), [])
+        got = analysis.column_blocks([l["box"] for l in lines], LH, 2200, [l["text"] for l in lines],
+                                     rules=analysis.rule_marks(lines, LH))
+        self.assertIsNone(got)                     # each name stays on its row with its number
+
+    def test_a_form_s_blanks_at_line_ends_are_not_a_column(self):
+        lines = [line(f"left question {k} about the zorbel", 100, 300 + k * 60, 1400) for k in range(12)]
+        for k in range(12):
+            w = 1400 if k in (0, 1, 10, 11) else 1000               # a few lines run the column's full width
+            lines.append(line(f"right answer {k} quindle wem", 1800, 300 + k * 60, w))
+        lines.append(line("____ fasp", 2900, 300 + 3 * 60, 300))
+        lines.append(line("____ morrow", 2900, 300 + 8 * 60, 300))
+        got = analysis.column_blocks([l["box"] for l in lines], LH, 2200, [l["text"] for l in lines])
+        order = [lines[i]["text"] for blk in got for i in blk]
+        self.assertEqual(order.index("____ fasp"), order.index("right answer 3 quindle wem") + 1)
+        self.assertEqual(order.index("____ morrow"), order.index("right answer 8 quindle wem") + 1)
+
+    def test_a_row_of_photo_names_under_the_text_is_read_last(self):
+        lines = [line(f"body line {k} of zorbel quindle text", 100, 300 + k * 60, 3000) for k in range(6)]
+        lines += [line("Slide-Mounted Plim", 120, 800, 500), line("Frame-Mounted Wem", 1300, 795, 480),
+                  line("Trigger Tarrock", 2500, 800, 380)]
+        ocr = {"width": 3400, "height": 2200, "lines": lines}
+        self.assertEqual(ocrfix.mark_labels(ocr), 3)
+        self.assertEqual(drawn_order(ocr)[-3:], ["Slide-Mounted Plim", "Frame-Mounted Wem", "Trigger Tarrock"])
+
+    def test_a_heading_over_its_text_is_not_a_label(self):
+        lines = [line("Zorbel Basics", 100, 300, 400), line("Quindle Rules", 1800, 300, 400)]
+        lines += [line(f"text {k} under the heading here", 100, 370 + k * 60, 1400) for k in range(5)]
+        lines += [line(f"more {k} under the other heading", 1800, 370 + k * 60, 1400) for k in range(5)]
+        self.assertEqual(ocrfix.mark_labels({"width": 3400, "height": 2200, "lines": lines}), 0)
+
+    def test_the_words_round_a_diagram_are_read_last(self):
+        lines = [line(f"caption {k} beside the wheel of parts", 2300, 900 + k * 60, 900) for k in range(5)]
+        lines += [line("Zorbing", 400, 500, 250), line("7", 800, 560, 30), line("Plimming", 300, 1000, 300),
+                  line("2", 1200, 1300, 30), line("INDEX", 1800, 600, 200)]
+        ocr = {"width": 3400, "height": 2200, "lines": lines}
+        ocrfix.mark_labels(ocr)
+        self.assertEqual(sorted(l["text"] for l in lines if l.get("label")), ["2", "7", "Plimming", "Zorbing"])
+        got = drawn_order(ocr)
+        self.assertEqual(sorted(got[-4:]), ["2", "7", "Plimming", "Zorbing"])
+        caps = [i for i, t in enumerate(got) if t.startswith("caption")]
+        self.assertEqual(caps, list(range(caps[0], caps[0] + 5)))
+
+    def test_a_step_number_and_a_slanted_label_stay_in_the_text(self):
+        lines = [line(f"step caption {k} of zorbel text", 400, 300 + k * 60, 1400) for k in range(5)]
+        num = line("4", 200, 280, 60, h=90)                          # set large in its circle
+        slant = line("Lead nose", 1900, 900, 200)
+        slant["quad"] = [1900, 1000, 2050, 900, 2100, 960, 1950, 1060]     # rising at about 34 degrees
+        lines += [num, slant]
+        ocr = {"width": 3400, "height": 2200, "lines": lines}
+        ocrfix.mark_labels(ocr)
+        self.assertIn(num, ocr["lines"])
+        self.assertFalse(num.get("label"))
+        self.assertIn(slant, ocr["lines"])
+        self.assertTrue(slant.get("label"))
+        self.assertNotIn("figure_lines", ocr)
+
+    def test_a_label_correction_keeps_the_words(self):
+        ocr = {"width": 1000, "height": 400, "lines": [line("EDERA", 100, 100, 200), line("body text", 100, 200, 600)]}
+        done = ocrfix.apply_corrections(ocr, None, 16, [{"page": 16, "label": "EDERA"}])
+        self.assertEqual(len(done), 1)
+        self.assertTrue(ocr["lines"][0].get("label"))
+        self.assertEqual(len(ocr["lines"]), 2)
+
+    def test_columns_are_drawn_in_one_type_size(self):
+        ops, _ = pdfbuild.text_layer_ops(two_columns(6), 600, 400, level=True)
+        sizes = set(re.findall(r"/FBC ([0-9.]+) Tf", ops))
+        self.assertEqual(len(sizes), 1)
+
+
 class PageList(unittest.TestCase):
     def test_parse(self):
         self.assertEqual(parse_pages("198-202,5"), [5, 198, 199, 200, 201, 202])
