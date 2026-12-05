@@ -1182,6 +1182,130 @@ def reread_marked_lines(ocr: dict, image_path) -> int:
     return n
 
 
+def reread_clipped_starts(ocr: dict, image_path) -> int:
+    """A line whose first letters OCR left off ("inted so that" for "pointed so that", "eep in mind"): Vision
+    sometimes places a line on a coarse grid that starts a letter or two inside the line, and reads only
+    what its box holds. Ink that runs on from the first word's left edge with no space between (letters
+    a letter-gap apart, at least half a letter wide) and that no other line covers is read again, with
+    the word; the reading is kept only when its first word is a known word ending in the old one
+    ("pointed" for "inted"), so a separate word or mark before the line is never glued on. Returns the
+    number of lines changed."""
+    import numpy as np
+    import tempfile
+    from PIL import Image
+    lines = [l for l in ocr.get("lines", []) if l.get("box") and l.get("words") and l["box"][3] > 0]
+    if len(lines) < 3:
+        return 0
+    hs = sorted(l["box"][3] for l in lines)
+    med = hs[len(hs) // 2]
+    core = lambda t: re.sub(r"^[^A-Za-z]+|[^A-Za-z]+$", "", t or "")
+    cand = []
+    for l in lines:
+        first = l["words"][0]
+        if not re.match(r"^[A-Za-z]", first.get("text") or "") or not first.get("box"):
+            continue
+        cand.append(l)
+    if not cand:
+        return 0
+    with Image.open(image_path) as im:
+        g = np.asarray(im.convert("L"))
+    sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
+    sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
+    n = 0
+    with tempfile.TemporaryDirectory() as td:
+        for k, l in enumerate(cand):
+            x, y, w, h = l["box"]
+            hm = min(h, med)                                # a coarse box is taller than its letters
+            first = l["words"][0]
+            fx = first["box"][0]
+            # the letters' middle rows (x-height), where neighbouring lines' ascenders and descenders aren't
+            cy = y + h / 2.0
+            r0, r1 = int((cy - 0.2 * hm) * sy), int((cy + 0.2 * hm) * sy)
+            c0, c1 = max(0, int((fx - 2.5 * hm) * sx)), int(fx * sx)
+            if r1 - r0 < 3 or c1 - c0 < 4:
+                continue
+            others = [o for o in ocr.get("lines", []) + ocr.get("figure_lines", []) if o is not l and o.get("box")
+                      and o["box"][0] < fx and o["box"][0] + o["box"][2] > fx - 2.5 * hm
+                      and o["box"][1] < cy < o["box"][1] + o["box"][3]]
+            ink = (g[r0:r1, c0:c1] < 140).any(axis=0)
+            for o in others:
+                a = max(0, int(o["box"][0] * sx) - c0)
+                b = min(len(ink), int((o["box"][0] + o["box"][2]) * sx) - c0 + 1)
+                ink[a:b] = False
+            gap_max = 0.2 * hm * sx
+            c, blank, start = len(ink) - 1, 0, None
+            while c >= 0 and blank <= gap_max:
+                if ink[c]:
+                    start, blank = c, 0
+                else:
+                    blank += 1
+                c -= 1
+            if start is None or (len(ink) - start) / sx < 0.25 * hm:
+                continue
+            # the ink must touch the word: its nearest column within a letter gap of the word's edge
+            near = np.nonzero(ink)[0]
+            if not len(near) or (len(ink) - 1 - near[-1]) > gap_max:
+                continue
+            ix = (c0 + start) / sx
+            # on paper: a word half under a picture, or a picture's own lettering, is not a clipped line
+            pa, pb = max(0, int((ix - 0.6 * hm) * sx)), max(0, int(ix * sx) - 1)
+            ra, rb = max(0, int((cy - 0.5 * hm) * sy)), min(g.shape[0], int((cy + 0.5 * hm) * sy))
+            if pb - pa < 3 or float(np.median(g[ra:rb, pa:pb])) < 200 or float(np.percentile(g[ra:rb, pa:pb], 10)) < 170:
+                continue
+            # with the next words too: a word alone is read worse than in its line
+            ws3 = l["words"][:3]
+            end = max(wd["box"][0] + wd["box"][2] for wd in ws3 if wd.get("box")) + 0.3 * hm
+            rr0, rr1 = max(0, int((cy - 0.65 * hm) * sy)), min(g.shape[0], int((cy + 0.65 * hm) * sy))
+            cc0, cc1 = max(0, int((ix - 0.4 * hm) * sx)), min(g.shape[1], int(end * sx))
+            got = _read_band(g[rr0:rr1, cc0:cc1], td, f"c{k}")
+            if not got:
+                continue
+            mid = (cy * sy) - rr0
+            text, _box, _words = min(got, key=lambda r: abs(r[1][1] + r[1][3] / 2.0 - mid))
+            tok = (text or "").split()
+            old = core(first["text"])
+            known = lambda t: all(known_word(p_) for p_ in t.split("-") if p_) and bool(t.strip("-"))
+            # the old first word, whole or as the end of a longer word: the reading's first word, or its
+            # second after one word OCR left off whole
+            j = next((j for j, t in enumerate(tok[:2]) if old and core(t).lower().endswith(old.lower())), None)
+            if j is None:
+                continue
+            new = core(tok[j])
+            prefix = new[:len(new) - len(old)]
+            # words the reading has before it (a whole word left off: "as" of "as the trigger")
+            before = [core(t) for t in tok[:j]]
+            if any(not b or not b.isalpha() or b.isupper() or not known_word(b) for b in before):
+                continue
+            if prefix and (not prefix.isalpha() or len(prefix) > 4 or not known(new)):
+                continue
+            if not prefix and not before:
+                continue
+            lost = " ".join(before)
+            # keep the old word's own casing and marks; only the lost letters (and words) are added
+            if re.match(r"^[^A-Za-z]+", first["text"]):
+                continue                                    # a mark before the letters: not a clipped start
+            fb = first["box"]
+            if lost:
+                # the lost words take the ink before the word's own (split at the reading's proportions)
+                share = len(lost) / float(len(lost) + 1 + len(prefix) + len(old))
+                cut = ix + share * (fb[0] + fb[2] - ix)
+                l["words"].insert(0, {"text": lost, "box": [ix, fb[1], max(1.0, cut - ix - 0.15 * hm), fb[3]]})
+                first["box"] = [cut, fb[1], fb[0] + fb[2] - cut, fb[3]]
+            else:
+                first["box"] = [ix, fb[1], fb[0] + fb[2] - ix, fb[3]]
+            first["text"] = prefix + first["text"]
+            l["text"] = (lost + " " if lost else "") + prefix + (l.get("text") or "")
+            l["box"] = [min(x, ix), y, x + w - min(x, ix), h]
+            q = l.get("quad")
+            if q and len(q) == 8:
+                q[0] = min(q[0], ix)
+                q[6] = min(q[6], ix)
+            prefix = (lost + " " if lost else "") + prefix
+            l["start_reread"] = prefix
+            n += 1
+    return n
+
+
 def drop_reread_duplicates(ocr: dict) -> int:
     """One printed line read twice and both kept: OCR's own reading and our re-read of a tall merged
     line (`split_from_merged_line`), one of them garbled or partial. When the two sit on the same line:
