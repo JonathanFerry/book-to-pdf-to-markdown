@@ -242,6 +242,11 @@ def column_order_blocks(flat: list[dict], med: float, H: float, rules: list | No
     """The text layer's level lines grouped into the page's columns, in reading order (see
     analysis.column_blocks); one group holding every line when the page isn't set in columns."""
     from .analysis import column_blocks, rule_marks, text_box
+    # a picture's labels (marked at OCR) after the page's text, where they split no sentence
+    labels = [it for it in flat if it["line"].get("label")]
+    if labels:
+        rest = [it for it in flat if not it["line"].get("label")]
+        return [b for b in column_order_blocks(rest, med, H, rules) if b] + [labels]
     # the lines as OCR found them (not as evened out for selection): the same layout the analysis sees,
     # with a title's large type still large
     boxes = [text_box(it["line"]) for it in flat]
@@ -252,6 +257,7 @@ def column_order_blocks(flat: list[dict], med: float, H: float, rules: list | No
     return [[flat[i] for i in blk] for blk in blocks]
 
 
+BLOCK_SIZES = (1.0, 1.06, 0.94)
 GUTTER_MIN = 2.2   # blank between side-by-side blocks, in line heights (measured: poppler joins 1.8 apart)
 
 
@@ -364,19 +370,26 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
             for mem in blocks:
                 run_, bot_ = [], None
                 runs_ = []
-                for i in sorted(mem, key=lambda i: i["top"]):
-                    if run_ and i["top"] - bot_ > 0.6 * i["hgt"]:
+                ob = lambda i: i["line"]["box"]                   # OCR's own box: a title's lines are tall
+                for i in sorted(mem, key=lambda i: ob(i)[1]):
+                    if run_ and ob(i)[1] - bot_ > 0.6 * min(ob(i)[3], med * 1.5):
                         runs_.append(run_)
                         run_ = []
                     run_.append(i)
-                    bot_ = max(bot_ if len(run_) > 1 else -1e9, i["top"] + i["hgt"])
+                    bot_ = max(bot_ if len(run_) > 1 else -1e9, ob(i)[1] + ob(i)[3])
                 if run_:
                     runs_.append(run_)
                 for run_ in runs_:
                     hs_ = sorted(i["hgt"] for i in run_)
                     m_ = hs_[len(hs_) // 2]
+                    tol, size_of = 0.2, (lambda i: i["hgt"])
+                    # a title set large (OCR's own boxes well above the page's usual line): its own size, so
+                    # its lines stay close enough together for a reader to keep them as one block
+                    oh_ = sorted(i["line"]["box"][3] for i in run_)
+                    if len(run_) >= 2 and oh_[len(oh_) // 2] >= 1.15 * med:
+                        m_, tol, size_of = oh_[len(oh_) // 2], 0.3, (lambda i: i["line"]["box"][3])
                     for i in run_:
-                        if i["hgt"] != m_ and abs(i["hgt"] - m_) <= 0.2 * m_:
+                        if i["hgt"] != m_ and abs(size_of(i) - m_) <= tol * m_:
                             c_ = i["top"] + i["hgt"] / 2.0
                             i["top"], i["hgt"] = c_ - m_ / 2.0, m_
         # side by side at different heights (a chapter opener's tab label beside its title): split the
@@ -419,6 +432,7 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
                     it["space_after"] = j < len(mem) - 1
         if len(blocks) > 1:
             _part_blocks(blocks)
+        n_blocks = len(blocks)
         items = sorted(items, key=lambda i: rank.get(id(i), (-1, -1, 0)) if not i["angle"] else
                        (0, min((r for b_, r, _ in rank.values() if b_ == 0), default=0), -1))
     for it in items:
@@ -435,6 +449,10 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
         else:
             top, hgt, left = it["top"], it["hgt"], it["left"]
             fs = max(1.0, hgt * sy)
+            if it.get("block") is not None and n_blocks > 1:
+                # neighbouring blocks of a page in columns in type sizes 6% apart: a reader that rebuilds
+                # blocks from glyphs (poppler) grows a block only into lines within 5% of its size
+                fs *= BLOCK_SIZES[it["block"] % len(BLOCK_SIZES)]
             ox = left * sx
             oy = page_h - (top + hgt) * sy + lift_k * fs
             starts = [w["box"][0] * sx - ox for w in words]

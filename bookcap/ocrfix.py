@@ -1340,7 +1340,8 @@ def reread_suspects(ocr: dict, image_path, unknown: set, extra: set = frozenset(
             new = best
             # keep the old word's surrounding marks where the reading lost them
             lead = re.match(r"^[^\w&.]*", old).group(0)
-            trail = re.search(r"[^\w&]*$", old).group(0)
+            trail = re.search(r"[^\w&]*$", old).group(0) or re.search(r"[^\w&]*$", best).group(0)
+            # (marks the reading has after the word and OCR lost: 'grown-up."' for "grown-upi")
             if not re.fullmatch(r"\d{2,3}", c_old):
                 new = lead + c_new + trail
             else:
@@ -1349,6 +1350,114 @@ def reread_suspects(ocr: dict, image_path, unknown: set, extra: set = frozenset(
             l["text"] = " ".join(x["text"] for x in ws)
             changes.append({"old": old, "new": new, "line": l["text"][:80]})
     return changes
+
+
+def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> list[dict]:
+    """A book's own corrections for misreads that only a reader of the page could settle (options.
+    ocr_corrections), each checked against the page image when it was written down:
+    - {"page", "find", "replace"}: words of a line, exactly as OCR read them, replaced word for word (the
+      same number of words, so each keeps its box);
+    - {"page", "below", "text"}: a line OCR missed under the line `below`: the band of ink under it is read
+      again, and the line is added only when that reading is `text`.
+    Returns what was applied."""
+    done = []
+    for c in corrections or []:
+        if int(c.get("page", -1)) != page:
+            continue
+        if "find" in c:
+            f, r = c["find"].split(), c["replace"].split()
+            if len(f) != len(r):
+                continue
+            for l in ocr.get("lines", []):
+                ws = l.get("words") or []
+                for k in range(len(ws) - len(f) + 1):
+                    if [w["text"] for w in ws[k:k + len(f)]] == f:
+                        for w, t in zip(ws[k:k + len(f)], r):
+                            w["text"] = t
+                        l["text"] = " ".join(w["text"] for w in ws)
+                        done.append({"page": page, "old": c["find"], "new": c["replace"]})
+                        break
+        elif "below" in c:
+            import tempfile
+            import numpy as np
+            from PIL import Image
+            base = next((l for l in ocr.get("lines", []) if (l.get("text") or "").strip() == c["below"].strip()), None)
+            if not base or any((l.get("text") or "").strip() == c["text"] for l in ocr.get("lines", [])):
+                continue
+            with Image.open(image_path) as im:
+                g = np.asarray(im.convert("L"))
+            sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
+            sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
+            x, y, w, h = base["box"]
+            r0, r1 = int((y + h) * sy), min(g.shape[0], int((y + 2.2 * h) * sy))
+            c0, c1 = max(0, int((x - 0.3 * h) * sx)), int((x + w) * sx)
+            band = g[r0:r1, c0:c1]
+            rows = np.where((band < 140).any(axis=1))[0]
+            if not len(rows):
+                continue
+            # the first run of inked rows under the line at least a third of a line high (not the line's own
+            # descenders reaching into the band)
+            inked = (band < 140).any(axis=1)
+            runs, st_ = [], None
+            for i_, v in enumerate(inked):
+                if v and st_ is None:
+                    st_ = i_
+                elif not v and st_ is not None:
+                    runs.append((st_, i_ - 1))
+                    st_ = None
+            if st_ is not None:
+                runs.append((st_, len(inked) - 1))
+            runs = [r_ for r_ in runs if (r_[1] - r_[0] + 1) / sy >= 0.33 * h]
+            if not runs:
+                continue
+            a, b = runs[0]
+            strip = band[max(0, a - 4):b + 5]
+            cols = np.where((strip < 140).any(axis=0))[0]
+            if not len(cols):
+                continue
+            cut = strip[:, max(0, cols[0] - 8):cols[-1] + 9]
+            with tempfile.TemporaryDirectory() as td:
+                got = _read_band(cut, td, "corr")
+            # the reading's first line must be the expected text (an i read as l, the usual confusion, allowed)
+            text = (got[0][0] if got else "").strip()
+            conf = str.maketrans({"l": "i", "I": "i", "1": "i", "|": "i"})
+            if text != c["text"] and text.translate(conf) != c["text"].translate(conf):
+                continue
+            text = c["text"]
+            bx = [(c0 + cols[0]) / sx, (r0 + a) / sy, (cols[-1] - cols[0] + 1) / sx, (b - a + 1) / sy]
+            ocr["lines"].append({"text": text, "box": bx, "words": [{"text": text, "box": list(bx)}],
+                                 "confidence": 1.0, "corrected": True})
+            ocr["lines"].sort(key=lambda l: (l["box"][1], l["box"][0]))
+            done.append({"page": page, "old": "", "new": text})
+    return done
+
+
+def mark_labels(ocr: dict) -> int:
+    """A picture's labels set beside the text ("Case" pointing into a cut-away drawing, on the row of a line
+    of the text): short lines (three words at most, under four line heights long) with a line of text on
+    their row at least one and a half line heights away and no line stacked just above or below them. The
+    reading order puts them at the page's end, where they don't split a sentence. Returns how many."""
+    lines = [l for l in ocr.get("lines", []) if l.get("box") and (l.get("text") or "").strip()]
+    if len(lines) < 3:
+        return 0
+    hs = sorted(l["box"][3] for l in lines)
+    lh = hs[len(hs) // 2]
+    n = 0
+    for l in lines:
+        x, y, w, h = l["box"]
+        t = (l.get("text") or "").strip()
+        # a name for a part: capitalised words, no sentence's end, no number
+        if len(t.split()) > 3 or w >= 4 * lh or not re.fullmatch(r"[A-Z][A-Za-z'’-]+(?: [A-Za-z'’-]+){0,2}", t):
+            continue
+        row = [o for o in lines if o is not l and min(y + h, o["box"][1] + o["box"][3]) - max(y, o["box"][1]) >= 0.5 * min(h, o["box"][3])
+               and (o["box"][0] - (x + w) >= 1.5 * lh or x - (o["box"][0] + o["box"][2]) >= 1.5 * lh)
+               and o["box"][2] >= 4 * lh]
+        stacked = [o for o in lines if o is not l and o["box"][0] < x + w + 0.5 * lh and o["box"][0] + o["box"][2] > x - 0.5 * lh
+                   and (-0.5 * lh <= o["box"][1] - (y + h) <= 1.5 * lh or -0.5 * lh <= y - (o["box"][1] + o["box"][3]) <= 1.5 * lh)]
+        if row and not stacked:
+            l["label"] = True
+            n += 1
+    return n
 
 
 def drop_rule_dots(ocr: dict, image_path) -> int:
