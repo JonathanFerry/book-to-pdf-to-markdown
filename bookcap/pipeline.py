@@ -921,7 +921,8 @@ class Pipeline:
             if e.get("page_text"):
                 # a slanted ghost line OCR read across several real ones first leaves
                 st["ghost_lines_dropped"] = st.get("ghost_lines_dropped", 0) + ocrfix.drop_ghost_lines(data, e["page_text"])
-                fixes += [{**f, "page": e["index"]} for f in ocrfix.correct_from_reader_text(data, e["page_text"])]
+                fixes += [{**f, "page": e["index"]} for f in ocrfix.correct_from_reader_text(
+                    data, e["page_text"], self.absp(e.get("ocr_image") or e["image"]) if (e.get("ocr_image") or e.get("image")) else None)]
                 # then each line set to the reader's words for it, where the two agree well enough
                 st["reader_lines_set"] = st.get("reader_lines_set", 0) + len(ocrfix.reconcile_lines(data, e["page_text"]))
                 # and lines OCR never read, set in the gap the page leaves for them
