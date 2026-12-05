@@ -252,6 +252,57 @@ def column_order_blocks(flat: list[dict], med: float, H: float, rules: list | No
     return [[flat[i] for i in blk] for blk in blocks]
 
 
+GUTTER_MIN = 2.2   # blank between side-by-side blocks, in line heights (measured: poppler joins 1.8 apart)
+
+
+def _part_blocks(blocks: list[list[dict]]) -> int:
+    """Keep side-by-side blocks of the text layer apart for readers that rebuild the layout from glyph
+    positions (poppler's pdftotext without -raw pulls a word into a block when it lies within 0.7 of a
+    font size of the block's side, on any of the block's lines): where a line of one block and a line of
+    another sit side by side, at about the same height, with less than GUTTER_MIN line heights between
+    them, each gives up a little at its facing end (never more than 0.4 of a line height or a third of
+    the word), so selection still covers the word. Returns how many line ends moved."""
+    owner = {}
+    flat = []
+    for b, mem in enumerate(blocks):
+        for it in mem:
+            owner[id(it)] = b
+            flat.append(it)
+    moved = 0
+    for u in flat:
+        for v in flat:
+            if owner[id(u)] == owner[id(v)] or not (u["right"] <= v["left"]):
+                continue
+            h = max(u["hgt"], v["hgt"])
+            if min(u["top"] + u["hgt"], v["top"] + v["hgt"]) - max(u["top"], v["top"]) < -1.0 * h:
+                continue                                  # not near the same height
+            gap = v["left"] - u["right"]
+            need = GUTTER_MIN * h
+            if gap >= need:
+                continue
+            d = (need - gap) / 2.0
+            for it, side in ((u, "r"), (v, "l")):
+                if not it.get("own_words"):
+                    it["words"] = [dict(w, box=list(w["box"])) for w in it["words"]]
+                    it["own_words"] = True
+                ws = it["words"]
+                w = ws[-1] if side == "r" else ws[0]
+                taken = it.get("cut_" + side, 0.0)
+                cut = min(d, 0.4 * it["hgt"] - taken, w["box"][2] / 3.0)
+                if cut <= 0:
+                    continue
+                it["cut_" + side] = taken + cut
+                if side == "r":
+                    w["box"][2] -= cut
+                    it["right"] -= cut
+                else:
+                    w["box"][0] += cut
+                    w["box"][2] -= cut
+                    it["left"] += cut
+                moved += 1
+    return moved
+
+
 def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FBC", level: bool = False) -> tuple[str, int]:
     """PDF operators drawing every OCR word invisibly inside its box.
 
@@ -304,11 +355,36 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
         items.append(it)
     flat = [it for it in items if not it["angle"]]
     if level and med:
+        # a page set in columns (two columns of text, step captions side by side) is read column by column
+        blocks = column_order_blocks(flat, med, H, [r["x"] for r in ocr.get("rules", [])])
+        blk_of = {id(it): b for b, mem in enumerate(blocks) for it in mem}
+        if len(blocks) > 1:
+            # one type size through a column: a reader starts a new block where the size changes by 5%
+            # (each run of lines of a column on its own: a title's lines keep their size, apart from the text)
+            for mem in blocks:
+                run_, bot_ = [], None
+                runs_ = []
+                for i in sorted(mem, key=lambda i: i["top"]):
+                    if run_ and i["top"] - bot_ > 0.6 * i["hgt"]:
+                        runs_.append(run_)
+                        run_ = []
+                    run_.append(i)
+                    bot_ = max(bot_ if len(run_) > 1 else -1e9, i["top"] + i["hgt"])
+                if run_:
+                    runs_.append(run_)
+                for run_ in runs_:
+                    hs_ = sorted(i["hgt"] for i in run_)
+                    m_ = hs_[len(hs_) // 2]
+                    for i in run_:
+                        if i["hgt"] != m_ and abs(i["hgt"] - m_) <= 0.2 * m_:
+                            c_ = i["top"] + i["hgt"] / 2.0
+                            i["top"], i["hgt"] = c_ - m_ / 2.0, m_
         # side by side at different heights (a chapter opener's tab label beside its title): split the
-        # overlap between their bands, or a reader joins the two into one line
+        # overlap between their bands, or a reader joins the two into one line. Not across columns: there a
+        # line made shorter is set in smaller type, and a reader splits its column there
         for a in flat:
             for b in flat:
-                if a is b or not (a["right"] <= b["left"]):
+                if a is b or not (a["right"] <= b["left"]) or blk_of[id(a)] != blk_of[id(b)]:
                     continue
                 ca, cb = a["top"] + a["hgt"] / 2.0, b["top"] + b["hgt"] / 2.0
                 if abs(ca - cb) <= 0.3 * min(a["hgt"], b["hgt"]):
@@ -325,9 +401,7 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
                 dn["top"] = m
         # lines sharing a row are drawn left to right with a space between them: drawn out of order (a
         # speaker's label after its line), PDFKit measured the line from the wrong end
-        # a page set in columns (two columns of text, step captions side by side) is read column by column:
         # each column's lines form their rows on their own, or a reader runs the columns' lines together
-        blocks = column_order_blocks(flat, med, H, [r["x"] for r in ocr.get("rules", [])])
         rank = {}
         for b, members in enumerate(blocks):
             rows: list[list] = []
@@ -341,7 +415,10 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
                 mem.sort(key=lambda i: i["left"])
                 for j, it in enumerate(mem):
                     rank[id(it)] = (b, r, j)
+                    it["block"] = b
                     it["space_after"] = j < len(mem) - 1
+        if len(blocks) > 1:
+            _part_blocks(blocks)
         items = sorted(items, key=lambda i: rank.get(id(i), (-1, -1, 0)) if not i["angle"] else
                        (0, min((r for b_, r, _ in rank.values() if b_ == 0), default=0), -1))
     for it in items:
