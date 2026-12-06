@@ -1537,6 +1537,7 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
                 if (l.get("text") or "").strip() == c["keep"].strip() and _middle_in(l.get("box"), c.get("at")):
                     ocr["figure_lines"].remove(l)
                     l.pop("in_figure", None)
+                    l["kept"] = True                    # reader_text_lines: later picture-text steps leave it
                     ocr.setdefault("lines", []).append(l)
                     ocr["lines"].sort(key=lambda l: (l["box"][1], l["box"][0]))
                     done.append({"page": page, "old": "", "new": c["keep"], "keep": True})
@@ -2902,9 +2903,12 @@ def reader_text_lines(lines: list, reader_text) -> set:
     drawn, so they stay in the text layer. A line it has word for word in order (a table set in a light face:
     Book 06' rosters, Book 01's company tables and sidebar boxes), or whose words sit close together in
     it in whatever order (a table read across its columns, a diagram's labels the book also sets as text:
-    "No Story / Bitter / Waiting ..."). A picture's words are not in the reader's text."""
+    "No Story / Bitter / Waiting ..."). A picture's words are not in the reader's text.
+    A line an ocr_corrections "keep" entry put back (marked `kept`) counts as the book's text too, so the
+    later picture-text steps (figure_text_out's whole-page rule, facing_figure_out) leave it in place."""
+    kept = {id(l) for l in (lines or []) if l.get("kept")}
     if not reader_text or not lines:
-        return set()
+        return kept
     flat = lambda t: re.sub(r"[\W_]", "", _rt_style(t)).lower()
     joined = " ".join(str(x) for x in (reader_text if isinstance(reader_text, list) else [reader_text]))
     rt = flat(joined)
@@ -2926,7 +2930,7 @@ def reader_text_lines(lines: list, reader_text) -> set:
             if all(any(abs(k_ - s0) <= span for k_ in where[t]) for t in toks[1:]):
                 keep.add(id(l))
                 break
-    return keep
+    return keep | kept
 
 
 def separate_figure_text(ocr: dict, reader_text: list[str] | None, image_path) -> int:
