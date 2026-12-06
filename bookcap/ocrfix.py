@@ -1503,8 +1503,16 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
       same number of words, so each keeps its box);
     - {"page", "below", "text"}: a line OCR missed under the line `below`: the band of ink under it is read
       again, and the line is added only when that reading is `text`;
-    - {"page", "drop"}: a line of picture text (exactly as read) moved out of the text layer;
-    - {"page", "label"}: a line of picture text (exactly as read) kept, read at the page's end (see mark_labels).
+    - {"page", "drop"}: a line of picture text (exactly as read) moved out of the text layer; with "at"
+      ([x, y, w, h], OCR coordinates) only a line whose middle lies in that box (two labels that read alike);
+    - {"page", "find", "replace": ""}: the words found (junk read from a rule) taken out of their line; a
+      line left with no words leaves the text layer like a dropped one;
+    - {"page", "label"}: a line of picture text (exactly as read) kept, read at the page's end (see mark_labels);
+    - {"page", "at", "text"}: a short word OCR missed (a step's number in its ring): the ink inside `at` is
+      read again (ink touching the box's edge, a ring round the word, left out) and the word set there with a
+      box hugging that ink; a short word already read there (a misread, or a box taking in the ring) is set
+      to `text` and the same box instead. Applied only when the new reading is `text`, or when the entry says
+      "seen": true (checked on the page image by a reader: Vision often reads a lone figure as nothing).
     Returns what was applied."""
     done = []
     for c in corrections or []:
@@ -1514,7 +1522,7 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
             # picture text checked on the image (a magazine cover's lettering, a portrait's name beside the
             # text): out of the text layer, kept with the page's picture text
             for l in list(ocr.get("lines", [])):
-                if (l.get("text") or "").strip() == c["drop"].strip():
+                if (l.get("text") or "").strip() == c["drop"].strip() and _middle_in(l.get("box"), c.get("at")):
                     ocr["lines"].remove(l)
                     ocr.setdefault("figure_lines", []).append(l)
                     done.append({"page": page, "old": c["drop"], "new": ""})
@@ -1525,6 +1533,30 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
                     l["label"] = True
                     done.append({"page": page, "old": c["label"], "new": c["label"], "label": True})
                     break
+        elif "find" in c and not c["replace"].strip():
+            # junk words (a page's rule read as "____") out of their line
+            f = c["find"].split()
+            for l in list(ocr.get("lines", [])):
+                ws = l.get("words") or []
+                k = next((k for k in range(len(ws) - len(f) + 1) if [w["text"] for w in ws[k:k + len(f)]] == f), None)
+                if k is None or not f:
+                    continue
+                del ws[k:k + len(f)]
+                if ws:
+                    l["text"] = " ".join(w["text"] for w in ws)
+                    x0 = min(w["box"][0] for w in ws)
+                    x1 = max(w["box"][0] + w["box"][2] for w in ws)
+                    l["box"] = [x0, l["box"][1], x1 - x0, l["box"][3]]
+                    l.pop("quad", None)
+                else:
+                    ocr["lines"].remove(l)
+                    ocr.setdefault("figure_lines", []).append({**l, "text": c["find"]})
+                done.append({"page": page, "old": c["find"], "new": ""})
+                break
+        elif "at" in c and "text" in c:
+            got = _word_at(ocr, image_path, c)
+            if got:
+                done.append({"page": page, **got})
         elif "find" in c:
             f, r = c["find"].split(), c["replace"].split()
             if len(f) != len(r):
@@ -1591,6 +1623,91 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
             ocr["lines"].sort(key=lambda l: (l["box"][1], l["box"][0]))
             done.append({"page": page, "old": "", "new": text})
     return done
+
+
+def _middle_in(box, at) -> bool:
+    """A box's middle inside `at` ([x, y, w, h]); any box when there is no `at`."""
+    if not at:
+        return True
+    if not box:
+        return False
+    mx, my = box[0] + box[2] / 2, box[1] + box[3] / 2
+    return at[0] <= mx <= at[0] + at[2] and at[1] <= my <= at[1] + at[3]
+
+
+def _inner_ink(cut, thr):
+    """Ink of a crop with every stroke that touches the crop's edge left out (the ring round a step's number,
+    a rule running through): a mask of the rest."""
+    import numpy as np
+    ink = cut < thr
+    h, w = ink.shape
+    seen = np.zeros_like(ink)
+    stack = [(y, x) for y in range(h) for x in (0, w - 1) if ink[y, x]] + \
+            [(y, x) for x in range(w) for y in (0, h - 1) if ink[y, x]]
+    for y, x in stack:
+        seen[y, x] = True
+    while stack:
+        y, x = stack.pop()
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                yy, xx = y + dy, x + dx
+                if 0 <= yy < h and 0 <= xx < w and ink[yy, xx] and not seen[yy, xx]:
+                    seen[yy, xx] = True
+                    stack.append((yy, xx))
+    return ink & ~seen
+
+
+def _word_at(ocr: dict, image_path, c: dict):
+    """The word `c["text"]` set at `c["at"]` (see apply_corrections): {"old", "new", "box", "read"} or None."""
+    import numpy as np
+    text = str(c["text"]).strip()
+    if not text:
+        return None
+    try:
+        with Image.open(image_path) as im:
+            g = np.asarray(im.convert("L"))
+    except Exception:
+        return None
+    sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
+    sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
+    x, y, w, h = c["at"]
+    c0, r0 = max(0, int(x * sx)), max(0, int(y * sy))
+    c1, r1 = min(g.shape[1], int((x + w) * sx)), min(g.shape[0], int((y + h) * sy))
+    cut = g[r0:r1, c0:c1]
+    if cut.size == 0:
+        return None
+    thr = min(200, (int(np.percentile(cut, 95)) + int(cut.min())) // 2)
+    mask = _inner_ink(cut, thr)
+    pts = np.argwhere(mask)
+    if len(pts) < 10:
+        return None
+    (a, b), (a1, b1) = pts.min(0), pts.max(0)
+    # read the word alone on white: its own ink, the rest of the crop blanked
+    word = np.where(mask, cut, 255).astype(np.uint8)[max(0, a - 6):a1 + 7, max(0, b - 6):b1 + 7]
+    with tempfile.TemporaryDirectory() as td:
+        got = _read_band(word, td, "at")
+    read = " ".join(r[0] for r in got).strip()
+    conf = str.maketrans({"l": "1", "I": "1", "|": "1", "O": "0", "o": "0"})
+    if read != text and read.translate(conf) != text.translate(conf) and not c.get("seen"):
+        return None
+    bx = [(c0 + b) / sx, (r0 + a) / sy, (b1 - b + 1) / sx, (a1 - a + 1) / sy]
+    lines = ocr.setdefault("lines", [])
+    # a short word already read there: set to the word, boxed on its ink (not the ring round it)
+    old = next((l for l in lines if len((l.get("text") or "").strip()) <= max(2, len(text))
+                and _middle_in(l.get("box"), c["at"])), None)
+    if old is not None:
+        before = (old.get("text") or "").strip()
+        if before == text and old.get("fixed_box") and old.get("box") == bx:
+            return None
+        old.update({"text": text, "box": list(bx), "words": [{"text": text, "box": list(bx)}],
+                    "fixed_box": True, "corrected": True})
+        old.pop("quad", None)
+        old.pop("label", None)
+        return {"old": before, "new": text, "box": [round(v, 1) for v in bx], "read": read}
+    lines.append({"text": text, "box": list(bx), "words": [{"text": text, "box": list(bx)}],
+                  "confidence": 1.0, "corrected": True, "fixed_box": True})
+    lines.sort(key=lambda l: (l["box"][1], l["box"][0]))
+    return {"old": "", "new": text, "box": [round(v, 1) for v in bx], "read": read}
 
 
 def mark_labels(ocr: dict) -> int:
@@ -4151,7 +4268,8 @@ def fit_word_boxes(ocr: dict, image_path) -> int:
     many lines moved."""
     import numpy as np
     lines = [l for l in ocr.get("lines", []) if l.get("words") and l.get("box")
-             and all(w.get("box") for w in l["words"]) and not l.get("exclude_from_text_layer")]
+             and all(w.get("box") for w in l["words"]) and not l.get("exclude_from_text_layer")
+             and not l.get("fixed_box")]          # a word boxed by hand on its own ink (see _word_at)
     if not lines:
         return 0
     try:
