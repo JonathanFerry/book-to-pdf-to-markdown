@@ -436,6 +436,16 @@ func cmdPDFLines(_ args: [String]) {
     emit(["pages": doc.pageCount])
 }
 
+func cmdPDFText(_ args: [String]) {
+    // pdftext <pdf> <out.json>: every page's text as Preview copies it (PDFKit's page string), in order.
+    guard args.count >= 2, let doc = PDFDocument(url: URL(fileURLWithPath: args[0])) else { fail("PDFKit cannot open the file") }
+    var pages: [String] = []
+    for i in 0..<doc.pageCount { pages.append(doc.page(at: i)?.string ?? "") }
+    let data = try! JSONSerialization.data(withJSONObject: ["pages": pages], options: [])
+    try! data.write(to: URL(fileURLWithPath: args[1]))
+    emit(["pages": doc.pageCount])
+}
+
 // MARK: - Spelling (flags only; never used to change text)
 
 func cmdSpell(_ args: [String]) {
@@ -727,6 +737,7 @@ case "exif": cmdExif(rest)
 case "pdf": cmdPDF(rest)
 case "pdfcheck": cmdPDFCheck(rest)
 case "pdflines": cmdPDFLines(rest)
+case "pdftext": cmdPDFText(rest)
 case "windows": cmdWindows(rest)
 case "frontmost": cmdFrontmost()
 case "session": cmdSession()
