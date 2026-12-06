@@ -1507,6 +1507,8 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
       ([x, y, w, h], OCR coordinates) only a line whose middle lies in that box (two labels that read alike);
     - {"page", "find", "replace": ""}: the words found (junk read from a rule) taken out of their line; a
       line left with no words leaves the text layer like a dropped one;
+    - {"page", "keep"}: a line the figure rule moved out (exactly as read; "at" as for "drop") put back in
+      the text layer (a caption set close under a photo);
     - {"page", "label"}: a line of picture text (exactly as read) kept, read at the page's end (see mark_labels);
     - {"page", "at", "text"}: a short word OCR missed (a step's number in its ring): the ink inside `at` is
       read again (ink touching the box's edge, a ring round the word, left out) and the word set there with a
@@ -1527,6 +1529,17 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
                     l["dropped"] = True                 # still marks out the page's layout (see pdfbuild)
                     ocr.setdefault("figure_lines", []).append(l)
                     done.append({"page": page, "old": c["drop"], "new": ""})
+                    break
+        elif "keep" in c:
+            # a line the figure rule took for picture text that is the page's own (a caption set close under
+            # a photo, a heading on an image banner): back into the text layer
+            for l in list(ocr.get("figure_lines", [])):
+                if (l.get("text") or "").strip() == c["keep"].strip() and _middle_in(l.get("box"), c.get("at")):
+                    ocr["figure_lines"].remove(l)
+                    l.pop("in_figure", None)
+                    ocr.setdefault("lines", []).append(l)
+                    ocr["lines"].sort(key=lambda l: (l["box"][1], l["box"][0]))
+                    done.append({"page": page, "old": "", "new": c["keep"], "keep": True})
                     break
         elif "label" in c:
             for l in ocr.get("lines", []):
@@ -3152,6 +3165,23 @@ def facing_figure_out(ocr: dict, next_ocr: dict | None, body_w: float, reader_te
     ocr["lines"] = [l for l in ocr.get("lines", []) if not l.get("box") or id(l) in rkeep]
     ocr.setdefault("figure_lines", []).extend(lines)
     return len(lines)
+
+
+def separate_figure_regions(ocr: dict, image_path) -> int:
+    """The words of a figure the softness test left in the text (labels drawn crisp), found from the figures
+    on the page image (see bookcap/figures.py): moved from `lines` to `figure_lines` like soft ones, marked
+    "in_figure". Returns the number moved."""
+    from PIL import Image
+    from . import figures
+    with Image.open(image_path) as im:
+        moved = figures.figure_lines_to_move(ocr, im)
+    if moved:
+        ids = {id(l) for l in moved}
+        ocr["lines"] = [l for l in ocr.get("lines", []) if id(l) not in ids]
+        for l in moved:
+            l["in_figure"] = True
+        ocr.setdefault("figure_lines", []).extend(moved)
+    return len(moved)
 
 
 def cover_meta(ocr: dict, known_title: str = "", known_author: str = "") -> dict:

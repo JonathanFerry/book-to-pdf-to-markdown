@@ -959,6 +959,19 @@ class Pipeline:
                     sus.append({**c, "page": e["index"]})
             st["suspects_reread"] = len(sus)
             st["suspect_samples"] = sus[:80]
+        # the rest of a figure's words: labels the reader drew crisp, which the softness test above can't
+        # tell from the page's own type, found from the figures on the page image (bookcap/figures.py). Only
+        # where that test ran (reader captures, not photographed or scanned pages); a book can turn it off
+        # with options.figure_regions = false, and put a single line right with an ocr_corrections entry
+        if sep and opts.get("figure_regions", True):
+            fr, fr_pages = 0, []
+            for e, data in zip(todo, datas):
+                k = ocrfix.separate_figure_regions(data, self.absp(e.get("ocr_image") or e["image"]))
+                fr += k
+                if k:
+                    fr_pages.append(e["index"])
+            st["figure_region_lines"] = fr
+            st["figure_region_pages"] = fr_pages
         if opts.get("ocr_corrections"):
             fixed = []
             for e, data in zip(todo, datas):
