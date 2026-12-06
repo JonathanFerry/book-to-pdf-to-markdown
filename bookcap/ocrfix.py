@@ -1524,6 +1524,7 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
             for l in list(ocr.get("lines", [])):
                 if (l.get("text") or "").strip() == c["drop"].strip() and _middle_in(l.get("box"), c.get("at")):
                     ocr["lines"].remove(l)
+                    l["dropped"] = True                 # still marks out the page's layout (see pdfbuild)
                     ocr.setdefault("figure_lines", []).append(l)
                     done.append({"page": page, "old": c["drop"], "new": ""})
                     break
@@ -1550,7 +1551,7 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
                     l.pop("quad", None)
                 else:
                     ocr["lines"].remove(l)
-                    ocr.setdefault("figure_lines", []).append({**l, "text": c["find"]})
+                    ocr.setdefault("figure_lines", []).append({**l, "text": c["find"], "dropped": True})
                 done.append({"page": page, "old": c["find"], "new": ""})
                 break
         elif "at" in c and "text" in c:
