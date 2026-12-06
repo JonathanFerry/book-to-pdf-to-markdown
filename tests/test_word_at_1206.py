@@ -156,7 +156,7 @@ class WordAt(unittest.TestCase):
 
     def test_a_number_under_its_caption_reads_before_it(self):
         lines = [line("Running head words here", 2000, 60, 1000)]
-        lines += [line(f"cap zorbel {k} plim tarrock wem", 400, 400 + k * 60, 1000) for k in range(4)]
+        lines += [line(f"cap zorbel {k} plim tarrock wem", 400, 400 + k * 48, 1000) for k in range(4)]   # boxes overlap
         lines += [line(f"other column {k} quindle fasp morrow", 2000, 400 + k * 60, 1000) for k in range(8)]
         lines.append(self._fixed_num("4", 500, 680))                 # just under the caption
         got = drawn_order({"width": 3400, "height": 2200, "lines": lines})
