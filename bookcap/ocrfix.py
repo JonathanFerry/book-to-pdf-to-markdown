@@ -1199,21 +1199,30 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
                 if st is not None:
                     out.append((st, len(hot)))
                 return out
-            runs = rows(0.45)
-            if sparse and runs:
+            def sparse_body(level):
                 # (smaller type than the book's text, often in a light face: a row of letters can show a
                 # one- to three-pixel break; it is still one row, and its size is judged against the other)
+                runs = rows(level)
+                if not runs:
+                    return []
                 joined = [runs[0]]
                 for r in runs[1:]:
                     if r[0] - joined[-1][1] <= 3:
                         joined[-1] = (joined[-1][0], r[1])
                     else:
                         joined.append(r)
-                runs = joined
-                big = max(r[1] - r[0] for r in runs)
-                body = [r for r in runs if (r[1] - r[0]) >= 0.5 * big]
+                big = max(r[1] - r[0] for r in joined)
+                return [r for r in joined if (r[1] - r[0]) >= 0.5 * big]
+            if sparse:
+                # (a short second line, a footnote's "tury later, he chaired ...", Book 02
+                # p. 247, has half the ink of a full one and only shows at a lower level)
+                body = sparse_body(0.45)
+                for level in (0.3, 0.2):
+                    if len(body) == 2:
+                        break
+                    body = sparse_body(level)
             else:
-                body = [r for r in runs if (r[1] - r[0]) >= 0.25 * m_ * sy]
+                body = [r for r in rows(0.45) if (r[1] - r[0]) >= 0.25 * m_ * sy]
 
             def rows_ok(bd):
                 # bodies of small letters a line's spacing apart, of about one size
@@ -4231,8 +4240,11 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
                 continue
             if "\ufffc" in " ".join(seg_b):
                 continue                # the reader's mark for a blank the page prints ("nothing to\ufffc; he")
-            if len(seg_a) != len(seg_b) and seg_a and all(re.fullmatch(r"[\d.,]+", _rt_core(x) or "x") for x in seg_a):
-                continue                # a table's numbers met out of step with the reader's: OCR's stay
+            if len(seg_a) != len(seg_b) and seg_a and re.search(r"\d", " ".join(seg_b)) and \
+                    all(re.fullmatch(r"[\d.,]+", _rt_core(x) or "x") for x in seg_a):
+                # a table's numbers met out of step with the reader's: OCR's stay (numbers both sides; not
+                # an ellipsis OCR ran into a word, "...1" for ". . . I")
+                continue
             if len(seg_a) == len(seg_b) and all(_rt_benign(x, y) for x, y in zip(seg_a, seg_b)):
                 # the same words: the reader's marks OCR lost round them (a stop, a closing quote) are taken
                 for d, (x, y) in enumerate(zip(seg_a, seg_b)):
