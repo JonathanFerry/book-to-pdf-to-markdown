@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -432,6 +433,15 @@ def cmd_check_pdf(cfg, a):
     return 0
 
 
+def cmd_scorecard(cfg, a):
+    """Score finished PDFs' text layers against the reader's own page text (read-only)."""
+    from . import scorecard
+    rows = scorecard.run(cfg.books_dir, Path(a.out), a.books or None, workers=a.workers)
+    m = re.search(r"\*\*(\d+ of \d+) scored books pass", (Path(a.out) / "SCORECARD.md").read_text())
+    print(f"{m.group(1) if m else '?'} scored books pass; see {Path(a.out) / 'SCORECARD.md'}")
+    return 0
+
+
 # ---------------------------------------------------------------- production (summary-framework 3.2)
 def cmd_meta(cfg, a):
     """Record bibliographic/reading metadata (from the copyright page and the Book List); regenerates the source text."""
@@ -594,6 +604,9 @@ def main(argv=None) -> int:
     s.add_argument("book"); s.add_argument("--out"); s.add_argument("--sample", type=int, default=8)
     s.add_argument("--accept", help="pages whose current problems Jonathan passed (e.g. '188 263')"); s.add_argument("--note")
     s.set_defaults(fn=cmd_qa)
+    s = sub.add_parser("scorecard", help="score finished PDFs' text layers against the reader's page text (read-only)")
+    s.add_argument("books", nargs="*"); s.add_argument("--out", required=True); s.add_argument("--workers", type=int, default=6)
+    s.set_defaults(fn=cmd_scorecard)
     s = sub.add_parser("check-pdf", help="independent text-layer check of any PDF"); s.add_argument("pdf"); s.add_argument("--find", nargs="*"); s.set_defaults(fn=cmd_check_pdf)
     a = p.parse_args(argv)
     cfg = load_config()

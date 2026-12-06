@@ -183,6 +183,15 @@ def pdfcheck(pdf: Path, finds: list[str] | None = None, timeout: float = 300) ->
     return call(*args, timeout=timeout)
 
 
+def pdftext(pdf: Path, timeout: float = 900) -> list[str]:
+    """Every page's text as Preview copies it (PDFKit's page string)."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        out = Path(d) / "pages.json"
+        call("pdftext", str(pdf), str(out), timeout=timeout)
+        return json.loads(out.read_text())["pages"]
+
+
 def normalize(src: Path, dst: Path, max_dim: int | None = None, jpeg: float | None = None) -> dict:
     args = ["normalize", str(src), str(dst)]
     if max_dim:
