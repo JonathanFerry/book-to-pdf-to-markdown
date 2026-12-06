@@ -3887,6 +3887,64 @@ def correct_from_reader_text(ocr: dict, page_text, image_path=None) -> list[dict
     return made
 
 
+def _rows_left_to_right(lines: list[dict]) -> list[dict]:
+    """OCR's lines in the order the reader's text runs: lines OCR listed one after another on the same row
+    (a table's cells, read date, position, number, name) put left to right, so each cell meets its own
+    words ("5", "Jan Novak", "Feb. 10, 1987", "Defense"). Lines a row apart keep OCR's order."""
+    hs = sorted(l["box"][3] for l in lines if l.get("box"))
+    if not hs:
+        return lines
+    mh = hs[len(hs) // 2]
+    out, run = [], []
+    mid = lambda l: l["box"][1] + l["box"][3] / 2
+    for l in lines:
+        if run and l.get("box") and run[0].get("box") and abs(mid(l) - mid(run[0])) <= 0.5 * mh:
+            run.append(l)
+            continue
+        out += sorted(run, key=lambda q: q["box"][0]) if len(run) > 1 else run
+        run = [l]
+    out += sorted(run, key=lambda q: q["box"][0]) if len(run) > 1 else run
+    return out
+
+
+_RT_QSTYLE = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "′": "'", "«": '"', "»": '"'})
+
+
+def _rt_punctuated(x: str, y: str) -> str:
+    """OCR's word `x` with the reader's punctuation round it, where the reader's word `y` is the same word
+    (the same letters, capitals aside) carrying marks OCR lost: a sentence's stop ("online" / "online."),
+    its question mark, a closing quote ("massacre\"" / "massacre.\""). OCR's letters stay (small capitals,
+    a note number). Only marks are added, never taken away: the reader's text drops the stop of a paragraph
+    carried over to the next page, and OCR's mark is the page's. Returns `x` when nothing is to be added."""
+    m_x = re.fullmatch(r"(\W*)(.*?\w)(\W*)", x)
+    m_y = re.fullmatch(r"(\W*)(.*?\w)(\W*)", y)
+    if not m_x or not m_y or m_x.group(2).lower() != m_y.group(2).lower():
+        return x
+    import collections
+    for g in (1, 3):
+        have = collections.Counter(m_x.group(g).translate(_RT_QSTYLE))
+        want = collections.Counter(m_y.group(g).translate(_RT_QSTYLE).replace("-", ""))
+        if have - want:
+            return x                    # OCR has a mark the reader's word lacks: the page's, kept as read
+    lead = m_y.group(1) if len(m_y.group(1).translate(_RT_QSTYLE)) > len(m_x.group(1)) else m_x.group(1)
+    trail = m_y.group(3) if len(m_y.group(3).translate(_RT_QSTYLE)) > len(m_x.group(3)) else m_x.group(3)
+    if "-" in m_y.group(3) or "­" in m_y.group(3):
+        trail = m_x.group(3)
+    # (guillemets OCR read for the page's curly quotes, "And?»": the reader's quotes)
+    if re.search("[«»]", m_x.group(1)) and m_x.group(1).translate(_RT_QSTYLE) == m_y.group(1).translate(_RT_QSTYLE):
+        lead = m_y.group(1)
+    if re.search("[«»]", m_x.group(3)) and m_x.group(3).translate(_RT_QSTYLE) == m_y.group(3).translate(_RT_QSTYLE):
+        trail = m_y.group(3)
+    return lead + m_x.group(2) + trail
+
+
+def _rt_other_number(x: str, y: str) -> bool:
+    """OCR read a number and the reader's word in its place is a different number: a table's rows met out
+    of step (rank "29" given to the row above), not a misread, for print's digits read true. OCR's stays."""
+    cx, cy = re.sub(r"[^\w.,]", "", x).strip(".,"), re.sub(r"[^\w.,]", "", y).strip(".,")
+    return bool(re.fullmatch(r"[\d.,]+", cx) and re.fullmatch(r"[\d.,]+", cy)) and cx != cy
+
+
 def _rt_benign(x: str, y: str) -> bool:
     """OCR's word and the reader's differ only in what the page prints otherwise: capitals (small caps,
     "SOCIAL" / "social"), a note number the page sets apart ("event." / "event.79", "world." /
@@ -3961,6 +4019,7 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
     lines = [l for l in ocr.get("lines", []) if l.get("words") and len(l["words"]) == len(_rt_tokens(l.get("text", "")))]
     if not lines or not B:
         return []
+    lines = _rows_left_to_right(lines)
     A, owner = [], []
     for li, l in enumerate(lines):
         for w in l["words"]:
@@ -4146,6 +4205,11 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
             if not re.search(r"[^\W_]", " ".join(seg_b)):
                 continue
             if len(seg_a) == len(seg_b) and all(_rt_benign(x, y) for x, y in zip(seg_a, seg_b)):
+                # the same words: the reader's marks OCR lost round them (a stop, a closing quote) are taken
+                for d, (x, y) in enumerate(zip(seg_a, seg_b)):
+                    if new[a0 + d] == x and _rt_punctuated(x, y) != x:
+                        new[a0 + d] = _rt_punctuated(x, y)
+                        did = True
                 continue
             # (only what fits where OCR read: about as long, so the word is drawn in its own place; a web
             # address that runs on to the next line is not put into its first part's box)
@@ -4160,12 +4224,14 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
                         ax, ay = re.sub(r"[\W_]", "", x), re.sub(r"[\W_]", "", y)
                         same_len = len(ax) == len(ay) or (len(ax) == len(ay) + 1 >= 5 and ax.isalpha() and ay.isalpha()
                                                           and ax.lower().startswith(ay.lower()))
-                        if ax and ay and ax != ay and same_len and _rt_lev(ax.lower(), ay.lower()) <= 2 and not _rt_benign(x, y):
+                        if ax and ay and ax != ay and same_len and _rt_lev(ax.lower(), ay.lower()) <= 2 and not _rt_benign(x, y) \
+                                and not _rt_other_number(x, y):
                             new[a0 + d] = y
                             did = True
                 continue
             if len(seg_a) == len(seg_b):
-                repl = [y if not _rt_benign(x, y) else x for x, y in zip(seg_a, seg_b)]
+                repl = [x if _rt_other_number(x, y) else y if not _rt_benign(x, y) else _rt_punctuated(x, y)
+                        for x, y in zip(seg_a, seg_b)]
             else:
                 m = len(seg_a)
                 repl = seg_b[:m - 1] + [" ".join(seg_b[m - 1:])] if len(seg_b) >= m else seg_b + [""] * (m - len(seg_b))
