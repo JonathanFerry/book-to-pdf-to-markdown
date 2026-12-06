@@ -187,5 +187,31 @@ class DropAndStrike(unittest.TestCase):
         self.assertTrue(valid_corrections([{"page": 9, "find": "_____", "replace": ""}]))
 
 
+class DroppedLabelsKeepTheLayout(unittest.TestCase):
+    def page(self):
+        lines = [line("Running head words here", 100, 60, 1200)]
+        lines += [line(f"body zorbel text {k} goes on quindle fasp", 1900, 300 + k * 60, 1300) for k in range(25)]
+        lines += [line("Drawn caption plim tarrock wem,", 200, 1750, 900), line("with yavel parts shown.", 200, 1810, 800)]
+        labels = [line(t, 200 + 300 * (k % 3), 300 + 200 * k, 300) for k, t in enumerate(
+            ["zorb rod", "plim pin", "fasp cup", "wem stop", "yavel guard", "quin spring", "morrow strap"])]
+        return {"width": 3400, "height": 2200, "lines": lines + labels}
+
+    def test_a_caption_left_alone_reads_before_the_text_beside_it(self):
+        ocr = self.page()
+        corr = [{"page": 5, "drop": t} for t in ["zorb rod", "plim pin", "fasp cup", "wem stop", "yavel guard",
+                                                       "quin spring", "morrow strap"]]
+        ocrfix.apply_corrections(ocr, None, 5, corr)
+        self.assertTrue(all(l.get("dropped") for l in ocr["figure_lines"]))
+        got = drawn_order(ocr)
+        cap = got.index("Drawn caption plim tarrock wem,")
+        self.assertEqual(got[cap + 1], "with yavel parts shown.")
+        self.assertTrue(all(not t.startswith("body") for t in got[:cap]), got)
+        for l in ocr["figure_lines"]:
+            l.pop("dropped")
+        got = drawn_order(ocr)                                       # without them, read by rows
+        cap = got.index("Drawn caption plim tarrock wem,")
+        self.assertTrue(got[cap + 1].startswith("body"), got)
+
+
 if __name__ == "__main__":
     unittest.main()
