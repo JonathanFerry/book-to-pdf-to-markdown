@@ -1502,7 +1502,8 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
     - {"page", "find", "replace"}: words of a line, exactly as OCR read them, replaced word for word (the
       same number of words, so each keeps its box);
     - {"page", "below", "text"}: a line OCR missed under the line `below`: the band of ink under it is read
-      again, and the line is added only when that reading is `text`;
+      again, and the line is added only when that reading is `text`; with "at" ([x, y, w, h], OCR
+      coordinates) that box is read instead of the band under `below`'s own columns;
     - {"page", "drop"}: a line of picture text (exactly as read) moved out of the text layer; with "at"
       ([x, y, w, h], OCR coordinates) only a line whose middle lies in that box (two labels that read alike);
     - {"page", "find", "replace": ""}: the words found (junk read from a rule) taken out of their line; a
@@ -1607,6 +1608,12 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
             x, y, w, h = base["box"]
             r0, r1 = int((y + h) * sy), min(g.shape[0], int((y + 2.2 * h) * sy))
             c0, c1 = max(0, int((x - 0.3 * h) * sx)), int((x + w) * sx)
+            if isinstance(c.get("at"), list) and len(c["at"]) == 4:
+                # the missed line's own band, when it does not sit under `below`'s columns (a note flush left
+                # under a centred heading): read there instead
+                ax, ay, aw, ah = c["at"]
+                r0, r1 = max(0, int(ay * sy)), min(g.shape[0], int((ay + ah) * sy))
+                c0, c1 = max(0, int(ax * sx)), min(g.shape[1], int((ax + aw) * sx))
             band = g[r0:r1, c0:c1]
             rows = np.where((band < 140).any(axis=1))[0]
             if not len(rows):
