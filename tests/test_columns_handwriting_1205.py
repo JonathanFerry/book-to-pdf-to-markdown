@@ -424,6 +424,27 @@ class LabelsAndCorrections(unittest.TestCase):
                 if n:
                     self.assertEqual(ocr["lines"][-1]["text"], "aim.")
 
+    def test_a_missed_line_read_in_its_own_box(self):
+        im = Image.new("L", (1000, 400), 255)
+        ImageDraw.Draw(im).rectangle([40, 140, 200, 160], fill=0)           # flush left under a centred heading
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "p.png"
+            im.save(f)
+            seen = []
+            def read(cut, *a):
+                seen.append(cut.shape)
+                return [("1. Note (2011).", [0, 0, 10, 10], [])]
+            for at, n in ((None, 0), ([30, 130, 900, 40], 1)):
+                ocr = {"width": 1000, "height": 400, "lines": [line("Chapter 9", 400, 100, 200)]}
+                c = {"page": 7, "below": "Chapter 9", "text": "1. Note (2011)."}
+                if at:
+                    c["at"] = at
+                with mock.patch.object(ocrfix, "_read_band", read):
+                    done = ocrfix.apply_corrections(ocr, f, 7, [c])
+                self.assertEqual(len(done), n)
+            self.assertEqual(ocr["lines"][-1]["text"], "1. Note (2011).")
+            self.assertLess(ocr["lines"][-1]["box"][0], 60)
+
 
 class Round5(unittest.TestCase):
     """Labels read last instead of dropped, leaders that are not rules, a form's blanks that are not a column,
