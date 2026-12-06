@@ -239,15 +239,28 @@ def alphabet_bar(text: str) -> bool:
 SPACE_MIN = 0.12    # the narrowest space between two words of a line, in font sizes (pdftotext breaks words at 0.1)
 
 
-def column_order_blocks(flat: list[dict], med: float, H: float, rules: list | None = None) -> list[list[dict]]:
+def column_order_blocks(flat: list[dict], med: float, H: float, rules: list | None = None,
+                        hints: list | None = None) -> list[list[dict]]:
     """The text layer's level lines grouped into the page's columns, in reading order (see
-    analysis.column_blocks); one group holding every line when the page isn't set in columns."""
+    analysis.column_blocks); one group holding every line when the page isn't set in columns.
+    `hints`: lines taken out of the text layer by a book's corrections (a picture's labels), which still
+    mark out the page's columns: found with them, the columns are those the page had before."""
     from .analysis import column_blocks, rule_marks, text_box
     # a picture's labels (marked at OCR) after the page's text, where they split no sentence
     labels = [it for it in flat if it["line"].get("label")]
     if labels:
         rest = [it for it in flat if not it["line"].get("label")]
-        return [b for b in column_order_blocks(rest, med, H, rules) if b] + [labels]
+        return [b for b in column_order_blocks(rest, med, H, rules, hints) if b] + [labels]
+    if hints:
+        # only where the page's own lines show no columns (a caption left alone beside the text once the
+        # labels round it went): where they still do, those columns stand
+        own = column_order_blocks(flat, med, H, rules)
+        if len(own) > 1:
+            return own
+        ghosts = [{"line": l} for l in hints]
+        keep = {id(it) for it in flat}
+        got = column_order_blocks(flat + ghosts, med, H, rules)
+        return [b for b in ([it for it in blk if id(it) in keep] for blk in got) if b]
     # the lines as OCR found them (not as evened out for selection): the same layout the analysis sees,
     # with a title's large type still large
     boxes = [text_box(it["line"]) for it in flat]
@@ -356,7 +369,8 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
     flat = [it for it in items if not it["angle"]]
     if level and med:
         # a page set in columns (two columns of text, step captions side by side) is read column by column
-        blocks = column_order_blocks(flat, med, H, [r["x"] for r in ocr.get("rules", [])])
+        blocks = column_order_blocks(flat, med, H, [r["x"] for r in ocr.get("rules", [])],
+                                     [l for l in ocr.get("figure_lines", []) if l.get("dropped") and l.get("box")])
         blk_of = {id(it): b for b, mem in enumerate(blocks) for it in mem}
         if len(blocks) > 1:
             # one type size through a column: a reader starts a new block where the size changes by 5%
