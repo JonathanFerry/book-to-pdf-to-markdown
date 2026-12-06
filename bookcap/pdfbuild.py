@@ -276,7 +276,7 @@ def _step_captions(flat: list[dict], med: float, multi: bool) -> dict:
         while True:
             x, y, w, h = box(it)
             up = [o for o in text if o is not it and abs(box(o)[0] - x) <= 2 * med
-                  and 0 <= y - (box(o)[1] + box(o)[3]) <= 0.8 * med]
+                  and box(o)[1] < y and -0.5 * med <= y - (box(o)[1] + box(o)[3]) <= 0.8 * med]
             if not up:
                 return it
             it = max(up, key=lambda o: box(o)[1])
