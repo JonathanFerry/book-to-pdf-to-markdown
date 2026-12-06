@@ -3890,7 +3890,9 @@ def correct_from_reader_text(ocr: dict, page_text, image_path=None) -> list[dict
 def _rows_left_to_right(lines: list[dict]) -> list[dict]:
     """OCR's lines in the order the reader's text runs: lines OCR listed one after another on the same row
     (a table's cells, read date, position, number, name) put left to right, so each cell meets its own
-    words ("5", "Jan Novak", "Feb. 10, 1987", "Defense"). Lines a row apart keep OCR's order."""
+    words ("5", "Jan Novak", "Feb. 10, 1987", "Defense"). Only rows of three cells or more: a speaker's
+    label in the margin beside its line ("Thera-" / "pist:") keeps OCR's order. Lines a row apart keep OCR's
+    order."""
     hs = sorted(l["box"][3] for l in lines if l.get("box"))
     if not hs:
         return lines
@@ -3901,9 +3903,9 @@ def _rows_left_to_right(lines: list[dict]) -> list[dict]:
         if run and l.get("box") and run[0].get("box") and abs(mid(l) - mid(run[0])) <= 0.5 * mh:
             run.append(l)
             continue
-        out += sorted(run, key=lambda q: q["box"][0]) if len(run) > 1 else run
+        out += sorted(run, key=lambda q: q["box"][0]) if len(run) > 2 else run
         run = [l]
-    out += sorted(run, key=lambda q: q["box"][0]) if len(run) > 1 else run
+    out += sorted(run, key=lambda q: q["box"][0]) if len(run) > 2 else run
     return out
 
 
@@ -3916,6 +3918,8 @@ def _rt_punctuated(x: str, y: str) -> str:
     its question mark, a closing quote ("massacre\"" / "massacre.\""). OCR's letters stay (small capitals,
     a note number). Only marks are added, never taken away: the reader's text drops the stop of a paragraph
     carried over to the next page, and OCR's mark is the page's. Returns `x` when nothing is to be added."""
+    if "\ufffc" in y:
+        return x
     m_x = re.fullmatch(r"(\W*)(.*?\w)(\W*)", x)
     m_y = re.fullmatch(r"(\W*)(.*?\w)(\W*)", y)
     if not m_x or not m_y or m_x.group(2).lower() != m_y.group(2).lower():
@@ -3926,6 +3930,8 @@ def _rt_punctuated(x: str, y: str) -> str:
         want = collections.Counter(m_y.group(g).translate(_RT_QSTYLE).replace("-", ""))
         if have - want:
             return x                    # OCR has a mark the reader's word lacks: the page's, kept as read
+    if re.search(r"[()\[\]]", m_y.group(1) + m_y.group(3)) and not re.search(r"[()\[\]]", m_x.group(1) + m_x.group(3)):
+        return x                        # a bracket OCR did not see: the reader's word is another one (a label)
     lead = m_y.group(1) if len(m_y.group(1).translate(_RT_QSTYLE)) > len(m_x.group(1)) else m_x.group(1)
     trail = m_y.group(3) if len(m_y.group(3).translate(_RT_QSTYLE)) > len(m_x.group(3)) else m_x.group(3)
     if "-" in m_y.group(3) or "­" in m_y.group(3):
@@ -3941,8 +3947,19 @@ def _rt_punctuated(x: str, y: str) -> str:
 def _rt_other_number(x: str, y: str) -> bool:
     """OCR read a number and the reader's word in its place is a different number: a table's rows met out
     of step (rank "29" given to the row above), not a misread, for print's digits read true. OCR's stays."""
+    if x[-1:] in ".,;:" and y.startswith(x) and y[len(x):].isdigit() and len(y) - len(x) <= 3:
+        return False                    # the same number with its note number, which OCR missed ("1931." / "1931.8")
     cx, cy = re.sub(r"[^\w.,]", "", x).strip(".,"), re.sub(r"[^\w.,]", "", y).strip(".,")
-    return bool(re.fullmatch(r"[\d.,]+", cx) and re.fullmatch(r"[\d.,]+", cy)) and cx != cy
+    # (the same count of digits: "1975-" / "19752" is the year and its note number, which the reader has)
+    return bool(re.fullmatch(r"[\d.,]+", cx) and re.fullmatch(r"[\d.,]+", cy)) and cx != cy \
+        and len(re.sub(r"\D", "", cx)) == len(re.sub(r"\D", "", cy))
+
+
+def _rt_glued_note(x: str, y: str) -> str | None:
+    """The note number the reader's text runs into a note's first word ("45Wikiquote," for OCR's
+    "Wikiquote,"), or None."""
+    g = re.fullmatch(r"(\d{1,3})(\D.*)", y)
+    return g.group(1) if g and _rt_core(x) and _rt_core(g.group(2)).lower() == _rt_core(x).lower() else None
 
 
 def _rt_benign(x: str, y: str) -> bool:
@@ -3952,6 +3969,9 @@ def _rt_benign(x: str, y: str) -> bool:
     cx, cy = _rt_core(_rt_style(x)), _rt_core(_rt_style(y))
     if cx.lower() == cy.lower():
         return True
+    m = re.fullmatch(r"(.*?\w[.,;:!?)\]”’\"']+)(\d{1,3})", x)
+    if m and _rt_core(_rt_style(m.group(1))).lower() == cy.lower():
+        return True                     # OCR's note number after the stop, which the reader's text leaves out
     strip = lambda t: re.sub(r"(?:\d+|[IVXivx]+)$", "", re.sub(r"[\W_]+$", "", t))
     if cx and strip(cy) and (strip(cy) == cx or strip(cy) == strip(cx)) and cy != cx:
         return bool(re.search(r"(\d+|[IVXivx]+)$", cy)) and len(cy) > len(cx)
@@ -4020,6 +4040,11 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
     if not lines or not B:
         return []
     lines = _rows_left_to_right(lines)
+    # notes' numbers OCR read apart, in the margin, as lines of their own ("45" beside "Wikiquote, …")
+    margin_nums = [(_rt_core(l["text"]), l["box"][1] + l["box"][3] / 2, l["box"][3]) for l in lines
+                   if l.get("box") and re.fullmatch(r"\d{1,3}", _rt_core(l.get("text", "")))]
+    beside = lambda num, l: num is not None and bool(l.get("box")) and any(
+        n_ == num and abs(m_ - (l["box"][1] + l["box"][3] / 2)) <= max(h_, l["box"][3]) for n_, m_, h_ in margin_nums)
     A, owner = [], []
     for li, l in enumerate(lines):
         for w in l["words"]:
@@ -4204,6 +4229,10 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
                 seg_b = seg_b[-len(seg_a):] if open_start and not open_end else seg_b[:len(seg_a)]
             if not re.search(r"[^\W_]", " ".join(seg_b)):
                 continue
+            if "\ufffc" in " ".join(seg_b):
+                continue                # the reader's mark for a blank the page prints ("nothing to\ufffc; he")
+            if len(seg_a) != len(seg_b) and seg_a and all(re.fullmatch(r"[\d.,]+", _rt_core(x) or "x") for x in seg_a):
+                continue                # a table's numbers met out of step with the reader's: OCR's stay
             if len(seg_a) == len(seg_b) and all(_rt_benign(x, y) for x, y in zip(seg_a, seg_b)):
                 # the same words: the reader's marks OCR lost round them (a stop, a closing quote) are taken
                 for d, (x, y) in enumerate(zip(seg_a, seg_b)):
@@ -4230,8 +4259,8 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
                             did = True
                 continue
             if len(seg_a) == len(seg_b):
-                repl = [x if _rt_other_number(x, y) else y if not _rt_benign(x, y) else _rt_punctuated(x, y)
-                        for x, y in zip(seg_a, seg_b)]
+                repl = [x if _rt_other_number(x, y) or beside(_rt_glued_note(x, y), l)
+                        else y if not _rt_benign(x, y) else _rt_punctuated(x, y) for x, y in zip(seg_a, seg_b)]
             else:
                 m = len(seg_a)
                 repl = seg_b[:m - 1] + [" ".join(seg_b[m - 1:])] if len(seg_b) >= m else seg_b + [""] * (m - len(seg_b))
