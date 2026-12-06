@@ -172,6 +172,18 @@ class KeepSurvivesWholePageRule(unittest.TestCase):
             ocrfix.figure_text_out(ocr, [], path, 1000.0, None)
             self.assertEqual(ocr["lines"], [])
 
+    def test_keep_on_a_line_still_in_the_text(self):
+        """At correction time the blurb is still in the text layer; figure_text_out takes it out later."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path, ocr = self.page(tmp)
+            ocr["lines"] = [ocr["figure_lines"].pop(), ocr["figure_lines"].pop()]
+            done = ocrfix.apply_corrections(ocr, path, 243, [
+                {"page": 243, "keep": "A [book text removed]", "at": [150, 990, 700, 50]}])
+            self.assertEqual(len(done), 1)
+            ocrfix.figure_text_out(ocr, [], path, 1000.0, None)
+            self.assertEqual([l["text"] for l in ocr["lines"]], ["A [book text removed]"])
+
     def test_reader_text_lines_counts_kept(self):
         a, b = line("one two three", 0, 0, 100), line("four five six", 0, 40, 100)
         b["kept"] = True

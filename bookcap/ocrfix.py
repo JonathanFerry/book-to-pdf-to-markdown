@@ -1542,6 +1542,14 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
                     ocr["lines"].sort(key=lambda l: (l["box"][1], l["box"][0]))
                     done.append({"page": page, "old": "", "new": c["keep"], "keep": True})
                     break
+            else:
+                # still in the text layer here: a later step (figure_text_out's whole-page rule) would take
+                # it out, so mark it now (reader_text_lines counts kept lines as the book's text)
+                for l in ocr.get("lines", []):
+                    if (l.get("text") or "").strip() == c["keep"].strip() and _middle_in(l.get("box"), c.get("at")):
+                        l["kept"] = True
+                        done.append({"page": page, "old": "", "new": c["keep"], "keep": True})
+                        break
         elif "label" in c:
             for l in ocr.get("lines", []):
                 if (l.get("text") or "").strip() == c["label"].strip() and not l.get("label"):
