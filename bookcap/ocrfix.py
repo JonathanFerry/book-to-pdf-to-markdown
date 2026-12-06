@@ -4114,6 +4114,13 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
             return None
         return out
 
+    # lines OCR read whose words matched none of the reader's: a line read out of the reader's order (a
+    # table's first heading, level with the others but sorted after them) is not missing
+    matched = {owner[j] for j in amap}
+    unmatched = {flat(" ".join(w.get("text", "") for w in l["words"])) for li, l in enumerate(lines) if li not in matched}
+    unmatched.discard("")
+    read_elsewhere = lambda words: flat(" ".join(words)) in unmatched
+
     def place(missing, spans):
         # one or two words over the rows found: one row each, the rest with the last
         n = len(spans)
@@ -4136,13 +4143,14 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
     cx1 = max(l["box"][0] + l["box"][2] for l in lines)
     wmax = max(l["box"][2] for l in lines)
     k = amap.get(first_w[0])
-    if k is not None and flat(A[first_w[0]]) == flat(B[k]) and edge_words(B[:k]):
+    if k is not None and flat(A[first_w[0]]) == flat(B[k]) and edge_words(B[:k]) and not read_elsewhere(B[:k]):
         y1 = int(fl["box"][1] * sy)
         spans = ink_rows(int(y1 - (k + 0.5) * step * sy), y1, int(cx0 * sx), int(cx1 * sx), wmax, cx0, k)
         if spans:
             place(B[:k], spans)
     k = amap.get(last_w[len(lines) - 1])
-    if k is not None and flat(A[last_w[len(lines) - 1]]) == flat(B[k]) and edge_words(B[k + 1:]):
+    if k is not None and flat(A[last_w[len(lines) - 1]]) == flat(B[k]) and edge_words(B[k + 1:]) \
+            and not read_elsewhere(B[k + 1:]):
         y0 = int((ll["box"][1] + ll["box"][3]) * sy)
         n_ = len(B) - k - 1
         spans = ink_rows(y0, min(g.shape[0], int(y0 + (n_ + 0.5) * step * sy)), int(cx0 * sx), int(cx1 * sx),
@@ -4200,6 +4208,8 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
             continue
         missing = ([head] if head else []) + B[i_end + 1:j_start]
         if not re.search(r"[A-Za-z]", " ".join(missing)):
+            continue
+        if read_elsewhere(missing):
             continue
         if sum(1 for t in missing if re.sub(r"[\W_]", "", t).lower() in figs) > 0.5 * len(missing):
             continue                      # a picture's words, kept out by design

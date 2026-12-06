@@ -148,7 +148,11 @@ def column_blocks(boxes: list, lh: float, H: float = 0.0, texts: list | None = N
     Y0 = np.array([float(b[1]) if b else 0.0 for b in boxes])
     Y1 = np.array([float(b[1]) + float(b[3]) if b else 0.0 for b in boxes])
     first = [re.search(r"[^\W\d_]", t or "") for t in (texts or [])]
-    LOW = np.array([bool(m and m.group(0).islower()) for m in first]) if texts is not None else None
+    # a line's first letter is a small one starting a word: the "th" of a table's "95th" is a figure's
+    # ending, not a line starting with a small letter (a row of percentiles taken for running text split
+    # a table in two); a numbered item's "1. flexible" still is one
+    LOW = np.array([bool(m and m.group(0).islower() and (m.start() == 0 or not t[m.start() - 1].isalnum()))
+                    for m, t in zip(first, texts or [])]) if texts is not None else None
     LET = np.array([bool(m) for m in first]) if texts is not None else None
 
     def large(sel) -> bool:
