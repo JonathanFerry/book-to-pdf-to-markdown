@@ -19,9 +19,9 @@ class ReaderTextKeepsBoxText(unittest.TestCase):
         reader = [BODY, "TABLE 6.2. Companies.", "[book text removed] brands", BODY]
         n = run(lambda o, p: ocrfix.figure_text_out(o, [], p, 1000, reader), Image.new("L", (1200, 1000), 255), ocr)
         kept = [l["text"] for l in ocr["lines"]]
-        self.assertEqual(n, 1)
+        self.assertEqual(n, 0)                   # a captioned table's cells all stay (2026-12-06)
         self.assertIn("Gillette could become the best", kept)
-        self.assertNotIn("Door Chose", kept)
+        self.assertIn("Door Chose", kept)
 
     def test_page_without_running_text_keeps_reader_lines(self):
         lines = [L("at building premier global", 200, 100, 400), L("brands of daily necessities", 200, 140, 400),

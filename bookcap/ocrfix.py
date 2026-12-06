@@ -2913,14 +2913,15 @@ def reader_typography(ocr: dict, page_text) -> int:
     return changed
 
 
-def reader_text_lines(lines: list, reader_text) -> set:
+def reader_text_lines(lines: list, reader_text, short: bool = True) -> set:
     """ids of the lines the reader's own text (Apple Books' page text) has: the book's text however it is
     drawn, so they stay in the text layer. A line it has word for word in order (a table set in a light face:
     Book 06' rosters, Book 01's company tables and sidebar boxes), or whose words sit close together in
     it in whatever order (a table read across its columns, a diagram's labels the book also sets as text:
     "No Story / Bitter / Waiting ..."). A picture's words are not in the reader's text.
     A line an ocr_corrections "keep" entry put back (marked `kept`) counts as the book's text too, so the
-    later picture-text steps (figure_text_out's whole-page rule, facing_figure_out) leave it in place."""
+    later picture-text steps (figure_text_out's whole-page rule, facing_figure_out) leave it in place.
+    With `short` (the default) a short line counts too when it sits as a table's text (see below)."""
     kept = {id(l) for l in (lines or []) if l.get("kept")}
     if not reader_text or not lines:
         return kept
@@ -2945,7 +2946,107 @@ def reader_text_lines(lines: list, reader_text) -> set:
             if all(any(abs(k_ - s0) <= span for k_ in where[t]) for t in toks[1:]):
                 keep.add(id(l))
                 break
+    # a short line (a word or two, a number) is too short to match on its own. It is a table's text when
+    # it sits like a table's text by lines already found, and the reader's text has it right there:
+    # - a cell's wrapped last line ("gages.", "ucts." of "prod-"): under its line, starting at its left
+    #   edge, and next after that line's last word in the reader's text;
+    # - a cell of a table (_table_cells: rows of cells whose columns line up, "Player", "MF", "2.67"): the
+    #   reader's text has it within a few words of a cell of its row or the cell above it.
+    # A diagram's labels (no grid, no line they continue) stay out.
+    if not short:
+        return keep | kept
+    anchors = [a for a in lines if id(a) in keep and a.get("box")]
+    # a cell "found" for the grid test: all its words are in the reader's text (a number "2.67" too)
+    seen = {id(a) for a in lines if (ts := [flat(t) for t in _rt_tokens(a.get("text", "")) if flat(t)])
+            and all(t in where for t in ts)}
+    grid = _table_cells(lines, keep | seen)
+    for l in lines:
+        if id(l) in keep or not l.get("box") or not anchors:
+            continue
+        toks = [flat(t) for t in _rt_tokens(l.get("text", "")) if flat(t)]
+        if not toks or len(toks) > 2:
+            continue
+        x, y, w, h = l["box"]
+        cy = y + h / 2.0
+
+        def at(t, hyph=False):
+            return where.get(t) or ([k_ for k_, r in enumerate(rtoks) if hyph and len(t) >= 3
+                                     and len(r) > len(t) and r.endswith(t)])
+
+        def last(a):
+            ts = [flat(t) for t in _rt_tokens(a.get("text", "")) if flat(t)]
+            return ts[-1] if ts else ""
+        ok = False
+        for a in anchors:                        # the wrapped last line of a cell
+            ax, ay, aw, ah = a["box"]
+            m = max(h, ah)
+            if abs(x - ax) <= m and -0.5 * m <= y - (ay + ah) <= 0.8 * m:
+                hyph = bool(re.search(r"[-\u00ad\u2010]\s*$", a.get("text") or ""))
+                end = last(a)
+                ends = where.get(end) or ([k_ for k_, r in enumerate(rtoks) if hyph and r.startswith(end) and len(end) >= 2])
+                starts = at(toks[0], hyph)
+                if any(0 <= s_ - e_ <= 1 for e_ in ends for s_ in starts):
+                    ok = True
+                    break
+        if not ok and id(l) in grid:             # a cell of a table
+            near = [a for a in grid[id(l)] if id(a) != id(l)]
+            pos = [k_ for a in near for t in _rt_tokens(a.get("text", "")) if flat(t) in where for k_ in where[flat(t)]]
+            ok = all(at(t) for t in toks) and any(all(any(abs(k_ - q) <= 15 for k_ in at(t)) for t in toks) for q in pos)
+        if ok:
+            keep.add(id(l))
     return keep | kept
+
+
+def _table_cells(lines: list, found: set = frozenset()) -> dict:
+    """The lines of the page set as a table: three or more consecutive rows of two or more cells whose
+    left edges line up in two or more columns (a diagram's labels are scattered: no grid). Returns, for
+    each such line id, its neighbours in the table: the other cells of its row and the cell above it.
+    A cell's wrapped second line (under a cell, at its left edge) belongs to the table too. With `found`
+    (the ids of lines whose words the reader's text has), a grid counts only when at least half its cells are:
+    a bar chart's labels line up like a table's, but the reader's text has none of them."""
+    ls = sorted((l for l in lines if l.get("box")), key=lambda l: l["box"][1] + l["box"][3] / 2.0)
+    if len(ls) < 6:
+        return {}
+    hs = sorted(l["box"][3] for l in ls)
+    mh = hs[len(hs) // 2]
+    rows: list = []
+    for l in ls:
+        cy = l["box"][1] + l["box"][3] / 2.0
+        if rows and abs(cy - rows[-1][0]) <= 0.5 * mh:
+            rows[-1][1].append(l)
+        else:
+            rows.append([cy, [l]])
+    out: dict = {}
+    i = 0
+    while i < len(rows):
+        j = i                                    # a run of rows of 2+ cells, each close below the last
+        while j < len(rows) and len(rows[j][1]) >= 2 and (j == i or rows[j][0] - rows[j - 1][0] <= 4 * mh):
+            j += 1
+        block = rows[i:j]
+        if len(block) >= 3:
+            xs = [sorted(l["box"][0] for l in r[1]) for r in block]
+            cols = []                            # left edges shared by half the rows or more
+            for x in sorted({x for r in xs for x in r}):
+                if any(abs(x - c) <= mh for c in cols):
+                    continue
+                if sum(1 for r in xs if any(abs(x - y) <= mh for y in r)) >= max(2, len(block) / 2):
+                    cols.append(x)
+            cells = [l for r in block for l in r[1]]
+            if len(cols) >= 2 and (not found or 2 * sum(1 for c in cells if id(c) in found) >= len(cells)):
+                for k, r in enumerate(block):
+                    for l in r[1]:
+                        above = [a for a in (block[k - 1][1] if k else []) if abs(a["box"][0] - l["box"][0]) <= mh]
+                        out[id(l)] = [a for a in r[1] if a is not l] + above
+                top, bot = block[0][0] - 2 * mh, block[-1][0] + 3 * mh
+                for l in ls:                     # wrapped lines between and under the rows
+                    cy = l["box"][1] + l["box"][3] / 2.0
+                    if id(l) in out or not top <= cy <= bot:
+                        continue
+                    up = [c for c in cells if abs(c["box"][0] - l["box"][0]) <= mh and 0 < cy - (c["box"][1] + c["box"][3] / 2.0) <= 3.5 * mh]
+                    if up:
+                        out[id(l)] = up
+        i = max(j, i + 1)
+    return out
 
 
 def separate_figure_text(ocr: dict, reader_text: list[str] | None, image_path) -> int:
@@ -2982,7 +3083,8 @@ def separate_figure_text(ocr: dict, reader_text: list[str] | None, image_path) -
     moved = [l for l in lines if l.get("box") and (
         (soft.get(id(l)) or 0) >= SOFT_EDGES or (picture_page and (soft.get(id(l)) is None or off_paper(l))))]
     if moved and reader_text:
-        keep = reader_text_lines(moved, reader_text)
+        mids = {id(l) for l in moved}           # the whole page, so a short line can lean on its neighbours
+        keep = reader_text_lines([l for l in lines if l.get("box")], reader_text) & mids
         moved = [l for l in moved if id(l) not in keep]
         if picture_page and len(keep) > len(moved):
             ocr.pop("picture_page", None)
@@ -3039,8 +3141,9 @@ def caption_regions(ocr: dict, body_w: float) -> list[tuple[str, float, float]]:
 
 def figure_text_out(ocr: dict, figures: list, image_path, body_w: float = 0.0, reader_text=None) -> int:
     """Words printed inside a figure (a diagram's labels, an infographic's numbers, a facsimile of an old
-    page, a table's cells) are part of the picture, crisp or not: they move to `figure_lines`.
-    - A captioned figure or table: every line in its area (caption_regions) except the caption.
+    page) are part of the picture, crisp or not: they move to `figure_lines`.
+    - A captioned figure: every line in its area (caption_regions) except the caption. A table is typeset
+      text, captioned or not: its cells stay selectable (Jonathan, 2026-12-06).
     - Other figures: lines lying mostly inside a figure's box; kept are full lines of running text and the
       short last line of a paragraph, and type on a flat tinted panel (a chapter opener's tab).
     - A one- or two-letter label (a diagram's node) below or between paragraphs on a page with a figure.
@@ -3054,7 +3157,8 @@ def figure_text_out(ocr: dict, figures: list, image_path, body_w: float = 0.0, r
     widest = max((l["box"][2] for l in lines if l.get("box")), default=0)
     body_w = body_w or widest
     rkeep = reader_text_lines(lines, reader_text)
-    regions = caption_regions(ocr, body_w)
+    rkeep_long = reader_text_lines(lines, reader_text, short=False)    # in a captioned figure's area
+    regions = [r for r in caption_regions(ocr, body_w) if r[0] == "figure"]
     if not figures and not regions and len(ocr.get("figure_lines", [])) < 3:
         return 0
     with Image.open(image_path) as im:
@@ -3082,12 +3186,14 @@ def figure_text_out(ocr: dict, figures: list, image_path, body_w: float = 0.0, r
             return len(moved_all)
     moved = []
     for l in lines:
-        if not l.get("box") or id(l) in body or id(l) in rkeep or _CAPTION.match(l.get("text") or ""):
+        if not l.get("box") or id(l) in body or id(l) in rkeep_long or _CAPTION.match(l.get("text") or ""):
             continue
         x, y, w, h = l["box"]
         cy = y + h / 2.0
         if any(top - 1 <= cy <= bot + 1 for _, top, bot in regions):
-            moved.append(l)
+            moved.append(l)                      # a captioned figure: a table-like short line goes too
+            continue
+        if id(l) in rkeep:
             continue
         if not figures and not ocr.get("figure_lines"):
             continue
