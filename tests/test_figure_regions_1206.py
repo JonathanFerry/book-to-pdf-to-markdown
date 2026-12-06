@@ -128,3 +128,51 @@ class GridOps(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KeepSurvivesWholePageRule(unittest.TestCase):
+    """An ad page at the back of a book (Book 11 p.243): a book-cover picture with its lettering
+    dropped, and a short blurb set under it that is no running text. figure_text_out's whole-page rule
+    takes every line on such a page; a line a "keep" correction put back must stay (2026-12-06)."""
+
+    def page(self, tmp):
+        im = Image.new("RGB", (W, H), "white")
+        d = ImageDraw.Draw(im)
+        d.rectangle([600, 200, 1000, 900], fill=(60, 60, 60))           # the cover picture
+        cover = [line(t, 650, 300 + 60 * k, 300) for k, t in enumerate(["DISCUSSION GUIDE", "2ND EDITION", "A. Author"])]
+        for l in cover:
+            l["dropped"] = True
+        blurb = line("A [book text removed]", 150, 1000, 700)
+        ad = line("AVAILABLE AT EXAMPLE.NET", 300, 1200, 450)
+        for l in (blurb, ad):
+            x, y, w, h = l["box"]
+            d.rectangle([x, y + 8, x + w, y + 22], fill="black")
+        path = f"{tmp}/p.png"
+        im.save(path)
+        moved_by_rule = [dict(blurb), dict(ad)]
+        return path, {"width": W, "height": H, "lines": [], "figure_lines": cover + moved_by_rule}
+
+    def test_kept_line_stays_through_figure_text_out(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path, ocr = self.page(tmp)
+            done = ocrfix.apply_corrections(ocr, path, 243, [
+                {"page": 243, "keep": "A [book text removed]", "at": [150, 990, 700, 50]}])
+            self.assertEqual(len(done), 1)
+            self.assertEqual([l["text"] for l in ocr["lines"]], ["A [book text removed]"])
+            ocrfix.figure_text_out(ocr, [], path, 1000.0, None)
+            self.assertEqual([l["text"] for l in ocr["lines"]], ["A [book text removed]"])
+
+    def test_without_keep_the_whole_page_goes(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path, ocr = self.page(tmp)
+            l = ocr["figure_lines"].pop()                       # the ad line, back in the text layer by hand
+            ocr["lines"].append(l)
+            ocrfix.figure_text_out(ocr, [], path, 1000.0, None)
+            self.assertEqual(ocr["lines"], [])
+
+    def test_reader_text_lines_counts_kept(self):
+        a, b = line("one two three", 0, 0, 100), line("four five six", 0, 40, 100)
+        b["kept"] = True
+        self.assertEqual(ocrfix.reader_text_lines([a, b], None), {id(b)})
