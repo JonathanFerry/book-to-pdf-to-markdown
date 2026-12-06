@@ -127,7 +127,8 @@ def _paragraph_grid(lines: list, med: float) -> dict:
     pitch = gaps[len(gaps) // 2]
     # a taller line that sits at the paragraph's spacing (a first line with a drop cap, whose OCR box
     # reaches into the next line) belongs to the paragraph too, so it gets the same band
-    tall = [l for l in lines if l.get("box") and 1.5 * med < l["box"][3] <= 2.2 * med]
+    # (not a word boxed on its own ink by a correction: a step's number in its ring over a caption)
+    tall = [l for l in lines if l.get("box") and 1.5 * med < l["box"][3] <= 2.2 * med and not l.get("fixed_box")]
     if tall:
         add = [t for t in tall if any(0.75 * pitch <= abs(_text_centre(t) - c) <= 1.35 * pitch for c in centres)]
         if add:
@@ -257,6 +258,49 @@ def column_order_blocks(flat: list[dict], med: float, H: float, rules: list | No
     return [[flat[i] for i in blk] for blk in blocks]
 
 
+def _step_captions(flat: list[dict], med: float, multi: bool) -> dict:
+    """Each step's number set large in its ring (a corrected one, or any on a page in columns) and the
+    first line of the caption it heads: {id(number item): caption's first item}. The caption is the text
+    beside the number (to its right, level with it), else the nearest text below it in its column (the
+    caption under the photo the number stands over), else the text just above it (a number set under its
+    caption). From the line found, up to its paragraph's first line."""
+    from .analysis import text_box
+    box = lambda it: text_box(it["line"])
+    num = lambda it: (bool(re.fullmatch(r"\d{1,2}", (it["line"].get("text") or "").strip()))
+                      and box(it)[3] >= 1.4 * med and (multi or bool(it["line"].get("fixed_box"))))
+    nums = [it for it in flat if num(it)]
+    text = [it for it in flat if not num(it) and re.search(r"\w", it["line"].get("text") or "")]
+    out = {}
+
+    def first_of_paragraph(it):
+        while True:
+            x, y, w, h = box(it)
+            up = [o for o in text if o is not it and abs(box(o)[0] - x) <= 2 * med
+                  and box(o)[1] < y and -0.5 * med <= y - (box(o)[1] + box(o)[3]) <= 0.8 * med]
+            if not up:
+                return it
+            it = max(up, key=lambda o: box(o)[1])
+
+    for n in nums:
+        x, y, w, h = box(n)
+        cx = x + w / 2.0
+        beside = [o for o in text if 0 <= box(o)[0] - (x + w) <= 3 * med
+                  and box(o)[1] < y + h + 0.5 * med and box(o)[1] + box(o)[3] > y - 0.5 * med]
+        cover = lambda o: box(o)[0] - med <= cx <= box(o)[0] + box(o)[2] + med
+        below = [o for o in text if box(o)[1] >= y and cover(o)]
+        above = [o for o in text if 0 <= y - (box(o)[1] + box(o)[3]) <= 4 * med and cover(o)]
+        if beside:
+            hit = min(beside, key=lambda o: box(o)[1])
+        elif below:
+            hit = min(below, key=lambda o: box(o)[1])
+        elif above:
+            hit = max(above, key=lambda o: box(o)[1])
+        else:
+            continue
+        out[id(n)] = first_of_paragraph(hit)
+    return out
+
+
 def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FBC", level: bool = False) -> tuple[str, int]:
     """PDF operators drawing every OCR word invisibly inside its box.
 
@@ -274,7 +318,9 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
     # level=True (a screen capture: nothing is ever tilted): every line is drawn level, and body lines get
     # the page's typical line height, centred on their own, so selection looks even; headings and other
     # clearly larger or smaller lines keep their own height.
-    heights = sorted(l["box"][3] for l in ocr.get("lines", []) if l.get("box") and l["box"][3] > 0)
+    # (a word boxed on its own ink by a correction, a step's number in its ring, is not the page's type)
+    heights = sorted(l["box"][3] for l in ocr.get("lines", []) if l.get("box") and l["box"][3] > 0
+                     and not l.get("fixed_box"))
     med = heights[len(heights) // 2] if heights else 0
     grid = _paragraph_grid(ocr.get("lines", []), med) if level and med else {}
     items = []
@@ -381,6 +427,12 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
                     rank[id(it)] = (b, r, j)
                     it["block"] = b
                     it["space_after"] = j < len(mem) - 1
+        # a step's number read right before the caption it heads
+        for n_id, cap in _step_captions(flat, med, len(blocks) > 1).items():
+            if id(cap) in rank and n_id in rank:
+                b_, r_, _ = rank[id(cap)]
+                rank[n_id] = (b_, r_, -1)
+                next(i for i in flat if id(i) == n_id)["space_after"] = False
         items = sorted(items, key=lambda i: rank.get(id(i), (-1, -1, 0)) if not i["angle"] else
                        (0, min((r for b_, r, _ in rank.values() if b_ == 0), default=0), -1))
     for it in items:
