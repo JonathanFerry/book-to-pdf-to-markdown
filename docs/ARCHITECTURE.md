@@ -21,6 +21,7 @@ bookcap/
   analysis.py       reading order, line roles, printed page numbers, quality flags, book-level checks
   pdfbuild.py       searchable PDF: page image + invisible text layer (glyphless Type0 font)
   pdfverify.py      independent PDF checks (3 extractors, search, positions, render, qpdf)
+  scorecard.py      text-layer scorecard: PDF text as Preview copies it vs the reader's page text (read-only)
   validate.py       completeness and quality gate → PDF_READY or NEEDS_REVIEW
   review.py         multimodal review queue with import guardrails and token estimates
   structure.py      chapter divisions from the PDF outline or the printed contents page
