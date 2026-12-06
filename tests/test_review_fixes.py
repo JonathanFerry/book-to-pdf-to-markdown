@@ -26,7 +26,7 @@ BODY = "one two three four five six seven eight nine ten"
 
 
 class CaptionedFigures(unittest.TestCase):
-    def test_figure_labels_and_table_cells_leave_the_text(self):
+    def test_figure_labels_leave_the_text_table_cells_stay(self):
         lines = [L(BODY, 100, 40, 1000), L("end of paragraph.", 100, 80, 300),
                  L("Generation 0", 300, 200, 150), L("Success 1", 700, 260, 120), L("(a)", 250, 150, 40),
                  L("[book text removed] something drawn above.", 200, 400, 800),
@@ -37,11 +37,12 @@ class CaptionedFigures(unittest.TestCase):
         ocr = {"width": 1200, "height": 1000, "lines": lines}
         n = run(lambda o, p: ocrfix.figure_text_out(o, [], p, 1000), Image.new("L", (1200, 1000), 255), ocr)
         kept = [l["text"] for l in ocr["lines"]]
-        self.assertEqual(n, 6)
+        self.assertEqual(n, 3)                   # a table is typeset text: its cells stay (2026-12-06)
         self.assertIn("end of paragraph.", kept)
         self.assertTrue(any(t.startswith("FIGURE 2.4") for t in kept))
         self.assertTrue(any(t.startswith("TABLE 6.2") for t in kept))
-        self.assertFalse(any(t in kept for t in ("Generation 0", "Success 1", "(a)", "Door Chose", "Total 13 47")))
+        self.assertFalse(any(t in kept for t in ("Generation 0", "Success 1", "(a)")))
+        self.assertTrue(all(t in kept for t in ("Door Chose", "1 2 goat", "Total 13 47")))
 
     def test_facing_page_of_a_facsimile_spread(self):
         left = {"width": 1200, "height": 1000,
