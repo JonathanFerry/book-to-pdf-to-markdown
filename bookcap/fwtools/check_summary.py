@@ -88,6 +88,11 @@ def numnorm(s):
     return re.sub(r"\s+", " ", s)
 
 
+def key_contains(a, b):
+    """True when key b sits inside key a on word boundaries ("chapter 3" in "chapter 3 the gap", not "chapter i" in "chapter ii")."""
+    return len(b) > 8 and re.search(r"(?:^|\s)" + re.escape(b) + r"(?:$|\s)", a) is not None
+
+
 def key_of(title):
     t = re.sub(r"[*_]", "", title).strip()
     m = re.match(r"^(chapter|part)\s+([\w]+)", t, re.I)
@@ -363,7 +368,8 @@ def main(argv):
     matched = []
     for d in ft["divs"]:
         t = re.sub(r"[*_]", "", d["title"])
-        hit = next((s for s in chapters if s["key"] == d["key"] or (len(s["key"]) > 8 and (s["key"] in d["key"] or d["key"] in s["key"]))), None)
+        hit = (next((s for s in chapters if s["key"] == d["key"]), None)
+               or next((s for s in chapters if key_contains(d["key"], s["key"]) or key_contains(s["key"], d["key"])), None))
         if hit:
             matched.append((d, hit))
         elif BACK.match(t):
@@ -588,7 +594,7 @@ def main(argv):
             h = re.match(r"^##+ (.+)$", line)
             if h:
                 k = key_of(h.group(1))
-                cur = by_key.get(k) or next((s for s in chapters if len(k) > 8 and (k in s["key"] or s["key"] in k)), None)
+                cur = by_key.get(k) or next((s for s in chapters if key_contains(s["key"], k) or key_contains(k, s["key"])), None)
                 continue
             cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.startswith("|") else []
             if len(cells) >= 4 and cells[1] in ("L", "S") and cur is not None:
