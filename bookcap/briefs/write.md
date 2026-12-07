@@ -14,7 +14,7 @@ Open nothing else on this computer: no other folders, no web, no connectors, no 
 - `SUMMARY_TEMPLATE.md`: the layout (parts B and C).
 - `frontmatter.yaml`: the summary's front matter. Copy it exactly; fill in only `topics` and `genre`.
 - `check_summary.py`: the mechanical checker.
-
+{form_note}
 ## Compression and rereadability
 The summary is a **rereadable synthesis of the book's most valuable knowledge**, not an abbreviated reproduction of it. Calibration for this book: **{band}**. These bands guide editorial judgement; they are not quotas, and they never justify losing essential content.
 - **Must stay:** central concepts and arguments; causal mechanisms; important qualifications; each study or example that demonstrates something not shown elsewhere (its design, key number, conclusion and limits, without the surrounding narrative); every meaningful step of each usable framework, stated concisely; the author's conclusions.

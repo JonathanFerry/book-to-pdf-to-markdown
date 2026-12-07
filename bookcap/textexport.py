@@ -330,12 +330,16 @@ def export_full_text(pl) -> Path:
                 pending = frag
             if cur:
                 paras.append(cur)
-        for f in p["figures"]:
-            fid = [k for k in reviewed if k.startswith(f"p{n:04d}-figure")]
-            if fid and str(reviewed[fid[0]].get("description", "")).lower().startswith("decorative"):
+        # Review ids are p<page>-figure-<k>, in the page's figure order (k counts all tasks on the page).
+        fids = sorted((k for k in reviewed if k.startswith(f"p{n:04d}-figure-")), key=lambda k: int(k.rsplit("-", 1)[1]))
+        for i, f in enumerate(p["figures"]):
+            if n == 1 and b.m.get("cover"):
+                continue        # the cover: not reviewed (review.py); its title and author are checked from its OCR
+            r = reviewed[fids[i]] if i < len(fids) else {}
+            if str(r.get("description", "")).lower().startswith("decorative"):
                 continue        # a logo, ornament, cover or author photo: nothing to summarize
-            if fid and reviewed[fid[0]].get("description"):
-                paras.append(f"{{Figure: {reviewed[fid[0]]['description']}}}")
+            if r.get("description"):
+                paras.append(f"{{Figure: {r['description']}}}")
             else:
                 m = f"⟦issue: figure-not-represented: graphic on PDF {n}; see the PDF page⟧"
                 issues.append(m)

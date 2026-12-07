@@ -14,7 +14,7 @@ An independent reviewer checked this summary against the complete book. You veri
 - `check.json`: the latest mechanical report.
 - `SUMMARY_POLICY.md` and `SUMMARY_TEMPLATE.md`.
 - `check_summary.py`.
-
+{form_note}
 ## Steps
 1. **Verify every finding against the book before changing anything.**
    - Read the cited pages and their context.

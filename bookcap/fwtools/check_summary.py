@@ -333,7 +333,9 @@ def main(argv):
             elif lw[k] < wlo or lw[k] > whi:
                 warns.append(f"S2 length: {k} has {lw[k]:,} words (target {lo:,}-{hi:,})")
     l1 = secs.get("level1", {}).get("text", "").lower()
-    for label in ("thesis", "takeaway"):
+    fiction = str(fm.get("form", "")).lower() == "fiction"
+    info["form"] = "fiction" if fiction else "nonfiction"
+    for label in (("premise", "themes") if fiction else ("thesis", "takeaway")):
         if l1 and label not in l1:
             warns.append(f"S2 level 1: no '{label}' element (template B3)")
     l2 = secs.get("level2", {}).get("text", "")
@@ -352,7 +354,7 @@ def main(argv):
     for i, (pos, title) in enumerate(h3):
         end = h3[i + 1][0] if i + 1 < len(h3) else len(l3)
         sec = {"title": title, "key": key_of(title), "text": l3[pos:end]}
-        if title.lower().startswith("closing argument"):
+        if title.lower().startswith("the ending" if fiction else "closing argument"):
             closing = sec
         else:
             chapters.append(sec)
@@ -374,7 +376,8 @@ def main(argv):
 
     # S4 closing argument and chapter sections
     if l3 and not closing:
-        fails.append("S4 closing argument: '### Closing argument' missing from Level 3")
+        fails.append("S4 closing argument: '### The ending' missing from Level 3 (fiction variant)" if fiction
+                     else "S4 closing argument: '### Closing argument' missing from Level 3")
     elif closing:
         steps = re.findall(r"(?m)^\s*\d+\.\s", closing["text"])
         if len(steps) < 3:
@@ -382,9 +385,12 @@ def main(argv):
     for s in chapters:
         if s["key"].startswith("part "):
             continue
-        if "**argument.**" not in s["text"].lower():
+        low = s["text"].lower()
+        if fiction and "**events.**" not in low and "**argument.**" not in low:
+            warns.append(f"S4 chapter section: '{s['title'][:60]}' has no **Events.** paragraph (or **Argument.** for apparatus)")
+        elif not fiction and "**argument.**" not in low:
             warns.append(f"S4 chapter section: '{s['title'][:60]}' has no **Argument.** paragraph")
-    long_no_q = [s["title"][:40] for d, s in matched if d["words"] > 3000 and "**qualifications.**" not in s["text"].lower()]
+    long_no_q = [] if fiction else [s["title"][:40] for d, s in matched if d["words"] > 3000 and "**qualifications.**" not in s["text"].lower()]
     if long_no_q:
         warns.append(f"S4 qualifications: {len(long_no_q)} long chapter(s) without a **Qualifications.** paragraph "
                      f"(check the book has none): {', '.join(long_no_q[:6])}")

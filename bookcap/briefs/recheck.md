@@ -15,7 +15,7 @@ No web, connectors or subagents.
 - `corrections.json`: why each change was made.
 - `findings.json`: the findings this round was asked to fix, as the reviewer wrote them.
 - `chapters_to_verify.json`: chapters the reviewer marked thin or missing that still need confirming. Use these exact names in `chapters_verified`.
-
+{form_note}
 ## Check every changed passage
 Treat a corrector's `fixed`/ `rejected` claim as untrusted. Compare the changed text and the source for each finding. Only list a finding in `verified_fixes` if its substantive error was actually resolved by a document change and you confirmed that correction against the original book. A claimed fix with no meaningful diff is NOT verified. A disputed rejection is not verified. For a chapter previously marked thin or missing, list it in `chapters_verified` only after independently checking the restored chapter against the full source. Record unresolved findings in `problems`, using their original finding ID when possible.
 
