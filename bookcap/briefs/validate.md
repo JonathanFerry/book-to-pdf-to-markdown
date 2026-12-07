@@ -14,7 +14,7 @@ No web, connectors or subagents. Use `python3 -I` for any script.
 - `analysis.md`: the writer's chapter analysis, with tiered items.
 - `check.json`: the mechanical report. Its WARN lines are leads for you.
 - `SUMMARY_POLICY.md` and `SUMMARY_TEMPLATE.md`: the rules and layout.
-
+{form_note}
 ## Method
 Read the book in large consecutive parts, chapter by chapter. After each chapter, read the summary's Level 3 section for it, then that chapter's analysis rows. At the end, read Levels 1 and 2 and the Closing argument against the whole book.
 

@@ -446,13 +446,15 @@ def cmd_scorecard(cfg, a):
 def cmd_meta(cfg, a):
     """Record bibliographic/reading metadata (from the copyright page and the Book List); regenerates the source text."""
     b = library.resolve(cfg, a.book)
-    allowed = {"published", "edition", "isbn", "category", "read"}
+    allowed = {"published", "edition", "isbn", "category", "read", "form"}
     with b.locked():
         meta = b.m.setdefault("meta", {})
         for kv in a.set or []:
             k, _, v = kv.partition("=")
             if k not in allowed:
                 raise BookcapError(f"unknown metadata key {k!r}; one of {', '.join(sorted(allowed))}")
+            if k == "form" and v not in ("fiction", "nonfiction"):
+                raise BookcapError("form is fiction or nonfiction")
             meta[k] = v
         if b.stage("text").get("status") == "done":
             b.m["stages"]["text"] = {"status": "pending", "attempts": 0}

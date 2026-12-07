@@ -87,6 +87,12 @@ def yaml_value(v) -> str:
     return '"' + s.replace('"', "'") + '"'
 
 
+
+FICTION_NOTE = ("\n**This book is fiction.** `SUMMARY_FICTION.md` (in the inputs) is the fiction variant. Where it names a rule "
+                "or a layout, it replaces the one in the policy and template: the Level 1 labels, the Level 2 sub-headings, Level 3 "
+                "sections led by **Events.**, `### The ending` in place of the Closing argument, and the Index of Characters, "
+                "Places and Themes. Everything else stands.\n")
+
 class Producer:
     def __init__(self, cfg, book, backend: str = "session", log=print):
         from .pipeline import Pipeline
@@ -239,6 +245,20 @@ class Producer:
         return "ok"
 
     # ------------------------------------------------------------------ agent stages
+    def is_fiction(self) -> bool:
+        return (self.book.m.get("meta") or {}).get("form") == "fiction"
+
+    def fw_docs(self) -> dict:
+        """The framework documents an agent reads: policy and template, plus the fiction variant for fiction."""
+        fw = self.cfg.summary_framework_dir
+        docs = {"SUMMARY_POLICY.md": fw / "SUMMARY_POLICY.md", "SUMMARY_TEMPLATE.md": fw / "SUMMARY_TEMPLATE.md"}
+        if self.is_fiction():
+            docs["SUMMARY_FICTION.md"] = fw / "SUMMARY_FICTION.md"
+        return docs
+
+    def form_note(self) -> str:
+        return FICTION_NOTE if self.is_fiction() else ""
+
     def frontmatter(self) -> str:
         meta = fm_get(self.source_text.read_text(encoding="utf-8"))
         perm = self.permanent()
@@ -251,6 +271,8 @@ class Producer:
                 "source_text_sha256": self.st("source")["sha256"], "location_scheme": meta.get("location_scheme", "printed_page"),
                 "summary_policy": "3.2", "extraction_status": self.st("source")["extraction_status"],
                 "validation_status": "incomplete", "validation_rounds": 0, "accepted_issues": 0}
+        if self.is_fiction():
+            vals["form"] = "fiction"
         return "\n".join(f"{k}: {yaml_value(v)}" for k, v in vals.items()) + "\n"
 
     def authoritative(self) -> dict:
@@ -261,7 +283,8 @@ class Producer:
                 "source_file": Path(perm.get("path", "")).name, "source_sha256": perm.get("sha256", ""),
                 "source_text_sha256": self.st("source")["sha256"], "summary_policy": "3.2",
                 "extraction_status": self.st("source")["extraction_status"],
-                **{k: meta[k] for k in ("published", "edition", "category", "read") if meta.get(k)}}
+                **{k: meta[k] for k in ("published", "edition", "category", "read") if meta.get(k)},
+                **({"form": "fiction"} if self.is_fiction() else {})}
 
     def _agent(self, task: Task, name: str) -> None:
         s = self.st(name)
@@ -314,9 +337,8 @@ class Producer:
                 f"documented editorial exception")
         task = Task("write", root, "write", {"title": self.pl.title_author()[0], "author": self.pl.title_author()[1],
                                              "source_name": self.source_name, "summary_name": self.summary_name,
-                                             "band": band},
-                    {self.source_name: self.source_text, "SUMMARY_POLICY.md": fw / "SUMMARY_POLICY.md",
-                     "SUMMARY_TEMPLATE.md": fw / "SUMMARY_TEMPLATE.md", "check_summary.py": FW / "check_summary.py",
+                                             "band": band, "form_note": self.form_note()},
+                    {self.source_name: self.source_text, **self.fw_docs(), "check_summary.py": FW / "check_summary.py",
                      "frontmatter.yaml": fmf},
                     [self.summary_name, "analysis.md"], check, self.cfg.limits.agent_timeout_write_s)
         self._agent(task, "write")
@@ -360,10 +382,10 @@ class Producer:
 
         t, a = self.pl.title_author()
         task = Task("validate", self.p / "tasks" / "validate", "validate",
-                    {"title": t, "author": a, "source_name": self.source_name, "summary_name": self.summary_name},
+                    {"title": t, "author": a, "source_name": self.source_name, "summary_name": self.summary_name,
+                     "form_note": self.form_note()},
                     {self.source_name: self.source_text, self.summary_name: self.summary, "analysis.md": self.p / "analysis.md",
-                     "check.json": self.qc / "check.json", "SUMMARY_POLICY.md": fw / "SUMMARY_POLICY.md",
-                     "SUMMARY_TEMPLATE.md": fw / "SUMMARY_TEMPLATE.md"},
+                     "check.json": self.qc / "check.json", **self.fw_docs()},
                     ["validation.json"], check, self.cfg.limits.agent_timeout_review_s)
         self._agent(task, "validate")
         shutil.copyfile(task.out_dir / "validation.json", self.qc / "validation.json")
@@ -424,10 +446,9 @@ class Producer:
 
         t, a = self.pl.title_author()
         task = Task(name, root, "correct", {"title": t, "author": a, "round": r, "source_name": self.source_name,
-                                            "summary_name": self.summary_name},
+                                            "summary_name": self.summary_name, "form_note": self.form_note()},
                     {self.source_name: self.source_text, "findings.json": fpath,
-                     "check.json": self.last_check(r),
-                     "SUMMARY_POLICY.md": fw / "SUMMARY_POLICY.md", "SUMMARY_TEMPLATE.md": fw / "SUMMARY_TEMPLATE.md",
+                     "check.json": self.last_check(r), **self.fw_docs(),
                      "check_summary.py": FW / "check_summary.py"},
                     [self.summary_name, "corrections.json"], check, self.cfg.limits.agent_timeout_review_s,
                     seed={self.summary_name: self.summary})
@@ -476,8 +497,9 @@ class Producer:
                 if not str(verdict).lower().startswith("ok") and _ckey(ch) not in done_ch}
         atomic_write_json(root / "chapters_to_verify.json", {"chapters": todo})
         task = Task(name, root, "recheck",
-                    {"title": t, "author": a, "round": r, "source_name": self.source_name, "summary_name": self.summary_name},
-                    {self.source_name: self.source_text, self.summary_name: self.summary,
+                    {"title": t, "author": a, "round": r, "source_name": self.source_name, "summary_name": self.summary_name,
+                     "form_note": self.form_note()},
+                    {self.source_name: self.source_text, self.summary_name: self.summary, **self.fw_docs(),
                      "changes.diff": self.qc / f"round{r}.diff", "corrections.json": self.qc / f"corrections_round{r}.json",
                      "findings.json": self.p / "tasks" / f"correct-{r}" / "findings.json",
                      "chapters_to_verify.json": root / "chapters_to_verify.json"},
