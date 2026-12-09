@@ -477,9 +477,17 @@ def cmd_structure(cfg, a):
     if a.action == "show":
         _print(read_json(b.output_dir / "structure.json"))
         return 0
-    src = Path(a.file)
-    json.loads(src.read_text(encoding="utf-8"))
-    shutil.copyfile(src, b.root / "structure_override.json")
+    if a.action == "accept":    # the detected divisions are right (a doubt was a false alarm): keep them as the operator's
+        cur = read_json(b.output_dir / "structure.json") or {}
+        divs = [{"title": d["title"], "pdf_page": d["pdf_page"], "kind": d["kind"], "as_is": True}
+                for d in cur.get("divisions", []) if d.get("confirmation") != "implied"]
+        if not divs:
+            raise SystemExit("no detected divisions to accept; use `bookcap structure set`")
+        (b.root / "structure_override.json").write_text(json.dumps(divs, ensure_ascii=False, indent=1), encoding="utf-8")
+    else:
+        src = Path(a.file)
+        json.loads(src.read_text(encoding="utf-8"))
+        shutil.copyfile(src, b.root / "structure_override.json")
     with b.locked():
         for s in ("structure", "text"):
             b.m["stages"][s] = {"status": "pending", "attempts": 0}
@@ -589,7 +597,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("summary", help="summary-framework handoff"); s.add_argument("action", choices=["prepare", "record"]); s.add_argument("book"); s.add_argument("--summary"); s.set_defaults(fn=cmd_summary)
     s = sub.add_parser("upload-plan", help="show what would be uploaded to Drive (uploads are off)"); s.add_argument("book"); s.set_defaults(fn=cmd_upload_plan)
     s = sub.add_parser("meta", help="record published/edition/isbn/category/read for a book"); s.add_argument("book"); s.add_argument("--set", nargs="*", metavar="KEY=VALUE"); s.set_defaults(fn=cmd_meta)
-    s = sub.add_parser("structure", help="show the detected chapter structure, or set it by hand"); s.add_argument("action", choices=["show", "set"]); s.add_argument("book"); s.add_argument("file", nargs="?"); s.set_defaults(fn=cmd_structure)
+    s = sub.add_parser("structure", help="show the detected chapter structure, set it by hand, or accept it as detected"); s.add_argument("action", choices=["show", "set", "accept"]); s.add_argument("book"); s.add_argument("file", nargs="?"); s.set_defaults(fn=cmd_structure)
     s = sub.add_parser("produce", help="source gate, summary, validation, corrections, recheck → READY_FOR_APPROVAL")
     s.add_argument("book"); s.add_argument("--runner", choices=["session", "cli"], default="session")
     s.add_argument("--until", default="READY_FOR_APPROVAL", choices=["source", "write", "READY_FOR_APPROVAL"])
