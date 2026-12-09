@@ -129,6 +129,7 @@ Limits (concurrency, retries, timeouts, disk, batch size, AI token budget) are i
 ```bash
 bin/bookcap structure show <book>                     # chapter divisions (contents page / PDF outline)
 bin/bookcap structure set <book> divisions.json       # [{"title": "…", "pdf_page": n}, …] when detection failed
+bin/bookcap structure accept <book>                   # the detected divisions are right despite a "doubt:" problem
 bin/bookcap meta <book> --set category=… read=YYYY-MM-DD [edition="Publisher, 2018"]
 bin/bookcap produce <book> --runner cli               # unattended (needs a logged-in `claude` CLI)
 bin/bookcap produce <book> --runner session           # stops at AWAITING_AGENT:<stage>; run PROMPT.txt, rerun

@@ -94,3 +94,30 @@ class TestCaptureHelpers(unittest.TestCase):
         out2, _ = S.infer_printed(["1", "2", None, "4", "5", None, None])
         self.assertEqual(out2[2], "3")
         self.assertEqual(out2[5:], ["6", "7"])                        # forwards from a consistent final pair
+
+
+class DoubtsTest(unittest.TestCase):
+    def res(self, divs, n):
+        return {"pages": n, "divisions": [{"title": t, "pdf_page": p, "kind": k} for t, p, k in divs]}
+
+    def test_clean_structure_has_no_doubts(self):
+        r = self.res([("Front matter", 1, "front_matter"), ("Chapter 1: A", 10, "chapter"), ("Chapter 2: B", 40, "chapter"),
+                      ("Notes", 80, "back"), ("Index", 95, "back")], 110)
+        self.assertEqual(S.doubts(r), [])
+
+    def test_contents_read_in_part(self):
+        r = self.res([("Chapter 1: A", 10, "chapter"), ("Chapter 8: B", 111, "chapter"), ("Chapter 9: Finding the Muse", 136, "chapter")], 366)
+        d = S.doubts(r)                          # ch. 1 (101 pp.) is under the 30% bar; ch. 9 runs to the end
+        self.assertEqual(len(d), 1)
+        self.assertIn("spans 231 of 366", d[0])
+
+    def test_labels_paired_wrongly(self):
+        for t in ("Chapter Two: [book text removed]", "HIDDEN IN PLAIN SIGHT CHAPTER"):
+            r = self.res([("Chapter 1", 5, "chapter"), (t, 30, "chapter"), ("Notes", 60, "back")], 70)
+            self.assertTrue(any("garbled" in d for d in S.doubts(r)), t)
+        r = self.res([("Chapter 21: The Meditation Chapter", 5, "chapter"), ("Notes", 30, "back")], 40)
+        self.assertEqual(S.doubts(r), [])
+
+    def test_long_index_may_hide_other_material(self):
+        r = self.res([("Chapter 1", 5, "chapter"), ("Chapter 2", 60, "chapter"), ("Notes", 160, "back"), ("Index", 200, "back")], 248)
+        self.assertTrue(any("index spans 49" in d for d in S.doubts(r)))
