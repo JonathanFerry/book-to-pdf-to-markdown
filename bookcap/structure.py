@@ -243,6 +243,30 @@ def assemble(divisions: list[dict], n_pages: int, contents_pages: list[int]) -> 
             "problems": problems, "ok": not problems, "pages": n_pages}
 
 
+GARBLED = (re.compile(r"\bchapter\s+\S+:?\s+chapter\b", re.I), re.compile(r"\bCHAPTER$"))
+BODY = ("chapter", "part", "appendix")
+
+
+def doubts(res: dict) -> list[str]:
+    """Signs that a detected structure is wrong even though every entry was matched: a contents page read only
+    in part (one chapter swallows the rest of the book), titles paired with the wrong label, or an index long
+    enough to hide notes or other material. Each is a doubt, not proof: the operator confirms (`bookcap structure accept`) or
+    corrects (`bookcap structure set`)."""
+    divs = sorted(res.get("divisions", []), key=lambda d: d["pdf_page"])
+    n = res.get("pages") or (divs[-1]["pdf_page"] if divs else 0)
+    out = []
+    for i, d in enumerate(divs):
+        end = (divs[i + 1]["pdf_page"] - 1) if i + 1 < len(divs) else n
+        span = end - d["pdf_page"] + 1
+        if d["kind"] in BODY and span > max(60, 0.3 * n):
+            out.append(f"'{d['title']}' spans {span} of {n} pages (pp. {d['pdf_page']}-{end}): later chapters may be missing")
+        if any(g.search(d["title"]) for g in GARBLED):
+            out.append(f"garbled title '{d['title']}': contents labels and titles may be paired wrongly")
+        if d["kind"] == "back" and d["title"].strip().lower() in ("index", "general index") and span > max(40, 0.15 * n):
+            out.append(f"index spans {span} pages (pp. {d['pdf_page']}-{end}): it may hold notes or other material")
+    return out
+
+
 def pdf_outline(pdf: Path) -> list[dict]:
     """Top-level outline entries [{title, pdf_page}] via qpdf, or [] when the PDF has none."""
     try:
