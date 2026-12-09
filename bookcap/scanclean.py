@@ -1,5 +1,5 @@
 """Clean pages of a scanned book (Jonathan, 2026-12-03): a scan should read like a born-digital PDF
-(Book 18, Book 09): white paper, straight lines of text, nothing of the scanner's edge or what
+(e.g. a scanned workbook or manual): white paper, straight lines of text, nothing of the scanner's edge or what
 lay under the page, the text block centred on pages of one size with running heads at one height.
 
 Each page is evened out (the paper's own shade divided away, then stretched to white), cleared of solid
