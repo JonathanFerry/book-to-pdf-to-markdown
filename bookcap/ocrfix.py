@@ -4523,6 +4523,32 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
     return len(added)
 
 
+def _trim_run(run: list, prev, nxt, flat) -> list:
+    """A lost run without the words its neighbouring lines already show: a word the next line starts
+    with ("51.Weimann" before "51. Weimann, E."), one the line before ends with, and the part of a
+    hyphen-broken word the line before already holds ("Neurol" after "Ann Neu-" becomes "rol")."""
+    run = list(run)
+    if nxt is not None:
+        nf = flat(nxt.get("text", ""))
+        while run and flat(run[-1]) and nf.startswith(flat(run[-1])):
+            run.pop()
+    if prev is not None:
+        pt = prev.get("text", "").rstrip()
+        pf = flat(pt)
+        while run and flat(run[0]) and pf.endswith(flat(run[0])):
+            run.pop(0)
+        if run and re.search(r"\w[-\u2010\u00ad]$", pt):
+            frag = flat(pt.split()[-1])
+            if frag and flat(run[0]).startswith(frag) and len(flat(run[0])) > len(frag):
+                n, k = 0, 0
+                while k < len(run[0]) and n < len(frag):
+                    if flat(run[0][k]):
+                        n += 1
+                    k += 1
+                run[0] = run[0][k:]
+    return run
+
+
 def fill_lost_runs(ocr: dict, page_text, image_path, min_run: int = 4) -> int:
     """A last pass for lines OCR never read that `fill_gap_lines` leaves: a run of the reader's words (at
     least `min_run`) that OCR's text of the page doesn't have anywhere, between the words OCR read before
@@ -4618,6 +4644,9 @@ def fill_lost_runs(ocr: dict, page_text, image_path, min_run: int = 4) -> int:
         prev = lines[owner[bmap[k0]]] if k0 >= 0 and k0 in bmap else None
         nxt = lines[owner[bmap[j]]] if j < len(B) and j in bmap else None
         if prev is None and nxt is None:
+            continue
+        run = _trim_run(run, prev, nxt, flat)
+        if not run:
             continue
         rows = max(1, round(sum(len(t) + 1 for t in run) / per_line + 0.3))
         ref = [l for l in (prev, nxt) if l]

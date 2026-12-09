@@ -60,6 +60,18 @@ class AzBar(unittest.TestCase):
         self.assertIn("NASA", rc._no_az_bar("the NASA team"))
 
 
+class TrimRun(unittest.TestCase):
+    def test_trims(self):
+        import re
+        from bookcap import ocrfix
+        flat = lambda t: re.sub(r"[\W_]", "", t).lower()
+        run = ["[book text removed],"]
+        self.assertEqual(ocrfix._trim_run(run, None, {"text": "51. Weimann, E., et al."}, flat), run[:3])
+        self.assertEqual(ocrfix._trim_run(["Neurol,", "2006.", "60(2):"], {"text": "the ketogenic diet. Ann Neu-"}, None, flat),
+                         ["rol,", "2006.", "60(2):"])
+        self.assertEqual(ocrfix._trim_run(["diet.", "Ann", "Neurol"], {"text": "of the ketogenic diet."}, None, flat), ["Ann", "Neurol"])
+
+
 class Clears(unittest.TestCase):
     def setUp(self):
         self.rc = {"available": True, "failed_pages": [3],
