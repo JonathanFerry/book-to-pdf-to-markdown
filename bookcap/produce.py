@@ -216,8 +216,13 @@ class Producer:
         if struct.get("method") not in ("epub_headings",) and not struct.get("ok"):
             problems.append("chapter structure unresolved: " + "; ".join(struct.get("problems", ["structure.json missing"])))
         rep = run_tool("check_fulltext.py", [draft["path"]], self.qc / "source_check.json")
-        if rep.get("fails"):
-            problems += [f"check_fulltext: {f}" for f in rep["fails"]]
+        for f in rep.get("fails", []):
+            # a jump in the printed page numbers ("pages 18-19 missing") is no missing page when validation
+            # proved every screen of the capture follows the last: the book's own numbering skips
+            if val.get("completeness") == "verified" and re.match(r"markers: pages \d+-\d+ missing between", f):
+                notes.append(f"printed page numbers skip ({f.split(' (')[0][9:]}); completeness proven by capture")
+                continue
+            problems.append(f"check_fulltext: {f}")
         text = Path(draft["path"]).read_text(encoding="utf-8")
         issues = re.findall(r"⟦issue: ([a-z-]+):", fm_split(text)[1].split("\n## Transcription notes")[0])
         blocking = [i for i in issues if i in BLOCKING_ISSUES]

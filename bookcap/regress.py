@@ -1,16 +1,21 @@
-"""Regression set: rebuild reviewed books from their saved screens and compare with an answer key.
+"""Regression set: rebuild a fixed set of books from their saved screens with the current code and
+compare each with the book as it stands in the workspace (the reviewed PDF, the one on Drive).
 
-The answer key lives in the workspace (it holds link text from the books, so never in Git):
+The set lives in the workspace (book text never goes into Git):
 
     <workspace>/regression/books.json         {"books": ["einstein-s-dreams-...", ...]}
-    <workspace>/regression/expected/<id>.json  the reviewed results for each book
+    <workspace>/regression/expected/<id>.json  the answer key: the workspace book's snapshot
 
 `bookcap regress` copies each listed book to a temporary folder, rebuilds its pages, OCR, PDF and
-validation from the saved screens (no reader app), and compares: every link (page, text, destination),
-the page count and labels, notes, the validation decision and the link audit. It then rebuilds the
-source text from the finished PDF alone (as if it came back from Drive) and checks it. Nothing in the
-workspace changes; the temporary copies are deleted. `--update` saves the current results as the answer
-key (after Jonathan has reviewed them).
+validation from the saved screens (no reader app), and compares with the key: every link, the page count
+and labels, notes, the validation decision, the link audit, the source text rebuilt from the PDF alone, and
+every page's text. A page whose text changed is judged against Apple Books' own text of the page: no worse
+(an improvement, or the same words) is reported as a change; worse (words lost, letters off) is a
+difference. On a book without the reader's text every changed page is a difference to look at. Run it
+before merging any change that can alter a book's PDF or text; merge only with no differences.
+
+`--update` saves the workspace books' current state as the key (after a change has been rolled out to the
+library). Nothing in the workspace changes; the temporary copies are deleted.
 """
 
 from __future__ import annotations
@@ -25,11 +30,18 @@ from pathlib import Path
 
 from . import library
 from .config import load_config
-from .util import atomic_write_json
+from .util import BookcapError, atomic_write_json
+
+
+def _page_texts(pdf: Path) -> list[str]:
+    from . import scorecard
+    return scorecard.pdf_pages(pdf)
 
 
 def _snapshot(b) -> dict:
+    import hashlib
     import pikepdf
+    from . import readercheck
     m = b.m
     lk = (m["stages"].get("pdf") or {}).get("links") or {}
     pdf = Path(m["pdf"]["path"])
@@ -46,7 +58,21 @@ def _snapshot(b) -> dict:
         "index": lk.get("index"),
         "decision": v.get("decision"),
         "audit_problems": la.get("problems", []),
+        "page_text": [hashlib.sha1(t.encode()).hexdigest()[:16] for t in _page_texts(pdf)],
+        "reader": _reader_pages(b, pdf),
     }
+
+
+def _reader_pages(b, pdf: Path) -> dict | None:
+    from . import readercheck
+    try:
+        pages = json.loads((b.root / "pages.json").read_text())["pages"]
+        rc = readercheck.check(b.root, pages, pdf)
+    except Exception:
+        return None
+    if not rc.get("available"):
+        return None
+    return {"rates": rc["rates"], "pages": {str(k): [len(v["lost"]), v["letters"]] for k, v in rc["pages"].items()}}
 
 
 def _words(path: Path) -> list[str]:
@@ -96,8 +122,9 @@ def rebuild_copy(cfg, book_id: str, log=print) -> dict:
             if b.m.get(k, {}).get("path"):
                 b.m[k]["path"] = str(Path(str(b.m[k]["path"]).replace(str(cfg.books_dir), str(tcfg.books_dir))))
         pl = Pipeline(tcfg, b, log=lambda s: None)
-        pl.build_capture_pages(b.stage("acquire"), force=True)
-        b.save()
+        if b.captures_journal.exists():        # a captured book: pages again from its saved screens
+            pl.build_capture_pages(b.stage("acquire"), force=True)
+            b.save()                           # (a scanned or file source keeps the pages it has)
         b.reset_stage("ocr")
         b.transition("OCR", "regression rebuild", force=True)
         state = pl.run(until="SUMMARY_PENDING")
@@ -105,6 +132,54 @@ def rebuild_copy(cfg, book_id: str, log=print) -> dict:
         snap["state"] = state
         snap["source_from_pdf"] = _source_from_pdf(tcfg, b)
         return snap
+
+
+def workspace_snapshot(cfg, book_id: str) -> dict:
+    """The answer key for a book: its snapshot as it stands in the workspace (read only)."""
+    b = library.resolve(cfg, book_id)
+    snap = _snapshot(b)
+    # a book past validation (passed, or accepted by Jonathan) counts as passing whatever stage it is at now
+    passed = b.state not in ("NEEDS_REVIEW", "FAILED", "PAUSED") or any(
+        "operator accepted" in str(h.get("reason", "")) for h in (b.m.get("state_history") or [])[-3:])
+    snap["state"] = "SUMMARY_PENDING" if passed else b.state
+    if passed:
+        snap["decision"] = "PDF_READY"
+    with tempfile.TemporaryDirectory(prefix="bookcap-regress-") as td:
+        home = Path(td)
+        shutil.copy(cfg.home / "config.toml", home / "config.toml")
+        (home / "books").mkdir()
+        snap["source_from_pdf"] = _source_from_pdf(load_config(home), b)
+    return snap
+
+
+def _pages_diff(exp: dict, got: dict) -> tuple[list[str], list[str]]:
+    """(differences, changes): pages whose text changed, judged against the reader's text where there is one."""
+    e, g = exp.get("page_text"), got.get("page_text")
+    if not e or not g:
+        return [], []
+    if len(e) != len(g):
+        return [f"page count of the text layer: was {len(e)}, now {len(g)}"], []
+    changed = [i + 1 for i, (a, c) in enumerate(zip(e, g)) if a != c]
+    if not changed:
+        return [], []
+    re_, rg = (exp.get("reader") or {}).get("pages"), (got.get("reader") or {}).get("pages")
+    if not re_ or not rg:
+        return [f"page text changed on {len(changed)} page(s) (no reader text to judge by): {changed[:15]}"], []
+    worse, better, same = [], [], []
+    for p in changed:
+        a, c = re_.get(str(p)), rg.get(str(p))
+        if not a or not c:
+            same.append(p)
+        elif c[0] > a[0] or c[1] < a[1] - 0.005:
+            worse.append(p)
+        elif c[0] < a[0] or c[1] > a[1] + 0.005:
+            better.append(p)
+        else:
+            same.append(p)
+    diffs = [f"pages worse against Apple Books' text: {worse[:15]}"] if worse else []
+    changes = ([f"pages better against Apple Books' text: {better[:15]}"] if better else []) + \
+              ([f"pages changed, no worse against Apple Books' text: {len(same)}"] if same else [])
+    return diffs, changes
 
 
 def _diff(exp: dict, got: dict) -> list[str]:
@@ -133,22 +208,45 @@ def _diff(exp: dict, got: dict) -> list[str]:
     return out
 
 
-def run(cfg, update: bool = False, log=print) -> dict:
+def _rebuild(args):
+    home, bid = args
+    try:
+        return bid, rebuild_copy(load_config(Path(home)), bid, log=lambda s: None), None
+    except Exception as e:                       # a crash is a difference, never a pass
+        return bid, None, f"{type(e).__name__}: {e}"
+
+
+def run(cfg, update: bool = False, log=print, workers: int = 3) -> dict:
+    from concurrent.futures import ProcessPoolExecutor
     reg = cfg.home / "regression"
     books = json.loads((reg / "books.json").read_text())["books"]
     (reg / "expected").mkdir(parents=True, exist_ok=True)
     report = {}
+    if update:
+        for bid in books:
+            snap = workspace_snapshot(cfg, bid)
+            atomic_write_json(reg / "expected" / f"{bid}.json", snap)
+            report[bid] = {"saved": True, "pages": snap["pages"], "decision": snap["decision"]}
+            log(f"{bid}: answer key saved from the workspace ({snap['pages']} pages, {snap['decision']})")
+        return report
     for bid in books:
-        log(f"{bid}: rebuilding a copy from its saved screens…")
-        got = rebuild_copy(cfg, bid, log)
-        exp_path = reg / "expected" / f"{bid}.json"
-        if update or not exp_path.exists():
-            atomic_write_json(exp_path, got)
-            report[bid] = {"saved": True, "links": len(got["links"]), "decision": got["decision"],
-                           "source_from_pdf": got["source_from_pdf"]}
-            log(f"  saved as the answer key ({len(got['links'])} links, {got['decision']})")
-            continue
-        diffs = _diff(json.loads(exp_path.read_text()), got)
-        report[bid] = {"differences": diffs}
-        log("  no differences" if not diffs else "  DIFFERENCES:\n    " + "\n    ".join(diffs[:30]))
+        if not (reg / "expected" / f"{bid}.json").exists():
+            raise BookcapError(f"no answer key for {bid}: run `bookcap regress --update` first")
+    log(f"rebuilding {len(books)} books from their saved screens ({workers} at a time)…")
+    with ProcessPoolExecutor(workers) as pool:
+        for bid, got, err in pool.map(_rebuild, [(str(cfg.home), b) for b in books]):
+            if err:
+                report[bid] = {"differences": [f"rebuild failed: {err}"], "changes": []}
+                log(f"{bid}: REBUILD FAILED: {err}")
+                continue
+            exp = json.loads((reg / "expected" / f"{bid}.json").read_text())
+            diffs = _diff(exp, got)
+            # a book that now passes where it stopped before is a change, not a regression
+            better = [d for d in diffs if re.match(r"(decision|state): was NEEDS_REVIEW, now (PDF_READY|SUMMARY_PENDING)", d)]
+            diffs = [d for d in diffs if d not in better]
+            pdiffs, changes = _pages_diff(exp, got)
+            changes = better + changes
+            report[bid] = {"differences": diffs + pdiffs, "changes": changes}
+            log(f"{bid}: " + ("no differences" if not diffs + pdiffs else "DIFFERENCES:\n    " + "\n    ".join((diffs + pdiffs)[:30]))
+                + ("".join("\n    (" + c + ")" for c in changes)))
     return report

@@ -4523,6 +4523,137 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
     return len(added)
 
 
+def fill_lost_runs(ocr: dict, page_text, image_path, min_run: int = 4) -> int:
+    """A last pass for lines OCR never read that `fill_gap_lines` leaves: a run of the reader's words (at
+    least `min_run`) that OCR's text of the page doesn't have anywhere, between the words OCR read before
+    and after it (or before the first line read, or after the last), set on the lines of ink in that room
+    that no line read covers. This takes the cases the gap rule skips: the line beside a drop cap under a
+    centred heading, a page's first or last line (a footnote's tail), a line under a short heading. Runs that
+    are mostly a picture's words, or that OCR read elsewhere on the page, are left; a room with no free line of
+    ink sets nothing. Returns the number of lines added."""
+    import difflib
+    import numpy as np
+    from PIL import Image
+    if not page_text:
+        return 0
+    texts = page_text if isinstance(page_text, list) else [page_text]
+    B = [w for s in texts for w in _rt_tokens(str(s)) if w not in ("Image", "\ufffc")]
+    lines = sorted((l for l in ocr.get("lines", []) if l.get("words") and l.get("box")
+                    and not l.get("exclude_from_text_layer")), key=lambda l: l["box"][1])
+    if len(lines) < 2 or len(B) < min_run:
+        return 0
+    flat = lambda t: re.sub(r"[\W_]", "", _rt_style(t)).lower()
+    A, owner = [], []
+    for li, l in enumerate(lines):
+        for w in l["words"]:
+            A.append(w.get("text", ""))
+            owner.append(li)
+    sm = difflib.SequenceMatcher(None, [flat(a) for a in A], [flat(b) for b in B], autojunk=False)
+    bmap = {}
+    for op, a0, a1, b0, b1 in sm.get_opcodes():
+        if op == "equal":
+            for d in range(a1 - a0):
+                bmap[b0 + d] = a0 + d
+    page_flat = flat(" ".join(A + [l.get("text", "") for l in ocr.get("lines", []) if l.get("exclude_from_text_layer")]))
+    figs = {flat(t) for l in ocr.get("figure_lines", []) for t in _rt_tokens(l.get("text", ""))}
+    fig_flat = flat(" ".join(l.get("text", "") for l in ocr.get("figure_lines", [])))
+    hs = sorted(l["box"][3] for l in lines)
+    lh = hs[len(hs) // 2]
+    steps = [b["box"][1] - a["box"][1] for a, b in zip(lines, lines[1:]) if 0.8 * lh < b["box"][1] - a["box"][1] < 2.5 * lh]
+    step = sorted(steps)[len(steps) // 2] if steps else 1.4 * lh
+    per_line = sorted(len(l.get("text", "")) for l in lines)[int(0.75 * (len(lines) - 1))] or 60
+    try:
+        with Image.open(image_path) as im:
+            g = np.asarray(im.convert("L"))
+    except Exception:
+        return 0
+    sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
+    sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
+    added = []
+
+    def free_bands(y0, y1, x0, x1):
+        y0, y1 = max(0, int(y0 * sy)), min(g.shape[0], int(y1 * sy))
+        x0, x1 = max(0, int(x0 * sx)), min(g.shape[1], int(x1 * sx))
+        if y1 - y0 < 0.5 * lh * sy or x1 - x0 < 4:
+            return []
+        reg = g[y0:y1, x0:x1] < 140
+        on = np.where(reg.sum(axis=1) > 0.01 * (x1 - x0))[0]
+        bands = []
+        for r in on:
+            if bands and r - bands[-1][1] <= 2:
+                bands[-1][1] = r
+            else:
+                bands.append([r, r])
+        out = []
+        for r0, r1 in bands:
+            if r1 + 1 - r0 < 0.3 * lh * sy:
+                continue
+            top, bot = (y0 + r0) / sy, (y0 + r1 + 1) / sy
+            mid = (top + bot) / 2
+            if any(l["box"][1] <= mid <= l["box"][1] + l["box"][3] for l in ocr.get("lines", []) + added
+                   if l.get("box")):
+                continue                      # a line OCR read (or one just set) already covers it
+            cols = np.where(reg[r0:r1 + 1].any(axis=0))[0]
+            out.append((x0 / sx + cols[0] / sx, max(top, mid - lh / 2), x0 / sx + (cols[-1] + 1) / sx))
+        return out
+
+    i = 0
+    while i < len(B):
+        if i in bmap:
+            i += 1
+            continue
+        j = i
+        while j < len(B) and j not in bmap:
+            j += 1
+        run = B[i:j]
+        i = j
+        if len(run) < min_run or not re.search(r"[A-Za-z]", " ".join(run)):
+            continue
+        rf = flat(" ".join(run))
+        if len(rf) < 12 or rf in page_flat or rf in fig_flat:
+            continue                          # read elsewhere on the page, or a picture's words
+        if sum(1 for t in run if flat(t) in figs) > 0.5 * len(run):
+            continue
+        k0 = j - len(run) - 1
+        prev = lines[owner[bmap[k0]]] if k0 >= 0 and k0 in bmap else None
+        nxt = lines[owner[bmap[j]]] if j < len(B) and j in bmap else None
+        if prev is None and nxt is None:
+            continue
+        rows = max(1, round(sum(len(t) + 1 for t in run) / per_line + 0.3))
+        ref = [l for l in (prev, nxt) if l]
+        wide = max(ref, key=lambda l: l["box"][2])
+        x0, x1 = wide["box"][0], wide["box"][0] + wide["box"][2]
+        if prev is not None and nxt is not None:
+            y0, y1 = prev["box"][1] + prev["box"][3], nxt["box"][1]
+            if y1 - y0 > (rows + 5) * step:
+                continue                      # (a heading's space above a chapter's first line is allowed)
+        elif nxt is not None:
+            y0, y1 = nxt["box"][1] - (rows + 0.6) * step, nxt["box"][1]
+        else:
+            y0, y1 = prev["box"][1] + prev["box"][3], prev["box"][1] + prev["box"][3] + (rows + 0.6) * step
+        spans = free_bands(y0, y1, x0, x1)
+        if not spans or len(spans) > rows + 1:
+            continue
+        n = len(spans)
+        total = sum(len(t) + 1 for t in run)
+        chunks, cur, acc = [], [], 0
+        for t in run:
+            if cur and acc + len(t) > total / n * (len(chunks) + 1) and len(chunks) < n - 1:
+                chunks.append(cur)
+                cur = []
+            cur.append(t)
+            acc += len(t) + 1
+        chunks.append(cur)
+        for (sx0, y, sx1), ch in zip(spans, chunks):
+            ln = {"text": " ".join(ch), "box": [sx0, y, sx1 - sx0, lh], "from_reader_text": True, "lost_run": True,
+                  "words": [{"text": t, "box": [sx0, y, 1, lh]} for t in ch]}
+            relay_words(ln)
+            added.append(ln)
+    if added:
+        ocr["lines"] = sorted(ocr["lines"] + added, key=lambda l: (l.get("box") or [0, 0])[1])
+    return len(added)
+
+
 def _ink_columns(gray, y0: int, y1: int, x0: int, x1: int, thr: float):
     """Which columns of the band [y0, y1) x [x0, x1) hold ink (darker than thr)."""
     band = gray[max(0, y0):max(max(0, y0) + 1, y1), max(0, x0):max(max(0, x0) + 1, x1)]
