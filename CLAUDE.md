@@ -22,6 +22,9 @@ book (PDF/EPUB) and one three-level summary (summary-framework 3.0). Personal pr
   `bookcap/briefs/` and use invented examples only.
 - **No highlights.** No stage reads, requires or passes on a highlight note (`Markdown: …`).
 - **No model calls in tests.** Production tests use the fake CLI in `tests/prodfix.py`.
+- **Regression gate.** Before merging a change that can alter a book's PDF or text, run `bin/bookcap
+  regress` (docs/OPERATOR_GUIDE.md) and merge only with no differences; quote its summary line in the PR.
+  A book already on Drive is rebuilt only when a fix changes what its text says, not for looks.
 - Commits only for this repo, with the repo-local identity (JonathanFerry noreply address); never
   the work account.
 
