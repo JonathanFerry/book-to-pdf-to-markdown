@@ -1279,6 +1279,12 @@ class Pipeline:
         b = self.book
         override = b.root / "structure_override.json"
         res = structure.load_override(override) if override.exists() else structure.detect(self)
+        if not override.exists() and res.get("divisions"):
+            found = structure.doubts(res)
+            if found:     # matched entries can still be wrong; summaries wait until the operator confirms or corrects
+                res["doubts"] = found
+                res["problems"] = res.get("problems", []) + [f"doubt: {x}" for x in found]
+                res["ok"] = False
         atomic_write_json(b.output_dir / "structure.json", res)
         b.clear_suspects(stage="structure")
         for pr in res.get("problems", []):
