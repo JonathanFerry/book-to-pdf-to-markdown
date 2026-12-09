@@ -931,6 +931,9 @@ class Pipeline:
                 # and lines OCR never read, set in the gap the page leaves for them
                 st["reader_lines_filled"] = st.get("reader_lines_filled", 0) + ocrfix.fill_gap_lines(
                     data, e["page_text"], self.absp(e.get("ocr_image") or e["image"]))
+                # and what the gap rule leaves: a line beside a drop cap under a heading, a page's first or last line
+                st["reader_lost_runs_filled"] = st.get("reader_lost_runs_filled", 0) + ocrfix.fill_lost_runs(
+                    data, e["page_text"], self.absp(e.get("ocr_image") or e["image"]))
                 # last, the book's own dashes ("level\u2014listen") where OCR read hyphens
                 st["reader_typography"] = st.get("reader_typography", 0) + ocrfix.reader_typography(data, e["page_text"])
                 # then the outer quote of a nested close the reader's text left out ('said.\u2019' printed
@@ -1255,7 +1258,10 @@ class Pipeline:
         report = evaluate(self)
         atomic_write_json(self.book.output_dir / "validation.json", report)
         self.book.m["validation"] = {"status": report["decision"], "completeness": report["completeness"]["status"],
-                                     "blocking": report["blocking"][:30], "at": now_iso(),
+                                     "blocking": report["blocking"][:30], "blocking_keys": report.get("blocking_keys", []),
+                                     "accepted_earlier": len(report.get("accepted_earlier", [])),
+                                     "cleared_by_reader_text": len(report.get("cleared_by_reader_text", [])),
+                                     "at": now_iso(),
                                      "review_queue": report["review_queue"]["items"]}
         self.book.m["pdf"]["verify"] = {"ok": report["pdf"]["ok"], "problems": report["pdf"]["problems"][:10]}
         self.book.save()

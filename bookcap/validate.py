@@ -22,6 +22,7 @@ text/summary stage.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from . import pdfverify
@@ -157,29 +158,87 @@ def evaluate(pl) -> dict:
             if lp:
                 pdf_rep["problems"] = pdf_rep.get("problems", []) + [f"links: {x}" for x in lp[:5]]
                 pdf_rep["ok"] = False
-    # Quality gate
-    blocking: list[str] = []
+    # Quality gate. Each problem is (key, text): the key names it the same way on every rebuild, so a
+    # problem Jonathan has accepted for this book stays accepted (`bookcap accept` records the keys).
+    from . import readercheck
+    items: list[tuple[str, str]] = []
     info_only = ROUTE_INFO_ONLY.get(route, set())
     page_flags = [f for p in ana["pages"] for f in p["flags"]]
     all_flags = page_flags + ana["book"]["flags"] + [s for s in b.m["suspects"] if s.get("stage") == "acquire"]
+    rc = {"available": False}
+    if route == "capture":
+        try:
+            rc = readercheck.check(b.root, idx["pages"], pdf_path)
+        except Exception as e:                  # the check is evidence; its failure is reported, never a pass
+            rc = {"available": False, "error": f"{type(e).__name__}: {e}"}
+    cleared = []
     for f in all_flags:
         if f["kind"] in BLOCKING and f["kind"] not in info_only and f.get("severity") in ("review", "error"):
-            blocking.append(f"{f['kind']}" + (f" (page {f.get('page')})" if f.get("page") else "") + f": {f['detail']}")
+            why = readercheck.clears(f, rc, idx["pages"])
+            if why:
+                cleared.append({"kind": f["kind"], "page": f.get("page"), "why": why})
+                continue
+            items.append((f"{f['kind']}:{f.get('page') or ''}",
+                          f"{f['kind']}" + (f" (page {f.get('page')})" if f.get("page") else "") + f": {f['detail']}"))
     lowp = [p["page"] for p in ana["pages"] if any(f["kind"] == "low_confidence_page" for f in p["flags"])]
-    if lowp and len(lowp) > max(1, LOW_CONF_PAGE_SHARE * len(ana["pages"])):
-        blocking.append(f"{len(lowp)} page(s) with low OCR confidence (first: {lowp[:5]})")
+    low_open = []
+    for p in lowp:
+        why = readercheck.clears({"kind": "low_confidence_page", "page": p}, rc, idx["pages"])
+        if why:
+            cleared.append({"kind": "low_confidence_page", "page": p, "why": why})
+        else:
+            low_open.append(p)
+    if low_open and len(low_open) > max(1, LOW_CONF_PAGE_SHARE * len(ana["pages"])):
+        items.append(("low_confidence_pages:" + ",".join(map(str, low_open)),
+                      f"{len(low_open)} page(s) with low OCR confidence (first: {low_open[:5]})"))
+    if rc.get("available") and not rc["ok"]:
+        for p in rc["failed_pages"]:
+            info = rc["pages"][p]
+            items.append((f"reader_text:{p}", f"text differs from Apple Books' own text (page {p}): "
+                          + (f"words missing from the PDF: '{info['lost'][0][:80]}'" if info["lost"]
+                             else f"letters {info['letters']:.0%}")))
+        for k, v in readercheck.BOOK_MIN.items():
+            if rc["rates"][k] < v:
+                items.insert(0, (f"reader_text_book:{k}", f"book {k} {rc['rates'][k]:.2%} against Apple Books' own text (bar {v:.0%})"))
     if comp["status"] != "verified":
-        blocking.insert(0, f"completeness {comp['status']}: " + "; ".join(comp["problems"]))
+        t = f"completeness {comp['status']}: " + "; ".join(comp["problems"])
+        items.insert(0, ("completeness:" + t, t))
     if not pdf_rep["ok"]:
-        blocking.insert(0, "PDF verification failed: " + "; ".join(pdf_rep["problems"][:3]))
+        t = "PDF verification failed: " + "; ".join(pdf_rep["problems"][:3])
+        items.insert(0, ("pdf:" + t, t))
+    accepted_keys = set((b.m.get("options") or {}).get("accepted_flags") or {})
+    earlier = _accepted_texts(b.m.get("state_history") or [])
+    accepted, blocking, keys = [], [], []
+    for k, t in items:
+        if k in accepted_keys or t in earlier:
+            accepted.append(t)
+        else:
+            blocking.append(t)
+            keys.append(k)
     queue = build_review_queue(pl, ana)
     decision = "PDF_READY" if not blocking else "NEEDS_REVIEW"
     cover = b.m.get("cover") or {}
     if cover and (cover.get("title_matches_record") is False or cover.get("author_matches_record") is False):
         cover["note"] = "the cover's title or author differs from the record: check the book's details"
-    return {"decision": decision, "completeness": comp, "pdf": pdf_rep, "blocking": blocking,
+    return {"decision": decision, "completeness": comp, "pdf": pdf_rep, "blocking": blocking, "blocking_keys": keys,
+            "accepted_earlier": accepted, "cleared_by_reader_text": cleared,
+            "reader_text": {k: v for k, v in rc.items() if k != "pages"},
             "review_queue": queue, "route": route, **({"cover": cover} if cover else {}),
             "flag_counts": _counts(all_flags)}
+
+
+def _accepted_texts(history: list[dict]) -> set[str]:
+    """Problems Jonathan accepted before keys were recorded: the texts of a NEEDS_REVIEW stop that an
+    operator acceptance followed. The same text on a rebuild is the same problem, already decided."""
+    out: set[str] = set()
+    for a, nxt in zip(history, history[1:]):
+        if a.get("state") == "NEEDS_REVIEW" and "operator accepted" in str(nxt.get("reason", "")):
+            out.add(str(a.get("reason", "")))
+    texts = set()
+    for r in out:
+        texts.add(r)
+        texts.update(x for x in re.split(r"; (?=[a-z_]+ \(page|\d+ page\(s\)|completeness|PDF verification)", r) if x)
+    return texts
 
 
 def _counts(flags):
