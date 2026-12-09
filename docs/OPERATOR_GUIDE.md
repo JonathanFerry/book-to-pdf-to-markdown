@@ -86,6 +86,32 @@ bin/bookcap review import <book> results.json                # guarded merge of 
 The review agent is `.claude/agents/page-reviewer.md`; in Claude Code from this folder, ask it to
 process a batch file. Imports reject invented or over-long text.
 
+**What stops a book.** For a book captured from Apple Books, validation reads every page of the finished
+PDF against Apple Books' own text of that page (`bookcap/readercheck.py`). A page stops the book when half
+a line or more of Apple's words is missing from it and from the pages around it (a table's numbers and a
+picture's words are read from the page image instead and don't count), or when its letters are badly off;
+the book stops when its overall coverage or letters fall under 99%. The rough signals (OCR unsure of a page,
+ink without words, two pages alike) stop a book only when Apple's text doesn't settle them: a page whose
+text matches Apple's, a page Apple shows no words on either (a picture), a page Apple shows twice (the book
+prints it twice) are listed in `validation.json` under `cleared_by_reader_text`, not asked about.
+
+**Decisions stay decided.** `bookcap accept` records each problem it accepts by a key (kind and page) in
+the book's `options.accepted_flags`; the same problem after a rebuild is listed under `accepted_earlier`
+and does not stop the book again. Only a new problem does.
+
+### Regression set (before merging a change)
+
+```bash
+bin/bookcap regress                 # rebuild the set from saved screens and compare (about an hour)
+bin/bookcap regress --update        # after a change is rolled out: the workspace books become the key
+bin/bookcap regress --set <id> …    # choose the books (kept in workspace/regression/books.json)
+```
+
+Run it before merging any change that can alter a book's PDF or text (OCR, analysis, PDF building, the
+reader-text corrections). The key is each book as it stands in the workspace, the reviewed PDF on Drive. A
+page whose text changed is judged against Apple Books' text: better or the same is reported as a change;
+worse is a difference. Merge only with no differences, and put the summary line in the pull request.
+
 ### Batches
 
 ```bash
