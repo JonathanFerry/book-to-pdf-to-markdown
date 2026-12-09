@@ -116,6 +116,16 @@ def figure_pages(book_dir: Path) -> set:
     return out
 
 
+def _ocr_text(book_dir: Path, page: int) -> str:
+    try:
+        o = json.loads((Path(book_dir) / "ocr" / f"page_{page:04d}.json").read_text())
+    except Exception:
+        return ""
+    t = "\n".join(l.get("text", "") for l in o.get("lines", [])
+                  if l.get("text") and not l.get("exclude_from_text_layer"))
+    return re.sub(r"(\w)[-\u2010\u00ad]\n(?=[a-z])", r"\1", t)
+
+
 _AZ_BAR = re.compile(r"\b(?:[A-Z] ?){20,26}\b")
 
 
@@ -135,6 +145,10 @@ def check(book_dir: Path, pages: list[dict], pdf_path: Path, figs: set | None = 
         alt = [re.sub(r"(\w)[-\u2010\u00ad]\n(?=[a-z])", r"\1", t) for t in pdfverify.pdftotext_pages(Path(pdf_path))]
     except Exception:
         alt = None
+    # a third reading: the text layer's own lines, one by one (a boxed sidebar beside a column, which
+    # both extractors read interleaved with the column's lines)
+    if alt is not None:
+        alt = [t + "\n" + _ocr_text(book_dir, q + 1) for q, t in enumerate(alt)]
     import collections
     tot = collections.Counter()
     per, failed, noted = {}, [], []
