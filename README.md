@@ -1,10 +1,14 @@
 # personal-book-capture
 
 Turn an authorized book source — an existing PDF or DRM-free EPUB, photographs of a physical book, or
-an Apple Books title you may capture — into the library's **two permanent files**: the book itself
-(the PDF/EPUB as is, or a validated searchable PDF) and **one comprehensive three-level summary**
-(summary-framework 3.2), with every step resumable, every uncertainty reported instead of hidden,
-and nothing uploaded without approval. Built for a personal library of about 80 books.
+an Apple Books title you may capture — into the book itself (the PDF/EPUB as is, or a validated
+searchable PDF) and its checked page text, with every step resumable, every uncertainty reported
+instead of hidden, and nothing uploaded without approval. Built for a personal library of about 80 books.
+
+**Since 2026-12-10 (Jonathan):** per-book summaries are closed. A finished book's library entry is its
+full text with Jonathan's highlights, built from this tool's output by `library-tools/` in
+`~/Documents/context/book-notes/` (outside this repository, because it handles book text). The summary
+stages (`produce`, `approve`, `upload`) stay in the code but run only when Jonathan asks for one book's summary.
 
 Derived from [masterleopold/book-capture](https://github.com/masterleopold/book-capture) (MIT),
 commit `ab057b8`. See [NOTICE.md](NOTICE.md) and [docs/upstream-audit.md](docs/upstream-audit.md).
@@ -15,8 +19,9 @@ commit `ab057b8`. See [NOTICE.md](NOTICE.md) and [docs/upstream-audit.md](docs/u
 source ──► acquire ──► OCR ──► analyze ──► permanent PDF/EPUB ──► validate ──► structure ──► source text
           (PDF / EPUB /   (Vision,  (order, page   (searchable PDF only     (3 extractors,  (contents page  (derived,
            photos / Books) cached)   numbers, flags) for image sources)      render, search) or outline)     locked)
-   ──► bookcap produce: source gate ─► writer ─► checks ─► validator ─► targeted corrections ─► recheck ─► decide
-   ──► READY_FOR_APPROVAL ─► bookcap approve ─► upload (2 files, verified) ─► COMPLETE ─► library index
+   ──► library-tools (outside this repo): the book's library file = full text + Jonathan's highlights
+   ──► Drive upload, only with Jonathan's OK
+   (on request only) bookcap produce ─► summary + checks ─► approve ─► upload
 ```
 
 * **One pipeline for three routes.** Each route only produces page images or an existing PDF;
@@ -29,8 +34,9 @@ source ──► acquire ──► OCR ──► analyze ──► permanent PDF
 * **Searchable PDFs that really work.** Invisible text layer per word; checked with poppler,
   pypdf and Apple PDFKit (Preview's engine), search, word positions and a visual comparison.
 * **Your highlights stay out.** Reader markup in a PDF is stripped from the permanent copy; no
-  stage reads highlight notes (summary-framework 3.2, decision D30).
-* **One careful summary, checked.** One writer agent, a mechanical checker (citations, exact
+  stage reads highlight notes (summary-framework 3.2, decision D30). The library builder adds them
+  afterwards, outside this repository.
+* **One careful summary, checked (on request only, since 2026-12-10).** One writer agent, a mechanical checker (citations, exact
   quotations, copying, repetition, level lengths), one independent validator, targeted corrections
   and a recheck of the changed passages; checkpointed, with bounded retries and a cost ledger.
 * **Nothing leaves the Mac.** No uploads during development; a leak guard blocks book content,
@@ -57,8 +63,8 @@ bin/bookcap run <book>              # source stages (resumes automatically)
 bin/bookcap qa <book> --out "~/Downloads/Book capture review/QA - <title>.html"   # page-by-page check; review file of flagged pages
 bin/bookcap qa <book> --accept "188 263" --note "…"   # record passed flags so later runs leave them out
 bin/bookcap meta <book> --set category=Productivity read=2021-03-22
-bin/bookcap produce <book> --runner cli   # summary + quality control → READY_FOR_APPROVAL
-bin/bookcap approve <book> --note "…"     # after reading production/REVIEW.md
+# then rebuild the library: ~/Documents/context/book-notes/library-tools/README.md
+# summaries only when Jonathan asks: bin/bookcap produce / approve (docs/PRODUCTION.md)
 bin/bookcap status                  # every book; also ~/Documents/context/book-notes/book-capture/workspace/status.md and status.json
 ```
 
