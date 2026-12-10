@@ -12,7 +12,8 @@ works (e.g. the first few words of the title).
 | Photos: shoot the pages (any order); give the expected first/last printed page | Orientation, spreads, order, duplicates, OCR, PDF, checks |
 | Apple Books: open the book, leave the Mac **unlocked and awake**, don't touch it during capture | Page turns, verification, recovery from dropped/double turns, end of book |
 | Read `status.md` when convenient; act on PAUSED / NEEDS_REVIEW books | Retries of transient failures, skipping finished books |
-| Read `production/REVIEW.md`; approve each book; enable and authorize uploads | Summary, validation, corrections, recheck, status decision |
+| Rebuild the library and approve its Drive upload (see "Adding a finished book to the library") | Text extraction, page markers, highlight placement |
+| Only when you ask for one book's summary: read `production/REVIEW.md`, approve, authorize uploads | Summary, validation, corrections, recheck, status decision |
 
 UI capture cannot run while the screen is locked, the display sleeps or another user session is
 active. `bookcap` keeps the display awake with `caffeinate` while it runs and **pauses** (it does
@@ -107,6 +108,9 @@ bin/bookcap regress --update        # after a change is rolled out: the workspac
 bin/bookcap regress --set <id> …    # choose the books (kept in workspace/regression/books.json)
 ```
 
+The saved screens of the finished books went to the Mac trash on 2026-12-10, so the set's books must be
+captured again before the first run after that.
+
 Run it before merging any change that can alter a book's PDF or text (OCR, analysis, PDF building, the
 reader-text corrections). The key is each book as it stands in the workspace, the reviewed PDF on Drive. A
 page whose text changed is judged against Apple Books' text: better or the same is reported as a change;
@@ -124,7 +128,18 @@ bin/bookcap batch list
 Limits (concurrency, retries, timeouts, disk, batch size, AI token budget) are in
 `~/Documents/context/book-notes/book-capture/workspace/config.toml` under `[limits]`; defaults in `bookcap/config.py`.
 
-### Summary production, approval and Drive (summary-framework 3.2; details in PRODUCTION.md)
+### Adding a finished book to the library
+
+Once a book is `PDF_READY`, its QA is done and `structure show` looks right, rebuild the library with
+`~/Documents/context/book-notes/library-tools/` (its README has the commands). That writes the book's
+library file (full text with page markers, Jonathan's highlights at the top and marked ★ in the text) and
+the master index. Upload only with Jonathan's OK. The book needs a "Have Read" row in the Book List and,
+for highlights, a highlight note made by the Master Rules process.
+
+### Summary production, approval and Drive (on request only; summary-framework 3.2; details in PRODUCTION.md)
+
+Per-book summaries are closed (Jonathan, 2026-12-10). Use these only when he asks for one book's summary.
+
 
 ```bash
 bin/bookcap structure show <book>                     # chapter divisions (contents page / PDF outline)
@@ -149,7 +164,8 @@ compatibility.
 ## States
 
 `PENDING → CAPTURING → OCR → VALIDATING → PDF_READY → SUMMARY_PENDING → READY_FOR_APPROVAL →
-APPROVED → COMPLETE` (COMPLETE = both permanent files uploaded and verified), plus
+APPROVED → COMPLETE` (COMPLETE = both permanent files uploaded and verified). Since summaries closed,
+`PDF_READY` is where a book normally stops; the library build takes it from there. Also
 `PAUSED` (needs you; see RECOVERY.md), `NEEDS_REVIEW` (validation could not prove completeness or
 quality; see `show`), `FAILED` (permanent error; `resume` retries), `SKIPPED` (not processable:
 encrypted, capture blocked, no authorization).
@@ -160,4 +176,5 @@ encrypted, capture blocked, no authorization).
 `validation.json`, `analysis.json`, `structure.json` and the derived source text; `books/<book>/production/`
 holds the summary, the chapter analysis, `qc/` (draft_v0, checks, validation, corrections, diffs,
 rechecks), `tasks/` (each agent's folder), `REVIEW.md` and `costs.jsonl`;
-`captures/`, `pages/`, `ocr/` are the local processing cache. Nothing here is uploaded or committed.
+`captures/`, `pages/`, `ocr/` are the local processing cache (finished books' `captures/` and `ocr/` were
+trashed on 2026-12-10). Nothing here is uploaded or committed.
