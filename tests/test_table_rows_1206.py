@@ -34,10 +34,10 @@ def _percentile_page():
         y = 357 + 45 * r
         lines.append(([142, y, w, 32], label))
         if r < 2:
-            lines += [([441, y, 54, 31], "3.13"), ([533, y, 54, 31], "1.85"),
-                      ([623, y, 695, 31], "[book text removed]")]
+            lines += [([441, y, 54, 31], "2.94"), ([533, y, 54, 31], "1.72"),
+                      ([623, y, 695, 31], "0.77 0.58 0.31 0.21 0.14 0.09 0.06 0.04")]
         else:
-            lines.append(([441, y, 880, 31], "[book text removed] 0.02 0.01 0.01 0.00 0.00"))
+            lines.append(([441, y, 880, 31], "1.12 0.36 0.14 0.07 0.05 0.03 0.02 0.01 0.01 0.00"))
     for k in range(14):
         t = PROSE[k % 3]
         lines.append(([136, 519 + 40 * k, 1208, 36], t.capitalize() if k % 4 == 0 else t))
@@ -58,7 +58,7 @@ class PercentileTableReadsAcross(unittest.TestCase):
         k = texts.index("99th")
         self.assertEqual(texts[k:k + 3], ["99th", "95th", "90th 85th 80th 75th 70th 65th 60th 55th"])
         k = texts.index("Vandor Coll.")
-        self.assertEqual(texts[k + 1], "3.13")
+        self.assertEqual(texts[k + 1], "2.94")
         self.assertEqual(cols, 1)
 
     def test_figure_endings_are_not_small_letters_but_numbered_items_are(self):

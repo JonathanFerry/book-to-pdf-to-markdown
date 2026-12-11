@@ -109,10 +109,10 @@ class MarkedLines(unittest.TestCase):
         return f
 
     def test_marked_line_is_read_again(self):
-        good = 'sometimes "[book text removed] along'
+        good = 'sometimes "clutter" or "disorder." He calls it "abundance," and along'
         fake = lambda band, td, tag: [(good, [0, 2, band.shape[1], band.shape[0] - 4], [])]
         ocr = {"width": 1000, "height": 400,
-               "lines": [{"text": "sometime gativit¿o nhibition¿ She calls  nsitivit¿nd along", "box": [100, 200, 800, 30]}]}
+               "lines": [{"text": "sometime lutte¿o isorder¿ He calls  bundanc¿nd along", "box": [100, 200, 800, 30]}]}
         with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", fake):
             self.assertEqual(ocrfix.reread_marked_lines(ocr, self._page(d)), 1)
         self.assertEqual(ocr["lines"][0]["text"], good)

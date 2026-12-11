@@ -18,11 +18,11 @@ class ScorePage(unittest.TestCase):
             self.assertEqual(c[k], 0, k)
 
     def test_classes(self):
-        c, ex = sc.score_page("[book text removed] we live long", "[book text removed] lnck we live", set())
+        c, ex = sc.score_page("Old roads are a puzzle. With luck we drive home", "Old roads are a puzzle With lnck we drive", set())
         self.assertEqual(c["end_punct"], 1)
         self.assertEqual(c["letters"], 1)
         self.assertEqual(c["missing"], 1)
-        self.assertEqual(ex["missing"], ["long"])
+        self.assertEqual(ex["missing"], ["home"])
 
     def test_spacing_and_moved(self):
         c, _ = sc.score_page("none the less it rained on the hills today", "nonetheless it rained today on the hills", set())
@@ -31,20 +31,20 @@ class ScorePage(unittest.TestCase):
         self.assertEqual(c["missing"], 0)
 
     def test_figure_words_allowed(self):
-        c, _ = sc.score_page("Anvil Primer The cartridge is loaded", "The cartridge is loaded", {"anvil", "primer"})
+        c, _ = sc.score_page("Stem Petal The flower is open", "The flower is open", {"stem", "petal"})
         self.assertEqual(c["figure"], 2)
         self.assertEqual(c["missing"], 0)
 
     def test_reader_repeat_not_missing(self):
-        para = "[book text removed]"
+        para = "I once spent nearly three months painting a shed by the river"
         c, _ = sc.score_page("5. A woman read contracts. " + para + "\n" + para, "5. A woman read contracts. " + para, set())
         self.assertEqual(c["missing"], 0)
         self.assertEqual(c["reader_dup"], 12)
 
     def test_screen_page_spill_not_missing(self):
-        near = " [book text removed] "
-        c, _ = sc.score_page("the wrong people in key seats. [book text removed]",
-                             "the wrong people in key seats.", set(), near)
+        near = " second and this is vital keep notes "
+        c, _ = sc.score_page("the right tools on each bench. Second, and this is vital, keep notes",
+                             "the right tools on each bench.", set(), near)
         self.assertEqual(c["missing"], 0)
         self.assertEqual(c["page_spill"], 7)
 

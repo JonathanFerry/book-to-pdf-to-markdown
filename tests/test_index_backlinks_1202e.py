@@ -18,22 +18,22 @@ def lined(*lines, x=136):
 
 class HeadingBackLinks(unittest.TestCase):
     def test_opener_with_number_and_split_title_links_back(self):
-        titles = [("[book text removed] a Fortune"), ("[book text removed] Is Wrong"),
-                  ("Dodging Bullets", "Fear and Escaping"), ("System Reset", "Being Unreasonable Now"),
-                  ("The End of Time", "Illusions and Italians"), ("The Low Diet", "Cultivating Ignorance")]
+        titles = [("Notes and Numbers", "How to Plant a Garden"), ("Paths That Cross the Paths", "Nothing Is Fixed"),
+                  ("Folding Maps", "Rain and Shelter"), ("Window Seats", "Being Patient Today"),
+                  ("The Edge of Town", "Ladders and Lanterns"), ("The Slow Path", "Collecting Pebbles")]
         toc = ("Contents", *[f"{a}: {b}" for a, b in titles])
-        pages = [page(*toc, links=toc[1:])] + [page(str(n + 1), a, b.upper(), "These individuals have riches")
+        pages = [page(*toc, links=toc[1:])] + [page(str(n + 1), a, b.upper(), "These neighbours have gardens")
                                                for n, (a, b) in enumerate(titles)]
         back = [e for e in run(pages)["placed"] if e["target"] == 1 and e["page"] > 1]
         self.assertEqual(len(back), len(titles))
-        self.assertEqual(back[1]["text"], "Rules That Change the Rules")
+        self.assertEqual(back[1]["text"], "Paths That Cross the Paths")
 
 
 class IndexLetters(unittest.TestCase):
     def test_letter_pages(self):
-        pages = [lined("INDEX", "abortion, 13", "active learning, 186", "Amazon, 218", "Anton, Gabriel, 33", "Apple, 23", "Arendt, 40"),
-                 lined("B", "Bezos, Jeff, 66", "bias, 24", "blind spots, 50", "Boston, 3", "brain, 9", "Brown, 12"),
-                 lined("iPhone, 23", "Jobs's resistance to, 29", "IQ scores, 24", "Jeff, 151", "jokes, 33", "judges, 70", "Jung, 12")]
+        pages = [lined("INDEX", "absence, 13", "active learning, 186", "Almanac, 218", "Ansel, Marta, 33", "Aster, 23", "Arlow, 40"),
+                 lined("B", "Bexley, Joan, 66", "bias, 24", "blind spots, 50", "Boston, 3", "brain, 9", "Brown, 12"),
+                 lined("ivy, 23", "Jarvis's resistance to, 29", "IQ scores, 24", "Jules, 151", "jokes, 33", "judges, 70", "Jarrow, 12")]
         pages[2]["ocr"]["lines"][1]["box"][0] = 203              # a sub-entry, indented
         got = pdfbuild.index_letter_pages(pages, {0, 1, 2})
         self.assertEqual(got["A"], 0)
@@ -42,17 +42,17 @@ class IndexLetters(unittest.TestCase):
 
     def test_short_last_page_is_still_the_index(self):
         full = lined(*[f"term number {k}, {k + 3}" for k in range(8)])
-        tail = lined("Young Men and Fire (Maclean), 5", "Z", "Zuckerberg, Mark, 8")
+        tail = lined("Quiet Harbors (Lindell), 5", "Z", "Zellner, Ruth, 8")
         self.assertEqual(pdfbuild.index_pages([full, tail]), {0, 1})
 
 
 class IndexRunOn(unittest.TestCase):
     def test_entry_on_the_screen_where_its_page_runs_on(self):
-        index_page = lined("Taylor, Breonna, 10")
-        index_page["ocr"]["lines"][0]["words"] = [{"text": "Taylor,", "box": [136, 100, 80, 30]},
-                                                 {"text": "Breonna,", "box": [220, 100, 90, 30]},
+        index_page = lined("Hollis, Marena, 10")
+        index_page["ocr"]["lines"][0]["words"] = [{"text": "Hollis,", "box": [136, 100, 80, 30]},
+                                                 {"text": "Marena,", "box": [220, 100, 90, 30]},
                                                  {"text": "10", "box": [315, 100, 30, 30]}]
-        words = [{"page"}, {"the", "start", "of", "page", "ten"}, {"breonna", "taylor", "was", "killed"}]
+        words = [{"page"}, {"the", "start", "of", "page", "ten"}, {"marena", "hollis", "was", "found"}]
         links = pdfbuild.index_links(index_page, {10: 1, 11: 2}, words)
         self.assertEqual(links[0]["target"], 2)
         # without the entry's words on the next screen: where the printed page begins
@@ -77,11 +77,11 @@ class IndexRunOnAudit(unittest.TestCase):
         self.assertTrue(far)                           # a screen before the page begins is still wrong
 
     def test_letter_whose_section_starts_on_the_bar_page_gets_no_link(self):
-        bar = lined("INDEX", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abortion, 13", "active learning, 186", "Amazon, 218",
-                    "Anton, 33", "Apple, 23", "Arendt, 40")
+        bar = lined("INDEX", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "absence, 13", "active learning, 186", "Almanac, 218",
+                    "Ansel, 33", "Aster, 23", "Arlow, 40")
         bar["ocr"]["lines"][1]["box"][2] = 600
         bar["links"] = [{"text": "A", "url": "", "box": [136, 140, 20, 30]}, {"text": "B", "url": "", "box": [160, 140, 20, 30]}]
-        bsec = lined("B", "Bezos, 66", "bias, 24", "blind spots, 50", "Boston, 3", "brain, 9", "Brown, 12")
+        bsec = lined("B", "Bexley, 66", "bias, 24", "blind spots, 50", "Boston, 3", "brain, 9", "Brown, 12")
         rep = run([page("body"), bar, bsec])
         got = {e["text"]: e["target"] for e in rep["placed"] if e["page"] == 2 and len(e["text"]) == 1}
         self.assertNotIn("A", got)

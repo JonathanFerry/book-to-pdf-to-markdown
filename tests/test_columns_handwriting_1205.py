@@ -167,15 +167,15 @@ class ColumnBlocks(unittest.TestCase):
         lines = [line(f"left full width line {k} of the story", 100, 300 + k * 60, 1400) for k in range(4)]
         for k in range(10):
             lines.append(line(f"wrapped text {k} goes", 700, 560 + k * 60, 800))
-        for k, t in enumerate(("General", "Ambrose", "Burnside")):
+        for k, t in enumerate(("Colonel", "Harlan", "Whitby")):
             lines.append(line(t, 120, 700 + k * 60, 160))
         for k in range(16):
             lines.append(line(f"right column {k} words here", 1800, 300 + k * 60, 1400))
         got = analysis.column_blocks([l["box"] for l in lines], LH, 2200, [l["text"] for l in lines])
         order = [lines[i]["text"] for blk in got for i in blk]
-        self.assertLess(order.index("wrapped text 9 goes"), order.index("General"))
+        self.assertLess(order.index("wrapped text 9 goes"), order.index("Colonel"))
         # at the end of the page: anywhere inside the text it would break a sentence
-        self.assertGreater(order.index("General"), order.index("right column 15 words here"))
+        self.assertGreater(order.index("Colonel"), order.index("right column 15 words here"))
 
 
 class ClippedStarts(unittest.TestCase):
@@ -344,12 +344,12 @@ class SuspectWords(unittest.TestCase):
         fake = lambda *a, **k: calls.append(1) or {"lines": [{"text": readings[(len(calls) - 1) % 3]}]}
         with tempfile.TemporaryDirectory() as d, mock.patch("bookcap.native.call", fake):
             ch = ocrfix.reread_suspects(ocr, self.page(d), set(unknown), vocab=set(vocab),
-                                        known=lambda w: w.lower() in {"her", "gun", "modern", "modem"})
+                                        known=lambda w: w.lower() in {"her", "cup", "modern", "modem"})
         return ch, ocr["lines"][0]["text"]
 
     def test_two_sizes_agree_on_a_known_word(self):
-        ch, t = self.run_with(["ner", "gun."], ["her gun.", "her gun.", "ner gun."], unknown={"ner"})
-        self.assertEqual(t, "her gun.")
+        ch, t = self.run_with(["ner", "cup."], ["her cup.", "her cup.", "ner cup."], unknown={"ner"})
+        self.assertEqual(t, "her cup.")
 
     def test_a_lost_leading_dot_from_one_size(self):
         ch, t = self.run_with(["the", "45", "Zorb"], ["the 45 Zorb", "the .45 Zorb", "the 45 Zorb"])
@@ -368,8 +368,8 @@ class SuspectWords(unittest.TestCase):
         self.assertEqual(t, "with modern zorb")
 
     def test_a_different_word_is_not_taken(self):
-        ch, t = self.run_with(["zap", "ner", "gun"], ["zap quindle gun"] * 3, unknown={"ner"})
-        self.assertEqual(t, "zap ner gun")
+        ch, t = self.run_with(["zap", "ner", "cup"], ["zap quindle cup"] * 3, unknown={"ner"})
+        self.assertEqual(t, "zap ner cup")
 
     def test_a_decimal_point_seen_in_the_ink(self):
         im = Image.new("L", (400, 200), 255)
@@ -404,11 +404,11 @@ class LabelsAndCorrections(unittest.TestCase):
         self.assertEqual(ocrfix.mark_labels({"width": 3400, "height": 2200, "lines": lines}), 0)
 
     def test_find_replace_word_for_word(self):
-        ocr = {"width": 1000, "height": 400, "lines": [line("Gun sates are", 100, 100, 600)]}
-        done = ocrfix.apply_corrections(ocr, None, 24, [{"page": 24, "find": "Gun sates are", "replace": "Gun safes are"},
-                                                        {"page": 25, "find": "Gun", "replace": "Pistol"}])
+        ocr = {"width": 1000, "height": 400, "lines": [line("Tea cnps are", 100, 100, 600)]}
+        done = ocrfix.apply_corrections(ocr, None, 24, [{"page": 24, "find": "Tea cnps are", "replace": "Tea cups are"},
+                                                        {"page": 25, "find": "Tea", "replace": "Coffee"}])
         self.assertEqual(len(done), 1)
-        self.assertEqual(ocr["lines"][0]["text"], "Gun safes are")
+        self.assertEqual(ocr["lines"][0]["text"], "Tea cups are")
 
     def test_a_missed_line_is_added_only_when_the_ink_reads_so(self):
         im = Image.new("L", (1000, 400), 255)

@@ -83,17 +83,17 @@ class Notes(unittest.TestCase):
 
     def test_references_from_reader_text_when_ocr_drops_them(self):
         """OCR reads "all." (superscript lost); the reader's text has "all.1": placed after "all."."""
-        pages = [{"ocr": {"lines": [words_line(100, "pretty", "much", "says", "it"), words_line(140, "all.", "Consider", "this.")]},
-                  "page_text": ["The [book text removed]. Version 2.5 shipped."]},
-                 {"ocr": {"lines": [words_line(100, "[book text removed].")]},
-                  "page_text": ["[book text removed] Then"]}]
+        pages = [{"ocr": {"lines": [words_line(100, "tally", "fairly", "well", "covers"), words_line(140, "all.", "Consider", "this.")]},
+                  "page_text": ["The tally fairly well covers all.1 Consider this. Version 2.5 shipped."]},
+                 {"ocr": {"lines": [words_line(100, "between", "120,000", "and", "340,000.")]},
+                  "page_text": ["between 120,000 and 340,000.5 Then"]}]
         refs = pdfbuild._ax_ref_candidates(pages)
-        self.assertEqual([(r["n"], r["word"]) for r in refs], [(1, "all."), (5, "300,000.")])
+        self.assertEqual([(r["n"], r["word"]) for r in refs], [(1, "all."), (5, "340,000.")])
 
     def test_references_after_the_same_words_stay_apart(self):
-        pages = [{"ocr": {"lines": [words_line(100, "whom", "I", "am", "well", "pleased."),
-                                    words_line(140, "you", "I", "am", "well", "pleased.")]},
-                  "page_text": ["[book text removed].\u20194 Or take [book text removed].\u20195"]}]
+        pages = [{"ocr": {"lines": [words_line(100, "which", "I", "am", "quite", "settled."),
+                                    words_line(140, "you", "I", "am", "quite", "settled.")]},
+                  "page_text": ["in which I am quite settled.\u20194 Or take with you I am quite settled.\u20195"]}]
         refs = pdfbuild._ax_ref_candidates(pages)
         self.assertEqual([(r["n"], r["line"]) for r in refs], [(4, 0), (5, 1)])
 

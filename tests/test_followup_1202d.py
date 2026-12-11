@@ -20,8 +20,8 @@ class NoteLinksAuditedAsNotes(unittest.TestCase):
 
 class BackLinkText(unittest.TestCase):
     def test_bracket_back_link_keeps_its_text(self):
-        body = [page("[book text removed] the team found")]
-        notes = page("[>] [book text removed]., Lancet 343 (1994).", x=138)
+        body = [page("thanks to a survey at the library the group learned")]
+        notes = page("[>] Thanks to a survey: Paula Brennick et al., Field Notes 212 (1988).", x=138)
         notes["links"] = [{"text": "[>]", "url": "", "box": [138, 100, 30, 30]}]
         notes["ocr"]["lines"][0]["words"] = [{"text": "[>]", "box": [138, 100, 30, 30]},
                                             {"text": "Thanks", "box": [175, 100, 60, 30]}]

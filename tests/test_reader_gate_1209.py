@@ -33,30 +33,30 @@ class LostRuns(unittest.TestCase):
         self.assertEqual(runs, [])
 
     def test_alphabet_bar_and_hyphen_lists(self):
-        reader = "Index A | B | C | D | E | F | G | H Aaron, 12 [book text removed]"
-        pdf = "Index ABCDEFGH Aaron, 12 [book text removed]"
+        reader = "Index A | B | C | D | E | F | G | H Abbot, 12 Brenda: patient-careful-cheerful-stubborn-curious"
+        pdf = "Index ABCDEFGH Abbot, 12 Brenda: patient-careful-cheerful- stubborn-curious"
         self.assertEqual(rc.lost_runs(reader, [pdf], 0)[1], [])
 
     def test_numbers_and_picture_words_not_lost(self):
-        reader = LINE1 + " 1 2 3 4 5 6 7 Anvil primer firing pin case rim " + LINE3
+        reader = LINE1 + " 1 2 3 4 5 6 7 Stem petal leaf root seed bud " + LINE3
         pdf = LINE1 + " " + LINE3
-        runs = rc.lost_runs(reader, [pdf], 0, skip={"anvil", "primer", "firing", "pin", "case", "rim"})[1]
+        runs = rc.lost_runs(reader, [pdf], 0, skip={"stem", "petal", "leaf", "root", "seed", "bud"})[1]
         self.assertEqual(runs, [])
 
 
     def test_table_read_across_is_not_lost(self):
         # PDFKit splices a two-column table mid-word; pdftotext reads it whole: the words are there
-        reader = "[book text removed] to motivate"
-        pdf = "Leader column Demonstrates unwavering determiresolve nation whatever must be done"
-        alt = "[book text removed] to motivate"
+        reader = "Works with steady patient attention depends mostly on shared routines to progress"
+        pdf = "Member column Shows constant attenfocus tion whatever the week requires"
+        alt = "Works with steady, patient attention; depends mostly on shared routines to progress"
         self.assertTrue(rc.lost_runs(reader, [pdf], 0)[1])
         self.assertEqual(rc.lost_runs(reader, [pdf], 0, alt_pages=[alt])[1], [])
 
 
 class AzBar(unittest.TestCase):
     def test_index_bar_dropped(self):
-        self.assertNotIn("Q", rc._no_az_bar("Zizek, Slavoj, 361 | A B C D E F G H I J K L M N O P Q R S T U V W X Y Z"))
-        self.assertNotIn("Q", rc._no_az_bar("Zizek, Slavoj, 361 ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+        self.assertNotIn("Q", rc._no_az_bar("Zorn, Edith, 361 | A B C D E F G H I J K L M N O P Q R S T U V W X Y Z"))
+        self.assertNotIn("Q", rc._no_az_bar("Zorn, Edith, 361 ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
         self.assertIn("NASA", rc._no_az_bar("the NASA team"))
 
 
@@ -65,11 +65,11 @@ class TrimRun(unittest.TestCase):
         import re
         from bookcap import ocrfix
         flat = lambda t: re.sub(r"[\W_]", "", t).lower()
-        run = ["[book text removed],"]
-        self.assertEqual(ocrfix._trim_run(run, None, {"text": "51. Weimann, E., et al."}, flat), run[:3])
-        self.assertEqual(ocrfix._trim_run(["Neurol,", "2006.", "60(2):"], {"text": "the ketogenic diet. Ann Neu-"}, None, flat),
-                         ["rol,", "2006.", "60(2):"])
-        self.assertEqual(ocrfix._trim_run(["diet.", "Ann", "Neurol"], {"text": "of the ketogenic diet."}, None, flat), ["Ann", "Neurol"])
+        run = ["47(9):", "p.", "2214-9.", "51.Halvorsen,"]
+        self.assertEqual(ocrfix._trim_run(run, None, {"text": "51. Halvorsen, K., et al."}, flat), run[:3])
+        self.assertEqual(ocrfix._trim_run(["Studies,", "2011.", "33(4):"], {"text": "the evening routine. Rev Stud-"}, None, flat),
+                         ["ies,", "2011.", "33(4):"])
+        self.assertEqual(ocrfix._trim_run(["routine.", "Rev", "Studies"], {"text": "of the evening routine."}, None, flat), ["Rev", "Studies"])
 
 
 class Clears(unittest.TestCase):

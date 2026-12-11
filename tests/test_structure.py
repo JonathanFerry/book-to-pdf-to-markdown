@@ -106,16 +106,16 @@ class DoubtsTest(unittest.TestCase):
         self.assertEqual(S.doubts(r), [])
 
     def test_contents_read_in_part(self):
-        r = self.res([("Chapter 1: A", 10, "chapter"), ("Chapter 8: B", 111, "chapter"), ("Chapter 9: Finding the Muse", 136, "chapter")], 366)
+        r = self.res([("Chapter 1: A", 10, "chapter"), ("Chapter 8: B", 111, "chapter"), ("Chapter 9: Keeping the Ledger", 136, "chapter")], 366)
         d = S.doubts(r)                          # ch. 1 (101 pp.) is under the 30% bar; ch. 9 runs to the end
         self.assertEqual(len(d), 1)
         self.assertIn("spans 231 of 366", d[0])
 
     def test_labels_paired_wrongly(self):
-        for t in ("Chapter Two: [book text removed]", "HIDDEN IN PLAIN SIGHT CHAPTER"):
+        for t in ("Chapter Two: Chapter Three Where the Old Road Ends", "QUIET UNDER THE STAIRS CHAPTER"):
             r = self.res([("Chapter 1", 5, "chapter"), (t, 30, "chapter"), ("Notes", 60, "back")], 70)
             self.assertTrue(any("garbled" in d for d in S.doubts(r)), t)
-        r = self.res([("Chapter 21: The Meditation Chapter", 5, "chapter"), ("Notes", 30, "back")], 40)
+        r = self.res([("Chapter 21: The Gardening Chapter", 5, "chapter"), ("Notes", 30, "back")], 40)
         self.assertEqual(S.doubts(r), [])
 
     def test_long_index_may_hide_other_material(self):

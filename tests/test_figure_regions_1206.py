@@ -139,10 +139,10 @@ class KeepSurvivesWholePageRule(unittest.TestCase):
         im = Image.new("RGB", (W, H), "white")
         d = ImageDraw.Draw(im)
         d.rectangle([600, 200, 1000, 900], fill=(60, 60, 60))           # the cover picture
-        cover = [line(t, 650, 300 + 60 * k, 300) for k, t in enumerate(["DISCUSSION GUIDE", "2ND EDITION", "A. Author"])]
+        cover = [line(t, 650, 300 + 60 * k, 300) for k, t in enumerate(["COMPANION BOOKLET", "2ND EDITION", "A. Author"])]
         for l in cover:
             l["dropped"] = True
-        blurb = line("A [book text removed]", 150, 1000, 700)
+        blurb = line("A Companion Booklet walks members page by page", 150, 1000, 700)
         ad = line("AVAILABLE AT EXAMPLE.NET", 300, 1200, 450)
         for l in (blurb, ad):
             x, y, w, h = l["box"]
@@ -157,11 +157,11 @@ class KeepSurvivesWholePageRule(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path, ocr = self.page(tmp)
             done = ocrfix.apply_corrections(ocr, path, 243, [
-                {"page": 243, "keep": "A [book text removed]", "at": [150, 990, 700, 50]}])
+                {"page": 243, "keep": "A Companion Booklet walks members page by page", "at": [150, 990, 700, 50]}])
             self.assertEqual(len(done), 1)
-            self.assertEqual([l["text"] for l in ocr["lines"]], ["A [book text removed]"])
+            self.assertEqual([l["text"] for l in ocr["lines"]], ["A Companion Booklet walks members page by page"])
             ocrfix.figure_text_out(ocr, [], path, 1000.0, None)
-            self.assertEqual([l["text"] for l in ocr["lines"]], ["A [book text removed]"])
+            self.assertEqual([l["text"] for l in ocr["lines"]], ["A Companion Booklet walks members page by page"])
 
     def test_without_keep_the_whole_page_goes(self):
         import tempfile
@@ -179,10 +179,10 @@ class KeepSurvivesWholePageRule(unittest.TestCase):
             path, ocr = self.page(tmp)
             ocr["lines"] = [ocr["figure_lines"].pop(), ocr["figure_lines"].pop()]
             done = ocrfix.apply_corrections(ocr, path, 243, [
-                {"page": 243, "keep": "A [book text removed]", "at": [150, 990, 700, 50]}])
+                {"page": 243, "keep": "A Companion Booklet walks members page by page", "at": [150, 990, 700, 50]}])
             self.assertEqual(len(done), 1)
             ocrfix.figure_text_out(ocr, [], path, 1000.0, None)
-            self.assertEqual([l["text"] for l in ocr["lines"]], ["A [book text removed]"])
+            self.assertEqual([l["text"] for l in ocr["lines"]], ["A Companion Booklet walks members page by page"])
 
     def test_reader_text_lines_counts_kept(self):
         a, b = line("one two three", 0, 0, 100), line("four five six", 0, 40, 100)
