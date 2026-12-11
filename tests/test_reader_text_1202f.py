@@ -138,11 +138,11 @@ class ReconcileLines(unittest.TestCase):
         self.assertNotIn("26", ocr["lines"][1]["text"])
 
     def test_spaced_ellipsis_not_added(self):
-        ocr = {"lines": [line("[book text removed] in", 100), line("the praying life now", 140)]}
-        rt = ["[book text removed] in the praying life now"]
+        ocr = {"lines": [line("[book text removed] in", 100), line("the steady life now", 140)]}
+        rt = ["[book text removed] in the steady life now"]
         ocrfix.correct_from_reader_text(ocr, rt)
         ocrfix.reconcile_lines(ocr, rt)
-        self.assertEqual(ocr["lines"][1]["text"], "the praying life now")
+        self.assertEqual(ocr["lines"][1]["text"], "the steady life now")
 
 
 class WordsStayInPlace(unittest.TestCase):

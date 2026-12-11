@@ -1,0 +1,3 @@
+#!/bin/sh
+# Leak guard: no titles from the reading list in commit messages.
+exec python3 -I "$(git rev-parse --show-toplevel)/tools/check_no_content.py" --message "$1"
