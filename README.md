@@ -1,8 +1,8 @@
 # book-to-pdf-to-markdown
 
 Turn a book you are authorized to use (an existing PDF or DRM-free EPUB, photographs of a physical
-book, or an Apple Books title you may capture) into **page-cited Markdown text** and a **validated,
-searchable PDF**. Every passage in the Markdown carries its printed page number, so any quote can be
+book, or an Apple Books title you may capture) into a **validated, searchable PDF**, then
+**page-cited Markdown text**. Every passage in the Markdown carries its printed page number, so any quote can be
 traced back to the page it came from. Text the OCR could not read with certainty is flagged, never
 guessed.
 
