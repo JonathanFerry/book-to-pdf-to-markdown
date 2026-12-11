@@ -1,0 +1,109 @@
+"""Slim finished books in the bookcap workspace down to what the library build needs (Jonathan, 2026-12-10).
+
+A book is slimmed only when its searchable PDF is on Drive (Backups › Books), matched by exact byte size and,
+with --verify, by SHA-256 through the Drive mount. Kept per book: every top-level *.json / *.jsonl
+(manifest.json, pages.json, ...), output/*.json (structure.json, validation.json, ...), production/ (trial
+summaries) and a new drive_pdf.json naming the Drive PDF. Everything else (page images, OCR, review renders,
+QA files, work files, source copies, local PDFs) goes to the Mac trash with /usr/bin/trash, never deleted.
+
+  python3 slim.py                       # dry run: what would go, per book, and the total
+  python3 slim.py --book <record> --verify --apply   # one book (add-book uses this after its upload)
+  python3 slim.py --all --apply         # every finished book
+  also: books/.archive (old superseded records) with --archive --apply
+
+Held books (manifest options.drive_hold) and records with no Drive PDF are never touched.
+"""
+import argparse, hashlib, json, os, pathlib, subprocess, sys, datetime
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "library")); import settings as S  # noqa: E402
+W = S.BOOKS
+DRIVE_PDFS = S.DRIVE_PDFS
+LOG = W.parent/"SLIMMED.md"
+KEEP_DIRS = {"production"}
+
+def sha(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""): h.update(b)
+    return h.hexdigest()
+
+def size(p):
+    p = pathlib.Path(p)
+    if p.is_file(): return p.stat().st_size
+    return sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
+
+def plain_pdf(rec):
+    """The book's current PDF: the one manifest.json names (what was uploaded), else the un-numbered output PDF."""
+    mp = (json.load(open(W/rec/"manifest.json")).get("pdf") or {}).get("path")
+    if mp and pathlib.Path(mp).is_file(): return pathlib.Path(mp)
+    pdfs = [p for p in sorted((W/rec/"output").glob("*.pdf")) if not p.stem.rstrip(")").split("(r")[-1].isdigit()]
+    return pdfs[0] if pdfs else None
+
+def drive_by_size():
+    if not DRIVE_PDFS.is_dir(): sys.exit(f"Drive folder not found: {DRIVE_PDFS} (is Google Drive for desktop running?)")
+    m = {}
+    for f in DRIVE_PDFS.iterdir():
+        if f.suffix.lower() in (".pdf", ".epub"): m.setdefault(f.stat().st_size, []).append(f.name)
+    return m
+
+def victims(rec):
+    """Paths to trash for one book (everything not needed by the library build)."""
+    out = []
+    for p in sorted((W/rec).iterdir()):
+        if p.is_file():
+            if p.suffix in (".json", ".jsonl") or p.name == "lock": continue
+            out.append(p)
+        elif p.name in KEEP_DIRS: continue
+        elif p.name == "output":
+            out += [q for q in sorted(p.iterdir()) if not (q.is_file() and q.suffix == ".json")]
+        else:
+            out.append(p)
+    return out
+
+def plan(rec, by_size, verify):
+    man = json.load(open(W/rec/"manifest.json"))
+    if (man.get("options") or {}).get("drive_hold"): return None, "held off Drive"
+    if (W/rec/"drive_pdf.json").exists():
+        return victims(rec), "already slimmed" if not victims(rec) else "slimmed before; leftovers"
+    pdf = plain_pdf(rec)
+    if not pdf: return None, "no local PDF and no drive_pdf.json"
+    names = by_size.get(pdf.stat().st_size, [])
+    if len(names) != 1: return None, f"Drive match by size: {len(names)} files"
+    if verify and sha(DRIVE_PDFS/names[0]) != sha(pdf): return None, f"SHA-256 differs from Drive copy {names[0]}"
+    return victims(rec), names[0]
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--book", nargs="*", default=[]); ap.add_argument("--all", action="store_true")
+    ap.add_argument("--archive", action="store_true"); ap.add_argument("--verify", action="store_true")
+    ap.add_argument("--apply", action="store_true")
+    a = ap.parse_args()
+    recs = sorted(r for r in os.listdir(W) if (W/r/"manifest.json").exists())
+    if a.book: recs = [r for r in recs if any(r.startswith(b) for b in a.book)] or sys.exit(f"no record matches {a.book}")
+    by_size = drive_by_size()
+    total, done, skipped, log = 0, 0, [], []
+    for rec in recs:
+        vs, why = plan(rec, by_size, a.verify)
+        if vs is None: skipped.append((rec, why)); continue
+        n = sum(size(v) for v in vs); total += n
+        print(f"{n/1e9:6.2f} GB  {rec}  ->  {why}")
+        if a.apply and (a.all or a.book):
+            if not (W/rec/"drive_pdf.json").exists():
+                pdf = plain_pdf(rec)
+                json.dump({"name": why, "size": pdf.stat().st_size, "sha256": sha(pdf), "folder": "My Drive/Backups/Books",
+                           "slimmed": datetime.date.today().isoformat()}, open(W/rec/"drive_pdf.json", "w"), indent=1)
+            if vs: subprocess.run(["/usr/bin/trash", *map(str, vs)], check=True)
+            done += 1; log.append(f"- {rec}: {n/1e9:.2f} GB ({len(vs)} items) → Mac trash; PDF on Drive as {why}")
+    if a.archive:
+        arc = W/".archive"
+        if arc.exists():
+            n = size(arc); total += n; print(f"{n/1e9:6.2f} GB  books/.archive")
+            if a.apply: subprocess.run(["/usr/bin/trash", str(arc)], check=True); log.append(f"- books/.archive: {n/1e9:.2f} GB → Mac trash")
+    for rec, why in skipped: print(f"   skip   {rec}: {why}")
+    print(f"total {'trashed' if a.apply else 'would go'}: {total/1e9:.2f} GB" + ("" if a.apply else "  (dry run; add --apply)"))
+    if a.apply and log:
+        with open(LOG, "a") as f:
+            f.write(f"\n## {datetime.datetime.now():%Y-%m-%d %H:%M}\n" + "\n".join(log) + "\n")
+
+if __name__ == "__main__":
+    main()

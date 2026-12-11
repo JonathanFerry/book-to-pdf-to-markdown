@@ -71,9 +71,9 @@ bin/bookcap run <book>              # source stages (resumes automatically)
 bin/bookcap qa <book> --out "~/Downloads/Book capture review/QA - <title>.html"   # page-by-page check; review file of flagged pages
 bin/bookcap qa <book> --accept "188 263" --note "…"   # record passed flags so later runs leave them out
 bin/bookcap meta <book> --set category=Productivity read=2021-03-22
-# then rebuild the library: ~/Documents/context/book-notes/library-tools/README.md
-# summaries only when Jonathan asks: bin/bookcap produce / approve (docs/PRODUCTION.md)
-bin/bookcap status                  # every book; also ~/Documents/context/book-notes/book-capture/workspace/status.md and status.json
+# then pull highlights and rebuild the library: docs/LIBRARY.md
+# summaries only on request: bin/bookcap produce / approve (docs/PRODUCTION.md)
+bin/bookcap status                  # every book; also <workspace>/status.md and status.json
 ```
 
 The operator guide covers everything else: [docs/OPERATOR_GUIDE.md](docs/OPERATOR_GUIDE.md).
@@ -83,6 +83,7 @@ The operator guide covers everything else: [docs/OPERATOR_GUIDE.md](docs/OPERATO
 | | |
 |---|---|
 | [docs/OPERATOR_GUIDE.md](docs/OPERATOR_GUIDE.md) | daily use: commands, what is manual, what runs unattended |
+| [docs/LIBRARY.md](docs/LIBRARY.md) | after capture: Apple Books highlights, the searchable library, the leak guard |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | stages, manifest, states, capture algorithm, completeness rules |
 | [docs/TESTING.md](docs/TESTING.md) | what each test proves and what stays heuristic |
 | [docs/PILOT_AND_ACCEPTANCE.md](docs/PILOT_AND_ACCEPTANCE.md) | pilot method, results, scale-up criteria |

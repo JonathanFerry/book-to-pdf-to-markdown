@@ -1,0 +1,359 @@
+"""Build the Drive library from every captured book.
+
+Output goes to ~/Library/Caches/book-library/build/ (throwaway; moved out of library-drive-pilot 2026-12-10).
+Per book: one page-marked Markdown file in Drive/Text (one file per book since 2026-12-10, Claude Code only; MAX_CHARS is off),
+with Jonathan's highlights pinned to their PDF pages as ★ lines. Also: manifest.json, and briefs/<id>.md (contents + chapter openings, the input for the per-book
+thesis and index entries kept in meta/<id>.json). build_master.py turns manifest + meta into the master and index MDs.
+
+Read-only inputs: bookcap workspace (pages.json, output/structure.json, manifest.json), Book List.xlsx ("Have Read"),
+and the current highlight notes (located by the SHA-256s in scripts/ibooks-extract/books_sha.tsv).
+"""
+import json, re, sqlite3, pathlib, unicodedata, sys, hashlib, os, bisect
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "library")); import settings as S  # noqa: E402
+BN = S.NOTES                 # notes: source/ (Book List export), highlight notes
+W = S.BOOKS                  # bookcap records (LIBRARY_WORKSPACE overrides, for dry runs)
+DRIVE_PDFS = S.DRIVE_PDFS    # the book PDFs on Drive
+OUT = S.CACHE/"build"        # generated output (Drive/, briefs/, manifest.json): throwaway, rebuilt each run
+OUT.mkdir(parents=True, exist_ok=True)
+META = S.LIBRARY_META        # hand-made per-book theses and index entries
+DRIVE = OUT/"Drive"; TEXT = DRIVE/"Text"; BRIEFS = OUT/"briefs"
+MAX_CHARS = 10**9   # was 450_000 (claude.ai read limit); now Claude Code only, one file per book
+EXCLUDE = S.EXCLUDE   # record: reason (library.toml [exclude])
+
+SHEET_TITLE = S.SHEET_TITLE   # record -> its "Have Read" title where the Apple Books title differs (library.toml)
+
+def norm(s):
+    return re.sub(r"[^a-z0-9]+", "", unicodedata.normalize("NFKD", s).lower())
+
+def slug_id(rec):
+    return re.sub(r"-[0-9a-f]{8}$", "", rec)
+
+# ---------- inputs ----------
+def book_list_xlsx():
+    """The newest Book List export: source/booklist-YYYY-MM-DD/Book List.xlsx (add-book saves a fresh one per run)."""
+    return sorted((BN/"source").glob("booklist-*/Book List.xlsx"))[-1]
+
+def have_read():
+    import openpyxl
+    ws = openpyxl.load_workbook(book_list_xlsx())["Have Read"]   # by header name: the Sheet gained columns on 2026-12-09
+    rows = list(ws.iter_rows(values_only=True)); head = [str(h or "").strip() for h in rows[0]]
+    R, C, T = head.index("Read"), head.index("Category"), head.index("Title & Author")
+    out = []
+    for r in rows[1:]:
+        if r and len(r) > T and r[T]:
+            out.append({"read": r[R].date().isoformat() if hasattr(r[R], "date") else (str(r[R]) if r[R] else ""),
+                        "category": r[C] if r[C] and r[C] != "-" else "", "full": r[T].strip()})
+    return out
+
+def notes_by_file():
+    want = dict(l.rstrip("\n").split("\t") for l in open(S.HIGHLIGHTS_DATA/"books_sha.tsv"))
+    found = {}
+    for root, _, fs in os.walk(BN):
+        if "book-capture" in root or "library-drive-pilot" in root or "library-tools" in root: continue
+        for f in fs:
+            if f.endswith(".md"):
+                p = os.path.join(root, f)
+                h = hashlib.sha256(open(p, "rb").read()).hexdigest()
+                if h in want and want[h] not in found: found[want[h]] = pathlib.Path(p)
+    missing = set(want.values()) - set(found)
+    if missing: sys.exit(f"highlight notes not found locally: {sorted(missing)}")
+    return found
+
+def front_matter(md):
+    m = re.match(r"---\n(.*?)\n---\n", md, re.S); d = {}
+    for line in (m.group(1).splitlines() if m else []):
+        k, _, v = line.partition(":"); d[k.strip()] = v.strip().strip('"')
+    return d, md[m.end():] if m else md
+
+def match_title(short, author, candidates, key):
+    """Pick the candidate whose title starts with the record's short title (normalized), preferring author match."""
+    ns, na = norm(short), norm(author.split(",")[0].split("&")[0])[:8]
+    hits = [c for c in candidates if norm(key(c)).startswith(ns)]
+    if len(hits) > 1: hits = [c for c in hits if na and na in norm(key(c))] or hits
+    if len({key(c) for c in hits}) == 1: hits = sorted(hits, key=lambda c: str(c.get("read", "")) if isinstance(c, dict) else "")[-1:]
+    return hits[0] if len(hits) == 1 else None
+
+# ---------- highlights ----------
+def parse_highlights(body):
+    out, chap = [], ""
+    for para in re.split(r"\n\s*\n", body):
+        p = para.strip()
+        if not p or p.startswith("# ") or p == "*Skipped*" or p.startswith("*Summarize only"): continue
+        if p.startswith("## "): chap = p[3:].strip(); continue
+        if p.startswith("{Highlighted image") or p.startswith("{Highlighted table"):
+            out.append({"kind": "picture", "chapter": chap, "text": p}); continue
+        if (p.startswith("|") or p.startswith("{")) and out and out[-1]["kind"] == "picture":
+            out[-1]["text"] += "\n\n" + p; continue
+        out.append({"kind": "text", "chapter": chap, "text": re.sub(r" {2,}\n", "\n", p)})
+    return out
+
+def pin(highlights, pages):
+    starts, stream, pos = [], [], 0
+    for pg in pages:
+        starts.append(pos); n = norm(pg["text"]); stream.append(n); pos += len(n)
+    S = "".join(stream)
+    page_at = lambda off: pages[bisect.bisect_right(starts, off) - 1]["page"]
+    cursor, stats = 0, {"exact": 0, "partial": 0, "short": 0, "picture": 0, "approx": 0}
+    for h in highlights:
+        if h["kind"] == "picture": continue
+        n = norm(h["text"]); off = -1; kind = "exact"
+        probes = [(n, "exact")] if len(n) >= 15 else []
+        if len(n) >= 60:
+            probes += [(n[i:i+40], "partial") for i in range(0, len(n) - 40, max(20, (len(n) - 40) // 6))]
+        for probe, kind in probes:
+            off = S.find(probe, cursor)
+            if off < 0: off = S.find(probe)
+            if off >= 0: break
+        if off < 0 and 4 <= len(n) < 15:
+            off = S.find(n, cursor, cursor + 30000); kind = "short"
+        if off >= 0: h["page"] = page_at(off); stats[kind] += 1; cursor = off
+    stats["fuzzy"] = 0
+    for i, h in enumerate(highlights):
+        if h["kind"] == "text" and "page" not in h:
+            prev = next((x["page"] for x in reversed(highlights[:i]) if "page" in x and not x.get("approx")), None)
+            nxt = next((x["page"] for x in highlights[i+1:] if "page" in x), None)
+            lo, hi = (prev or nxt or 1) - 2, (nxt or prev or pages[-1]["page"]) + 2
+            words = set(re.findall(r"[a-z]{4,}", h["text"].lower()))
+            best, bs = None, 0.0
+            for pg in pages:
+                if lo <= pg["page"] <= hi and words:
+                    sc = len(words & set(re.findall(r"[a-z]{4,}", pg["text"].lower()))) / len(words)
+                    if sc > bs: best, bs = pg["page"], sc
+            if best and bs >= 0.6 and len(words) >= 4: h["page"] = best; stats["fuzzy"] += 1
+            elif prev or nxt: h["page"] = prev or nxt; h["approx"] = True; stats["approx"] += 1
+    for i, h in enumerate(highlights):
+        if h["kind"] != "picture": continue
+        prev = next((x["page"] for x in reversed(highlights[:i]) if "page" in x), pages[0]["page"])
+        nxt = next((x["page"] for x in highlights[i+1:] if "page" in x), pages[-1]["page"])
+        lo, hi = min(prev, nxt), max(prev, nxt)
+        quoted = " ".join(re.findall(r'"([^"]+)"', h["text"])) + " " + " ".join(
+            l for l in h["text"].splitlines() if l.startswith("|"))
+        words = set(re.findall(r"[a-z]{4,}", quoted.lower()))
+        best, bs = None, 0
+        for pg in pages:
+            if lo - 1 <= pg["page"] <= hi + 1:
+                sc = len(words & set(re.findall(r"[a-z]{4,}", pg["text"].lower())))
+                if sc > bs: best, bs = pg["page"], sc
+        h["page"] = best if best and bs >= 3 else prev
+        h["approx"] = not (best and bs >= 3); stats["picture"] += 1
+    stats["unplaced"] = sum(1 for h in highlights if "page" not in h)
+    return stats
+
+def highlights_section(hl):
+    """All of a book's highlights in note order, grouped by the note's chapter headings, each with its PDF page."""
+    if not hl: return ""
+    out, chap = [f"\n# {S.OWNER}'s highlights ({len(hl)})\n\nIn reading order, with the PDF page each sits on."
+                 " The same passages are marked ★ in the full text below.\n"], None
+    for h in hl:
+        if h["chapter"] != chap:
+            chap = h["chapter"]
+            if chap: out.append(f"\n### {chap}\n")
+        pg = (f"p. {h['page']}" + (", approximate" if h.get("approx") else "")) if "page" in h else "page unknown"
+        if h["kind"] == "text":
+            out.append(f"\n- ({pg}) " + h["text"].replace("\n", " / "))
+        else:
+            out.append(f"\n- ({pg}) Picture:\n\n" + h["text"] + "\n")
+    out.append("\n\n---\n\n# Full text\n")
+    return "\n".join(x.rstrip("\n") for x in out) + "\n"
+
+def split_parts(blocks, first_extra, total, nparts, slack=0.1):
+    target = total / nparts
+    parts, curp, acc = [], [], first_extra
+    for b in blocks:
+        boundary = acc >= target * (len(parts) + 1) and len(parts) < nparts - 1 and curp
+        if boundary and (b[0] == "div" or acc >= target * (len(parts) + 1) + slack * target):
+            parts.append(curp); curp = []      # prefer a chapter start; else split at a page within slack
+        curp.append(b); acc += len(b[2])
+    parts.append(curp)
+    return parts
+
+# ---------- book text ----------
+def final_pdf(rec):
+    """The book's reviewed PDF, the one uploaded to Drive (2026-12-10: was the oldest un-numbered output PDF)."""
+    mp = pathlib.Path((json.load(open(W/rec/"manifest.json")).get("pdf") or {}).get("path") or "/nonexistent")
+    if mp.is_file(): return mp
+    if (W/rec/"drive_pdf.json").exists():   # slimmed book: the PDF lives only on Drive, read through the mount
+        return DRIVE_PDFS/json.load(open(W/rec/"drive_pdf.json"))["name"]
+    pdfs = sorted((W/rec/"output").glob("*.pdf"))
+    plain = [p for p in pdfs if not re.search(r"\(r\d+\)\.pdf$", p.name)]
+    return plain[0] if plain else mp
+
+def pdf_paras(text):
+    """pdftotext (default mode) page -> paragraphs: blank lines split paragraphs, line-break hyphens joined."""
+    text = re.sub(r"(\w)-\n(\w)", r"\1\2", text)
+    return [re.sub(r"\s+", " ", b).strip() for b in re.split(r"\n\s*\n", text) if b.strip()]
+
+def load_pages(rec):
+    import subprocess
+    out, pdft, fallback = [], None, 0
+    for pg in json.load(open(W/rec/"pages.json"))["pages"]:
+        rt = pg.get("page_text"); paras = rt if isinstance(rt, list) else ([rt] if rt else [])
+        paras = [re.sub(r"\s+", " ", x).strip() for x in paras if x and x.strip()]
+        if len(" ".join(paras).split()) < 5:          # no reader text (print scans, some figure pages): PDF text layer
+            if pdft is None:
+                pdft = subprocess.run(["pdftotext", str(final_pdf(rec)), "-"], capture_output=True, text=True).stdout.split("\f")
+            alt = pdf_paras(pdft[pg["index"] - 1]) if pg["index"] - 1 < len(pdft) else []
+            if len(" ".join(alt).split()) > len(" ".join(paras).split()): paras = alt; fallback += 1
+        out.append({"page": pg["index"], "label": pg.get("print_label") or "", "paras": paras, "text": " ".join(paras)})
+    return out, fallback
+
+def divisions(rec, npages):
+    # keep named front sections (preface, foreword, introduction); drop only title/copyright/contents-type pages
+    divs = [d for d in json.load(open(W/rec/"output/structure.json"))["divisions"]
+            if d["kind"] != "front_matter" or not re.match(r"(front matter|(table of )?contents|copyright|dedication|title page|also by|praise)\b", d["title"].strip().lower())]
+    divs.sort(key=lambda d: d["pdf_page"])
+    for i, d in enumerate(divs):
+        nxt = next((x["pdf_page"] for x in divs[i+1:] if x["pdf_page"] > d["pdf_page"]), npages + 1)
+        d["pdf_end"] = nxt - 1
+    return divs
+
+def structure_checks(bid, divs, pages):
+    """Flag capture structure that looks wrong (fix with `bookcap structure set`, then rebuild)."""
+    out, n = [], (pages[-1]["page"] if pages else 0)
+    text = {p["page"]: p.get("text", "") for p in pages}
+    body = [d for d in divs if d["kind"] in ("chapter", "part", "appendix")]
+    for d in body:
+        span = d["pdf_end"] - d["pdf_page"] + 1
+        if span > max(60, 0.3 * n): out.append(f"{bid}: '{d['title']}' spans {span} pages (pp. {d['pdf_page']}-{d['pdf_end']}); chapters missing?")
+    for d in divs:
+        t = d["title"]
+        if re.search(r"\bchapter\s+\S+:?\s+chapter\b", t, re.I) or re.search(r"\bCHAPTER$", t): out.append(f"{bid}: garbled title '{t}'")
+    titles = [d["title"].lower() for d in body]
+    for t in set(titles):
+        if titles.count(t) > 2 and not re.match(r"(chapter|part|interlude|intermission)\b", t): out.append(f"{bid}: title '{t}' repeated {titles.count(t)} times")
+    for d in divs:
+        if not is_index(d): continue
+        odd = [p for p in range(d["pdf_page"], d["pdf_end"] + 1)
+               if len(text.get(p, "").split()) > 60 and len(re.findall(r",\s*\d", text.get(p, ""))) < len(text.get(p, "").split()) / 25
+               and len(re.findall(r"[a-z][.?!][\"”’]? [A-Z]", text.get(p, ""))) >= len(text.get(p, "").split()) / 40]
+        if len(odd) >= 3: out.append(f"{bid}: {len(odd)} pages in '{d['title']}' don't look like index (e.g. pp. {odd[:5]}); content would be dropped")
+    if body and body[-1]["pdf_end"] - body[-1]["pdf_page"] > 60 and not [d for d in divs if d["kind"] == "back"]:
+        out.append(f"{bid}: no back matter after p. {body[-1]['pdf_page']}")
+    return out
+
+def is_dropped(d):
+    """The book's own index, and samples of other books the publisher appended (not this book's text)."""
+    return is_index(d) or re.match(r"(excerpt|bonus sample)\b", d["title"].strip().lower()) is not None
+
+def is_index(d):
+    return d["kind"] == "back" and d["title"].strip().lower() in ("index", "general index", "subject index")
+
+def main():
+    for d in (TEXT, BRIEFS): d.mkdir(parents=True, exist_ok=True)
+    for f in TEXT.glob("*.md"): f.unlink()          # Text/ is generated; rebuilt whole every run
+    sheet = have_read(); notes = notes_by_file()
+    recs = sorted(r for r in os.listdir(W) if (W/r/"manifest.json").exists() and r not in EXCLUDE)
+    manifest, problems = [], []
+    db = sqlite3.connect(":memory:")   # 2026-12-10: built only as a check; search uses library-tools/_lib.py's index of the Drive files
+    for t in ("p", "h", "hf"): db.execute(f"drop table if exists {t}")
+    db.execute("create virtual table p using fts5(book unindexed, file unindexed, page unindexed, label unindexed, chapter unindexed, text, tokenize='porter unicode61')")
+    db.execute("create table h(book, page, kind, text)")
+    used_notes = set(); checks = []
+    for rec in recs:
+        bid = slug_id(rec)
+        man = json.load(open(W/rec/"manifest.json")); src = man.get("source", {})
+        short = re.sub(r"\s*\(rescan\)\s*", "", src.get("title", bid)); author = src.get("author", "")
+        row = (next((r for r in sheet if r["full"] == SHEET_TITLE[rec]), None) if rec in SHEET_TITLE
+               else match_title(short, author, sheet, lambda r: r["full"]))
+        if not row: problems.append(f"{bid}: no Have Read row"); row = {"full": f"{short} by {author}", "read": "", "category": ""}
+        full = row["full"]; title, _, by = full.rpartition(" by ")
+        title = title or full; author = by or author
+        nshort = re.split(r"[:]", title)[0].strip()
+        nfile = match_title(nshort, author, list(notes), lambda n: n) or match_title(short, author, list(notes), lambda n: n)
+        fm, body = ({}, "")
+        if nfile: fm, body = front_matter(notes[nfile].read_text()); used_notes.add(nfile)
+        pages, fb = load_pages(rec)
+        divs = divisions(rec, pages[-1]["page"])
+        skip = set()
+        for d in divs:
+            if is_dropped(d): skip |= set(range(d["pdf_page"], d["pdf_end"] + 1))
+        checks += structure_checks(bid, divs, pages)
+        first = min((d["pdf_page"] for d in divs), default=1)
+        keep = [p for p in pages if p["page"] >= first and p["page"] not in skip and p["paras"]]
+        outline = body.strip() if fm.get("source") == "gdoc" else ""
+        hl = parse_highlights(body) if body and not outline else []
+        stats = pin(hl, keep) if hl else {}
+        by_page = {}
+        for h in hl:
+            if "page" in h: by_page.setdefault(h["page"], []).append(h)
+        pending = [d for d in divs if not is_dropped(d)]   # sorted; a division whose first page has no text still opens
+        blocks, cur = [], None
+        for p in keep:
+            while pending and pending[0]["pdf_page"] <= p["page"]:
+                d = pending.pop(0); cur = d; blocks.append(("div", d, f"\n## {d['title']}\n"))
+            lbl = f" · printed {p['label']}" if p["label"] else ""
+            s = f"\n[p. {p['page']}{lbl}]\n\n" + "\n\n".join(p["paras"]) + "\n"
+            for h in by_page.get(p["page"], []):
+                if h["kind"] == "text":
+                    s += "\n★ " + ("(page approximate) " if h.get("approx") else "") + h["text"].replace("\n", " / ") + "\n"
+                else:
+                    s += f"\n★ Picture{' (page approximate)' if h.get('approx') else ''}: " + h["text"] + "\n"
+            blocks.append(("page", p, s))
+            db.execute("insert into p values (?,?,?,?,?,?)", (bid, "", p["page"], p["label"], cur["title"] if cur else "", p["text"]))
+            for h in by_page.get(p["page"], []):
+                db.execute("insert into h values (?,?,?,?)", (bid, p["page"], h["kind"], h["text"]))
+        hsec = highlights_section(hl)
+        total = sum(len(b[2]) for b in blocks) + len(hsec)
+        nparts = max(1, -(-total // MAX_CHARS))
+        def fits(pts):                          # 8k left for each file's header
+            return max(sum(len(x[2]) for x in pt) + (len(hsec) if k == 0 else 0) for k, pt in enumerate(pts)) <= MAX_CHARS - 8000
+        while True:   # balanced split at a chapter start; else at a page; add a part only if neither fits the cap
+            parts = next((pt for sl in (0.1, 0.03, 0.0) for pt in [split_parts(blocks, len(hsec), total, nparts, sl)] if fits(pt)), None)
+            if parts or nparts >= 6: break
+            nparts += 1
+        parts = parts or split_parts(blocks, len(hsec), total, nparts)
+        fshort = re.split(r"[:–—]", title)[0].strip()
+        fauthor = re.split(r",| & | and ", author)[0].strip()
+        files = []
+        parts = [p for p in parts if any(b[0] == "page" for b in p)]
+        if not parts: problems.append(f"{bid}: no text at all"); continue
+        for i, part in enumerate(parts, 1):
+            pp = [b[1]["page"] for b in part if b[0] == "page"]
+            suffix = f" (Part {i} of {len(parts)})" if len(parts) > 1 else ""
+            fname = f"{fshort} - {fauthor}{suffix}.md".replace("/", "-").replace("?", "")
+            contents = "\n".join(f"- {b[1]['title']}: p. {b[1]['pdf_page']}" for b in part if b[0] == "div")
+            head = (f"# {title}{suffix}\n\n"
+                    f"**Author:** {author} · **Book id:** `{bid}` · **PDF pages in this file:** {pp[0]}–{pp[-1]}"
+                    f" of {pages[-1]['page']}\n\n"
+                    "How to read this file: `[p. N · printed X]` starts PDF page N (X = the page number printed in the book)."
+                    f" Cite as (Title, p. N). Lines starting with ★ are {S.OWNER}'s own highlights on that page;"
+                    " ★ Picture lines describe a picture or table he highlighted. The book's own index pages are left out.\n\n"
+                    + (f"{'This file' if i == 1 else 'Part 1'} starts with all of {S.OWNER}'s highlights for the whole book;"
+                       " the full text follows.\n\n" if hsec else "")
+                    + f"## Contents of this file\n\n{contents}\n\n---\n")
+            if hsec and i == 1:
+                head += hsec
+            if outline and i == 1:
+                head += (f"\n## {S.OWNER}'s own notes on this book\n\n(His outline, written while reading; not tied to pages.)\n\n"
+                         + re.sub(r"^# .*\n", "", outline) + "\n\n---\n")
+                db.execute("insert into h values (?,?,?,?)", (bid, 0, "notes", outline))
+            text = head + "".join(b[2] for b in part)
+            (TEXT/fname).write_text(text)
+            files.append({"file": fname, "drive": f"Markdown: {full}{suffix}", "pages": [pp[0], pp[-1]], "chars": len(text)})
+            for p in pp: db.execute("update p set file=? where book=? and page=?", (fname, bid, p))
+        brief = [f"# {title} — {author}\n`{bid}` · {pages[-1]['page']} PDF pages · category: {row['category'] or fm.get('category','')}\n"]
+        ptext = {p["page"]: p["text"] for p in keep}
+        for d in divs:
+            if is_dropped(d): continue
+            op = " ".join(ptext.get(x, "") for x in range(d["pdf_page"], min(d["pdf_end"], d["pdf_page"] + 1) + 1)).split()[:120]
+            brief.append(f"## {d['title']} ({d['kind']}, pp. {d['pdf_page']}–{d['pdf_end']})\n{' '.join(op)}\n")
+        (BRIEFS/f"{bid}.md").write_text("\n".join(brief))
+        manifest.append({"id": bid, "record": rec, "title": title, "author": author, "full": full,
+                         "read": row["read"] or fm.get("read", ""), "category": row["category"] or fm.get("category", ""),
+                         "note": nfile, "highlights": len(hl), "outline_notes": bool(outline), "pin": stats, "files": files, "pdf_pages": pages[-1]["page"],
+                         "words": sum(len(p["text"].split()) for p in keep), "pdftext_pages": fb})
+        print(f"{bid[:40]:40s} parts={len(parts)} pdftext_pages={fb} hl={len(hl):3d} {stats}", file=sys.stderr)
+    db.execute("create virtual table hf using fts5(book unindexed, page unindexed, kind unindexed, text, tokenize='porter unicode61')")
+    db.execute("insert into hf select book, page, kind, text from h")
+    db.commit(); db.close()
+    unused = sorted(set(notes) - used_notes)
+    json.dump(manifest, open(OUT/"manifest.json", "w"), indent=1, ensure_ascii=False)
+    print(f"\n{len(manifest)} books, {sum(len(b['files']) for b in manifest)} Text files, "
+          f"{sum(b['highlights'] for b in manifest)} highlights", file=sys.stderr)
+    for p in problems: print("PROBLEM", p, file=sys.stderr)
+    for c in checks: print("CHECK", c, file=sys.stderr)
+    for u in unused: print("NOTE WITHOUT BOOK", u, file=sys.stderr)
+
+if __name__ == "__main__":
+    main()

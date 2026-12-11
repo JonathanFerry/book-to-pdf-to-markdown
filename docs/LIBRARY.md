@@ -1,0 +1,64 @@
+# Library and highlights
+
+Two small tool sets that sit after capture. Both are plain Python 3.11+ (`openpyxl` for the
+highlight scripts); neither touches Git-tracked data.
+
+| Folder | What it does |
+|---|---|
+| `library/` | Builds one searchable Markdown file per captured book (full text, every page marked, your highlights pinned to their pages as ★ lines), a master file with an index, and a local search index. Then search, read pages and check quotes from the command line. |
+| `highlights/` | Pulls your highlights and notes out of an Apple Books backup into one Markdown note per book, with hand-approved fixes, and verifies every highlight against the Books database. |
+
+## Your data stays outside the repo
+
+Nothing personal is in this folder. Paths, Drive ids, per-book lists and every hand-approved fix
+live in your workspace (the folder next to the repo, or `$BOOKCAP_HOME`), which Git never sees:
+
+```toml
+# <workspace>/library.toml  (every key is optional)
+owner = "Alex"                                  # used in generated text: "Alex's highlights"
+notes_root = "~/Books/notes"                    # source/booklist-*/Book List.xlsx, highlight-notes/, reports/
+highlights_data = "~/Books/notes/highlights-data"   # books_sha.tsv and the *.json fix lists
+library_meta = "~/Books/notes/library-meta"     # per-book theses and index entries (<book id>.json)
+books = "~/Books/workspace/books"               # bookcap records
+drive_library = "~/Library/CloudStorage/GoogleDrive-<you>/My Drive/Library"   # read-only mount
+drive_pdfs = "~/Library/CloudStorage/GoogleDrive-<you>/My Drive/Book PDFs"
+drive_folder_id = ""                            # optional, for upload staging
+master_id = ""
+supplemental_script = ""                        # optional script that writes Part C of the master file
+outside_extractor = []                          # notes you made by hand (not by extract_books.py)
+
+[exclude]       # bookcap record -> why it is left out of the library
+[sheet_title]   # bookcap record -> its reading-list title, where the Apple Books title differs
+[gdoc_book]     # optional: one book whose notes were typed into a Google Doc (title, author, doc_words)
+```
+
+`library/settings.py` reads this file; every script imports it.
+
+## Use
+
+```bash
+bash highlights/ibooks_backup.sh                      # quit Books first; copies its database to $BOOKS_BACKUP_DIR/<date>
+python3 -I highlights/refresh_highlights.py <backup dir> --install none   # dry run: identical / new / changed
+python3 -I highlights/refresh_highlights.py <backup dir> --install new    # install notes for newly finished books
+
+python3 library/build_library.py      # one file per book -> ~/Library/Caches/book-library/build
+python3 library/build_master.py       # master + index
+python3 library/changed.py            # what differs from the Drive copies
+python3 library/search.py "habit loop" -k 5
+python3 library/page.py <book id> 51
+python3 library/check.py <book id> 51 "a quote to verify"
+python3 library/slim.py               # dry run: trim finished books down to what the build needs
+```
+
+## Leak guard
+
+The pre-commit, commit-msg and pre-push hooks refuse any change that names a book from your reading
+list, in a file or in a commit message. Build the list from your reading-list export once (and again
+when it changes):
+
+```bash
+python3 -I tools/check_no_content.py --build-titles "<notes_root>/source/booklist-YYYY-MM-DD/Book List.xlsx"
+```
+
+Short forms and nicknames go in `<workspace>/leakguard/titles-extra.txt`, one per line. Use a neutral
+label such as "Book 12" in code, tests and commit messages.
