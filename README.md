@@ -1,4 +1,4 @@
-# book-to-markdown
+# book-to-pdf-to-markdown
 
 Turn a book you are authorized to use (an existing PDF or DRM-free EPUB, photographs of a physical
 book, or an Apple Books title you may capture) into **page-cited Markdown text** and a **validated,
