@@ -1,0 +1,86 @@
+"""Shared code for the library tools. The Drive files are the only source (no reliance on local
+copies). Reads the book files through Google Drive for desktop, read-only. The search index is a throwaway cache in
+~/Library/Caches/book-library/, rebuilt automatically whenever any book file on Drive changes; deleting it is safe."""
+import pathlib, re, sqlite3, unicodedata, sys, os
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import settings as S  # noqa: E402
+LIB = pathlib.Path(os.environ.get("BOOK_LIBRARY_DIR", S.DRIVE_LIBRARY))   # the library folder, via Google Drive for desktop
+CACHE = S.CACHE/"index.sqlite"
+NOT_BOOKS = {"Markdown: Book Summaries"}
+PAGE_RE = re.compile(r"^\[p\. (\d+)(?: · printed ([^\]]*))?\]\n", re.M)
+ID_RE = re.compile(r"\*\*Book id:\*\* `([^`]+)`")
+
+def norm(s): return re.sub(r"[^a-z0-9]+", "", unicodedata.normalize("NFKD", s).lower())
+
+def book_files():
+    if not LIB.is_dir():
+        sys.exit(f"Library folder not found: {LIB}\nIs Google Drive for desktop running and signed in?")
+    return sorted(p for p in LIB.iterdir() if p.name.startswith("Markdown: ") and p.name not in NOT_BOOKS)
+
+def parse(path):
+    """Yield ('page', book, page, label, chapter, text, block) and ('hl', book, page, kind, text) from one book file."""
+    md = path.read_text()
+    m = ID_RE.search(md)
+    if not m: return
+    book = m.group(1)
+    head, sep, full = md.partition("\n# Full text\n")
+    if not sep:   # books without highlights have no "# Full text" heading: the text starts after the last --- before page 1
+        first = PAGE_RE.search(md)
+        if not first: return
+        cut = md.rfind("\n---\n", 0, first.start())
+        head, full = md[:cut], md[cut + 5:]
+    notes = re.search(r"^## .+'s own notes on this book\n(.*?)(?=^---$|\Z)", head, re.S | re.M)
+    if notes: yield ("hl", book, 0, "notes", notes.group(1).strip())
+    chapter, pos = "", 0
+    marks = list(PAGE_RE.finditer(full))
+    for i, mk in enumerate(marks):
+        for h in re.findall(r"^## (.+)$", full[pos:mk.start()], re.M): chapter = h
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(full)
+        raw = full[mk.end():end]
+        cut = re.search(r"^## ", raw, re.M)          # a chapter heading before the next page belongs to the next page
+        body = raw[:cut.start()] if cut else raw
+        pos = mk.end() + (cut.start() if cut else len(raw))
+        lines = body.rstrip("\n").split("\n")
+        text = "\n".join(l for l in lines if not l.startswith("★ ")).strip()
+        page = int(mk.group(1))
+        yield ("page", book, page, mk.group(2) or "", chapter, text, (mk.group(0) + body).strip())
+        for l in lines:
+            if l.startswith("★ "):
+                t = l[2:].removeprefix("(page approximate) ")
+                kind = "picture" if t.startswith("Picture") else "text"
+                yield ("hl", book, page, kind, t)
+
+def _signature(files):
+    return "|".join(f"{p.name}:{p.stat().st_size}:{int(p.stat().st_mtime)}" for p in files)
+
+def db():
+    """Open the search index, rebuilding it from Drive if any book file changed since it was built."""
+    files = book_files(); sig = _signature(files)
+    CACHE.parent.mkdir(parents=True, exist_ok=True)
+    if CACHE.exists():
+        c = sqlite3.connect(CACHE)
+        try:
+            if c.execute("select v from meta where k='sig'").fetchone()[0] == sig: return c
+        except Exception: pass
+        c.close()
+    print(f"(building the search index from {len(files)} book files on Drive; first run after a change takes a while)", file=sys.stderr)
+    tmp = CACHE.with_suffix(".tmp"); tmp.unlink(missing_ok=True)
+    c = sqlite3.connect(tmp)
+    c.executescript("""create virtual table p using fts5(book unindexed, file unindexed, page unindexed, label unindexed, chapter unindexed, text, tokenize='porter unicode61');
+        create virtual table hf using fts5(book unindexed, page unindexed, kind unindexed, text, tokenize='porter unicode61');
+        create table meta(k primary key, v);""")
+    for f in files:
+        for r in parse(f):
+            if r[0] == "page": c.execute("insert into p values (?,?,?,?,?,?)", (r[1], f.name, r[2], r[3], r[4], r[5]))
+            else: c.execute("insert into hf values (?,?,?,?)", r[1:])
+    c.execute("insert into meta values ('sig', ?)", (sig,)); c.commit(); c.close()
+    tmp.replace(CACHE)
+    return sqlite3.connect(CACHE)
+
+def page_block(book, page):
+    """Whole page (text + ★ lines), read fresh from the book's file on Drive."""
+    r = db().execute("select file from p where book=? and page=?", (book, page)).fetchone()
+    if not r: return None
+    for kind, b, p, *rest in parse(LIB/r[0]):
+        if kind == "page" and p == page: return r[0], rest[-1]
+    return None
