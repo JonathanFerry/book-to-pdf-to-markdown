@@ -1,14 +1,22 @@
-# personal-book-capture
+# book-to-markdown
 
-Turn an authorized book source — an existing PDF or DRM-free EPUB, photographs of a physical book, or
-an Apple Books title you may capture — into the book itself (the PDF/EPUB as is, or a validated
-searchable PDF) and its checked page text, with every step resumable, every uncertainty reported
-instead of hidden, and nothing uploaded without approval. Built for a personal library of about 80 books.
+Turn a book you are authorized to use (an existing PDF or DRM-free EPUB, photographs of a physical
+book, or an Apple Books title you may capture) into **page-cited Markdown text** and a **validated,
+searchable PDF**. Every passage in the Markdown carries its printed page number, so any quote can be
+traced back to the page it came from. Text the OCR could not read with certainty is flagged, never
+guessed.
 
-**Since 2026-12-10 (Jonathan):** per-book summaries are closed. A finished book's library entry is its
-full text with Jonathan's highlights, built from this tool's output by `library-tools/` in
-`~/Documents/context/book-notes/` (outside this repository, because it handles book text). The summary
-stages (`produce`, `approve`, `upload`) stay in the code but run only when Jonathan asks for one book's summary.
+**Verified, not assumed.** No book is marked complete without independent evidence that no page is
+missing. Every PDF is checked with three PDF engines, by search and against the page images. A
+regression gate re-runs a reference set of books before any change that could alter a book's text
+is merged. 640 automated tests; every step is resumable and nothing is ever deleted.
+
+**Authorized sources only.** No DRM removal, no bypassing protected windows or platform controls.
+A title that can't be captured within those rules is skipped with a reason.
+
+Built for a personal library of about 80 books. Specified and QA'd by Jonathan Ferry; the code was
+written with [Claude Code](https://claude.com/claude-code), with every change reviewed and approved
+before merging.
 
 Derived from [masterleopold/book-capture](https://github.com/masterleopold/book-capture) (MIT),
 commit `ab057b8`. See [NOTICE.md](NOTICE.md) and [docs/upstream-audit.md](docs/upstream-audit.md).
