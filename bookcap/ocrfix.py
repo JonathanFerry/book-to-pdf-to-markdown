@@ -2050,10 +2050,10 @@ def reread_clipped_starts(ocr: dict, image_path) -> int:
 def drop_reread_duplicates(ocr: dict) -> int:
     """One printed line read twice and both kept: OCR's own reading and our re-read of a tall merged
     line (`split_from_merged_line`), one of them garbled or partial. When the two sit on the same line:
-    - one covers only part of the other and reads as that part ("I had known Kachel for eighteen
-      years" under "[book text removed]", Book 29 p. 24): the partial one goes;
-    - both span the line and read alike ("• 1 vogie is so teeming win suerch god" over "oogle is so
-      teeming with stretch goals", Book 02 p. 107): the one with fewer dictionary words
+    - one covers only part of the other and reads as that part ("I had lived in Rorna for nine
+      years" under "could stay for one more week. I had lived in Lorna for nine years", Book 29 p. 24): the partial one goes;
+    - both span the line and read alike ("• 1 rarden is so fuli wth tal grase" over "arden is so
+      full with tall grass", Book 02 p. 107): the one with fewer dictionary words
       goes (ours on a tie).
     Different lines that merely overlap (a tall re-read reaching into the next line) are left alone.
     Returns the number dropped."""
@@ -2082,7 +2082,7 @@ def drop_reread_duplicates(ocr: dict) -> int:
                 continue
             if nw < 0.9 * ww:
                 # (only a part that lies inside the whole line: one that runs past its end holds words the
-                # whole line lacks, "[book text removed]" beyond "...he put his magazine in")
+                # whole line lacks, "she set her basket on the" beyond "...she set her basket on")
                 if nx + nw <= wx + ww + 0.5 * narrow["box"][3] and _same_line(narrow, wide):
                     drop.add(id(narrow))
             elif SequenceMatcher(None, (a.get("text") or "").lower(), (b.get("text") or "").lower()).ratio() >= 0.4:
@@ -2106,8 +2106,8 @@ def _same_line(a: dict, b: dict) -> bool:
     ta, tb = (a.get("text") or "").lower(), (b.get("text") or "").lower()
     if SequenceMatcher(None, ta, tb).ratio() >= 0.75:
         return True
-    # a reading of part of b's line ("I had known Kachel for eighteen years..." under the whole "could see
-    # [book text removed]..."): the stretch of b's text under a
+    # a reading of part of b's line ("I had lived in Rorna for nine years..." under the whole "could stay
+    # for one more week. I had lived in Lorna for nine years..."): the stretch of b's text under a
     if bw <= 0 or aw >= 0.9 * bw:
         return False
     s, e = max(0.0, (ax - bx) / bw), min(1.0, (ax + aw - bx) / bw)
@@ -3768,7 +3768,7 @@ def correct_from_reader_text(ocr: dict, page_text, image_path=None) -> list[dict
         touched.add(id(line))
         made.append({"from": A[ai], "to": new})
     # inserted words must fit on their line: a table's row is one line of the reader's text but separate
-    # cells to OCR, and "Chrysler 5.67 10.54" was put into the 64 px cell that holds "0.69"
+    # cells to OCR, and "Company A 5.67 10.54" was put into the 64 px cell that holds "0.69"
     per = sorted(l["box"][2] / len(l.get("text", "")) for l in ocr.get("lines", [])
                  if l.get("box") and len(l.get("text", "")) >= 10)
     per_char = per[len(per) // 2] if per else 0.0

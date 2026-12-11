@@ -29,7 +29,7 @@ class CaptionedFigures(unittest.TestCase):
     def test_figure_labels_leave_the_text_table_cells_stay(self):
         lines = [L(BODY, 100, 40, 1000), L("end of paragraph.", 100, 80, 300),
                  L("Generation 0", 300, 200, 150), L("Success 1", 700, 260, 120), L("(a)", 250, 150, 40),
-                 L("[book text removed] something drawn above.", 200, 400, 800),
+                 L("FIGURE 2.4. Three sketches of a shape shown above.", 200, 400, 800),
                  L(BODY, 100, 470, 1000),
                  L("TABLE 6.2. Possibilities.", 100, 560, 400),
                  L("Door Chose", 150, 620, 200), L("1 2 goat", 450, 620, 200), L("Total 13 47", 150, 680, 300),
@@ -46,7 +46,7 @@ class CaptionedFigures(unittest.TestCase):
 
     def test_facing_page_of_a_facsimile_spread(self):
         left = {"width": 1200, "height": 1000,
-                "lines": [L(t, 450, 100 + 60 * i, 300) for i, t in enumerate("A TREATISE OF HUMAN NATURE BEING".split())]}
+                "lines": [L(t, 450, 100 + 60 * i, 300) for i, t in enumerate("A SHORT ESSAY ON GARDEN WALLS".split())]}
         right = {"width": 1200, "height": 1000,
                  "lines": [L("FIGURE 8.1. An old page.", 200, 700, 800), L(BODY, 100, 760, 1000)],
                  "figure_lines": [L("old type", 450, 100, 300)], "picture_page": True}

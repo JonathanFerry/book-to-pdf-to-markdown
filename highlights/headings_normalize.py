@@ -67,9 +67,12 @@ def _word(w, first, allcaps):
     return pre + "-".join(out) + post
 
 
-EXCEPTIONS = {
-    "[book text removed]",   # "On" belongs to the verb (spur on)
-}
+import json, os, sys  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "library"))
+import settings as _S  # noqa: E402
+_EXC = _S.HIGHLIGHTS_DATA / "heading_exceptions.json"
+# headings whose title case the rules get wrong (e.g. a particle that belongs to the verb: "Hand It On to Them"); private data
+EXCEPTIONS = json.load(open(_EXC, encoding="utf-8")) if _EXC.exists() else {}
 
 
 def title_case(s):

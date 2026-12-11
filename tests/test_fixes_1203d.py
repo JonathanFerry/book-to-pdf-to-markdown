@@ -54,22 +54,22 @@ class FitWordBoxes(unittest.TestCase):
 
 class PrintedAddresses(unittest.TestCase):
     def test_breaks_without_hyphen(self):
-        self.assertTrue(_address_goes_on("[book text removed]."))
-        self.assertTrue(_address_goes_on("[book text removed]/"))
-        self.assertTrue(_address_goes_on("http://researchnews.osu.edu/archive/weightshock.", "htm."))
-        self.assertFalse(_address_goes_on("[book text removed]."))
-        self.assertFalse(_address_goes_on("[book text removed].", "t=5m18s."))
-        self.assertFalse(_address_goes_on("www.pxmethod.com", "and"))
+        self.assertTrue(_address_goes_on("https://abc.", "org/2019/03/how-to-plan-a-garden-you-like."))
+        self.assertTrue(_address_goes_on("www.example-news.com/id/40213377/site/", "dailypost/"))
+        self.assertTrue(_address_goes_on("http://campusnews.abc.edu/archive/tidepools.", "htm."))
+        self.assertFalse(_address_goes_on("http://wordlist.com/latin/318.htm", "71."))
+        self.assertFalse(_address_goes_on("https://youtu.be/Xq7RtLmd2Pa?t=4m07s.", "t=4m07s."))
+        self.assertFalse(_address_goes_on("www.qzplanner.com", "and"))
 
     def test_url(self):
-        self.assertEqual(_printed_url("www.yogaclimber.com)."), "http://www.yogaclimber.com")
-        self.assertIsNone(_printed_url("www.fourhourblog.comor"))
-        self.assertIsNone(_printed_url("www.theguardian.com/us-news/mass-shootings-amer-"))
+        self.assertEqual(_printed_url("www.pondwalker.com)."), "http://www.pondwalker.com")
+        self.assertIsNone(_printed_url("www.tidyhomeblog.comor"))
+        self.assertIsNone(_printed_url("www.dailyharbor.com/us-news/town-meetings-amer-"))
 
     def test_linked_across_a_line_break(self):
         pdf = pikepdf.new()
         pdf.add_blank_page(page_size=(612, 792))
-        o = {"width": 612, "height": 792, "lines": [L("see the site (www.fourhour-", 100), L("blog.com/verge) for more", 140),
+        o = {"width": 612, "height": 792, "lines": [L("see the site (www.tidyhome-", 100), L("blog.com/notes) for more", 140),
                                                    L("Amazon.com sells it", 180)]}
         for ln in o["lines"]:
             x = 50
@@ -79,7 +79,7 @@ class PrintedAddresses(unittest.TestCase):
         n = link_printed_addresses(pdf, [{"ocr": o, "image": None}])
         self.assertEqual(n, 1)
         uris = {str(a.A.URI) for a in pdf.pages[0].obj.Annots}
-        self.assertEqual(uris, {"http://www.fourhourblog.com/verge"})
+        self.assertEqual(uris, {"http://www.tidyhomeblog.com/notes"})
         self.assertEqual(len(pdf.pages[0].obj.Annots), 2)
 
 
@@ -87,16 +87,16 @@ class ShortMisread(unittest.TestCase):
     def test_out_ot_it(self):
         body = [L("we went out of it and out of it again and out of the room", 0) for _ in range(3)]
         vocab = {"of": 9, "at": 9, "it": 9, "out": 9}
-        page = {"lines": [L("[book text removed]", 0)]}
+        page = {"lines": [L("please count me out ot it", 0)]}
         made = correct_confusions([page], vocab, lambda ws: {w for w in ws if w == "ot"},
                                   book_bigrams([{"lines": body}]))
-        self.assertEqual(page["lines"][0]["text"], "please leave me out of it")
+        self.assertEqual(page["lines"][0]["text"], "please count me out of it")
         self.assertEqual(made, [{"from": "ot", "to": "of"}])
 
     def test_capital_word_left(self):
-        page = {"lines": [L("It reincarnation does exist", 0)]}
+        page = {"lines": [L("It celebration does happen", 0)]}
         correct_confusions([page], {"if": 9}, lambda ws: set(), book_bigrams([page]))
-        self.assertEqual(page["lines"][0]["text"], "It reincarnation does exist")
+        self.assertEqual(page["lines"][0]["text"], "It celebration does happen")
 
 
 if __name__ == "__main__":

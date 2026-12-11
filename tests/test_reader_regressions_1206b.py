@@ -34,13 +34,13 @@ class NoteNumbers(unittest.TestCase):
         self.assertEqual(_rt_punctuated("peace.30", "peace."), "peace.30")
 
     def test_margin_note_number_not_doubled(self):
-        o = {"lines": [L("45", x=0, y=0, w=20), L("Wikiquote, Mel Brooks, last modified", x=40, y=0)]}
-        reconcile_lines(o, ["45Wikiquote, Mel Brooks, last modified"])
+        o = {"lines": [L("45", x=0, y=0, w=20), L("Wikiquote, Tom Harlow, last modified", x=40, y=0)]}
+        reconcile_lines(o, ["45Wikiquote, Tom Harlow, last modified"])
         self.assertEqual(o["lines"][1]["words"][0]["text"], "Wikiquote,")
 
     def test_note_number_without_margin_line_taken(self):
-        o = {"lines": [L("La Rochefoucauld 1982, 89.", y=0), L("Trivers 2011.", y=40)]}
-        reconcile_lines(o, ["3La Rochefoucauld 1982, 89. Trivers 2011."])
+        o = {"lines": [L("La Brevonne 1982, 89.", y=0), L("Hallam 2011.", y=40)]}
+        reconcile_lines(o, ["3La Brevonne 1982, 89. Hallam 2011."])
         self.assertEqual(o["lines"][0]["words"][0]["text"], "3La")
 
 
@@ -50,8 +50,8 @@ class NotTaken(unittest.TestCase):
 
     def test_no_blank_image_mark(self):
         self.assertEqual(_rt_punctuated("to", "to￼;"), "to")
-        o = {"lines": [L('little [book text removed]."', y=0)]}
-        reconcile_lines(o, ["[book text removed].”"])
+        o = {"lines": [L('little owns nothing to -; he is weary."', y=0)]}
+        reconcile_lines(o, ["little owns nothing to￼; he is weary.”"])
         self.assertNotIn("￼", " ".join(w["text"] for w in o["lines"][0]["words"]))
 
     def test_margin_label_keeps_ocr_order(self):

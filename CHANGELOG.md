@@ -549,7 +549,7 @@ Library scan: 10 lines in 7 books, each verified (*Book 29* p. 24, *Book 02* pp.
 #### Checked
 
 - **Link replay on all 85 linked books against main:** 318 changes in 21 books (52 new, 38 moved, 228 removed).
-  - About 170 of the removals are citation numbers in notes ("April 18, 2017" → p. 18, "[book text removed]" → p. 33), confirmed on the pages. The rest are index sub-entries in *Book 12*'s section index, one broken address and an alphabet strip.
+  - About 170 of the removals are citation numbers in notes ("April 18, 2017" → p. 18, "Journal of Examples, 33, 393-418" → p. 33), confirmed on the pages. The rest are index sub-entries in *Book 12*'s section index, one broken address and an alphabet strip.
   - New and moved links were checked against their page headings. Highlights: *Book 40* (13 chapters), *Book 41* (10 entries off the notes), *Book 23* (Part I → p. 19, Chapter 1 → p. 20), *Book 06*, *Book 54*, *Book 14* PART 5, *Book 52* Chapter Nine.
   - Unchanged on purpose: *Book 34*, *Book 04*, the "See also" cross-references in *Book 27* and *Book 58*, and note pairing in *Book 01*.
 - New tests: `tests/test_triage_1202.py` and `RereadDuplicates` in `tests/test_split_merged_dupes.py`. They fail on main. The full suite passes (247).
@@ -840,7 +840,7 @@ Found in the 12-03 exhaustive test of Book 05 (checked in Preview): double-click
 
 Found in the 12-03 rebuild: Book 01 p. 263 failed PDF verification (pdftotext text ≠ OCR).
 
-**Cause:** correct_from_reader_text inserts up to 3 words OCR "skipped". A table row is one line of the reader's text but separate cells to OCR, so the row's other cells went into the cell holding the last number. Example: "[book text removed]" in a 64 px box, which extracts as "Har is" and "Rub ermaid".
+**Cause:** correct_from_reader_text inserts up to 3 words OCR "skipped". A table row is one line of the reader's text but separate cells to OCR, so the row's other cells went into the cell holding the last number. Example: "Company A 5.67 10.54 0.69" in a 64 px box, which extracts as "Com is" and "Pan yA".
 
 **Scope:** 136 lines in 17 books (Book 16 23, Book 01 22, Book 06 19, Book 20 17, Book 52 12, Book 07 10, …).
 
@@ -894,7 +894,7 @@ Found in the 12-03 exhaustive test of Book 05: Jonathan's highlights were still 
 Found in the 12-03 exhaustive test of Book 05: 27 addresses printed in link blue were not clickable.
 
 **Fix (pdfbuild):**
-- A blue run that holds an address is split into one run per word, so "([book text removed])" becomes two links.
+- A blue run that holds an address is split into one run per word, so "(www.example.com, www.example.org)" becomes two links.
 - A chain can start after an opening bracket ("(www.rescuetime.-") or at a bare name's dot ("expowest.-").
 - `_trim_address` drops trailing punctuation and closing brackets an address doesn't open ("…com)", "…com."), but keeps "wiki/X_(film)".
 - `link_target` needs a real top-level domain: a common one, two letters, or a short name that isn't an English word.
@@ -1013,7 +1013,7 @@ Found in the 12-03 full rebuild: Book 17 and Book 12 failed PDF verification ("'
 
 *Merged 2026-12-03*
 
-Book 12 failed PDF verification on a correct link: "[book text removed]" opens p. 246, which prints "…American Academy of Sleep Medicine," mid-text.
+Book 12 failed PDF verification on a correct link: "The National Society of Garden Design" opens p. 246, which prints "…National Society of Garden Design," mid-text.
 
 **Fix:** in the audit's contents branch, a key of four words or more matches the target page's text once a leading the/a/an is removed. This changes the audit only; no links change.
 

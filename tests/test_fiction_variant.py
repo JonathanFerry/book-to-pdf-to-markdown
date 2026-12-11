@@ -69,8 +69,8 @@ class RomanChapterKeys(unittest.TestCase):
     def test_no_match_inside_a_longer_numeral(self):
         self.assertFalse(CS.key_contains("chapter ii", "chapter i"))
         self.assertFalse(CS.key_contains("chapter viii", "chapter v"))
-        self.assertTrue(CS.key_contains("chapter 3 the gap instinct", "chapter 3"))
-        self.assertTrue(CS.key_contains("[book text removed]", "introduction"))
+        self.assertTrue(CS.key_contains("chapter 3 the open window", "chapter 3"))
+        self.assertTrue(CS.key_contains("introduction why i keep a garden", "introduction"))
 
 
 if __name__ == "__main__":

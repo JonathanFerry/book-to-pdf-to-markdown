@@ -803,7 +803,7 @@ def link_target(text: str, url: str, page_index: int, page_lines: list, hubs: se
         # a contents entry with its subtitle where the chapter prints only the title ("Outsourcing Life:
         # Off-loading the Rest..." / "Outsourcing Life"): the title alone, two words or more
         k2 = _norm_words(t.split(":", 1)[0])
-        # (not a label many entries share: "Case Study: The Boy", "[book text removed]")
+        # (not a label many entries share: "Case Study: The Visitor", "Step 5: Plan the Week")
         if len(k2.split()) >= 2 and not re.search(r"\d", k2) and k2 not in ("case study", "case studies"):
             key = k2
             hits = _line_hits(key, page_lines, page_index, fuzzy=False)
@@ -991,8 +991,8 @@ def _joined_text(lines: list) -> tuple[str, list]:
 
 
 def note_key(lines: list, li: int, back_box, prev_lines: list | None = None) -> str | None:
-    """The phrase a note is keyed to ("[book text removed] ..." keys "the smarter you
-    are"): for a note whose back link follows it ("GO TO NOTE REFERENCE IN TEXT"), its first line, the line
+    """The phrase a note is keyed to ("The longer you wait: A. Sample ..." keys "the longer you
+    wait"): for a note whose back link follows it ("GO TO NOTE REFERENCE IN TEXT"), its first line, the line
     at the left margin above the back link (on the previous page when the note began there); for a note
     that opens with its back link ("[>] Columbia University study: ..."), the rest of that line."""
     if not lines:
@@ -1255,8 +1255,8 @@ def _chain_addresses(runs: list, ocr) -> None:
     opening = lambda t: t.lstrip("([{\u201c\u2018\"'")
     looks = lambda w: bool(bare_address(w)) or bool(_URL.match(opening(w).rstrip(".,;:)]}\u201d\u2019\"'"))) \
         or (opening(w).lower().startswith(("www.", "http")) and _ends_open(w))
-    # a run holding addresses among other words ("([book text removed])", "Hostels.com
-    # (www.hostels.com)"): each word is a run of its own, so each address can be one link
+    # a run holding addresses among other words ("(www.example.com, www.example.org)", "Example.net
+    # (www.example.net)"): each word is a run of its own, so each address can be one link
     for r in list(runs):
         if len(r["words"]) > 1 and len(r.get("wboxes", [])) == len(r["words"]) and any(looks(w) for w in r["words"]):
             while len(r["words"]) > 1:
@@ -1427,8 +1427,8 @@ def _numbered_page(p: dict) -> bool:
 
 def _index_hits(p: dict) -> tuple[int, int]:
     """(lines shaped "term, 23, 45-47", lines shaped "term, 5.1, 7.1") among a page's narrow lines. An
-    index entry is a short line; a note or citation ending in page numbers ("Psychological Bulletin, 140,
-    1205-1259.") runs the full width of the text."""
+    index entry is a short line; a note or citation ending in page numbers ("Journal of Examples, 12,
+    301-355.") runs the full width of the text."""
     o = p.get("ocr") or {}
     W = float(o.get("width") or 0) or 1e9
     pages_, sections = 0, 0
@@ -1536,7 +1536,7 @@ _LABEL = re.compile(r"^\s*(figure|worksheet|table|form|exhibit|box)s?\s+((?:\d{1
 def caption_pages(pages: list[dict]) -> dict:
     """(kind, number) -> (page index, line box) of a numbered item's caption: a line that is just
     "Worksheet 1.1", or "Table 2.1" followed by a capitalised title. A sentence that starts with the label
-    ("[book text removed] ...) is") is a reference, not a caption."""
+    ("Figure 1.1 is an example ...", "Worksheet 1.1 (Morning Plan ...) is") is a reference, not a caption."""
     out, mid = {}, {}
     for i, p in enumerate(pages):
         ocr = p.get("ocr") or {}
@@ -1554,7 +1554,7 @@ def caption_pages(pages: list[dict]) -> dict:
             if (not rest or titled or shouty) and key not in out:
                 out[key] = (i, list(line["box"]))
             elif re.match(r"\s*[A-Z][a-z]* [a-z]", rest):
-                # a caption in sentence case ("[book text removed] ..."): used when no
+                # a caption in sentence case ("Figure 7.2 A map of the garden ..."): used when no
                 # title-case caption has the number
                 mid.setdefault(key, (i, list(line["box"])))
     for (kind, num), hit in mid.items():
@@ -1751,7 +1751,7 @@ def link_printed_addresses(pdf, pages: list[dict]) -> int:
                         addr = head.group(0)[:-1] + addr
                         pt = pw_.get("text") or ""
                         pieces.insert(0, sub_box(pw_, head.start(), len(pt)))
-                # the address goes on in the next word on the line ("...[book text removed]")
+                # the address goes on in the next word on the line ("...item_id" "=1234&folder_id=5678")
                 k = wi
                 while k + 1 < len(ws) and m.end() == len(t) and ws[k + 1].get("box") and (
                         re.match(r"^[=&?#/]", ws[k + 1].get("text") or "") or
@@ -1799,7 +1799,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         return None
     page_lines = []
     body_lines = []     # the page's own text lines only (no words read off a picture)
-    page_tops = []      # the top of each page read as one run ("[book text removed] ...")
+    page_tops = []      # the top of each page read as one run ("2 from harbours to hilltops the story ...")
     heads_top = []      # each page's first three lines, normalised: where a heading that opens the page sits
     top_spans = []      # per page: (prefix cut from page_tops, [(start, end, full-width)] of its lines)
     geo = []
@@ -1957,12 +1957,12 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
 
         def display(j, m, skip=0):
             # the heading's lines are display lines, not the full-width first line of a paragraph that
-            # happens to start with the title ("[book text removed] ...")
+            # happens to start with the title ("1. LEAVE THE HARBOUR. We'll look at ...")
             cut, spans = top_spans[j]
             cut += skip
             end = cut + len(m)
-            # rejected when the title starts and ends inside one such line ("1. TRANSCEND THE
-            # [book text removed] ..."); a subtitle under a display heading,
+            # rejected when the title starts and ends inside one such line ("1. LEAVE THE
+            # HARBOUR. We'll look at the long road ..."); a subtitle under a display heading,
             # cut short by the contents entry's wrap, is fine
             return not any(w and s0 <= cut + 1 and end < e0 - 8 for s0, e0, w in spans)
         if bare == key:
@@ -2199,7 +2199,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 # ..."; "Epigraph"): a contents entry opens the chapter, never its notes
                 hits = [j for j in hits if j not in notes_zone]
             # a page that opens with the heading beats one that names it further down (an introduction's
-            # overview "[book text removed]: ..." mid-page, a diagram's label "FEARS/WORRIES")
+            # overview "Part I. Life by the Harbour: ..." mid-page, a diagram's label "FEARS/WORRIES")
             split = set(_split_hits(key, pending[k][0]))
             at_top = [j for j in hits if j in split or key in heads_top[j] or any(_close(key, h) for h in heads_top[j])]
             if at_top and main:
@@ -2285,8 +2285,8 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             if not tk or not pending[q][3] or ky - (qy + qh) > 0.5 * qh:
                 continue
             if tk[0] in "\"\u201c\u2018'":
-                # a chapter's epigraph listed under its title ("[book text removed]
-                # that hath shall be given ..."): the chapter, not a later page that quotes it again
+                # a chapter's epigraph listed under its title ("The Long Road" / "Every road begins
+                # at a door ..."): the chapter, not a later page that quotes it again
                 pending[k][3] = pending[q][3]
                 continue
             # the line above ran out to the margin and this one is indented under its title (or starts in
@@ -2385,8 +2385,8 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         line = next((l for l in top if _norm_words(l.get("text", "")) == key or _close(key, _norm_words(l.get("text", "")))), None)
         if line is None:
             # an opener that sets the number and the title on lines of their own, or breaks the title
-            # ("[book text removed]" for the entry "Rules That
-            # [book text removed] first line that begins the entry's title
+            # ("2" / "Maps That Change the Map" / "EVERY ROAD IS LONGER" for the entry "Maps That
+            # Change the Map: Every Road Is Longer"): the first line that begins the entry's title
             title = re.sub(r"^(?:(?:chapter|part)\s+\w+|\d{1,3})\s+", "", key)
             head = " ".join(title.split()[:4])
             line = next((l for l in top if len(_norm_words(l.get("text", "")).split()) >= 2 and (

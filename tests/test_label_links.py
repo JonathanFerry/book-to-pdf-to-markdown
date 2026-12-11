@@ -10,11 +10,11 @@ def page(*lines):
 class CaptionPages(unittest.TestCase):
     def test_captions_not_sentences(self):
         pages = [
-            page(("[book text removed] Goal) is", 200, 100),
+            page(("Worksheet 1.1 (Weekly Plan for Tidying My Garden) is", 200, 100),
                  ("Worksheet 1.1", 136, 1400)),
-            page(("[book text removed]", 200, 100)),
-            page(("[book text removed]", 187, 300)),
-            page(("[book text removed].", 260, 900),
+            page(("Figure 1.1 is an example of how the chart could be laid out", 200, 100)),
+            page(("Table 2.1 Typical Signs of Spring in Gardens", 187, 300)),
+            page(("FIGURE 3.2. Harold Pemberton's coin toss example.", 260, 900),
                  ("Figure 4.2.", 137, 100)),
         ]
         caps = caption_pages(pages)

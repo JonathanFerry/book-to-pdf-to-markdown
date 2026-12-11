@@ -13,15 +13,15 @@ def L(text, x, y, w, h=30):
 
 class ShortTableLines(unittest.TestCase):
     def test_wrapped_last_line_of_a_cell(self):
-        a = L("at building paper-based consumer prod-", 100, 100, 450)
+        a = L("at making cotton-based household prod-", 100, 100, 450)
         b = L("ucts.", 100, 128, 60)
-        reader = ["[book text removed] paper-based consumer products. Notes: ..."]
+        reader = ["Harlow Mills: Could become the finest in the region at making cotton-based household products. Notes: ..."]
         self.assertIn(id(b), ocrfix.reader_text_lines([a, b], reader))
         self.assertNotIn(id(b), ocrfix.reader_text_lines([a, b], reader, short=False))
 
     def test_cells_of_a_table(self):
-        rows = [("[book text removed]"),
-                ("[book text removed]")]
+        rows = [("No.", "Player", "Birth Date", "Position"), ("1", "Tomas Verlik", "Feb. 2, 1989", "MF"),
+                ("2", "Pavel Ostrak", "Feb. 4, 1988", "GK"), ("3", "Jan Morek", "Feb. 6, 1988", "MF")]
         lines = [L(t, 100 + 250 * c, 100 + 40 * r, 120) for r, row in enumerate(rows) for c, t in enumerate(row)]
         reader = [" ".join(" ".join(r) for r in rows)]
         keep = ocrfix.reader_text_lines(lines, reader)
@@ -30,9 +30,9 @@ class ShortTableLines(unittest.TestCase):
 
     def test_chart_labels_are_not_a_table(self):
         # a bar chart's labels line up like a table, but the reader's text has none of them
-        rows = [("Sweden", "21%"), ("Norway", "18%"), ("Canada", "15%"), ("UK", "15%")]
+        rows = [("Denmark", "22%"), ("Finland", "19%"), ("Ireland", "14%"), ("UK", "14%")]
         lines = [L(t, 100 + 300 * c, 100 + 40 * r, 100) for r, row in enumerate(rows) for c, t in enumerate(row)]
-        reader = ["In Canada 15 percent of people answered correctly, and in the UK too."]
+        reader = ["In Ireland 14 percent of people answered correctly, and in the UK too."]
         keep = ocrfix.reader_text_lines(lines, reader)
         self.assertFalse(any(id(l) in keep for l in lines))
 

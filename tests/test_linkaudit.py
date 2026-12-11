@@ -12,13 +12,13 @@ def page(*lines):
 class Audit(unittest.TestCase):
     def setUp(self):
         self.pages = [page("Book 08", "A. Author"),
-                      page("Contents", "Prologue", "14 April 1905", "Interlude", "16 April 1905", "Epilogue"),
-                      page("PROLOGUE", "In some distant arcade"), page("[book text removed]"),
-                      page("INTERLUDE", "Book 08 and Smith"), page("[book text removed]"),
-                      page("EPILOGUE", "The clock tower"), page("CHAPTER 5", "Love is patient")]
+                      page("Contents", "Prologue", "14 March 1911", "Interlude", "16 March 1911", "Epilogue"),
+                      page("PROLOGUE", "In a quiet courtyard"), page("14 MARCH 1911", "Suppose rain is a song"),
+                      page("INTERLUDE", "Book 08 and Smith"), page("16 MARCH 1911", "In this world"),
+                      page("EPILOGUE", "The bell garden"), page("CHAPTER 5", "Rest is useful")]
 
     def contents(self, **wrong):
-        tg = {"Prologue": 3, "14 April 1905": 4, "Interlude": 5, "16 April 1905": 6, "Epilogue": 7, **wrong}
+        tg = {"Prologue": 3, "14 March 1911": 4, "Interlude": 5, "16 March 1911": 6, "Epilogue": 7, **wrong}
         return [{"page": 2, "text": t, "target": p} for t, p in tg.items()]
 
     def test_right_contents_pass(self):
@@ -30,7 +30,7 @@ class Audit(unittest.TestCase):
         self.assertIn("'Interlude' opens p. 6", r["problems"][0])
 
     def test_back_links_and_chapters(self):
-        placed = self.contents() + [{"page": 4, "text": "14 APRIL 1905", "target": 2},
+        placed = self.contents() + [{"page": 4, "text": "14 MARCH 1911", "target": 2},
                                     {"page": 3, "text": "5", "meaning": "chapter 5", "target": 8},
                                     {"page": 3, "text": "chapter eight", "target": 8}]
         probs = audit(placed, self.pages)["problems"]
@@ -38,7 +38,7 @@ class Audit(unittest.TestCase):
         self.assertIn("doesn't start chapter 8", probs[0])
 
     def test_incomplete_address(self):
-        r = audit([{"page": 1, "text": "www.10ofthose.-", "target": "http://www.10ofthose.-"}], self.pages)
+        r = audit([{"page": 1, "text": "www.6ofthese.-", "target": "http://www.6ofthese.-"}], self.pages)
         self.assertIn("incomplete address", r["problems"][0])
 
     def test_index_number_must_open_its_printed_page(self):
@@ -85,22 +85,22 @@ class SplitAddresses(unittest.TestCase):
 
     def test_address_over_three_lines_is_one_link(self):
         out, _ = self.runs([
-            (100, [(20, "Business", False), (130, "Insider,", False), (500, "www.busi-", True)]),
-            (140, [(20, "nessinsider.com/a-while-microsofts-", True)]),
-            (180, [(20, "zune-had-1.", True), (200, "Next", False), (270, "note", False)]),
+            (100, [(20, "Industry", False), (130, "Report,", False), (500, "www.indus-", True)]),
+            (140, [(20, "trynews.com/a-while-gizmocos-", True)]),
+            (180, [(20, "pad-had-1.", True), (200, "Next", False), (270, "note", False)]),
         ])
-        whole = "www.businessinsider.com/a-while-microsofts-zune-had-1"   # (the sentence's stop is not the address's)
+        whole = "www.industrynews.com/a-while-gizmocos-pad-had-1"   # (the sentence's stop is not the address's)
         self.assertEqual([r["text"] for r in out], [whole] * 3)
         self.assertFalse(any(r.get("incomplete") for r in out))
 
     def test_note_number_on_the_row_is_not_part_of_the_address(self):
         out, _ = self.runs([
             (100, [(20, "47", True), (60, "Wikiquote,", False), (500, "https://en.wik-", True)]),
-            (140, [(60, "iquote.org/wiki/Comedy.", True)]),
+            (140, [(60, "iquote.org/wiki/Gardening.", True)]),
         ])
         texts = {r["shown"]: r["text"] for r in out}
-        self.assertEqual(texts["https://en.wik-"], "[book text removed]")
-        self.assertEqual(texts["iquote.org/wiki/Comedy."], "[book text removed]")
+        self.assertEqual(texts["https://en.wik-"], "https://en.wikiquote.org/wiki/Gardening")
+        self.assertEqual(texts["iquote.org/wiki/Gardening."], "https://en.wikiquote.org/wiki/Gardening")
 
     def test_continuation_drawn_black_is_read_from_the_text(self):
         out, _ = self.runs([
@@ -133,7 +133,7 @@ class SplitAddresses(unittest.TestCase):
         self.assertEqual(join_address("www.the-", "atlantic.com", words), "www.theatlantic.com")
         self.assertEqual(join_address("x.org/fow_tran-", "script.html", words), "x.org/fow_transcript.html")
         self.assertEqual(join_address("x.org/arts-pro-", "gram.", words), "x.org/arts-program.")
-        self.assertEqual(join_address("x.com/while-microsofts-", "zune", words), "x.com/while-microsofts-zune")
+        self.assertEqual(join_address("x.com/while-gizmocos-", "pad", words), "x.com/while-gizmocos-pad")
         self.assertEqual(join_address("x.com/staying-true-", "to-values", words), "x.com/staying-true-to-values")
         self.assertEqual(join_address("x.org/sleep-", "polls-data", words), "x.org/sleep-polls-data")
         self.assertEqual(join_address("x.org/a/", "b.html", words), "x.org/a/b.html")
@@ -144,14 +144,14 @@ class SplitAddressNeighbours(unittest.TestCase):
 
     def test_second_address_on_the_continuation_line_is_its_own_link(self):
         out, _ = self.runs([
-            (100, [(20, "see", False), (500, "www.imd.org/whybigcom-", True)]),
-            (140, [(20, "panies;", True), (120, "https://www.mck-", True)]),
-            (180, [(20, "insey.com/x.", True)]),
+            (100, [(20, "see", False), (500, "www.ivx.org/whysmallcom-", True)]),
+            (140, [(20, "panies;", True), (120, "https://www.bram-", True)]),
+            (180, [(20, "wellco.com/x.", True)]),
         ])
         by = {r["shown"]: r["text"] for r in out}
-        self.assertEqual(by["panies;"], "www.imd.org/whybigcompanies")
-        self.assertEqual(by["https://www.mck-"], "https://www.mckinsey.com/x")
-        self.assertEqual(by["insey.com/x."], "https://www.mckinsey.com/x")
+        self.assertEqual(by["panies;"], "www.ivx.org/whysmallcompanies")
+        self.assertEqual(by["https://www.bram-"], "https://www.bramwellco.com/x")
+        self.assertEqual(by["wellco.com/x."], "https://www.bramwellco.com/x")
 
 
 class HyphenPlurals(unittest.TestCase):

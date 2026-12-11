@@ -15,26 +15,26 @@ def page(*lines):
 class ContentsHeadings(unittest.TestCase):
     def setUp(self):
         self.pages = [page("Cover"),
-                      page("Contents", "Dedication", "Chapter 1: Alpha", "PART 2: DISCOVER WHY",
-                           "Chapter 2: Beta", "The Margin Manifesto: Eleven Tenets for Reaching Profitability Fast"),
-                      page("For [book text removed] read."),
+                      page("Contents", "Dedication", "Chapter 1: Alpha", "PART 2: FIND THE PATH",
+                           "Chapter 2: Beta", "The Garden Charter: Eleven Rules for Reaching Sustainability Fast"),
+                      page("For my brother,", "who taught me to swim."),
                       page("CHAPTER 1", "Alpha", "body text here"),
-                      page("PART 2", "DISCOVER WHY"),
+                      page("PART 2", "FIND THE PATH"),
                       page("CHAPTER 2", "Beta", "body"),
-                      page("lots of body text", "THE MARGIN MANIFESTO", "Eleven Tenets for Reaching Profitabil-",
+                      page("lots of body text", "THE GARDEN CHARTER", "Eleven Rules for Reaching Sustainabil-",
                            "ity Fast"),
                       page("Something else entirely", "body")]
 
     def placed(self, **wrong):
-        tg = {"Dedication": 3, "Chapter 1: Alpha": 4, "PART 2: DISCOVER WHY": 5, "Chapter 2: Beta": 6,
-              "The Margin Manifesto: Eleven Tenets for Reaching Profitability Fast": 7, **wrong}
+        tg = {"Dedication": 3, "Chapter 1: Alpha": 4, "PART 2: FIND THE PATH": 5, "Chapter 2: Beta": 6,
+              "The Garden Charter: Eleven Rules for Reaching Sustainability Fast": 7, **wrong}
         return [{"page": 2, "text": t, "target": p} for t, p in tg.items()]
 
     def test_split_and_wrapped_headings_and_a_dedication_pass(self):
         self.assertEqual(audit(self.placed(), self.pages)["problems"], [])
 
     def test_wrong_targets_still_flagged(self):
-        probs = audit(self.placed(**{"PART 2: DISCOVER WHY": 8, "Dedication": 8}), self.pages)["problems"]
+        probs = audit(self.placed(**{"PART 2: FIND THE PATH": 8, "Dedication": 8}), self.pages)["problems"]
         self.assertEqual(len(probs), 2)
 
 
@@ -70,7 +70,7 @@ class BrokenOffAddress(unittest.TestCase):
     def test_address_the_book_prints_broken_off_stays_text(self):
         import pikepdf
         from bookcap import pdfbuild
-        t1, t2 = "http://www.example.org/press/announce-publication-autism-.", "http://www.example.org/whole/page.html"
+        t1, t2 = "http://www.example.org/press/announce-publication-survey-.", "http://www.example.org/whole/page.html"
         o = {"width": 850, "height": 1100, "lines": [{"text": t1, "box": [100, 100, 600, 30]},
                                                      {"text": t2, "box": [100, 140, 600, 30]}]}
         pages = [{"image": "/nonexistent.png", "dpi": 100, "ocr": o,

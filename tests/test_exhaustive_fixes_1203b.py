@@ -17,10 +17,10 @@ def L(t):
 
 class CompoundAtBreak(unittest.TestCase):
     def test_hyphen_stays_with_first_half(self):
-        o = {"lines": [L("dissected with an intense all-"), L("[book text removed]")]}
-        correct_from_reader_text(o, ["[book text removed]"])
+        o = {"lines": [L("finished during one long all-"), L("nighter and plenty of coffee to spare")]}
+        correct_from_reader_text(o, ["finished during one long all-nighter and plenty of coffee to spare"])
         self.assertEqual([l["text"] for l in o["lines"]],
-                         ["[book text removed]"])
+                         ["finished during one long all-", "nighter and plenty of coffee to spare"])
 
     def test_misread_across_break_still_fixed(self):
         o = {"lines": [L("we made a self-"), L("descrihed value investor here")]}

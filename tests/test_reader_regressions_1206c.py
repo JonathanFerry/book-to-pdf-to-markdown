@@ -25,16 +25,16 @@ def L(t, x=0, y=0, w=1200, h=30):
 class EllipsisBeforeI(unittest.TestCase):
     def test_reader_ellipsis_and_i_taken(self):
         o = {"lines": [L("hard enough ... I", y=0),
-                       L("[book text removed] ...1 should", y=40),
-                       L("[book text removed]", y=80)]}
-        reconcile_lines(o, ["[book text removed] "
-                            "[book text removed]"])
+                       L("should water the garden every week or I'm not being a good neighbor/friend ...1 should", y=40),
+                       L("sweep the porch the way my uncle does", y=80)]}
+        reconcile_lines(o, ["hard enough . . . I should water the garden every week or I’m not being a good "
+                            "neighbor/friend . . . I should sweep the porch the way my uncle does"])
         self.assertNotIn("...1", o["lines"][1]["text"])
         self.assertIn("I should", o["lines"][1]["text"])
 
     def test_table_numbers_out_of_step_still_kept(self):
-        o = {"lines": [L("28 80.4 Germany", y=0), L("29 Moses Taylor 79.3", y=40)]}
-        reconcile_lines(o, ["29 80.4 Germany 30 Moses Taylor 79.3"])
+        o = {"lines": [L("28 80.4 Germany", y=0), L("29 Ezra Holden 79.3", y=40)]}
+        reconcile_lines(o, ["29 80.4 Germany 30 Ezra Holden 79.3"])
         self.assertEqual(o["lines"][0]["words"][0]["text"], "28")
 
 
@@ -53,8 +53,8 @@ class ShortSecondLineOfAFootnote(unittest.TestCase):
     def test_split(self):
         def fake(band, td, tag):
             h, w = band.shape
-            return [("[book text removed] title" if tag.endswith("t") else
-                     "later, he chaired the board of trustees", [0, 1, w, h - 2], [])]
+            return [("Tom had coached the club to its first trophy" if tag.endswith("t") else
+                     "later, he joined the town planning council", [0, 1, w, h - 2], [])]
         o = {"width": 1000, "height": 1000,
              "lines": [{"text": "By later, healed the bary etrue dile, in dile", "box": [100, 410, 800, 60]}]}
         with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", fake):

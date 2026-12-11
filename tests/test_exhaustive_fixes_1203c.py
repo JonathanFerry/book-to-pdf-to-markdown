@@ -1,8 +1,8 @@
 """12-03 second exhaustive pass on Book 05: reconcile_lines still gave a compound broken at its own
 hyphen a second one ("second-lowest-" / "-paid", 2,747 lines library-wide); a web address broken after a
-slash was set whole on its first line and the next line repeated its end ("…/site/newsweek/" /
-"newsweek/"), which also left "inactivel," beside it; and words on pages with no reader text kept OCR's
-misread letters ("taced", "reincarnotion")."""
+slash was set whole on its first line and the next line repeated its end ("…/site/dailypost/" /
+"dailypost/"), which also left "inactivel," beside it; and words on pages with no reader text kept OCR's
+misread letters ("taced", "celebrotion")."""
 
 import unittest
 
@@ -15,9 +15,9 @@ def L(t):
 
 class CompoundAtBreakReconcile(unittest.TestCase):
     def test_no_second_hyphen(self):
-        o = {"lines": [L("[book text removed]-"),
-                       L("[book text removed]")]}
-        reconcile_lines(o, ["[book text removed]"])
+        o = {"lines": [L("We learn later that I'm the second-lowest-"),
+                       L("paid worker in the office apart from the night porter")]}
+        reconcile_lines(o, ["We learn later that I’m the second-lowest-paid worker in the office apart from the night porter"])
         self.assertEqual(o["lines"][1]["text"].split()[0], "paid")
         self.assertEqual(o["lines"][1]["words"][0]["text"], "paid")
 
@@ -28,30 +28,30 @@ class CompoundAtBreakReconcile(unittest.TestCase):
 
 
 class AddressAfterSlash(unittest.TestCase):
-    TEXT = ["[book text removed] "
-            "[book text removed]"]
+    TEXT = ["1. Read this notice www.example-news.com/id/40213377/site/dailypost/ [inactive], find the "
+            "phone/e-mail/website details for Dana Whitlow and Ross"]
 
     def test_address_split_as_printed(self):
-        o = {"lines": [L("[book text removed]/"),
-                       L("newsweek/ inactivel, [book text removed]"),
-                       L("Milligan and Marc")]}
+        o = {"lines": [L("1. Read this notice www.example-news.com/id/40213377/site/"),
+                       L("dailypost/ inactivel, find the phone/e-mail/website details for Dana"),
+                       L("Whitlow and Ross")]}
         reconcile_lines(o, self.TEXT)
-        self.assertEqual(o["lines"][0]["words"][-1]["text"], "[book text removed]/")
-        self.assertEqual([w["text"] for w in o["lines"][1]["words"][:2]], ["newsweek/", "[inactive],"])
+        self.assertEqual(o["lines"][0]["words"][-1]["text"], "www.example-news.com/id/40213377/site/")
+        self.assertEqual([w["text"] for w in o["lines"][1]["words"][:2]], ["dailypost/", "[inactive],"])
 
 
 class Confusions(unittest.TestCase):
-    known = {"faced", "reincarnation", "servitude", "bound", "life", "does", "exist", "please", "leave"}
+    known = {"faced", "celebration", "lumber", "stacked", "shed", "does", "happen", "please", "count"}
 
     def unknown(self, words):
         return {w for w in words if w.lower() not in self.known}
 
     def test_rounded_type_misreads(self):
-        o = {"lines": [L("taced [book text removed]"),
-                       L("If reincarnotion [book text removed]")]}
+        o = {"lines": [L("taced lumber we stacked up by the old shed"),
+                       L("If celebrotion does happen, please count me in")]}
         made = correct_confusions([o], {"faced": 3}, self.unknown)
         self.assertEqual(o["lines"][0]["words"][0]["text"], "faced")
-        self.assertEqual(o["lines"][1]["text"].split()[1], "reincarnation")
+        self.assertEqual(o["lines"][1]["text"].split()[1], "celebration")
         self.assertEqual(len(made), 2)
 
     def test_two_fits_left(self):
