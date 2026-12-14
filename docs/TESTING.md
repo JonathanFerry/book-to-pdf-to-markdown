@@ -1,8 +1,8 @@
 # Testing: what is proven and what stays heuristic
 
-Run: `.venv/bin/python -m unittest discover -s tests -t .` (59 tests, about one minute on an M-series
-Mac; the OCR/PDF tests need macOS Vision and PDFKit; CI on Linux runs the leak guard and the
-platform-independent tests). Every fixture (page images, PDFs, photos) is generated at run time.
+Run: `.venv/bin/python -m unittest discover -s tests -t .` (648 tests, about two and a half minutes on an
+M-series Mac; the OCR/PDF tests need macOS Vision and PDFKit). CI runs every test on a macOS runner,
+and the leak guard plus the platform-independent tests on Linux. Every fixture (page images, PDFs, photos) is generated at run time.
 
 ## The capture engine against a fault-injecting simulator
 

@@ -39,8 +39,8 @@ Nobody kept a ledger that winter. ‚ü¶issue: ocr-uncertain: PDF 42, line reads ‚Ä
   compares them before any change that could alter a book's text is merged.
 - **Nothing is lost.** Every step is resumable; a crash or a closed laptop lid loses nothing, and
   captures are quarantined, never deleted.
-- **648 automated tests.** CI runs the leak guard and the core suites on every change; the
-  macOS-only tests (Vision OCR, PDFKit) run locally.
+- **648 automated tests**, all run by CI on macOS on every change (Vision OCR and PDFKit included),
+  plus the leak guard and core suites on Linux.
 
 ## Install (macOS)
 
