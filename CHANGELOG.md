@@ -1,9 +1,28 @@
 # Changelog
 
-The pull requests behind this repository, oldest first. They come from the original private development
-repository, where every change was reviewed and merged as a pull request; the commit history here keeps
+Releases first, newest at the top. Below them, the pull requests behind this repository, oldest first.
+They come from the original private development repository, where every change was reviewed and merged as a pull request; the commit history here keeps
 one "Merge pull request #N" commit per entry. Book titles and authors are replaced with neutral labels
 ("Book 01", "A. Author"), as in the commit history. Dates are UTC.
+
+## v1.0.0 — 2026-12-14
+
+First versioned public release. Changes since #133:
+
+- **Drive comparison** (`library/changed.py --remote`): files missing from the Drive for desktop copy
+  are now reported as NEW, and each line says what it was compared against, so a lagging mount can't
+  lead to a duplicate upload.
+- **Reviewed build warnings:** `[structure_ok]` in `library.toml` lists structure warnings that were
+  checked and are fine, with the reason. The build reports them as accepted, and warns when an entry
+  no longer matches anything. Used for three warnings on two books.
+- **Licence:** Apache-2.0 with a NOTICE file (keep it when you redistribute) and `CITATION.cff`. The
+  upstream MIT licence stays in `LICENSE-UPSTREAM-MIT` for the code carried over.
+- **For outside readers:** README rewritten (sample output, limits, forking and credit); docs no
+  longer refer to one person's paths or decisions; `CLAUDE.md` holds only general project rules.
+- **Housekeeping:** `.gitignore` covers editor and tool caches and Claude Code's personal files;
+  version set to 1.0.0.
+
+The entries below are the pull requests from the original private repository, oldest first.
 
 ## #1 — Harden production acceptance, remote upload verification, and summary compression
 
