@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+message: "If you use or build on this software, please cite it as below."
+title: "book-to-pdf-to-markdown"
+abstract: >-
+  Turns authorized book sources (PDF, DRM-free EPUB, photos of a print book, or an
+  Apple Books title you may capture) into validated, searchable PDFs, then page-cited
+  Markdown text. Specified and QA'd by Jonathan Ferry; built with Claude Code.
+type: software
+authors:
+  - family-names: Ferry
+    given-names: Jonathan
+repository-code: "https://github.com/JonathanFerry/book-to-pdf-to-markdown"
+license: Apache-2.0
+keywords:
+  - ocr
+  - pdf
+  - markdown
+  - apple-vision
+  - macos
+references:
+  - type: software
+    title: "book-capture"
+    authors:
+      - family-names: Hara
+        given-names: Yoichiro
+    repository-code: "https://github.com/masterleopold/book-capture"
+    license: MIT

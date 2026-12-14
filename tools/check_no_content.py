@@ -71,7 +71,7 @@ REPO = Path(__file__).resolve().parent.parent
 GUARD_DIR = Path(os.environ.get("BOOKCAP_HOME", str(REPO.parent / "workspace"))) / "leakguard"
 # Code folders are never fingerprinted as "book text" (they sit inside book-notes).
 NOT_BOOK_TEXT = [REPO, REPO.parent / "upstream-book-capture"]
-ALLOW_TEXT_FILES = {"LICENSE", "NOTICE.md"}
+ALLOW_TEXT_FILES = {"LICENSE", "LICENSE-UPSTREAM-MIT", "NOTICE"}
 
 
 def words(text: str) -> list[str]:

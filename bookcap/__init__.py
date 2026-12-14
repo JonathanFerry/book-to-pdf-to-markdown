@@ -1,6 +1,6 @@
 """personal-book-capture: reliable, resumable book acquisition and searchable-PDF reconstruction.
 
-Derived from masterleopold/book-capture (MIT). See NOTICE.md for attribution.
+Apache-2.0 (LICENSE). Derived from masterleopold/book-capture (MIT; LICENSE-UPSTREAM-MIT). See NOTICE.
 """
 
 __version__ = "0.1.0"

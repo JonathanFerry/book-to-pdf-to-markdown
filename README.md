@@ -18,8 +18,12 @@ Built for a personal library of about 80 books. Specified and QA'd by Jonathan F
 written with [Claude Code](https://claude.com/claude-code), with every change reviewed and approved
 before merging.
 
-Derived from [masterleopold/book-capture](https://github.com/masterleopold/book-capture) (MIT),
-commit `ab057b8`. See [NOTICE.md](NOTICE.md) and [docs/upstream-audit.md](docs/upstream-audit.md).
+Licensed under the [Apache License 2.0](LICENSE): use, fork and build on it freely; redistributions
+must keep the [NOTICE](NOTICE) file. To cite it, use GitHub's "Cite this repository" button
+([CITATION.cff](CITATION.cff)). Derived from
+[masterleopold/book-capture](https://github.com/masterleopold/book-capture) (MIT, commit `ab057b8`;
+its licence is kept in [LICENSE-UPSTREAM-MIT](LICENSE-UPSTREAM-MIT)). See
+[docs/upstream-audit.md](docs/upstream-audit.md) for what changed.
 
 ## What it does
 
