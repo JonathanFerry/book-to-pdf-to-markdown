@@ -5,8 +5,7 @@ invisible text layer (PDF text render mode 3) built from the OCR words. Text
 uses a generated glyphless TrueType font through a Type0/Identity-H font with
 a ToUnicode CMap, so any BMP character round-trips through copy/paste and
 search, and spaces between words are real space characters (Quartz drops
-space glyphs from invisible text, which made extractors merge words; see
-docs/searchable-pdf.md). Each word is stretched (Tz) to its OCR box so
+space glyphs from invisible text, which made extractors merge words). Each word is stretched (Tz) to its OCR box so
 selections highlight the visible word.
 
 The same text-layer writer repairs an existing PDF: `overlay_text_layer` adds
