@@ -1,5 +1,10 @@
 # book-to-pdf-to-markdown
 
+[![checks](https://github.com/JonathanFerry/book-to-pdf-to-markdown/actions/workflows/checks.yml/badge.svg)](https://github.com/JonathanFerry/book-to-pdf-to-markdown/actions/workflows/checks.yml)
+[![release](https://img.shields.io/github/v/release/JonathanFerry/book-to-pdf-to-markdown)](https://github.com/JonathanFerry/book-to-pdf-to-markdown/releases/latest)
+[![license](https://img.shields.io/github/license/JonathanFerry/book-to-pdf-to-markdown)](LICENSE)
+![macOS](https://img.shields.io/badge/platform-macOS-lightgrey)
+
 Turn a book you're allowed to use into a **searchable PDF** and **Markdown text where every passage
 carries its page number**, so any quote can be traced back to the page it came from.
 
