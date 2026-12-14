@@ -232,6 +232,14 @@ def structure_checks(bid, divs, pages):
         out.append(f"{bid}: no back matter after p. {body[-1]['pdf_page']}")
     return out
 
+def split_accepted(checks, ok):
+    """Split CHECK lines into (still shown, accepted) by exact match against library.toml [structure_ok],
+    plus the accepted entries that no longer fire (stale: the book changed, so re-check and remove them)."""
+    shown = [c for c in checks if c not in ok]
+    accepted = [c for c in checks if c in ok]
+    stale = sorted(set(ok) - set(checks))
+    return shown, accepted, stale
+
 def is_dropped(d):
     """The book's own index, and samples of other books the publisher appended (not this book's text)."""
     return is_index(d) or re.match(r"(excerpt|bonus sample)\b", d["title"].strip().lower()) is not None
@@ -352,7 +360,10 @@ def main():
     print(f"\n{len(manifest)} books, {sum(len(b['files']) for b in manifest)} Text files, "
           f"{sum(b['highlights'] for b in manifest)} highlights", file=sys.stderr)
     for p in problems: print("PROBLEM", p, file=sys.stderr)
-    for c in checks: print("CHECK", c, file=sys.stderr)
+    shown, accepted, stale = split_accepted(checks, S.STRUCTURE_OK)
+    for c in shown: print("CHECK", c, file=sys.stderr)
+    if accepted: print(f"CHECK {len(accepted)} accepted (library.toml [structure_ok])", file=sys.stderr)
+    for c in stale: print("STALE structure_ok entry (no longer raised; re-check, then remove):", c, file=sys.stderr)
     for u in unused: print("NOTE WITHOUT BOOK", u, file=sys.stderr)
 
 if __name__ == "__main__":

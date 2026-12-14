@@ -30,6 +30,7 @@ outside_extractor = []                          # notes you made by hand (not by
 [exclude]       # bookcap record -> why it is left out of the library
 [sheet_title]   # bookcap record -> its reading-list title, where the Apple Books title differs
 [gdoc_book]     # optional: one book whose notes were typed into a Google Doc (title, author, doc_words)
+[structure_ok]  # exact CHECK line from build_library.py -> why it was checked and is fine (stops it repeating)
 ```
 
 `library/settings.py` reads this file; every script imports it.
