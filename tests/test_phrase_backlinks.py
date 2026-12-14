@@ -3,7 +3,7 @@ link back to where that phrase is printed; ~2,000 such links were dead. Placed i
 
 import unittest
 
-from tests.test_links_1202c import page, run
+from tests.test_links_brackets_and_openers import page, run
 
 
 class PhraseBackLinks(unittest.TestCase):

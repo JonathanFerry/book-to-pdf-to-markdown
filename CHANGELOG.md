@@ -5,6 +5,15 @@ They come from the original private development repository, where every change w
 one "Merge pull request #N" commit per entry. Book titles and authors are replaced with neutral labels
 ("Book 01", "A. Author"), as in the commit history. Dates are UTC.
 
+## Unreleased
+
+- Code comments, docstrings and messages refer to "the operator" instead of a named person, and no
+  longer cite a private to-do list (#7).
+- The 46 test files named by date (`test_fixes_1203d.py`, `test_reader_regressions_1206b.py`, …) are
+  renamed by what they test (`test_word_boxes_and_short_misreads.py`, `test_reader_note_numbers.py`, …).
+  Test contents are unchanged; older entries below use the old names, and the renaming commit lists
+  every old → new pair.
+
 ## v1.0.0 — 2026-12-14
 
 First versioned public release. Changes since #133:

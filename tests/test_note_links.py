@@ -5,7 +5,7 @@ printed under its own reference gets no link."""
 import unittest
 
 from bookcap import linkaudit
-from tests.test_links_1202c import page, run
+from tests.test_links_brackets_and_openers import page, run
 
 
 class NoteLinksAuditedAsNotes(unittest.TestCase):
