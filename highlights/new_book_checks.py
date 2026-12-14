@@ -1,4 +1,4 @@
-"""New-book checks (todo #13, built 2026-11-21). Read-only. Run after extract_books.py and verify_books.py on every refresh.
+"""New-book checks (built 2026-11-21). Read-only. Run after extract_books.py and verify_books.py on every refresh.
 
 Lists anything in the built notes that may need a decision before upload (Master Rules section 11):
   footnote marks, words run together, spaces before punctuation, duplicates/overlaps, picture or empty highlights,
