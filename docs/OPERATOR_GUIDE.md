@@ -1,7 +1,7 @@
 # Operator guide
 
-Everything you type, in one place. All commands are `bin/bookcap …` from the repository folder
-(`~/Documents/context/book-notes/book-capture/personal-book-capture`). `<book>` is the book id that `add-…` prints; any unique prefix
+Everything you type, in one place. All commands are `bin/bookcap …` from the repository folder.
+`<workspace>` is the folder named `workspace` next to the repository, or `$BOOKCAP_HOME` if set. `<book>` is the book id that `add-…` prints; any unique prefix
 works (e.g. the first few words of the title).
 
 ## What you do by hand, and what runs unattended
@@ -44,12 +44,12 @@ bin/bookcap add-books --title "Title as shown in Books" --author "…" \
 
 ```bash
 bin/bookcap run <book>        # does every remaining stage; safe to repeat
-bin/bookcap status            # table of all books (also ~/Documents/context/book-notes/book-capture/workspace/status.md / status.json)
+bin/bookcap status            # table of all books (also <workspace>/status.md / status.json)
 bin/bookcap show <book>       # one book's stages, flags and artifacts
 bin/bookcap resume <book>     # after you fixed the cause of a PAUSED (or FAILED) book
 ```
 
-A paused book has `~/Documents/context/book-notes/book-capture/workspace/books/<book>/RECOVERY.md` saying exactly what to do. For a capture
+A paused book has `<workspace>/books/<book>/RECOVERY.md` saying exactly what to do. For a capture
 that lost its place it also has `RECOVERY_TARGET.png`: open the book at (or near) that screen and
 resume; the engine finds its position by itself.
 
@@ -78,7 +78,7 @@ bin/bookcap strip-lines <book> --clear
 
 ```bash
 bin/bookcap show <book>                         # see why it is NEEDS_REVIEW
-open ~/Documents/context/book-notes/book-capture/workspace/books/<book>/output/order-preview.html   # photos: inferred order
+open <workspace>/books/<book>/output/order-preview.html   # photos: inferred order
 bin/bookcap accept <book> --note "checked pages 1-10 and the gap at p. 88 is a blank"   # after checking
 bin/bookcap review export <book> --max-tokens 100000         # uncertain regions -> agent batches
 bin/bookcap review import <book> results.json                # guarded merge of agent results
@@ -108,8 +108,8 @@ bin/bookcap regress --update        # after a change is rolled out: the workspac
 bin/bookcap regress --set <id> …    # choose the books (kept in workspace/regression/books.json)
 ```
 
-The saved screens of the finished books went to the Mac trash on 2026-12-10, so the set's books must be
-captured again before the first run after that.
+The set needs each book's saved screens. If you clear a book's `captures/` to save space, capture it
+again before its next regression run.
 
 Run it before merging any change that can alter a book's PDF or text (OCR, analysis, PDF building, the
 reader-text corrections). The key is each book as it stands in the workspace, the reviewed PDF on Drive. A
@@ -119,26 +119,26 @@ worse is a difference. Merge only with no differences, and put the summary line 
 ### Batches
 
 ```bash
-cp examples/batch.example.toml ~/Documents/context/book-notes/book-capture/workspace/batch-1.toml   # edit; set approved = true when ready
-bin/bookcap batch add ~/Documents/context/book-notes/book-capture/workspace/batch-1.toml
+cp examples/batch.example.toml <workspace>/batch-1.toml   # edit; set approved = true when ready
+bin/bookcap batch add <workspace>/batch-1.toml
 bin/bookcap batch run batch-1
 bin/bookcap batch list
 ```
 
 Limits (concurrency, retries, timeouts, disk, batch size, AI token budget) are in
-`~/Documents/context/book-notes/book-capture/workspace/config.toml` under `[limits]`; defaults in `bookcap/config.py`.
+`<workspace>/config.toml` under `[limits]`; defaults in `bookcap/config.py`.
 
 ### Adding a finished book to the library
 
 Once a book is `PDF_READY`, its QA is done and `structure show` looks right, rebuild the library with
-`~/Documents/context/book-notes/library-tools/` (its README has the commands). That writes the book's
-library file (full text with page markers, Jonathan's highlights at the top and marked ★ in the text) and
-the master index. Upload only with Jonathan's OK. The book needs a "Have Read" row in the Book List and,
-for highlights, a highlight note made by the Master Rules process.
+the tools in `library/` and `highlights/` (commands in [LIBRARY.md](LIBRARY.md)). That writes the book's
+library file (full text with page markers, your highlights at the top and marked ★ in the text) and
+the master index. Nothing is uploaded unless you authorize it. The book needs a row in the "Have Read" sheet of
+your Book List export (`notes_root` in LIBRARY.md) and, for highlights, a highlight note from `highlights/`.
 
-### Summary production, approval and Drive (on request only; summary-framework 3.2; details in PRODUCTION.md)
+### Summary production, approval and Drive (optional; details in PRODUCTION.md)
 
-Per-book summaries are closed (Jonathan, 2026-12-10). Use these only when he asks for one book's summary.
+Optional and off by default: an LLM-written summary per book, run only when you want one.
 
 
 ```bash
@@ -172,9 +172,8 @@ encrypted, capture blocked, no authorization).
 
 ## Where files are
 
-`~/Documents/context/book-notes/book-capture/workspace/` (override with `BOOKCAP_HOME`): `books/<book>/output/` holds the searchable PDF,
+`<workspace>/` (override with `BOOKCAP_HOME`): `books/<book>/output/` holds the searchable PDF,
 `validation.json`, `analysis.json`, `structure.json` and the derived source text; `books/<book>/production/`
 holds the summary, the chapter analysis, `qc/` (draft_v0, checks, validation, corrections, diffs,
 rechecks), `tasks/` (each agent's folder), `REVIEW.md` and `costs.jsonl`;
-`captures/`, `pages/`, `ocr/` are the local processing cache (finished books' `captures/` and `ocr/` were
-trashed on 2026-12-10). Nothing here is uploaded or committed.
+`captures/`, `pages/`, `ocr/` are the local processing cache. Nothing here is uploaded or committed.

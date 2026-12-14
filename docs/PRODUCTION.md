@@ -1,8 +1,8 @@
 # Summary production (summary-framework 3.2)
 
 `bookcap produce <book>` takes a book from its validated permanent file to one three-level summary that
-is ready for Jonathan's approval. The rules, layout and quality standards are those of the summary
-framework (`~/Documents/context/book-notes/summary-framework/`, outside Git). This page covers how the
+is ready for your approval. The rules, layout and quality standards are those of the summary
+framework (a folder outside Git, set as `summary_framework_dir` in `<workspace>/config.toml`). This page covers how the
 pipeline runs them.
 
 ## Stages
@@ -21,7 +21,7 @@ pipeline runs them.
 - `correct-1` is skipped when the validator found nothing and the check has no FAIL.
 - `recheck-N` runs only when that round changed the summary.
 - A second round runs when the recheck finds a significant, minor or citation problem. `MAX_ROUNDS` is 2.
-- Findings still open after the last round are listed in REVIEW.md for Jonathan's decision; a significant one blocks the book (NEEDS_REVIEW).
+- Findings still open after the last round are listed in REVIEW.md for your decision; a significant one blocks the book (NEEDS_REVIEW).
 
 **Front matter.** The pipeline owns its keys (book id, hashes, format, policy, extraction status,
 metadata) and re-applies them after every agent stage. The writer fills only `topics` and `genre`.
@@ -78,7 +78,7 @@ batch well before the weekly limit.
   - WARN: anything else worth a look.
 - **Decision rule (fail closed):** READY_FOR_APPROVAL needs a passed source gate, 0 FAIL, validation done, every significant finding corrected and independently verified in recheck, and every thin/missing chapter independently confirmed restored. Corrector claims alone (including "fixed" or "rejected") never satisfy the gate. Otherwise NEEDS_REVIEW for operator adjudication.
 - **Compression review:** for a substantive book of at least 5,000 words, >20% summary/book-body compression automatically goes to NEEDS_REVIEW instead of silently accepting a length warning. Standard target: 8–15%. A dense outlier needs intentional editorial review, not a made-up word quota. Source-grounded fidelity always wins; never delete essential content merely to pass compression.
-- **Documented exception:** `bookcap produce <book> --length-exception "why"` records Jonathan's editorial reason (at least a sentence), writes it to the summary's front matter as `length_exception`, and re-runs `decide`. Redoing `write` or an earlier stage clears it.
+- **Documented exception:** `bookcap produce <book> --length-exception "why"` records your editorial reason (at least a sentence), writes it to the summary's front matter as `length_exception`, and re-runs `decide`. Redoing `write` or an earlier stage clears it.
 - **Recheck inputs:** each recheck receives the round's `findings.json` and `chapters_to_verify.json` (chapters still marked thin or missing). Chapter names are matched ignoring case and punctuation.
 - **Audited agents:** an agent whose transcript audit is unclean has its outputs moved to `out.rejected-<time>/` and the stage runs again; such outputs are never adopted.
 - **Policy synchronization:** the framework documents (`summary-framework/`, outside Git) are at 3.1 and agree with this code: the same bands, gates and version (`summary_policy: "3.2"`).
@@ -114,4 +114,4 @@ updated or overwritten.
 
 `bookcap batch` queues the source stages. For production, run `bookcap produce` per book. Books are
 independent, so several can run side by side, and each ends in READY_FOR_APPROVAL, NEEDS_REVIEW or
-PAUSED. `bookcap status` (and `status.md`) lists what waits for Jonathan.
+PAUSED. `bookcap status` (and `status.md`) lists what waits for you.

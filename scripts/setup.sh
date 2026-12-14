@@ -1,5 +1,5 @@
 #!/bin/bash
-# personal-book-capture setup: virtualenv, Python packages, native helper, git hooks, workspace.
+# book-to-pdf-to-markdown setup: virtualenv, Python packages, native helper, git hooks, workspace.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
