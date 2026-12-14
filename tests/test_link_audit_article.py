@@ -4,7 +4,7 @@ the audit ("The Northern Society of Garden Studies")."""
 import unittest
 
 from bookcap import linkaudit
-from tests.test_links_1202c import page
+from tests.test_links_brackets_and_openers import page
 
 
 class ArticleDropped(unittest.TestCase):

@@ -6,7 +6,7 @@ printed page runs on past the screen it begins on."""
 import unittest
 
 from bookcap import pdfbuild
-from tests.test_links_1202c import page, run
+from tests.test_links_brackets_and_openers import page, run
 
 
 def lined(*lines, x=136):

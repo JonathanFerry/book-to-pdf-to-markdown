@@ -4,7 +4,7 @@ reads it) passes the audit; a page that opens with another number still fails.""
 import unittest
 
 from bookcap import linkaudit
-from tests.test_links_1202c import page
+from tests.test_links_brackets_and_openers import page
 
 
 class SpelledOpener(unittest.TestCase):
