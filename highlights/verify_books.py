@@ -13,13 +13,13 @@ FIXES = json.load(open(_fx, encoding="utf-8")) if os.path.exists(_fx) else []
 _dr = os.path.join(DATA, "drop_highlights.json")
 DROPS = {d["uuid"] for d in json.load(open(_dr, encoding="utf-8"))["drops"]} if os.path.exists(_dr) else set()   # approved duplicate drops
 _cf = os.path.join(DATA, "case_fixes.json")
-CASE_FIXES = json.load(open(_cf, encoding="utf-8"))["fixes"] if (os.path.exists(_cf) and rep.get("case_fixes_on")) else []   # todo #5, only if the build used them
+CASE_FIXES = json.load(open(_cf, encoding="utf-8"))["fixes"] if (os.path.exists(_cf) and rep.get("case_fixes_on")) else []   # approved case fixes, only if the build used them
 _lo = os.path.join(DATA, "layout_overrides.json")
-LAYOUT = {o["uuid"]: o for o in json.load(open(_lo, encoding="utf-8"))["overrides"]} if (os.path.exists(_lo) and rep.get("layout_tables_on")) else {}   # todo #21, only if the build used them
+LAYOUT = {o["uuid"]: o for o in json.load(open(_lo, encoding="utf-8"))["overrides"]} if (os.path.exists(_lo) and rep.get("layout_tables_on")) else {}   # table layouts, only if the build used them
 layout_words = lambda s: re.sub(r"^\|?(\s*:?-+:?\s*\|)+\s*$", " ", s, flags=re.M).replace("|", " ").split()
 def fixed(slug, t, uuid=None):            # same hand-approved fixes the extractor applies
     for f in FIXES:
-        if f.get("uuid") and f["uuid"] != uuid: continue      # one-highlight fixes (todo #21)
+        if f.get("uuid") and f["uuid"] != uuid: continue      # one-highlight fixes
         if f["book"] == slug and ws_norm(f["find"]) in ws_norm(t): t = ws_norm(t).replace(ws_norm(f["find"]), ws_norm(f["replace"]))
     for f in CASE_FIXES:
         if f["book"] != slug: continue
@@ -36,10 +36,10 @@ for f in rep["files"]:
     fm, body = txt.split("\n---\n", 1)
     hc = int(re.search(r"^highlight_count: (\d+)$", fm, re.M).group(1))
     nc = int(re.search(r"^note_count: (\d+)$", fm, re.M).group(1))
-    guide = f.get("reading_guide", rep.get("reading_guide", []))      # todo #5 A: the how-to-read lines under the title (2, or 3)
+    guide = f.get("reading_guide", rep.get("reading_guide", []))      # the how-to-read lines under the title (2, or 3)
     title_line = next(l for l in body.split("\n") if l.startswith("# "))
     guide_ok = (body.split(title_line + "\n\n", 1)[1].startswith("\n\n".join(guide) + "\n\n") and all(body.count(g) == 1 for g in guide)) if guide else not any(l.startswith("*Each paragraph is one highlight") for l in body.split("\n"))
-    # todo #14: picture/table write-ups. Each must appear once; one that follows a saved title must come right after that highlight's text.
+    # picture/table write-ups. Each must appear once; one that follows a saved title must come right after that highlight's text.
     wus = [w for w in rep.get("writeups_inserted", []) if w["file"] == f["file"]] if rep.get("writeups_on") else []
     wu_bad, n_empty, body_wo = 0, 0, body
     for w in wus:
@@ -58,17 +58,17 @@ for f in rep["files"]:
     ids = [f["asset_id"]] + f.get("merged_from", [])                     # an old copy merged into this note counts too
     db_rows = [(t, n, u) for i in ids for (t, u, n) in con.execute("SELECT ZANNOTATIONSELECTEDTEXT, ZANNOTATIONUUID, ZANNOTATIONNOTE FROM ZAEANNOTATION WHERE ZANNOTATIONASSETID=? AND ZANNOTATIONTYPE=2 AND ZANNOTATIONDELETED=0 AND TRIM(ZANNOTATIONSELECTEDTEXT) != ''", (i,)) if u not in DROPS]
     db = [t for t, _, _ in db_rows]
-    lay = {k: LAYOUT[u] for k, (_, _, u) in enumerate(db_rows) if u in LAYOUT}   # todo #21: laid out as a table, same words
+    lay = {k: LAYOUT[u] for k, (_, _, u) in enumerate(db_rows) if u in LAYOUT}   # laid out as a table, same words
     extra = sum(x["extra_blocks"] for x in rep.get("layout_changes", []) if x["file"] == f["file"])
-    skip_k = {k for k, (_, n, _) in enumerate(db_rows) if rep.get("skipped_lines_on") and (n or "").strip().lower() == "skipped"}   # todo #19: written as "*Skipped*"
+    skip_k = {k for k, (_, n, _) in enumerate(db_rows) if rep.get("skipped_lines_on") and (n or "").strip().lower() == "skipped"}   # written as "*Skipped*"
     flat_body = ws_norm(body.replace("  \n", " "))
     alnum = lambda t: re.sub(r"[^a-z0-9]+", " ", t.lower()).strip()
     n_own = len(db) - sum(1 for i in f.get("merged_from", []) for _ in con.execute("SELECT 1 FROM ZAEANNOTATION WHERE ZANNOTATIONASSETID=? AND ZANNOTATIONTYPE=2 AND ZANNOTATIONDELETED=0 AND TRIM(ZANNOTATIONSELECTEDTEXT) != ''", (i,)))
     missing = sum(1 for k, t in enumerate(db) if k not in skip_k and k not in lay if (ws_norm(fixed(f["file"][:-3], t, db_rows[k][2])) not in flat_body) if k < n_own or alnum(t) not in alnum(body))
     missing += sum(1 for k, o in lay.items() if layout_words(o["markdown"]) != fixed(f["file"][:-3], db[k], db_rows[k][2]).split() or ws_norm(o["markdown"]) not in flat_body)
     skip_lines = sum(1 for b in blocks if b.strip() == "*Skipped*")   # merged old copy: punctuation-insensitive
-    stray = 0 if not rep.get("brackets_to_parens_on") else sum(1 for b in blocks if "[" in b or "]" in b)   # no book brackets left (write-ups aside, todo #14)
-    stray += sum(1 for b in blocks if "{" in b or "}" in b)   # { } are kept for write-up descriptions (2026-11-21); no book text may use them (todo #14: allow in write-ups)
+    stray = 0 if not rep.get("brackets_to_parens_on") else sum(1 for b in blocks if "[" in b or "]" in b)   # no book brackets left (write-ups aside)
+    stray += sum(1 for b in blocks if "{" in b or "}" in b)   # { } are kept for write-up descriptions (2026-11-21); no book text may use them (allow in write-ups)
     gp = rep.get("reading_guide_parts", {})                               # third line: Skipped only with *Skipped* lines, pictures only with write-ups
     line3 = guide[2] if len(guide) > 2 else ""
     line3_ok = not gp or ((gp["skipped"] in line3) == (skip_lines > 0) and (gp["pictures"] in line3) == (f.get("writeups_inserted", 0) > 0) and len(guide) <= 3)
@@ -96,7 +96,7 @@ for row in have_read_rows(XLSX):
     r0 = row["read"]
     d = r0.strftime("%Y-%m-%d") if isinstance(r0, datetime.datetime) else (lambda m: f"20{m.group(1)}-{m.group(2)}-{m.group(3)}" if m else str(r0))(re.match(r"^(\d\d)/(\d\d)/(\d\d)$", str(r0)))
     ledger.append({"title": str(row["title"]), "read": d})
-# ---- 1b. read dates (todo #12): the header shows every Have Read date for the book, oldest first (or the first only)
+# ---- 1b. read dates: the header shows every Have Read date for the book, oldest first (or the first only)
 rd_bad, rd_multi = [], 0
 for f in rep["files"]:
     titles = f.get("ledger_titles") or ([f["title"]] if f.get("source") == "gdoc" else [])

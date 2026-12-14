@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 import openpyxl
 
 ANN, LIB, TOCDIR, XLSX, INV_CSV, INV_JSON, DOC_MD, OUT, REPORT = sys.argv[1:10]
-EXTRACTED = "2026-11-21"   # final rebuild (todo #14)
+EXTRACTED = "2026-11-21"   # final rebuild
 EPOCH = 978307200
 con = sqlite3.connect(f"file:{LIB}?mode=ro", uri=True)
 con.execute(f"ATTACH 'file:{ANN}?mode=ro' AS a")
@@ -159,7 +159,7 @@ READING_GUIDE = False   # off since 2026-11-21: these how-to-read lines are kept
 READING_GUIDE_LINES = ["*Each paragraph is one highlight, in reading order. Anything between two highlights was not highlighted. A highlight that starts in lower case begins mid-sentence.*",
                        "*Summarize only from these highlights. Don't fill in skipped text from outside knowledge of the book.*"]
 # A third line (2026-11-21), only in notes that need it: a chapter marked Skipped (see above), and picture or table
-# write-ups (todo #11). Some books use [brackets] themselves ("[i.e. the second method]"), so the line names write-up brackets only.
+# write-ups. Some books use [brackets] themselves ("[i.e. the second method]"), so the line names write-up brackets only.
 GUIDE_SKIPPED = "A chapter marked Skipped was not read."
 GUIDE_PICTURES = "Text in {curly braces} describes a picture or table. It isn't the book's words."
 # Was True for a few hours on 2026-11-21 (book [ ] -> ( ), to keep [ ] for write-ups). The operator then chose to keep the book's
@@ -191,7 +191,7 @@ rows_all = q("""SELECT Z_PK, ZANNOTATIONASSETID, ZANNOTATIONSELECTEDTEXT, ZANNOT
 rep["dropped_duplicates"] = collections.Counter(DROPS[r[9]]["book"] for r in rows_all if r[9] in DROPS)
 rep["drops_unmatched"] = sorted(set(DROPS) - {r[9] for r in rows_all})
 # A kept copy with no page number takes its removed duplicate's page when both start with the same text
-# (todo #7, 2026-11-19: one book lost a page when its shorter copy was dropped).
+# (2026-11-19: one book lost a page when its shorter copy was dropped).
 _by_uuid = {r[9]: r for r in rows_all}
 _ws = lambda s: re.sub(r"\s+", " ", s or "").strip()
 PAGE_FROM_DROP = {}
@@ -247,7 +247,7 @@ MERGE_INTO = collections.defaultdict(list)
 for _old, _new in MERGE.items(): MERGE_INTO[_new].append(_old)
 HEADINGS = {k: v for k, v in json.load(open(HEADINGS_PATH, encoding="utf-8")).items() if not k.startswith("_")} if os.path.exists(HEADINGS_PATH) else {}
 def apply_fixes(slug, t, uuid=None):
-    # An entry with a "uuid" applies only to that one Apple highlight (todo #21, 2026-11-21: titles Books saved cut short).
+    # An entry with a "uuid" applies only to that one Apple highlight (2026-11-21: titles Books saved cut short).
     for k, f in enumerate(FIXES):
         if f.get("uuid") and f["uuid"] != uuid: continue
         if f["book"] == slug and f["find"] in t:
@@ -365,7 +365,7 @@ def render(aid, hl, title, author, category, read, slug, header_extra=None, head
             assert o["book"] == slug and layout_words(o["markdown"]) == t.split(), ("layout override words differ from Apple's text", h["uuid"])
             rep.setdefault("layout_changes", []).append({"file": f"{slug}.md", "uuid": h["uuid"], "extra_blocks": o["markdown"].count("\n\n")})
             t = o["markdown"]; layout_hits[h["uuid"]] += 1
-        # todo #13: one row per highlight for new_book_checks.py (its chapter before heading clean-up, location, final text)
+        # one row per highlight for new_book_checks.py (its chapter before heading clean-up, location, final text)
         rep.setdefault("highlight_rows", []).append({"file": f"{slug}.md", "uuid": h.get("uuid"), "cfi": h.get("cfi", ""), "chapter": h["chap"],
                                                      "apple_chapter": h["ch"], "heading": h.get("_disp", ""), "text": t})
         if SHOW_PAGE_NUMBERS and h["page"]: t += f" [p. {h['page']}]"
@@ -474,7 +474,7 @@ if GD_T:
     sw_read = join_reads([l["read"] for l in lm if l["read"]])
     sw_cat = next(str(l["category"]) for l in lm)
     sw_slug = slugify(lm[0]["title"])
-    body = [apply_fixes(sw_slug, l) for l in body]                 # approved fixes to your typed notes too (todo #22 D, E)
+    body = [apply_fixes(sw_slug, l) for l in body]                 # approved fixes to your typed notes too
     sw = ["---", f'title: "{GD_T}"', f'author: "{GD_A}"', f"category: {sw_cat}", f"read: {sw_read}",
           "highlight_count:", "note_count:", "source: gdoc", f"extracted: {EXTRACTED}", "---", "",
           f"# {GD_T} by {GD_A}", ""] + body

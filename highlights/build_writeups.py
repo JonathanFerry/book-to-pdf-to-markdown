@@ -1,4 +1,4 @@
-"""Turn the approved picture/table write-ups into the extractor's settings file (todo #11/#14, 2026-11-21).
+"""Turn the approved picture/table write-ups into the extractor's settings file (2026-11-21).
 Usage: python3 -I build_writeups.py <Image highlights - write-ups.md> <image-highlight-rows.tsv> <out image_writeups.json>
 
 Each write-up is the row's text from its "{Highlighted image/table ...}" line to the end of the row, minus Claude's review notes
