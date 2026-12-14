@@ -43,7 +43,8 @@ python3 -I highlights/refresh_highlights.py <backup dir> --install new    # inst
 
 python3 library/build_library.py      # one file per book -> ~/Library/Caches/book-library/build
 python3 library/build_master.py       # master + index
-python3 library/changed.py            # what differs from the Drive copies
+python3 library/changed.py            # what differs from the Drive copies (via Drive for desktop)
+python3 library/changed.py --remote <dir>   # same, but against direct Drive downloads in <dir> (Drive for desktop can be stale)
 python3 library/search.py "habit loop" -k 5
 python3 library/page.py <book id> 51
 python3 library/check.py <book id> 51 "a quote to verify"
