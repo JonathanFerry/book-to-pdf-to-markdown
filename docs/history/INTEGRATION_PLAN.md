@@ -2,7 +2,7 @@
 
 Status: **applied in summary-framework 3.0 (2026-11-23)**, at the operator's instruction: P1-P7 below
 are in effect (the permanent book file is the PDF/EPUB; the Markdown text is derived and local), the
-summary is produced by `bookcap produce` (docs/PRODUCTION.md), and uploads go through the Google Drive
+summary is produced by `bookcap produce` ([PRODUCTION.md](../PRODUCTION.md)), and uploads go through the Google Drive
 connector after approval (transport option 1). No upload has been made. This file is kept as the
 record of the proposal.
 

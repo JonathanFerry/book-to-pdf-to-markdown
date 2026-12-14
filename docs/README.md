@@ -1,0 +1,17 @@
+# Documentation
+
+Start with the [README](../README.md) for what the project does and how to install it.
+
+| Doc | Read it to |
+|---|---|
+| [OPERATOR_GUIDE.md](OPERATOR_GUIDE.md) | run it: every command, what you do by hand, recovery, batches, regression runs |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | understand the code: stages, files, state, how each source type is handled |
+| [TESTING.md](TESTING.md) | see what the tests prove and what stays heuristic |
+| [LIBRARY.md](LIBRARY.md) | build a searchable library of finished books, with your highlights |
+| [PRODUCTION.md](PRODUCTION.md) | use the optional LLM summary stage |
+| [upstream-audit.md](upstream-audit.md) | see what was kept from and changed in the upstream project |
+
+[history/](history/) keeps two planning records from development: the plan for fitting the pipeline to
+a summary framework and Google Drive, and the first pilot's results with the criteria for scaling up.
+They describe decisions as they were made; where they differ from the docs above, the docs above are
+current.

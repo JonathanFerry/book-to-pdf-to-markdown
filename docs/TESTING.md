@@ -66,7 +66,7 @@ commits **exactly** the book's screens, once each, in order, with start and end 
 
 * **The simulator is a model.** It cannot reproduce every behaviour of Apple Books (e.g. its exact
   animations, iCloud loading, overlays). The live Apple Books pilot is the check for that; see
-  PILOT_AND_ACCEPTANCE.md.
+  [history/PILOT_AND_ACCEPTANCE.md](history/PILOT_AND_ACCEPTANCE.md).
 * Reading order on complex layouts, header/footer detection, table/figure/formula detection,
   footnote detection and chapter headings are heuristics; they flag, they do not prove.
 * OCR continuity across page boundaries is not used as proof of completeness anywhere.
