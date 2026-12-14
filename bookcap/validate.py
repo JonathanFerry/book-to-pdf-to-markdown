@@ -159,7 +159,7 @@ def evaluate(pl) -> dict:
                 pdf_rep["problems"] = pdf_rep.get("problems", []) + [f"links: {x}" for x in lp[:5]]
                 pdf_rep["ok"] = False
     # Quality gate. Each problem is (key, text): the key names it the same way on every rebuild, so a
-    # problem Jonathan has accepted for this book stays accepted (`bookcap accept` records the keys).
+    # problem the operator has accepted for this book stays accepted (`bookcap accept` records the keys).
     from . import readercheck
     items: list[tuple[str, str]] = []
     info_only = ROUTE_INFO_ONLY.get(route, set())
@@ -228,7 +228,7 @@ def evaluate(pl) -> dict:
 
 
 def _accepted_texts(history: list[dict]) -> set[str]:
-    """Problems Jonathan accepted before keys were recorded: the texts of a NEEDS_REVIEW stop that an
+    """Problems the operator accepted before keys were recorded: the texts of a NEEDS_REVIEW stop that an
     operator acceptance followed. The same text on a rebuild is the same problem, already decided."""
     out: set[str] = set()
     for a, nxt in zip(history, history[1:]):

@@ -1,5 +1,5 @@
 """search.py "terms" [--book ID] [-k N] [--highlights]   BM25 page search over the library on Drive (porter stemming; index cached, rebuilt when Drive changes).
-FTS syntax works: "exact phrase", a OR b, NEAR(a b, 10), prefix*. --highlights searches only Jonathan's ★ highlights."""
+FTS syntax works: "exact phrase", a OR b, NEAR(a b, 10), prefix*. --highlights searches only the owner's ★ highlights."""
 import argparse, sys, sqlite3, re; sys.path.insert(0, __import__("os").path.dirname(__file__)); from _lib import db
 a = argparse.ArgumentParser(); a.add_argument("q"); a.add_argument("--book"); a.add_argument("-k", type=int, default=10)
 a.add_argument("--highlights", action="store_true"); o = a.parse_args(); c = db()

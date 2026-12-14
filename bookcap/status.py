@@ -31,7 +31,7 @@ def book_status(b) -> dict:
     elif m["state"] == "NEEDS_REVIEW":
         holds = ((m.get("production") or {}).get("hold") or {}).get("reason") or "; ".join(v.get("blocking", [])[:3])
     elif m["state"] == "READY_FOR_APPROVAL":
-        holds = "Jonathan's approval (production/REVIEW.md)"
+        holds = "operator approval (production/REVIEW.md)"
     elif m["state"] in ("FAILED", "SKIPPED"):
         holds = (m["failures"][-1]["error"] if m["failures"] else m["state_history"][-1].get("reason"))
     return {

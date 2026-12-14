@@ -1,4 +1,4 @@
-"""Chapter-heading clean-up for the notes (todo #4, Jonathan 2026-11-20).
+"""Chapter-heading clean-up for the notes (2026-11-20).
 
 Approved:
   - One label scheme: "Chapter N: Title" (digits), "Chapter N" when the book gives no title,

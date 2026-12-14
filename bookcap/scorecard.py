@@ -210,7 +210,7 @@ def run(books_dir: Path, out: Path, books: list[str] | None = None, workers: int
     return dict(rows)
 
 
-# proposed pass bar (Jonathan sets the final numbers)
+# proposed pass bar (the operator sets the final numbers)
 BAR = {'coverage': 0.999, 'order': 0.999, 'letters': 0.999, 'stops_per_10k': 1.0, 'punct_per_10k': 5.0}
 
 

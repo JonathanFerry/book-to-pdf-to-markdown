@@ -1,4 +1,4 @@
-"""Multi-pass OCR voting for hard scans (Jonathan, 2026-12-05; opt-in per book: `options.ocr_passes`).
+"""Multi-pass OCR voting for hard scans (added 2026-12-05; opt-in per book: `options.ocr_passes`).
 
 An old scanned book printed in thin type is misread the same few ways ("oi" for "of", "inith" for "fifth",
 "197%" for 1976, a footnote's "26" as "<6"), and which word goes wrong changes with the picture OCR is given.

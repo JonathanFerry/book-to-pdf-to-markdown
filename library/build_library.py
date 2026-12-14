@@ -2,7 +2,7 @@
 
 Output goes to ~/Library/Caches/book-library/build/ (throwaway; moved out of library-drive-pilot 2026-12-10).
 Per book: one page-marked Markdown file in Drive/Text (one file per book since 2026-12-10, Claude Code only; MAX_CHARS is off),
-with Jonathan's highlights pinned to their PDF pages as ★ lines. Also: manifest.json, and briefs/<id>.md (contents + chapter openings, the input for the per-book
+with the owner's highlights pinned to their PDF pages as ★ lines. Also: manifest.json, and briefs/<id>.md (contents + chapter openings, the input for the per-book
 thesis and index entries kept in meta/<id>.json). build_master.py turns manifest + meta into the master and index MDs.
 
 Read-only inputs: bookcap workspace (pages.json, output/structure.json, manifest.json), Book List.xlsx ("Have Read"),

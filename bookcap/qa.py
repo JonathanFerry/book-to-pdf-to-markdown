@@ -319,7 +319,7 @@ def _load_accepted(qa_dir: Path) -> list[dict]:
 
 
 def _is_accepted(accepted: list[dict], page: int, q: dict) -> bool:
-    """A problem Jonathan passed earlier: same page, same kind, about the same place."""
+    """A problem the operator passed earlier: same page, same kind, about the same place."""
     for a in accepted:
         if a["page"] != page or a["kind"] != q["kind"]:
             continue

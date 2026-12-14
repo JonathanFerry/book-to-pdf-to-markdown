@@ -201,7 +201,7 @@ class Pipeline:
         fn(st)
 
     def _acquire_pdf_rescan(self, st: dict, base: Path) -> None:
-        """Normalise a PDF through the same process as a captured book (Jonathan, 2026-11-29): every page
+        """Normalise a PDF through the same process as a captured book (decided 2026-11-29): every page
         is rendered as an image (reader markup already removed, annotations hidden) and goes through Vision
         OCR, figure handling and the even text layer, as if the reader had shown it. Completeness is the
         source's page count."""

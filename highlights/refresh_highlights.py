@@ -1,4 +1,4 @@
-"""One-command highlight refresh (Jonathan, 2026-12-10). Runs the documented Refresh run (README steps 3, 4, 4b)
+"""One-command highlight refresh (added 2026-12-10). Runs the documented Refresh run (README steps 3, 4, 4b)
 from one Apple Books backup and says what changed. Read-only on the backup; works on copies in a scratch folder.
 
   python3 -I refresh_highlights.py <backup dir> [--booklist "<Book List.xlsx>"] [--work <dir>] [--install new|all]

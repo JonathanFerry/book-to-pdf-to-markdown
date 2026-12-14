@@ -71,7 +71,7 @@ class Config:
     home: Path = field(default_factory=workspace_root)
     limits: Limits = field(default_factory=Limits)
     ocr_languages: str = "en-US"
-    uploads_enabled: bool = False       # Drive uploads stay off until Jonathan authorizes them
+    uploads_enabled: bool = False       # Drive uploads stay off until the operator authorizes them
     agent_cli: str = "claude"           # Claude Code CLI for the cli runner
     agent_model: str = "claude-opus-5-5"  # the same capable model for writing, validation and correction
     agent_effort: str = ""              # empty = the CLI's default effort

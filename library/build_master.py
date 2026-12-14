@@ -81,7 +81,7 @@ print(f"master {len(s.split())} words; index {sum(len(l.split()) for l in idx)} 
 if missing: print("NO META:", missing)
 for d in dropped: print("DROPPED", d)
 
-# Combined Drive file (2026-12-10, Jonathan: master + index merged into "Markdown: Book Summaries", Claude Code only).
+# Combined Drive file (2026-12-10: master + index merged into "Markdown: Book Summaries", Claude Code only).
 import subprocess
 BN = S.NOTES
 supp = OUT/"Drive/_supplemental.md"
