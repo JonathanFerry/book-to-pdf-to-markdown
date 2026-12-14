@@ -50,4 +50,12 @@ credentials*.json
 token*.json
 client_secret*
 .DS_Store
+# --- Claude Code: personal and session files -----------------------------------
+# CLAUDE.md and .claude/agents/ are shared on purpose; these are machine-local.
 .claude/settings.local.json
+.claude/worktrees/
+CLAUDE.local.md
+# --- Tool caches -----------------------------------------------------------------
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
