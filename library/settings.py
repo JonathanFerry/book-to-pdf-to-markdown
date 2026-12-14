@@ -41,6 +41,7 @@ MASTER_ID = _c.get("master_id", "")
 OWNER = _c.get("owner", "the reader")
 EXCLUDE: dict[str, str] = _c.get("exclude", {})                  # bookcap record -> why it is left out of the library
 SHEET_TITLE: dict[str, str] = _c.get("sheet_title", {})          # bookcap record -> its Book List title, where they differ
+STRUCTURE_OK: dict[str, str] = _c.get("structure_ok", {})        # exact CHECK line -> why it was checked and is fine
 SUPPLEMENTAL = _c.get("supplemental_script", "")                # optional: script that builds Part C of the master file
 GDOC_BOOK: dict = _c.get("gdoc_book", {})                        # optional: one book whose highlights come from a Google Doc export
 OUTSIDE_EXTRACTOR: set[str] = set(_c.get("outside_extractor", []))  # highlight notes made by hand, not extract_books.py
