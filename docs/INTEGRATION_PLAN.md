@@ -1,6 +1,6 @@
 # Integration plan: summary framework and Google Drive
 
-Status: **applied in summary-framework 3.0 (2026-11-23)**, on Jonathan's instruction: P1-P7 below
+Status: **applied in summary-framework 3.0 (2026-11-23)**, at the operator's instruction: P1-P7 below
 are in effect (the permanent book file is the PDF/EPUB; the Markdown text is derived and local), the
 summary is produced by `bookcap produce` (docs/PRODUCTION.md), and uploads go through the Google Drive
 connector after approval (transport option 1). No upload has been made. This file is kept as the
@@ -9,7 +9,7 @@ record of the proposal.
 ## 1. Where the two projects meet
 
 ```
-authorized source ─► personal-book-capture ─► validated searchable PDF (permanent) ─┐
+authorized source ─► this pipeline ─► validated searchable PDF (permanent) ─┐
                                       └─► derived full-text draft + evidence ───────┤
                                                                                     ▼
                                          summary-framework 2.0, WORKFLOW steps 2–12
@@ -31,7 +31,7 @@ for its purpose. This project adds no summarization of its own (upstream's theme
 ## 2. The conflict to resolve
 
 Framework 2.0 makes a full-text **Markdown** file the permanent source of truth in Read Books
-(WORKFLOW steps 1–3 and 11, SUMMARY_TEMPLATE part A, QUALITY_CONTROL part A). Jonathan's new
+(WORKFLOW steps 1–3 and 11, SUMMARY_TEMPLATE part A, QUALITY_CONTROL part A). The operator's new
 decision makes the **searchable PDF (or a DRM-free EPUB)** the permanent artifact, with the summary
 as the only other permanent file.
 
@@ -40,14 +40,14 @@ as the only other permanent file.
 | # | File | Change |
 |---|---|---|
 | P1 | WORKFLOW.md step 1, 11 | Permanent artifacts: the source PDF/EPUB (→ Read Books) and the summary (→ Book Summaries). The full-text Markdown becomes a **local derived file** in `library/<Title>/derived/`, regenerated from the PDF, not uploaded by default. |
-| P2 | WORKFLOW.md step 2 | For captured/photographed books, step 2 starts from personal-book-capture's derived draft; for publisher PDFs, from the PDF text layer as today. Either way the Markdown is extracted *from the permanent PDF*, so every `⟦PDF n⟧` marker is a page of the file in Read Books. |
+| P2 | WORKFLOW.md step 2 | For captured/photographed books, step 2 starts from this pipeline's derived draft; for publisher PDFs, from the PDF text layer as today. Either way the Markdown is extracted *from the permanent PDF*, so every `⟦PDF n⟧` marker is a page of the file in Read Books. |
 | P3 | SUMMARY_TEMPLATE.md A1 | Add `source_artifact: pdf \| epub`, `source_artifact_sha256`, and `derived: true`; `source_type` keeps its values (`capture` / `ocr` for captured and photographed books). |
 | P4 | SUMMARY_TEMPLATE.md A2 item 4 | `⟦PDF n · p. m⟧` where n is the page index of the permanent PDF and m its page label: a citation opens the PDF at the cited page. |
 | P5 | QUALITY_CONTROL.md A2 | Capture variant: accept bookcap's `validation.json` evidence (navigation proof or complete printed-page sequence, three-extractor agreement, rendered-page comparison) in place of "a second capture pass", plus the visual spot checks on every page in the review queue. |
 | P6 | SUMMARY_TEMPLATE.md B1 / check_summary.py | Keep `full_text_sha256` (it pins the derived text the citations were checked against) and add `source_pdf_sha256`. |
 | P7 | DESIGN_DECISIONS.md | Record the decision and its reason (one permanent book file that keeps layout, figures and page appearance; Markdown kept as a regenerable working file). |
 
-Open question for Jonathan: whether a derived Markdown should still go to Drive for books whose
+Open question for the operator: whether a derived Markdown should still go to Drive for books whose
 summaries are validated against it (useful for search across books in Drive; costs a third file).
 
 ### Markup and highlights
@@ -59,7 +59,7 @@ modified. In the pilot (book A), 72 markup annotations on 71 pages were removed.
 
 ## 3. Google Drive
 
-Destinations (folder ids in `~/Documents/context/book-notes/book-capture/workspace/config.toml`, never in Git):
+Destinations (folder ids in `<workspace>/config.toml`, never in Git):
 
 * searchable book → `My Drive/Writings/Book Summaries/Read Books`, named `<Title> by <Author>.pdf`;
 * approved summary → `My Drive/Writings/Book Summaries`.
@@ -76,9 +76,9 @@ Transport, to choose when uploads are authorized:
    back its metadata, record the ledger entry. Simple; check the connector's file-size limit against
    the largest PDFs (the capture pilot's PDF is ~28 MB).
 2. **A personal OAuth client** using the Drive API's resumable upload (survives network failures
-   by design). Needs a one-time authorization by Jonathan for his personal account, stored outside
+   by design). Needs a one-time authorization by the operator for their own account, stored outside
    Git (macOS Keychain). The existing `playlist-to-drive` tool's upload code is a model, but its
    credentials belong to a work account and must not be reused here.
 
 Either transport plugs into `upload.Transport` (`find`, `create`, `metadata`). Uploads stay disabled
-(`uploads_enabled = false`, plus `--i-authorize-upload` per run) until Jonathan decides.
+(`uploads_enabled = false`, plus `--i-authorize-upload` per run) until the operator decides.

@@ -37,10 +37,10 @@ commenter points at `captureWindow` not checking `screencapture`'s return code.
 | F10 | Vision OCR default languages `['ja','en']`; the Swift sorter switches to right-to-left ordering whenever the first language is `ja` | `isRTLLanguage(languages)`; `extract-text.mjs` calls with defaults | For English books, lines sharing a row (two columns, tables) are ordered right-to-left |
 | F11 | OCR resume skips page numbers already present even if the image changed | `processedPages` | A re-captured page keeps stale OCR |
 | F12 | Low-confidence pages are re-read by an agent told to "fix obvious OCR-like artifacts"; the result is merged without any check against the image or Vision | `agents/ocr-reader.md` | Permits invented text |
-| F13 | No searchable PDF anywhere; PDFs with a text layer are refused (`--force` rasterizes them) | `capture-pdf.mjs` | The permanent artifact Jonathan wants does not exist upstream |
+| F13 | No searchable PDF anywhere; PDFs with a text layer are refused (`--force` rasterizes them) | `capture-pdf.mjs` | The permanent artifact this project needs does not exist upstream |
 | F14 | Photo import orders by capture time or filename only; no page-number check, duplicates, blur or spread detection | `import-photos.mjs` | Mis-ordered photo sets produce subtly scrambled text |
 | F15 | Kindle Cloud Reader capture launches Chromium with `--disable-blink-features=AutomationControlled` | `kindle-capture.mjs` | This hides automation from the website, i.e. bot-detection evasion. **Removed** in this fork |
-| F16 | The pipeline ends in AI-written thematic Obsidian notes (content-writer agent) | `commands/capture.md` step 4 | A competing summarization system; not used (Jonathan's summary framework is the summarizer) |
+| F16 | The pipeline ends in AI-written thematic Obsidian notes (content-writer agent) | `commands/capture.md` step 4 | A competing summarization system; not used (the operator's summary framework is the summarizer) |
 
 ## Does issue #2 affect Apple Books?
 
