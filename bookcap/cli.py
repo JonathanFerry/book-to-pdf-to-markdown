@@ -619,7 +619,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("index", help="regenerate library/INDEX.md from the summaries' front matter"); s.add_argument("--out"); s.set_defaults(fn=cmd_index)
     s = sub.add_parser("qa", help="check every page of a built book; write a review file of flagged pages")
     s.add_argument("book"); s.add_argument("--out"); s.add_argument("--sample", type=int, default=8)
-    s.add_argument("--accept", help="pages whose current problems Jonathan passed (e.g. '188 263')"); s.add_argument("--note")
+    s.add_argument("--accept", help="pages whose current problems you checked and passed (e.g. '188 263')"); s.add_argument("--note")
     s.set_defaults(fn=cmd_qa)
     s = sub.add_parser("scorecard", help="score finished PDFs' text layers against the reader's page text (read-only)")
     s.add_argument("books", nargs="*"); s.add_argument("--out", required=True); s.add_argument("--workers", type=int, default=6)

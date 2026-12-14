@@ -1,4 +1,4 @@
-"""12-03 (Jonathan): scanned books should come out like born-digital PDFs: white paper, straight and
+"""12-03: scanned books should come out like born-digital PDFs: white paper, straight and
 unwarped lines, the text block centred on pages of one size, nothing of the scanner's edge."""
 
 import tempfile

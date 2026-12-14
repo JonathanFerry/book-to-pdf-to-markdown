@@ -1,4 +1,4 @@
-"""2026-12-06: tables are typeset text and stay selectable (Jonathan). A short line of a table, too short
+"""2026-12-06: tables are typeset text and stay selectable. A short line of a table, too short
 for the reader's-text match on its own (a cell's wrapped last word "ucts.", a cell "MF" or "2.67"), stays
 when it sits like a table's text and the reader's text has it right there. A diagram's or chart's labels
 still leave."""

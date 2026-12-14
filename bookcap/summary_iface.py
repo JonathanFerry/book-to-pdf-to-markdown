@@ -32,8 +32,8 @@ def prepare_handoff(pl) -> Path:
         "framework_present": (fw / "WORKFLOW.md").exists(),
         "rules": [
             "Use the complete source text only; never highlight notes ('Markdown: …').",
-            "Do not upload anything to Google Drive without Jonathan's approval.",
-            "The framework's files are changed only with Jonathan's approval.",
+            "Do not upload anything to Google Drive without the operator's approval.",
+            "The framework's files are changed only with the operator's approval.",
         ],
     }
     out = b.output_dir / "summary-handoff.json"

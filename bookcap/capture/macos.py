@@ -565,7 +565,7 @@ end tell'''
         if self.p.portrait_aspect:
             screens = native.screens()
             if CAPTURE_DISPLAY == "secondary":
-                # every capture on the same display (Jonathan's iPad, a second display), so every book's
+                # every capture on the same display (an iPad, a second display), so every book's
                 # pages come out the same size: the window moves there whatever display Books opened on
                 second = capture_display(screens)
                 if second is None:

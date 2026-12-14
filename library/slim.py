@@ -1,4 +1,4 @@
-"""Slim finished books in the bookcap workspace down to what the library build needs (Jonathan, 2026-12-10).
+"""Slim finished books in the bookcap workspace down to what the library build needs (added 2026-12-10).
 
 A book is slimmed only when its searchable PDF is on Drive (Backups › Books), matched by exact byte size and,
 with --verify, by SHA-256 through the Drive mount. Kept per book: every top-level *.json / *.jsonl

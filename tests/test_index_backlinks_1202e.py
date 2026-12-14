@@ -1,4 +1,4 @@
-"""12-02 evening, from Jonathan's review of Book books: chapter headings set over
+"""12-02 evening, from the operator's review of two books: chapter headings set over
 several lines link back to the contents, an index's A-Z bar links each letter to its section, an index's
 short last page is still the index, and an index number opens the screen that shows the entry when the
 printed page runs on past the screen it begins on."""

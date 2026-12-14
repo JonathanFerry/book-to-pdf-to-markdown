@@ -1,4 +1,4 @@
-"""Fixes from Jonathan's page-by-page QA review of 2026-11-28 (invented pages, no book content)."""
+"""Fixes from the operator's page-by-page QA review of 2026-11-28 (invented pages, no book content)."""
 import tempfile
 import unittest
 from pathlib import Path

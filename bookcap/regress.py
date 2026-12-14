@@ -138,7 +138,7 @@ def workspace_snapshot(cfg, book_id: str) -> dict:
     """The answer key for a book: its snapshot as it stands in the workspace (read only)."""
     b = library.resolve(cfg, book_id)
     snap = _snapshot(b)
-    # a book past validation (passed, or accepted by Jonathan) counts as passing whatever stage it is at now
+    # a book past validation (passed, or accepted by the operator) counts as passing whatever stage it is at now
     passed = b.state not in ("NEEDS_REVIEW", "FAILED", "PAUSED") or any(
         "operator accepted" in str(h.get("reason", "")) for h in (b.m.get("state_history") or [])[-3:])
     snap["state"] = "SUMMARY_PENDING" if passed else b.state

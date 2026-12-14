@@ -35,7 +35,7 @@ def cfi_key(cfi):
     return key or None
 
 # ---------------- text normalization (whitespace only) ---------------------------------------
-# Todo #22 C (Jonathan 2026-11-20): no-break spaces (U+00A0, U+202F, U+2007) become ordinary spaces, so a doubled
+# (2026-11-20) No-break spaces (U+00A0, U+202F, U+2007) become ordinary spaces, so a doubled
 # pair collapses to one like any other run of spaces. Set to False to keep them as Apple saved them.
 NBSP_TO_SPACE = True
 def norm_text(s):
@@ -82,7 +82,7 @@ for ws in openpyxl.load_workbook(XLSX).worksheets:
     if ws.title == "Have Read": continue
     for r in ws.iter_rows(min_row=2, values_only=True):
         if len(r) > 1 and isinstance(r[1], str) and " by " in r[1]: other_titles.append({"title": r[1].strip(), "key": short_key(r[1])})
-# no versions in titles (Jonathan, 2026-11-18): drop edition labels such as ", 6th ed." / ", Third Edition"
+# No versions in titles (2026-11-18): drop edition labels such as ", 6th ed." / ", Third Edition"
 ED = r"(?:\d+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|revised|updated|expanded|anniversary)"
 def strip_version(t):
     return re.sub(rf",?\s*\(?\b{ED}(?:\s+(?:and|&)\s+{ED})*\s+(?:ed\.|edition)\)?", "", t, flags=re.I).strip(" ,")
@@ -131,18 +131,18 @@ def load_toc(aid):
             pass
     return None, "TOC files present but unreadable"
 
-# Page numbers (Jonathan, 2026-11-19, todo #2): left out of the notes. Only 41% of highlights had one (23 of 61 books),
+# Page numbers (2026-11-19): left out of the notes. Only 41% of highlights had one (23 of 61 books),
 # so the notes are kept uniform. Apple still stores them; set True to bring them back.
 SHOW_PAGE_NUMBERS = False
 
-# Chapter-heading clean-up (todo #4, Jonathan 2026-11-20): one label scheme, ": " separators, APA title case and
+# Chapter-heading clean-up (2026-11-20): one label scheme, ": " separators, APA title case and
 # punctuation tidy-ups. Rules and the groups left unchanged for now are in headings_normalize.py. False = Apple's names as-is.
 NORMALIZE_HEADINGS = True
-# Todo #19 (Jonathan 2026-11-20, choice 2): a highlight whose Apple Books note is just "Skipped" marks a chapter you skipped.
+# (2026-11-20) A highlight whose Apple Books note is just "Skipped" marks a chapter you skipped.
 # It is written as one line, "*Skipped*", under the chapter heading instead of the repeated title plus "> Note: Skipped".
 SKIPPED_LINES = True
 is_skip = lambda h: SKIPPED_LINES and (h.get("note") or "").strip().lower() == "skipped"
-# Todo #21 (Jonathan 2026-11-20): highlights of printed tables laid out as Markdown tables (layout_overrides.json, by UUID).
+# (2026-11-20) Highlights of printed tables laid out as Markdown tables (layout_overrides.json, by UUID).
 # Layout only: the words, in order, must equal Apple's saved text (after the approved fixes), or the build stops.
 LAYOUT_TABLES = True
 LAYOUT_PATH = os.path.join(DATA, "layout_overrides.json")
@@ -153,19 +153,19 @@ import importlib.util as _ilu
 _hs = _ilu.spec_from_file_location("headings_normalize", os.path.join(os.path.dirname(os.path.abspath(__file__)), "headings_normalize.py"))
 _HN = _ilu.module_from_spec(_hs); _hs.loader.exec_module(_HN)
 
-# Todo #5 (Jonathan 2026-11-21, option A): two lines under each Apple Books note's title saying how to read it, for an LLM
+# (2026-11-21) Two lines under each Apple Books note's title saying how to read it, for an LLM
 # summarizing "my version" of the book. The highlights themselves are unchanged (no grouping). False = no guide.
 READING_GUIDE = False   # off since 2026-11-21: these how-to-read lines are kept once in the private rules file instead of in each note
 READING_GUIDE_LINES = ["*Each paragraph is one highlight, in reading order. Anything between two highlights was not highlighted. A highlight that starts in lower case begins mid-sentence.*",
                        "*Summarize only from these highlights. Don't fill in skipped text from outside knowledge of the book.*"]
-# A third line (Jonathan 2026-11-21), only in notes that need it: a chapter marked Skipped (todo #19), and picture or table
+# A third line (2026-11-21), only in notes that need it: a chapter marked Skipped (see above), and picture or table
 # write-ups (todo #11). Some books use [brackets] themselves ("[i.e. the second method]"), so the line names write-up brackets only.
 GUIDE_SKIPPED = "A chapter marked Skipped was not read."
 GUIDE_PICTURES = "Text in {curly braces} describes a picture or table. It isn't the book's words."
-# Was True for a few hours on 2026-11-21 (book [ ] -> ( ), to keep [ ] for write-ups). Jonathan then chose to keep the book's
+# Was True for a few hours on 2026-11-21 (book [ ] -> ( ), to keep [ ] for write-ups). The operator then chose to keep the book's
 # [ ] as printed ("within [their] reach") and mark write-up descriptions with { } instead, which no book uses.
 BRACKETS_TO_PARENS = False
-# Todo #11/#14 (2026-11-21): approved picture/table write-ups, keyed by Apple's highlight UUID (image_writeups.json, made by
+# (2026-11-21) Approved picture/table write-ups, keyed by Apple's highlight UUID (image_writeups.json, made by
 # build_writeups.py from "Image highlights - write-ups.md"). A highlight Books saved with no text is written as its write-up;
 # one that saved a title is written as the title, then the write-up. Write-ups describe layout in { }; the book's words are as approved.
 WRITEUPS_ON = True
@@ -174,7 +174,7 @@ WRITEUPS = {w["uuid"]: w for w in json.load(open(_wp, encoding="utf-8"))["writeu
 WRITEUP_UUIDS = set(WRITEUPS)
 writeup_hits = collections.Counter()
 
-# Todo #12 (Jonathan 2026-11-19, built 2026-11-21): a re-read gets every Have Read date in the header, oldest first,
+# (2026-11-19, built 2026-11-21) A re-read gets every Have Read date in the header, oldest first,
 # e.g. "read: 2020-12-26, 2026-04-18". False = first read only.
 ALL_READ_DATES = True
 join_reads = lambda ds: ", ".join(dict.fromkeys(sorted(ds))) if ALL_READ_DATES else sorted(ds)[0]
@@ -182,7 +182,7 @@ join_reads = lambda ds: ", ".join(dict.fromkeys(sorted(ds))) if ALL_READ_DATES e
 # ---------------- data --------------------------------------------------------------------------
 lib = {r[0]: {"title": r[1], "author": r[2], "source": r[3]} for r in q(
     "SELECT ZASSETID, ZTITLE, ZAUTHOR, ZDATASOURCEIDENTIFIER FROM ZBKLIBRARYASSET WHERE ZDATASOURCEIDENTIFIER NOT LIKE '%Series'")}
-# Duplicate highlights Jonathan approved leaving out (same passage highlighted twice), by Apple's permanent UUID.
+# Duplicate highlights approved for leaving out (same passage highlighted twice), by Apple's permanent UUID.
 DROPS_PATH = os.path.join(DATA, "drop_highlights.json")
 DROPS = {d["uuid"]: d for d in json.load(open(DROPS_PATH, encoding="utf-8"))["drops"]} if os.path.exists(DROPS_PATH) else {}
 rows_all = q("""SELECT Z_PK, ZANNOTATIONASSETID, ZANNOTATIONSELECTEDTEXT, ZANNOTATIONNOTE, ZFUTUREPROOFING5, ZFUTUREPROOFING1,
@@ -254,7 +254,7 @@ def apply_fixes(slug, t, uuid=None):
             t = t.replace(f["find"], f["replace"]); fix_hits[k] += 1
     return t
 
-# Todo #5 (Jonathan 2026-11-20): approved letter-case changes to single highlights (chapter openings printed in capitals,
+# (2026-11-20) Approved letter-case changes to single highlights (chapter openings printed in capitals,
 # headings you highlighted). Letter case only; one switch turns them all off.
 FIX_CASE = True
 CASE_PATH = os.path.join(DATA, "case_fixes.json")
@@ -411,7 +411,7 @@ for aid, hl in by_asset.items():
     if aid not in lib: orphans.append(aid); continue
     b = lib[aid]
     lm, quality = ledger_match(b["title"])
-    if not lm:                                                    # notes only for books logged on Have Read (Jonathan, 2026-11-19)
+    if not lm:                                                    # notes only for books logged on Have Read (decided 2026-11-19)
         rep.setdefault("not_have_read", []).append({"asset_id": aid, "title": b["title"], "highlights": len(hl)}); continue
     cat = next((str(l["category"]) for l in lm if l["category"] and str(l["category"]) != "-"), "")
     dates = sorted(l["read"] for l in lm if l["read"])

@@ -5,7 +5,7 @@ Lists anything in the built notes that may need a decision before upload (Master
   cut-short highlights, two editions in one book, capitals at a highlight's start, reserved characters ({ }),
   bracketed capitals ("[S]tressing"), own comments, bookmarks, books not on Have Read, and every chapter heading
   against the book's own table of contents (or a list of books whose contents can't be read).
-Nothing here changes a note. Anything that would change highlight text waits for Jonathan's OK.
+Nothing here changes a note. Anything that would change highlight text waits for the operator's OK.
 Flags already reviewed are listed in checks_accepted.json (by check, note and key) and reported only as counts.
 
 Usage: python3 -I new_book_checks.py <AEAnnotation copy> <build dir> <build report.json> <store books dir> <side-loaded books dir>
@@ -216,8 +216,8 @@ for c in order:
     L.append(f"## {c[0].upper() + c[1:]}: {len(xs)} new" + (f" ({acc[c]} reviewed before)" if acc[c] else "")); L.append("")
     for x in xs: L.append(f"- **{x['file'][:-3] if x['file'].endswith('.md') else x['file']}**: {x['detail']}")
     if xs: L.append("")
-hand = {a["file"]: a["why"] for a in ACCEPTED if a["check"] == "contents not checkable"}      # checked by hand from Jonathan's screenshots
-L += ["## Notes whose chapter headings couldn't be checked against the book's contents", ""] + [f"- **{fn[:-3]}**: {why}" + (f" Checked by hand: {hand[fn]}" if fn in hand else " **Open: ask Jonathan for a screenshot of the contents (todo #23).**") for fn, why in uncheckable] + [""]
+hand = {a["file"]: a["why"] for a in ACCEPTED if a["check"] == "contents not checkable"}      # checked by hand from the operator's screenshots
+L += ["## Notes whose chapter headings couldn't be checked against the book's contents", ""] + [f"- **{fn[:-3]}**: {why}" + (f" Checked by hand: {hand[fn]}" if fn in hand else " **Open: needs a screenshot of the book's contents page.**") for fn, why in uncheckable] + [""]
 open(OUT_MD, "w", encoding="utf-8").write("\n".join(L))
 json.dump({"flags": flags, "uncheckable": uncheckable, "toc_stats": toc_stats, "accepted_added_from_toc_baseline": [a for a in ACCEPTED if a.get("why") == "reviewed in the 2026-11-18 contents check"]},
           open(OUT_JSON, "w", encoding="utf-8"), ensure_ascii=False, indent=1, default=list)

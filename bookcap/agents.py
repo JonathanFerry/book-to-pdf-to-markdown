@@ -2,7 +2,7 @@
 
 Two backends, chosen per run (`bookcap produce --runner`):
 
-* ``cli``: runs the agent headlessly with the Claude Code CLI on Jonathan's own subscription
+* ``cli``: runs the agent headlessly with the Claude Code CLI on the operator's own subscription
   (``claude -p``). It is restricted to its task folder by permission rules, with no MCP servers, no web and
   no subagents, and has a wall-clock timeout. The CLI's JSON result (turns, tokens, API-rate cost estimate)
   goes in the book's cost ledger. Needs a logged-in CLI (`claude` → /login, once).

@@ -1,7 +1,7 @@
 """Google Drive upload planning and ledger (uploads are OFF during development).
 
 Nothing in this module talks to Google. It decides *what* would be uploaded
-*where*, and keeps a resumable, verifiable ledger, so that once Jonathan
+*where*, and keeps a resumable, verifiable ledger, so that once the operator
 authorizes uploads a transport (the Google Drive connector driven from a
 Claude session, or another tool he chooses) can be plugged in without
 redesign:
