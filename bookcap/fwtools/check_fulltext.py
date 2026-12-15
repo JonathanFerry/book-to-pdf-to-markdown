@@ -55,7 +55,8 @@ def main(argv):
         print(__doc__); return 2
     path = argv[1]
     out_json = argv[argv.index("--json") + 1] if "--json" in argv else None
-    raw = open(path, encoding="utf-8").read()
+    with open(path, encoding="utf-8") as fh:
+        raw = fh.read()
     fails, warns, info = [], [], {}
     fm, body = front_matter(raw)
     if fm is None:
@@ -231,7 +232,8 @@ def main(argv):
         print(f"WARN {w}")
     print(f"Result: {len(fails)} FAIL, {len(warns)} WARN")
     if out_json:
-        json.dump({"file": path, "fails": fails, "warns": warns, "info": info}, open(out_json, "w"), indent=1)
+        with open(out_json, "w") as fh:
+            json.dump({"file": path, "fails": fails, "warns": warns, "info": info}, fh, indent=1)
     return 1 if fails else 0
 
 
