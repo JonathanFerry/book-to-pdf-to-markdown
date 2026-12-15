@@ -66,3 +66,106 @@ class Symbols(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QARun(unittest.TestCase):
+    """qa.run over a whole book, with PDFKit's line reader replaced by a fake."""
+
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.pdf = self.root / "book.pdf"
+        Image.new("RGB", (160, 240), "white").save(self.pdf, "PDF")
+        self.book = SimpleNamespace(root=self.root, book_id="demo", m={"source": {"title": "Demo"}})
+        Image.new("RGB", (160, 240), "white").save(self.root / "one.png")
+
+    def index(self, pages, route="pdf"):
+        from bookcap.util import atomic_write_json
+        atomic_write_json(self.root / "pages.json", {"route": route, "pages": pages})
+
+    def run_qa(self, n_pdf_pages, out_html=None, lines=None):
+        from unittest import mock
+        from bookcap.util import atomic_write_json
+
+        def fake(cmd, pdf, out, timeout):
+            self.assertEqual(cmd, "pdflines")
+            atomic_write_json(out, {"pages": [{"w": 160, "h": 240, "lines": lines or []}] * n_pdf_pages})
+
+        with mock.patch.object(qa.native, "call", side_effect=fake):
+            return qa.run(self.book, self.pdf, out_html)
+
+    def test_kept_text_layer_page_uses_its_analysis_image_and_ocr_path(self):
+        from bookcap.util import atomic_write_json
+        atomic_write_json(self.root / "ocr/text_layer/page_0001.json", {"width": 160, "height": 240, "lines": []})
+        self.index([{"index": 1, "ocr_kind": "text_layer", "analysis_image": "one.png",
+                     "ocr": "ocr/text_layer/page_0001.json"}])
+        self.assertEqual(self.run_qa(1)["pages"], 1)
+
+    def test_mixed_book_of_kept_and_ocr_pages(self):
+        self.index([{"index": 1, "analysis_image": "one.png", "ocr": "ocr/text_layer/page_0001.json"},
+                    {"index": 2, "image": "one.png", "ocr": "ocr/page_0002.json"}])
+        self.assertEqual(self.run_qa(2)["pages"], 2)
+
+    def test_different_page_counts_stop_and_leave_no_current_report(self):
+        from bookcap.util import BookcapError
+        self.index([{"index": i, "image": "one.png"} for i in (1, 2)])
+        self.assertEqual(self.run_qa(2)["pages"], 2)              # a clean earlier run
+        for n in (1, 3):
+            with self.subTest(pdf_pages=n), self.assertRaises(BookcapError) as cm:
+                self.run_qa(n)
+            self.assertIn(f"the PDF has {n} page(s) but the book has 2", str(cm.exception))
+            self.assertFalse((self.root / "qa/report.json").exists())
+        self.assertTrue((self.root / "qa/report.previous.json").exists())
+        with self.assertRaises(BookcapError):
+            qa.accept(self.book, [1])
+
+    def test_missing_page_image_names_the_page(self):
+        from bookcap.util import BookcapError
+        self.index([{"index": 1, "image": "one.png"}, {"index": 2, "image": "gone.png"}])
+        with self.assertRaises(BookcapError) as cm:
+            self.run_qa(2)
+        self.assertIn("page 2", str(cm.exception))
+        self.index([{"index": 1}])
+        with self.assertRaises(BookcapError) as cm:
+            self.run_qa(1)
+        self.assertIn("no page image", str(cm.exception))
+
+    def test_epub_book_is_pointed_to_its_own_checks(self):
+        from bookcap.util import BookcapError
+        self.index([{"index": 1}], route="epub")
+        with self.assertRaises(BookcapError) as cm:
+            self.run_qa(1)
+        self.assertIn("EPUB", str(cm.exception))
+
+    def test_missing_pdf_is_an_error(self):
+        from bookcap.util import BookcapError
+        self.index([{"index": 1, "image": "one.png"}])
+        self.pdf.unlink()
+        with self.assertRaises(BookcapError):
+            self.run_qa(1)
+
+    def test_html_review_with_a_flag_and_a_sample(self):
+        im, sel = page_with_lines(missed=True)
+        im.convert("RGB").save(self.root / "flag.png")
+        clean, _ = page_with_lines()
+        clean.convert("RGB").save(self.root / "clean.png")
+        self.index([{"index": 1, "image": "flag.png"}, {"index": 2, "analysis_image": "clean.png"}])
+        from unittest import mock
+        from bookcap.util import atomic_write_json
+
+        def fake(cmd, pdf, out, timeout):
+            atomic_write_json(out, {"pages": [{"w": 800, "h": 600, "lines": sel}] * 2})
+
+        with mock.patch.object(qa.native, "call", side_effect=fake), \
+             mock.patch.object(qa.native, "ensure_built", return_value="true"):
+            rep = qa.run(self.book, self.pdf, self.root / "review.html")
+        self.assertEqual(rep["pages"], 2)
+        self.assertEqual([p["page"] for p in rep["flagged_pages"]], [1])
+        self.assertEqual(rep["sample"], [2])
+        html = (self.root / "review.html").read_text()
+        self.assertIn('data-page="1"', html)
+        self.assertIn('data-page="2"', html)

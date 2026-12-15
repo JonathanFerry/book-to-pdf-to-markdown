@@ -28,6 +28,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from . import native
+from .util import BookcapError, atomic_write_json
 from .imaging import BOOKS_HIGHLIGHTS
 
 FOOTER_FRAC = 0.075          # the drawn page number lives in the bottom 7.5% of the page
@@ -333,7 +334,10 @@ def _is_accepted(accepted: list[dict], page: int, q: dict) -> bool:
 def accept(book, pages: list[int], note: str = "") -> int:
     """Record the current problems on these pages as passed: later runs leave them out."""
     qa_dir = book.root / "qa"
-    report = json.loads((qa_dir / "report.json").read_text())
+    try:
+        report = json.loads((qa_dir / "report.json").read_text())
+    except FileNotFoundError:
+        raise BookcapError("no current QA report for this book: run bookcap qa <book> first") from None
     acc = _load_accepted(qa_dir)
     n = 0
     for p in report["flagged_pages"]:
@@ -345,15 +349,55 @@ def accept(book, pages: list[int], note: str = "") -> int:
     return n
 
 
+def page_image(root: Path, e: dict) -> Path:
+    """The image a page is checked against: its OCR image, or for a page whose own text layer was kept,
+    the render made for analysis. Shared by the checks and the HTML overlay."""
+    rel = e.get("image") or e.get("analysis_image")
+    if not rel:
+        raise BookcapError(f"page {e.get('index')}: no page image recorded in pages.json; "
+                           f"rebuild the book (bookcap redo <book> --stage acquire) to make one")
+    path = root / rel
+    if not path.is_file():
+        raise BookcapError(f"page {e.get('index')}: page image {rel} is missing; "
+                           f"rebuild the book (bookcap redo <book> --stage acquire) to make it again")
+    return path
+
+
+def page_ocr(root: Path, e: dict) -> dict:
+    """The page's recognized text as recorded in pages.json (Vision OCR or a kept text layer)."""
+    rel = e.get("ocr") or f"ocr/page_{e['index']:04d}.json"
+    try:
+        return json.loads((root / rel).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
 def run(book, pdf_path: Path, out_html: Path | None = None, sample: int = 8, seed: int = 7) -> dict:
-    """Check every page of a built book. Writes <book>/qa/report.json (and out_html, when given)."""
+    """Check every page of a built book. Writes <book>/qa/report.json (and out_html, when given).
+    Stops with an error, leaving no current report, when the PDF's pages and the book's pages differ."""
     root = book.root
-    idx = json.loads((root / "pages.json").read_text())["pages"]
+    index = json.loads((root / "pages.json").read_text())
+    if index.get("route") == "epub":
+        raise BookcapError("this book keeps its EPUB, so there is no built PDF for QA to check; "
+                           "see output/validation.json for the EPUB's checks")
+    pdf_path = Path(pdf_path)
+    if not pdf_path.is_file():
+        raise BookcapError(f"no built PDF at {pdf_path}")
+    idx = index["pages"]
     qa_dir = root / "qa"
     qa_dir.mkdir(exist_ok=True)
+    prev = qa_dir / "report.json"
+    if prev.exists():                         # an earlier result must not look current if this run fails
+        prev.replace(qa_dir / "report.previous.json")
+    order = [e["index"] for e in idx]
+    if order != sorted(order) or len(set(order)) != len(order):
+        raise BookcapError(f"pages.json lists pages out of order or twice: {order[:20]}")
     lines_json = qa_dir / "pdflines.json"
     native.call("pdflines", str(pdf_path), str(lines_json), timeout=900)
     pdfl = json.loads(lines_json.read_text())["pages"]
+    if len(pdfl) != len(idx):
+        raise BookcapError(f"the PDF has {len(pdfl)} page(s) but the book has {len(idx)}: "
+                           f"rebuild the PDF (bookcap redo <book> --stage pdf) before QA")
     try:
         analysis = json.loads((root / "output" / "analysis.json").read_text())["pages"]
     except Exception:
@@ -377,11 +421,8 @@ def run(book, pdf_path: Path, out_html: Path | None = None, sample: int = 8, see
     pages = []
     for i, (e, pl) in enumerate(zip(idx, pdfl)):
         n = e["index"]
-        try:
-            ocr = json.loads((root / "ocr" / f"page_{n:04d}.json").read_text())
-        except Exception:
-            ocr = {}
-        with Image.open(root / e["image"]) as im:
+        ocr = page_ocr(root, e)
+        with Image.open(page_image(root, e)) as im:
             im.load()
             scale = im.width / pl["w"] if pl["w"] else 1.0
             res = check_page(im, pl["lines"], scale, ocr, figs_by_page.get(n, []), unknown)
@@ -397,7 +438,7 @@ def run(book, pdf_path: Path, out_html: Path | None = None, sample: int = 8, see
             kinds[q["kind"]] = kinds.get(q["kind"], 0) + 1
     report = {"book": book.book_id, "pdf": str(pdf_path), "pages": len(pages), "flagged": len(flagged),
               "kinds": kinds, "flagged_pages": flagged, "sample": [p["page"] for p in spot]}
-    (qa_dir / "report.json").write_text(json.dumps(report, indent=1))
+    atomic_write_json(qa_dir / "report.json", report)
     if out_html:
         _write_html(book, idx, pdfl, flagged, spot, report, out_html)
     return report
@@ -409,7 +450,7 @@ def _write_html(book, idx, pdfl, flagged, spot, report, out: Path) -> None:
     for group, items in (("flag", flagged), ("sample", spot)):
         for p in items:
             e, pl = idx[p["page"] - 1], pdfl[p["page"] - 1]
-            with Image.open(book.root / e["image"]) as im:
+            with Image.open(page_image(book.root, e)) as im:
                 im.load()
                 scale = im.width / pl["w"] if pl["w"] else 1.0
                 b64 = _overlay(im, pl["lines"], scale, p["problems"])
