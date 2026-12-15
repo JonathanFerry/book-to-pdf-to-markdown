@@ -530,12 +530,20 @@ def cmd_structure(cfg, a):
 
 def cmd_produce(cfg, a):
     from .produce import Producer, produce
-    from .agents import record_session_usage
+    from .agents import record_operator_adoption, record_session_usage
     b = library.resolve(cfg, a.book)
+    ledger, tasks = b.root / "production" / "costs.jsonl", b.root / "production" / "tasks"
     if a.record_usage:
         stage, tokens, secs = a.record_usage
-        _print(record_session_usage(b.root / "production" / "costs.jsonl", stage, int(tokens), float(secs), a.note or "",
-                                    Path(a.transcript) if a.transcript else None, b.root / "production" / "tasks" / stage))
+        _print(record_session_usage(ledger, stage, int(tokens), float(secs), a.note or "",
+                                    Path(a.transcript) if a.transcript else None, tasks / stage))
+        if a.transcript and Producer(cfg, b, a.runner).release_audit_hold(stage):
+            print(f"audit recorded for {stage}; rerun `bin/bookcap produce {b.book_id}` to continue")
+        return 0
+    if a.adopt_unaudited:
+        _print(record_operator_adoption(ledger, a.adopt_unaudited, tasks / a.adopt_unaudited, a.note or ""))
+        if Producer(cfg, b, a.runner).release_audit_hold(a.adopt_unaudited):
+            print(f"{a.adopt_unaudited} adopted by you; rerun `bin/bookcap produce {b.book_id}` to continue")
         return 0
     if a.add_findings:
         r = Producer(cfg, b, a.runner).add_findings(Path(a.add_findings), a.note or "")
@@ -636,6 +644,7 @@ def main(argv=None) -> int:
     s.add_argument("--redo", help="reset this production stage and the ones after it first")
     s.add_argument("--record-usage", nargs=3, metavar=("STAGE", "TOKENS", "SECONDS"), help="session runner: log an agent run's usage")
     s.add_argument("--transcript", help="with --record-usage: the agent's transcript (.jsonl), audited for file access")
+    s.add_argument("--adopt-unaudited", metavar="STAGE", help="adopt a stage's current outputs without a transcript audit (needs --note)")
     s.add_argument("--add-findings", metavar="FILE", help="queue one targeted correction round from operator/audit findings (JSON), then recheck and re-decide")
     s.add_argument("--length-exception", metavar="REASON", help="record a documented editorial exception for a summary over 20%% of the book, then re-decide")
     s.add_argument("--note", default=""); s.set_defaults(fn=cmd_produce)

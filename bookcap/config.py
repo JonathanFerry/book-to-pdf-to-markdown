@@ -10,6 +10,7 @@ present; every key is optional.
 from __future__ import annotations
 
 import os
+import sys
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -44,13 +45,13 @@ def workspace_root() -> Path:
 class Limits:
     # Concurrency
     max_ocr_workers: int = 3            # parallel Vision OCR processes
-    max_ai_concurrency: int = 2         # parallel multimodal review agents (when dispatched)
+    max_ai_concurrency: int = 2         # advice printed with `review export` (agents are dispatched by you)
     # Retries / timeouts
     max_retries: int = 3                # transient-failure retries per stage
     backoff_base_s: float = 5.0         # exponential backoff base (5, 10, 20 … capped)
     backoff_max_s: float = 300.0
-    stage_timeout_s: float = 6 * 3600   # wall-clock cap per stage
-    tool_timeout_s: float = 900         # per external tool call
+    stage_timeout_s: float = 6 * 3600   # batch runs: no retry after a stage has run this long (checked between tries)
+    tool_timeout_s: float = 900         # NOT ENFORCED: accepted for old configs; each tool call has its own timeout
     # Capture safety
     max_screens_per_book: int = 4000    # hard stop -> PAUSED, never "complete"
     max_capture_minutes: float = 600
@@ -71,11 +72,11 @@ class Limits:
     max_books_per_batch: int = 10
     # AI (multimodal review) budget; estimated tokens, see review.py
     ai_token_budget_per_book: int = 250_000
-    ai_token_budget_per_batch: int = 1_500_000
+    ai_token_budget_per_batch: int = 1_500_000   # NOT ENFORCED: accepted for old configs
     # Production (summary) agents
     max_agent_attempts: int = 2         # launches per agent stage before the book goes to NEEDS_REVIEW
     max_agent_usd_per_book: float = 60.0      # API-rate estimate reported by the CLI (cli runner); 0 = no cap
-    max_agent_usd_per_batch: float = 400.0
+    max_agent_usd_per_batch: float = 400.0   # NOT ENFORCED: accepted for old configs
     agent_timeout_write_s: float = 3 * 3600
     agent_timeout_review_s: float = 2 * 3600
     agent_timeout_recheck_s: float = 3600
@@ -125,6 +126,14 @@ _POSITIVE = {"max_ocr_workers", "max_ai_concurrency", "stage_timeout_s", "tool_t
 _SHARE = {"low_confidence_line", "low_confidence_page", "pdf_jpeg_quality", "same_fraction"}
 
 
+# Limits a config may still set but nothing reads; setting one prints a note instead of failing.
+UNENFORCED = {
+    "tool_timeout_s": "each external tool call has its own fixed timeout",
+    "ai_token_budget_per_batch": "only ai_token_budget_per_book is checked",
+    "max_agent_usd_per_batch": "only max_agent_usd_per_book is checked",
+}
+
+
 class ConfigError(BookcapError):
     """A setting in config.toml or a batch file that has the wrong type or range. The message names
     the file and the key and gives a safe example; it never repeats the value (which may be private)."""
@@ -171,6 +180,8 @@ def load_config(home: Path | None = None) -> Config:
             if k not in known:
                 raise ConfigError(f"{path}: unknown limit '{k}'")
             setattr(cfg.limits, k, _check_limit(path, k, str(known[k]), v))
+            if k in UNENFORCED:
+                print(f"note: {path}: limit '{k}' is accepted but not enforced ({UNENFORCED[k]})", file=sys.stderr)
         for k in ("ocr_languages", "agent_cli", "agent_model", "agent_effort", "summary_framework_dir"):
             if k in data and not isinstance(data[k], str):
                 raise ConfigError(f"{path}: '{k}' must be a quoted string")

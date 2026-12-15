@@ -213,7 +213,18 @@ elif brief.startswith("# Task: check the corrected"):
     chapters = ["chapter 2 big leaps"] if "verify-chapter-loosely" in mode else []
     (out / "recheck.json").write_text(json.dumps({"passages_checked": 1, "problems": probs,
         "verified_fixes": ["V1"], "chapters_verified": chapters}))
-print(json.dumps({"type": "result", "is_error": False, "result": "done", "num_turns": 7, "session_id": "fake-session",
+# a transcript where the real CLI keeps one: the files this run read and wrote (see agents.audit_transcript)
+import uuid
+sid = str(uuid.uuid4())
+if "no-transcript" not in mode:
+    tr = Path(os.environ["BOOKCAP_CLAUDE_PROJECTS"]) / "fake-project" / f"{sid}.jsonl"
+    tr.parent.mkdir(parents=True, exist_ok=True)
+    uses = [{"type": "tool_use", "name": "Read", "input": {"file_path": str(task)}}]
+    uses += [{"type": "tool_use", "name": "Write", "input": {"file_path": str(f)}} for f in sorted(out.rglob("*")) if f.is_file()]
+    if "out-of-scope" in mode:
+        uses.append({"type": "tool_use", "name": "Read", "input": {"file_path": "/Users/someone/another-book.md"}})
+    tr.write_text("".join(json.dumps({"message": {"content": [u]}}) + "\n" for u in uses))
+print(json.dumps({"type": "result", "is_error": False, "result": "done", "num_turns": 7, "session_id": sid,
                   "total_cost_usd": 2.25, "duration_ms": 1000,
                   "usage": {"input_tokens": 100, "output_tokens": 50, "cache_read_input_tokens": 1000,
                             "cache_creation_input_tokens": 200}}))
@@ -256,6 +267,7 @@ def install_fake_cli(tmp: Path) -> Path:
     exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
     os.environ["BOOKCAP_CLAUDE"] = str(exe)
     os.environ["FAKE_STATE"] = str(state)
+    os.environ["BOOKCAP_CLAUDE_PROJECTS"] = str(state / "projects")
     return state
 
 

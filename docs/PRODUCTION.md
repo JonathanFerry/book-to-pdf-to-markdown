@@ -59,9 +59,12 @@ Each agent stage is a task folder, `tasks/<stage>/`, with:
   servers) and audits the transcript afterwards. Those are the CLI's controls, not an operating-system
   boundary: the process runs as you, with your file and network access. For confinement enforced by the
   OS, use the CLI's own sandboxing, or run supervised (the `session` runner) and watch it.
-- **Audits.** A `cli` run whose transcript audit finds a disallowed action has its outputs quarantined,
-  never adopted. A `session` run's outputs are adopted when they pass the stage's checks; they are audited
-  only if you record the run with `--record-usage --transcript`, so pass the transcript when you can.
+- **Audits.** Outputs are adopted only with evidence recorded for exactly those files: a clean transcript
+  audit (the `cli` runner records one after every run; for a `session` run, `bookcap produce <book>
+  --record-usage STAGE TOKENS SECONDS --transcript PATH`) or your own decision, `bookcap produce <book>
+  --adopt-unaudited STAGE --note "why"`. A flagged audit quarantines the outputs. A missing transcript, an
+  audit with no tool calls, or outputs changed after their audit stop the book (NEEDS_REVIEW) with both
+  options in RECOVERY.md. `tests/test_agent_adoption.py` covers each case with the fake CLI.
 - **Drive needs three separate yeses.** `uploads_enabled = true` in config.toml, the book's approval
   (`bookcap approve`), and `--i-authorize-upload` on the run itself. A Drive file is recorded only after a
   downloaded copy of it is hashed and matches. Model access and Drive access are independent: one never
@@ -77,12 +80,29 @@ agent_effort = ""                 # CLI default
 [limits]
 max_agent_attempts = 2
 max_agent_usd_per_book = 60       # API-rate estimate (cli runner); 0 = no cap
-max_agent_usd_per_batch = 400
 agent_timeout_write_s = 10800
 agent_timeout_review_s = 7200
 agent_timeout_recheck_s = 3600
 min_free_disk_gb = 10
 ```
+
+What these actually bound:
+
+| Limit | Enforced by |
+|---|---|
+| `max_agent_attempts` | a stage is relaunched at most this many times, then NEEDS_REVIEW |
+| `max_agent_usd_per_book` | checked before each `cli` agent run against the ledger's API-rate estimates |
+| `agent_timeout_*_s` | wall-clock timeout on each `cli` agent process |
+| `min_free_disk_gb` | batches start no capture below it (DEFERRED); a capture pauses below it |
+| `max_screens_per_book`, `max_capture_minutes`, `max_book_cache_gb` | a capture pauses (never "complete") past any of them |
+| `stage_timeout_s` | batch runs: no retry once a stage has run this long (checked between tries, not a hard stop) |
+| `ai_token_budget_per_book` | `review export` reports whether its token estimate is within it (`within_budget`); it does not stop the export |
+| `max_ai_concurrency` | advice printed with `review export`; you dispatch those agents |
+| `tool_timeout_s`, `max_agent_usd_per_batch`, `ai_token_budget_per_batch` | **not enforced**; accepted so older configs still load, with a note |
+
+External tools (OCR, pdftotext, qpdf, the native helper) each run with their own fixed timeout. Pillow
+refuses images over 300 million pixels (`imaging.py`); there is no separate cap on PDF pages or file size,
+so a very large import is bounded by disk (`min_free_disk_gb`) and those timeouts.
 
 Weekly plan usage can't be read by the CLI. Check it between books (the app's usage card), and stop a
 batch well before the weekly limit.

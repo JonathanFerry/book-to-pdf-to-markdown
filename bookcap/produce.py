@@ -27,7 +27,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from .agents import AgentFailed, AwaitingAgent, Task, record_session_usage, run_task
+from .agents import AgentFailed, AwaitingAgent, NeedsAudit, Task, record_session_usage, run_task
 from .util import BookcapError, append_jsonl, atomic_write_json, atomic_write_text, now_iso, read_json, read_jsonl, sha256_file
 
 FW = Path(__file__).resolve().parent / "fwtools"
@@ -309,6 +309,16 @@ class Producer:
                 s["status"] = "awaiting"
                 self.book.save()
                 raise
+            except NeedsAudit as e:
+                s.update(status="unaudited", error=str(e))
+                self.pm["audit_hold"] = name
+                self.book.save()
+                raise _Hold(f"agent stage {name}: outputs not adopted: {e.reason}",
+                            f"Check the outputs in {task.out_dir}. Then either record the agent's transcript, which is "
+                            f"audited against these outputs: `bin/bookcap produce {self.book.book_id} --record-usage {name} "
+                            f"TOKENS SECONDS --transcript PATH`, or adopt them yourself: `bin/bookcap produce "
+                            f"{self.book.book_id} --adopt-unaudited {name} --note \"why\"`. Then rerun `bin/bookcap produce "
+                            f"{self.book.book_id}`.")
             except AgentFailed as e:
                 s.update(status="failed", error=str(e))
                 self.book.save()
@@ -730,6 +740,18 @@ class Producer:
             self.pm["length_exception"] = {"reason": reason.strip(), "at": now_iso(), "pct_of_book": info.get("pct_of_book")}
             self.book.save()
             self.book.event("length_exception", reason=reason.strip())
+
+    def release_audit_hold(self, stage: str) -> bool:
+        """After evidence is recorded for the stage the book was held on, let production continue."""
+        with self.book.locked():
+            if self.book.state == "NEEDS_REVIEW" and self.pm.get("audit_hold") == stage:
+                self.pm.pop("audit_hold", None)
+                self.pm.pop("hold", None)
+                self.pm["stages"].setdefault(stage, {})["status"] = "interrupted"
+                self.book.transition("SUMMARY_PENDING", f"audit evidence recorded for {stage}", force=True)
+                self.book.save()
+                return True
+        return False
 
     def redo(self, stage: str) -> None:
         """Reset a production stage and everything after it (agent outputs are kept as files, not reused)."""
