@@ -1,0 +1,48 @@
+"""A normal conversion stays on this Mac: no model runner and no Drive call.
+
+Every entry point to an agent (the Claude CLI) or to Drive is replaced by a function that fails the
+test if called, and a generated PDF is converted to SUMMARY_PENDING (the default end of `bookcap run`).
+"""
+
+from __future__ import annotations
+
+import subprocess
+from unittest import mock
+
+from bookcap import agents, library, upload
+from bookcap.pipeline import Pipeline
+from tests.helpers import TempWorkspace
+from tests.test_ocr_pdf import make_text_pdf
+
+
+def forbidden(name):
+    def fail(*a, **k):
+        raise AssertionError(f"a normal conversion called {name}")
+    return fail
+
+
+class LocalConversionBoundary(TempWorkspace):
+    def test_run_to_summary_pending_calls_no_model_and_no_drive(self):
+        pdf = self.tmp / "local.pdf"
+        make_text_pdf(pdf, [f"Page {i}. An ordinary page of text with enough words to count as text." * 3
+                            for i in range(3)])
+        book, _ = library.register(self.cfg, {"type": "pdf", "path": str(pdf), "title": "Local"})
+        real_run = subprocess.run
+
+        def no_claude(cmd, *a, **k):
+            argv = cmd if isinstance(cmd, (list, tuple)) else [cmd]
+            if argv and "claude" in str(argv[0]).rsplit("/", 1)[-1]:
+                raise AssertionError("a normal conversion started the Claude CLI")
+            return real_run(cmd, *a, **k)
+
+        patches = [mock.patch.object(agents, n, forbidden(f"agents.{n}"))
+                   for n in ("run_cli", "run_task", "claude_command")]
+        patches += [mock.patch.object(upload, n, forbidden(f"upload.{n}"))
+                    for n in ("execute", "prepare_connector", "record", "plan")]
+        patches.append(mock.patch("subprocess.run", side_effect=no_claude))
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        state = Pipeline(self.cfg, book, log=lambda s: None).run(until="SUMMARY_PENDING")
+        self.assertEqual(state, "SUMMARY_PENDING")
+        self.assertFalse((book.root / "tasks").exists())          # no agent task folder was made

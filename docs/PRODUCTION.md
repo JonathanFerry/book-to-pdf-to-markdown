@@ -44,6 +44,31 @@ Each agent stage is a task folder, `tasks/<stage>/`, with:
 - **Costs.** `costs.jsonl` gets one line per agent run: turns, tokens, wall time, and the CLI's API-rate estimate. The estimate is not a bill on the subscription.
 - **Resuming.** A rerun skips finished stages. It adopts an agent's outputs when the agent finished but the pipeline didn't record it. It relaunches a failed agent at most `max_agent_attempts` times; the writer brief tells a relaunched writer to continue from the files already in its out folder. After that the book is NEEDS_REVIEW with a RECOVERY.md.
 
+## What stays on this Mac, and what an agent can see
+
+- **Conversion is local.** `bookcap run` (to `SUMMARY_PENDING`, its default end) uses Apple Vision,
+  PDFKit and poppler on this Mac. It starts no model runner and makes no Drive call;
+  `tests/test_local_conversion_boundary.py` converts a generated PDF with every agent and Drive entry
+  point replaced by a failure. The summary handoff it writes is local metadata.
+- **An agent sees its task folder.** Only `bookcap produce` starts agents. Each one gets `in/`: copies of
+  the book's full source text, the framework documents, the checker and, for the later stages, the draft
+  summary and its check results. With the `cli` runner, what an agent sends to the model is whatever it
+  reads, so the book's text leaves this Mac for the model provider.
+- **Permission rules, not a sandbox.** The `cli` runner limits the Claude CLI with its own permission rules
+  (`--allowedTools` reads in the task folder and writes in `out/`; no web tools, no sub-agents, no MCP
+  servers) and audits the transcript afterwards. Those are the CLI's controls, not an operating-system
+  boundary: the process runs as you, with your file and network access. For confinement enforced by the
+  OS, use the CLI's own sandboxing, or run supervised (the `session` runner) and watch it.
+- **Audits.** A `cli` run whose transcript audit finds a disallowed action has its outputs quarantined,
+  never adopted. A `session` run's outputs are adopted when they pass the stage's checks; they are audited
+  only if you record the run with `--record-usage --transcript`, so pass the transcript when you can.
+- **Drive needs three separate yeses.** `uploads_enabled = true` in config.toml, the book's approval
+  (`bookcap approve`), and `--i-authorize-upload` on the run itself. A Drive file is recorded only after a
+  downloaded copy of it is hashed and matches. Model access and Drive access are independent: one never
+  implies the other.
+- **What remains afterwards.** Each book's `tasks/<stage>/` folders (inputs, outputs, TASK.md), the
+  transcripts' cost lines in `costs.jsonl`, REVIEW.md and the summary, all in the workspace, outside Git.
+
 ## Limits (`config.toml`)
 
 ```toml
