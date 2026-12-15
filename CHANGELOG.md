@@ -16,6 +16,54 @@ one "Merge pull request #N" commit per entry. Book titles and authors are replac
   now recorded under a versioned key that includes a digest of the finding as shown; a changed finding
   is asked again, acceptances from older keys are asked once more, and `accept` records every problem,
   not only the first 30 it displays. Found by an outside engineering review.
+- Fixed: `bookcap qa` paired the PDF's pages with the book's pages up to the shorter list, so a PDF with
+  fewer pages produced a clean-looking report for part of the book; it also crashed on a PDF page whose
+  own text layer was kept (`KeyError: 'image'`) and read OCR from a fixed path. QA now stops when the
+  counts differ, moves the previous report aside so it never looks current, reads each page's recorded
+  image and OCR path (shared with the HTML review), and points EPUB books to their own checks. Found by
+  an outside engineering review (#12).
+- Fixed: `uploads_enabled = "false"` in config.toml, or `approved = "false"` in a batch file, was read as
+  true (a quoted word is a non-empty string). Both now must be real TOML booleans, missing means false,
+  and any other value is refused with the file and key named, before anything is registered or queued.
+  Limits are checked for type and range, blank capture authorizations and disordered photo page ranges
+  are refused, and a bad config.toml is reported without a traceback. Found by an outside engineering
+  review (#13).
+- Changed: Python 3.12 or newer is required (the pinned NumPy needs it; the README said 3.11). Setup
+  checks the interpreter and an existing `.venv` and stops with instructions instead of failing in pip.
+  `requirements-optional.txt` pins `openpyxl` for the `library/` and `highlights/` scripts, and `bookcap
+  doctor` lists it separately from what conversion needs. Found by an outside engineering review (#13).
+- Fixed: registering a PDF with `--rescan` after its preserved copy failed with "book already exists". A
+  rescan now gets its own id (`…-rescan`), either order works, a folder name already taken gets a numeric
+  suffix, registration runs under a lock, existing ids are unchanged, and re-registering with different
+  options is refused instead of silently ignored. Found by an outside engineering review (#14).
+- Fixed: the OCR cache was keyed by the image alone, so reading the same image in another language
+  returned the first language's result. The key now includes the ordered languages, the recognition
+  options and a cache format version; an older entry is reused only when it records the same languages,
+  and is never deleted. `redo-page` removes the entry for the file OCR actually reads, and a book whose
+  OCR used other languages than config.toml now names pauses and asks for `redo --stage ocr`. Found by an
+  outside engineering review (#14).
+- README: the claims under "Why trust the output" describe what is tested ("Interrupted runs resume"
+  instead of "Nothing is lost"; low-confidence lines flagged instead of "never guessed"), and the
+  regression check is labelled as the maintainer's manual step on a private set. Found by an outside
+  engineering review (#15).
+- CI: no more unclosed-file warnings (144 in a full local run); GitHub Actions pinned to full commit
+  SHAs; docs/TESTING.md describes the warning check and the dependency-review routine. Found by an
+  outside engineering review (#16).
+- Workspace data stays out of Git more reliably: one shared definition of the workspace that refuses a
+  location inside the repository (symlinks included); `.gitignore` and the leak guard cover workspace
+  file names; the pre-push hook checks every file version and message in the commits being pushed; setup
+  keeps a hooks path you set yourself. Found by an outside engineering review (#17).
+- Fixed: `batch run` exited 0 whatever happened, put finished and held books in one list, and left out
+  captures not started for low disk space. Its report now gives every book an outcome (`DEFERRED` with a
+  reason when it was not started) and a `needs_attention` list; it exits 1 when any book needs you. A
+  regression check with no books chosen is an error instead of "0 of 0 books with no differences". .
+  Found by an outside engineering review (#18).
+- Fixed: a photo folder or unpacked EPUB changed after registration was processed under its old identity.
+  Both routes re-check the source fingerprint before and after reading it and stop with instructions to
+  register it again. Found by an outside engineering review (#19).
+- docs/PRODUCTION.md says what stays on this Mac and what an agent can see: conversion makes no model or
+  Drive call (now tested), an agent's task folder holds the book's full text, and the CLI's permission
+  rules are not an operating-system sandbox (#20).
 - Code comments, docstrings and messages refer to "the operator" instead of a named person, and no
   longer cite a private to-do list (#7).
 - The 46 test files named by date (`test_fixes_1203d.py`, `test_reader_regressions_1206b.py`, …) are
