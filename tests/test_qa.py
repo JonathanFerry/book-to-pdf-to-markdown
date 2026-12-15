@@ -32,6 +32,31 @@ class QAChecks(unittest.TestCase):
         self.assertIn("missed ink", kinds)
         self.assertIn("off-centre", kinds)
 
+    def test_kept_text_layer_judged_against_its_own_offset(self):
+        """A source PDF's own text layer sits a little off its letters on every line (its boxes follow the
+        font's ascent and descent): that is not a fault. One line clearly apart from the rest still is."""
+        def page(shift, odd=0):
+            im = Image.new("L", (800, 700), 255)
+            d = ImageDraw.Draw(im)
+            sel = []
+            for i, y in enumerate((100, 160, 220, 280, 340, 400)):
+                for x in range(100, 700, 10):
+                    d.rectangle((x, y, x + 5, y + 20), fill=0)
+                sel.append({"x": 90, "y": y - 8 - shift - (odd if i == 2 else 0), "w": 620, "h": 36,
+                            "text": "one two three four five"})
+            return im, sel
+
+        def offc(im, sel, kept):
+            return [p for p in qa.check_page(im, sel, 1.0, {"width": 800}, [], set(), kept_layer=kept)["problems"]
+                    if p["kind"] == "off-centre"]
+        im, sel = page(shift=6)                       # every line ~17% high, as a publisher's layer sits
+        self.assertEqual(len(offc(im, sel, kept=False)), 6)       # wrong for our own fitted layer
+        self.assertEqual(offc(im, sel, kept=True), [])            # usual for a kept layer
+        im, sel = page(shift=6, odd=-14)              # one line ~40% lower than the rest
+        found = offc(im, sel, kept=True)
+        self.assertEqual(len(found), 1)
+        self.assertIn("than the page's other lines", found[0]["detail"])
+
     def test_garbled_and_figure_text(self):
         im, sel = page_with_lines()
         sel[0]["text"] = "the qzx wvrt plok and mrrp"
