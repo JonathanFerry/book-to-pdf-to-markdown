@@ -320,13 +320,22 @@ def cmd_accept(cfg, a):
     with b.locked():
         if b.state != "NEEDS_REVIEW":
             raise BookcapError(f"book is {b.state}, not NEEDS_REVIEW")
-        b.m["validation"]["accepted_by_operator"] = {"note": a.note, "blocking_at_acceptance": b.m["validation"].get("blocking", [])}
-        # the decision stays with the book: the same problems on a later rebuild are not asked again
+        # every problem being accepted, not only the first 30 the manifest keeps for display
+        report = read_json(b.output_dir / "validation.json", {})
+        keys = b.m["validation"].get("blocking_keys", [])
+        texts = report.get("blocking") or b.m["validation"].get("blocking", [])
+        if len(texts) != len(keys):
+            texts = [""] * len(keys)
+        print(f"accepting {len(keys)} problem(s); the full list is in {b.output_dir / 'validation.json'}")
+        b.m["validation"]["accepted_by_operator"] = {"note": a.note, "count": len(keys),
+                                                     "blocking_at_acceptance": b.m["validation"].get("blocking", [])}
+        # the decision stays with the book: the same finding on a later rebuild is not asked again; a
+        # changed finding has a different key (validate.evidence_key) and is asked again
         import datetime
         at = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
         acc = b.m.setdefault("options", {}).setdefault("accepted_flags", {})
-        for k in b.m["validation"].get("blocking_keys", []):
-            acc[k] = {"note": a.note, "at": at}
+        for k, t in zip(keys, texts):
+            acc[k] = {"note": a.note, "at": at, "kind": "operator_exception", **({"problem": t} if t else {})}
         b.save()
         b.transition("VALIDATING", "operator accepted: " + a.note, force=True)
         b.stage("validate")["status"] = "done"

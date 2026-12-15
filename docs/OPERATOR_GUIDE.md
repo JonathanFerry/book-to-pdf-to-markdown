@@ -96,9 +96,13 @@ ink without words, two pages alike) stop a book only when Apple's text doesn't s
 text matches Apple's, a page Apple shows no words on either (a picture), a page Apple shows twice (the book
 prints it twice) are listed in `validation.json` under `cleared_by_reader_text`, not asked about.
 
-**Decisions stay decided.** `bookcap accept` records each problem it accepts by a key (kind and page) in
-the book's `options.accepted_flags`; the same problem after a rebuild is listed under `accepted_earlier`
-and does not stop the book again. Only a new problem does.
+**Decisions stay decided, for the finding you saw.** `bookcap accept` prints how many problems it is
+accepting and where the full list is, then records each one in the book's `options.accepted_flags` under a
+key made of its check, page and a digest of the finding as shown (its detail: the region, the missing
+words, the measured rate). The same finding after a rebuild is listed under `accepted_earlier` and does not
+stop the book again. A different finding on the same page (another region, other missing text) has a
+different key and stops the book. Acceptances recorded before these keys (by kind and page only) are asked
+about once more and listed under `reopened_legacy_acceptances`.
 
 ### Regression set (before merging a change)
 

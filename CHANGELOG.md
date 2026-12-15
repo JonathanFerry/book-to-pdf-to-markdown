@@ -11,6 +11,11 @@ one "Merge pull request #N" commit per entry. Book titles and authors are replac
   journal was unreadable and the one after it made the journal fail as corrupt. The torn bytes are now
   moved to `<journal>.torn` before the next append, a final record that only lost its newline is kept,
   and reading a journal never changes it. Found by an outside engineering review.
+- Fixed: an operator's `bookcap accept` covered every later problem of the same kind on the same page, so
+  a new finding there (another region, other missing text) went straight to PDF_READY. Acceptances are
+  now recorded under a versioned key that includes a digest of the finding as shown; a changed finding
+  is asked again, acceptances from older keys are asked once more, and `accept` records every problem,
+  not only the first 30 it displays. Found by an outside engineering review.
 - Code comments, docstrings and messages refer to "the operator" instead of a named person, and no
   longer cite a private to-do list (#7).
 - The 46 test files named by date (`test_fixes_1203d.py`, `test_reader_regressions_1206b.py`, …) are
