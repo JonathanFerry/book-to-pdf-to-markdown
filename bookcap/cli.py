@@ -296,12 +296,15 @@ def cmd_redo_page(cfg, a):
         e = next((p for p in idx["pages"] if p["index"] == a.page), None)
         if not e:
             raise BookcapError(f"no page {a.page}")
-        if e.get("image"):
+        src = e.get("ocr_image") or e.get("image")       # the file OCR actually reads (pipeline.stage_ocr)
+        if src:
+            from . import ocr as ocr_mod
             from .util import sha256_file
-            img = (b.root / e["image"]).resolve()
-            cache = b.root / "ocr" / "cache" / f"{sha256_file(img)}.json"
-            if cache.exists():
-                cache.unlink()
+            sha = sha256_file((b.root / src).resolve())
+            cache = b.root / "ocr" / "cache"
+            for f in (ocr_mod.cached_ocr_path(cache, sha, cfg.ocr_languages), cache / f"{sha}.json"):
+                if f.exists():
+                    f.unlink()
         b.reset_stage("ocr")
         if b.state not in ("PENDING", "CAPTURING", "OCR"):
             b.transition("OCR", f"operator re-OCR of page {a.page}", force=True)
