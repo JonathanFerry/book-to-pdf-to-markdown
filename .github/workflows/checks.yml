@@ -1,5 +1,8 @@
 name: checks
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]   # feature branches are tested once, through their pull request
+  pull_request:
 permissions:
   contents: read
 jobs:
