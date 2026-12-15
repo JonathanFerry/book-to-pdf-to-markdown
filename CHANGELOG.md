@@ -16,6 +16,27 @@ one "Merge pull request #N" commit per entry. Book titles and authors are replac
   now recorded under a versioned key that includes a digest of the finding as shown; a changed finding
   is asked again, acceptances from older keys are asked once more, and `accept` records every problem,
   not only the first 30 it displays. Found by an outside engineering review.
+- Fixed: an agent stage's outputs were adopted whenever its files existed and the last audit wasn't
+  flagged, so a missing transcript or files edited after their audit still counted. Every audit now
+  records the outputs' digests; outputs are adopted only with a clean audit or the operator's noted
+  decision (`bookcap produce --adopt-unaudited`) recorded for exactly those files, otherwise the book
+  stops for review. Three limits that nothing read (`tool_timeout_s`, `max_agent_usd_per_batch`,
+  `ai_token_budget_per_batch`) load with a note, and docs/PRODUCTION.md lists what each limit enforces.
+  Found by an outside engineering review (#22).
+- `run`, `resume` and `batch run` print what to do next: a converted book's real file paths, or the
+  `bin/bookcap` command that fits a held book's state. Found by an outside engineering review (#23).
+- The command-line parser is built by one helper per group of commands instead of one long block; a
+  dump of the whole parser is identical before and after (#24).
+- The web-address rules moved unchanged from `pdfbuild.py` to `webaddress.py`; 1,654 sample cases give
+  identical results (#25).
+- `examples/demo.py`: a self-contained walkthrough on generated content (convert a mixed PDF, find a
+  phrase under its page marker, run QA, show reuse; an interrupted and a skipped capture in the
+  simulator), with a recorded run in docs/DEMO.md. The README gains a source/output/citation table and
+  how OCR text is repaired (#26).
+- Fixed: `bookcap qa` flagged nearly every line of a PDF whose own text layer was kept as off-centre (on
+  a real 208-page book, 192 pages): a publisher's boxes follow font metrics, not the letters. Such a
+  layer is now judged against its own usual offset per line size; on that book 192 flagged pages
+  became 11 (#27).
 - Fixed: `bookcap qa` paired the PDF's pages with the book's pages up to the shorter list, so a PDF with
   fewer pages produced a clean-looking report for part of the book; it also crashed on a PDF page whose
   own text layer was kept (`KeyError: 'image'`) and read OCR from a fixed path. QA now stops when the
