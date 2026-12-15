@@ -9,8 +9,17 @@ Turn a book you're allowed to use into a **searchable PDF** and **Markdown text 
 carries its page number**, so any quote can be traced back to the page it came from.
 
 It works from an existing PDF, a DRM-free EPUB, photos of a print book, or an Apple Books title you
-may capture, on macOS. Lines the OCR read with low confidence are flagged in the text, not silently
-corrected.
+may capture, on macOS. Conversion runs on your Mac, with Apple Vision for OCR where a page has no usable
+text. Lines the OCR read with low confidence are flagged in the text, not silently corrected, and a book
+whose checks can't be passed stops for your review. Summaries and Drive uploads are optional and off by
+default.
+
+| Source | You get | Citations in the Markdown | What it needs |
+|---|---|---|---|
+| PDF | the PDF with a checked text layer (OCR added where a page has none) + Markdown | `⟦PDF n · p. m⟧`: PDF page, printed page | nothing; encrypted PDFs are skipped |
+| DRM-free EPUB | the EPUB itself, kept as is + Markdown | `⟦p. m⟧` when the EPUB has a complete print page list, else `⟦¶ c.n⟧` (chapter, paragraph) | no DRM ([tests](tests/test_epub.py)) |
+| Photos of a print book | a searchable PDF + Markdown | `⟦PDF n · p. m⟧` | the photos; an expected page range is checked |
+| Apple Books | a searchable PDF + Markdown | `⟦PDF n · p. m⟧` | Accessibility and Screen Recording permission, and a recorded reason the capture is permitted |
 
 Specified and QA'd by Jonathan Ferry; built with [Claude Code](https://claude.com/claude-code).
 
@@ -50,8 +59,26 @@ Nobody kept a ledger that winter. ⟦issue: ocr-uncertain: PDF 42, line reads �
 - **Interrupted runs resume.** Every step is resumable from its last committed record. Crashes during
   a page turn, a screenshot, a file rename and a journal write are simulated in the tests, each resumed
   with every screen kept exactly once. Captures that can't be matched are moved aside, never deleted.
-- **648 automated tests**, all run by CI on macOS on every change (Vision OCR and PDFKit included),
-  plus the leak guard and core suites on Linux.
+- **Over 700 automated tests**, all run by CI on macOS on every pull request (Vision OCR and PDFKit
+  included), plus the leak guard and core suites on Linux.
+
+## How text is repaired, and where it stops
+
+OCR output is changed only by rules that can be checked, and every change is counted in the book's
+record (`bin/bookcap show <book>`):
+
+- **Against the reader's own text.** For a captured book, the reader app's text of each screen is the
+  reference: a word OCR misread is set to the reader's word where the two lines agree well enough, and
+  lines OCR missed are filled from it. With no reader text there is nothing to repair against.
+- **One usual confusion, one known word.** On a page with no reader text (a picture of a page), a word
+  the spell checker doesn't know becomes another word only when a single common OCR confusion of its
+  letters produces it, and that word is one the book itself uses (or, at seven letters or more, a word
+  the spell checker knows). Never under four letters, never a word broken at a line end, never when two
+  words fit ("loue" could be "love" or "lone", so it stays).
+- **Quotes.** The mark before a closing quote, or an opening quote, that OCR dropped is restored only
+  where the page image shows it; quote characters OCR garbled are repaired and counted.
+
+Anything these rules can't settle is left as read and marked `⟦issue: …⟧`.
 
 ## Install (macOS)
 
@@ -69,6 +96,22 @@ you run `bookcap` from (System Settings › Privacy & Security).
 
 Your books and all output live in a workspace folder next to the repository (or wherever
 `BOOKCAP_HOME` points), never inside it.
+
+## Try it first
+
+```bash
+.venv/bin/python examples/demo.py
+```
+
+In a few seconds, in a temporary folder, with nothing of yours involved:
+1. it makes a three-page PDF (one page with a text layer, two scanned pages without one);
+2. it converts it with the real command line;
+3. it finds a phrase from scanned page 3 under its `⟦PDF 3⟧` marker in the Markdown, and on page 3 of
+   the PDF's text layer;
+4. it checks every page with `bookcap qa`, then runs again to show finished work is reused.
+
+It also shows, in the capture simulator, an interrupted capture resuming with every screen exactly once,
+and a skipped page stopping the capture. A recorded run is in [docs/DEMO.md](docs/DEMO.md).
 
 ## Use
 

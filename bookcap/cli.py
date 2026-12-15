@@ -61,7 +61,7 @@ def _register(cfg, src, opts, auth) -> int:
     b, created = library.register(cfg, src, opts, auth)
     print(("registered " if created else "already registered (same source): ") + b.book_id)
     print(f"  folder: {b.root}")
-    print(f"  next:   bookcap run {b.book_id}")
+    print(f"  next:   bin/bookcap run {b.book_id}")
     return 0
 
 
