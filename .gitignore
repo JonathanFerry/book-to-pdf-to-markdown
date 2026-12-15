@@ -36,6 +36,29 @@ work/
 Full Text*
 AI Summary*
 Markdown*
+# Private workspace files, if a workspace or one of its files lands at the repository root
+# (bookcap refuses a workspace inside the repository; these are the backstop).
+/workspace/
+/config.toml
+/library.toml
+/leakguard/
+/notes/
+/inventory.csv
+/drive/
+/queue/
+/logs/
+/locks/
+/regression/
+/ocr/
+/pages/
+/review/
+/qa/
+/review.html
+# SQLite files and their journals
+*.sqlite3
+*.sqlite3-*
+*.sqlite-*
+*.db-*
 # --- Local environment and secrets -------------------------------------------
 .venv
 __pycache__/

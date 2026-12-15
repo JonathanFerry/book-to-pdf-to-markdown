@@ -10,8 +10,14 @@ import os
 import pathlib
 import tomllib
 
+import sys
+
 REPO = pathlib.Path(__file__).resolve().parent.parent
-WORKSPACE = pathlib.Path(os.environ.get("BOOKCAP_HOME", REPO.parent / "workspace"))
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+from bookcap.config import workspace_root  # noqa: E402  (one definition of the workspace)
+
+WORKSPACE = workspace_root()
 FILE = WORKSPACE / "library.toml"
 _c = tomllib.loads(FILE.read_text(encoding="utf-8")) if FILE.exists() else {}
 

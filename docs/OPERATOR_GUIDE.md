@@ -129,6 +129,11 @@ bin/bookcap batch run batch-1
 bin/bookcap batch list
 ```
 
+`batch run` prints a report with an `outcome` for every book in the batch (the state this run left it
+in, a state it was already held in, or `DEFERRED` when it was not started, e.g. for low disk space) and
+lists the ones that need you under `needs_attention`. Exit codes: **0** every book reached the requested
+stage or was already done; **1** at least one book needs attention; **2** an error stopped the batch.
+
 Limits (concurrency, retries, timeouts, disk, batch size, AI token budget) are in
 `<workspace>/config.toml` under `[limits]`; defaults in `bookcap/config.py`.
 
@@ -181,3 +186,14 @@ encrypted, capture blocked, no authorization).
 holds the summary, the chapter analysis, `qc/` (draft_v0, checks, validation, corrections, diffs,
 rechecks), `tasks/` (each agent's folder), `REVIEW.md` and `costs.jsonl`;
 `captures/`, `pages/`, `ocr/` are the local processing cache. Nothing here is uploaded or committed.
+
+## Keeping private files out of Git
+
+Everything bookcap makes from a book lives in the workspace (`$BOOKCAP_HOME`, else `../workspace`
+next to the repository). bookcap, setup, the library scripts and the leak guard share one definition of
+it (`bookcap.config.workspace_root`) and refuse a workspace inside the repository, symlinks included; an
+old workspace there is not moved for you. `bookcap qa --out review.html` pages embed page images: write
+them to the workspace or another folder outside the repository. `.gitignore` also lists workspace file
+names at the repository root as a backstop, and the pre-push hook checks every file version and commit
+message being pushed, not only the files as they are now.
+

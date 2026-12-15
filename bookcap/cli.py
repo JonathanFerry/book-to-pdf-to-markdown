@@ -410,6 +410,12 @@ def cmd_batch_run(cfg, a):
         raise BookcapError(f"batch {a.name}: its stored approval is not true or false; add the batch file again")
     rep = Runner(cfg, until=a.until).run(bt["books"], approved=stored or a.approve)
     _print(rep)
+    # exit codes: 0 every book is where it was asked to go (or was already done); 1 at least one book
+    # needs you (PAUSED, NEEDS_REVIEW, FAILED, SKIPPED or not started); 2 an error stopped the batch
+    if rep["needs_attention"]:
+        print(f"{len(rep['needs_attention'])} book(s) need attention: "
+              + ", ".join(f"{b} {rep['outcome'][b]}" for b in rep["needs_attention"]), file=sys.stderr)
+        return 1
     return 0
 
 

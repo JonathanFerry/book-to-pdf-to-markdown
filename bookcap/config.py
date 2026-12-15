@@ -19,8 +19,25 @@ from .util import BookcapError
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
+class WorkspaceInRepoError(BookcapError):
+    """The workspace would sit inside this Git checkout, where its book data could be committed."""
+
+
 def workspace_root() -> Path:
-    return Path(os.environ.get("BOOKCAP_HOME", str(REPO_ROOT.parent / "workspace"))).expanduser()
+    """$BOOKCAP_HOME (~ expanded; a relative path is taken from the current folder), else the folder
+    `workspace` next to this repository. Used by bookcap, setup, the library scripts and the leak guard.
+    Refuses a workspace equal to or inside the checkout, symlinks included; nothing is moved."""
+    raw = os.environ.get("BOOKCAP_HOME")
+    p = Path(raw).expanduser() if raw else REPO_ROOT.parent / "workspace"
+    if not p.is_absolute():
+        p = Path.cwd() / p
+    real, repo = p.resolve(), REPO_ROOT.resolve()
+    if real == repo or repo in real.parents:
+        raise WorkspaceInRepoError(
+            f"the workspace {p} is inside this repository ({repo}). Everything in a workspace is book data "
+            f"and must stay outside Git. Set BOOKCAP_HOME to a folder outside the repository (for example "
+            f"~/bookcap-workspace) and move any existing workspace there yourself; nothing was moved.")
+    return p
 
 
 @dataclass
