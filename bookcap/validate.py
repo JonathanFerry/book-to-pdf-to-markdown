@@ -22,6 +22,7 @@ text/summary stage.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 
@@ -208,13 +209,16 @@ def evaluate(pl) -> dict:
         items.insert(0, ("pdf:" + t, t))
     accepted_keys = set((b.m.get("options") or {}).get("accepted_flags") or {})
     earlier = _accepted_texts(b.m.get("state_history") or [])
-    accepted, blocking, keys = [], [], []
+    accepted, blocking, keys, legacy = [], [], [], []
     for k, t in items:
-        if k in accepted_keys or t in earlier:
+        ek = evidence_key(k, t)
+        if ek in accepted_keys or t in earlier:
             accepted.append(t)
         else:
             blocking.append(t)
-            keys.append(k)
+            keys.append(ek)
+            if k in accepted_keys:     # accepted under an old kind:page key, without its evidence
+                legacy.append(t)
     queue = build_review_queue(pl, ana)
     decision = "PDF_READY" if not blocking else "NEEDS_REVIEW"
     cover = b.m.get("cover") or {}
@@ -222,9 +226,30 @@ def evaluate(pl) -> dict:
         cover["note"] = "the cover's title or author differs from the record: check the book's details"
     return {"decision": decision, "completeness": comp, "pdf": pdf_rep, "blocking": blocking, "blocking_keys": keys,
             "accepted_earlier": accepted, "cleared_by_reader_text": cleared,
+            **({"reopened_legacy_acceptances": legacy} if legacy else {}),
             "reader_text": {k: v for k, v in rc.items() if k != "pages"},
             "review_queue": queue, "route": route, **({"cover": cover} if cover else {}),
             "flag_counts": _counts(all_flags)}
+
+
+EVIDENCE_KEY_VERSION = "v2"
+
+
+def evidence_key(key: str, text: str) -> str:
+    """The name an operator acceptance is recorded under: the check and page (`key`) plus a digest of
+    the problem as shown (`text`: kind, page and the finding's detail, which carries the region, the
+    missing words or the measured rate). The same finding on a rebuild gets the same name; a different
+    finding on the same page (another region, other missing text) gets a new one and is asked again.
+    Whitespace and case are normalized; notes and times are not part of it. Keys from before this
+    version (bare `kind:page`) no longer match: such a finding is asked once more, then recorded here."""
+    norm = " ".join(text.split()).casefold()
+    digest = hashlib.sha256(norm.encode("utf-8")).hexdigest()[:16]
+    return f"{EVIDENCE_KEY_VERSION}:{key.split(':', 1)[0]}:{_key_page(key)}:{digest}"
+
+
+def _key_page(key: str) -> str:
+    rest = key.split(":", 1)[1] if ":" in key else ""
+    return rest if rest.isdigit() or rest == "" else ""
 
 
 def _accepted_texts(history: list[dict]) -> set[str]:

@@ -1258,7 +1258,8 @@ class Pipeline:
         report = evaluate(self)
         atomic_write_json(self.book.output_dir / "validation.json", report)
         self.book.m["validation"] = {"status": report["decision"], "completeness": report["completeness"]["status"],
-                                     "blocking": report["blocking"][:30], "blocking_keys": report.get("blocking_keys", []),
+                                     "blocking": report["blocking"][:30], "blocking_count": len(report["blocking"]),
+                                     "blocking_keys": report.get("blocking_keys", []),
                                      "accepted_earlier": len(report.get("accepted_earlier", [])),
                                      "cleared_by_reader_text": len(report.get("cleared_by_reader_text", [])),
                                      "at": now_iso(),
