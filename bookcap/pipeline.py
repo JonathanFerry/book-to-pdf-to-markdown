@@ -316,15 +316,28 @@ class Pipeline:
         self.log(f"PDF route: {len(pages)} pages, mode {mode}, {len(need_ocr)} page(s) need OCR, "
                  f"text-layer agreement median {med:.3f}")
 
+    def _source_unchanged(self, when: str) -> None:
+        """The source still is what was registered (its fingerprint: the file's digest, or for an unpacked
+        EPUB or a photo folder the digest over its file names and contents). Checked before and after
+        reading it, so a folder changed mid-run cannot be recorded under the old identity."""
+        from . import library
+        now = library.fingerprint({"type": self.src["type"], "path": self.src["path"]})
+        if now != self.src["fingerprint"]:
+            raise BookcapError(f"the source at {self.src['path']} changed since it was registered ({when}); nothing "
+                               f"was taken from it. Register it again as a new book (bookcap add-{self.src['type']} …); "
+                               f"this book's existing output is unchanged")
+
     def _acquire_epub(self, st: dict) -> None:
         b = self.book
         src = Path(self.src["path"])
+        self._source_unchanged("before reading")
         info = epub_source.inspect_epub(src)          # raises Skip for DRM
         st["epub"] = {k: v for k, v in info.items() if k != "spine"} | {"spine_items": len(info["spine"])}
         if info["missing"]:
             raise BookcapError(f"EPUB spine references missing files: {info['missing'][:5]}")
         orig = b.d("source") / "original.epub"
         epub_source.copy_epub(src, orig)
+        self._source_unchanged("while it was copied")
         pmap = epub_source.print_page_map(orig)
         blocks, marks, found = epub_source.spine_text(orig, info["spine"], pmap)
         if pmap["present"] and found != len(pmap["targets"]):
@@ -352,11 +365,13 @@ class Pipeline:
     def _acquire_photos(self, st: dict) -> None:
         b = self.book
         src = Path(self.src["path"])
+        self._source_unchanged("before reading")
         photos = photos_route.list_photos(src)
         if not photos:
             raise Skip(f"no supported photos in {src}")
         work = b.d("work") / "photos"
         items = photos_route.normalize_all(photos, work)
+        self._source_unchanged("while the photos were read")
         cands = photos_route.split_spreads(items, work)
         imgs = [Path(c["image"]) for c in cands]
         ocr_res = ocr_mod.ocr_images(imgs, b.d("ocr") / "cache", self.cfg.ocr_languages, self.cfg.limits.max_ocr_workers)
