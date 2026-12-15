@@ -599,78 +599,237 @@ def cmd_index(cfg, a):
     return r.returncode
 
 
-def main(argv=None) -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """The command line: one helper per group of related commands, in the order `--help` lists them."""
     p = argparse.ArgumentParser(prog="bookcap", description="Reliable, resumable book capture → searchable PDF")
     sub = p.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("doctor", help="check prerequisites and macOS permissions"); s.set_defaults(fn=cmd_doctor)
-    s = sub.add_parser("add-pdf", help="register an existing PDF"); s.add_argument("path"); s.add_argument("--title", required=True); s.add_argument("--author", default=""); s.add_argument("--rescan", action="store_true", help="render every page and process it like a captured book (OCR, figures, even selection)"); s.add_argument("--clean-scan", action="store_true", help="with --rescan, for a scanned book: white paper, straightened text, centred on pages of one size"); s.set_defaults(fn=cmd_add_pdf)
+    _add_setup_and_source_commands(sub)
+    _add_processing_commands(sub)
+    _add_status_and_queue_commands(sub)
+    _add_library_commands(sub)
+    _add_production_commands(sub)
+    _add_check_commands(sub)
+    return p
+
+
+def _add_setup_and_source_commands(sub) -> None:
+    """Doctor and registering a source."""
+    s = sub.add_parser("doctor", help="check prerequisites and macOS permissions")
+    s.set_defaults(fn=cmd_doctor)
+    s = sub.add_parser("add-pdf", help="register an existing PDF")
+    s.add_argument("path")
+    s.add_argument("--title", required=True)
+    s.add_argument("--author", default="")
+    s.add_argument("--rescan", action="store_true", help="render every page and process it like a captured book (OCR, figures, even selection)")
+    s.add_argument("--clean-scan", action="store_true",
+        help="with --rescan, for a scanned book: white paper, straightened text, centred on pages of "
+             "one size")
+    s.set_defaults(fn=cmd_add_pdf)
     s = sub.add_parser("add-epub", help="register a DRM-free EPUB (file or unpacked folder); it is preserved as is")
-    s.add_argument("path"); s.add_argument("--title", required=True); s.add_argument("--author", default=""); s.set_defaults(fn=cmd_add_epub)
+    s.add_argument("path")
+    s.add_argument("--title", required=True)
+    s.add_argument("--author", default="")
+    s.set_defaults(fn=cmd_add_epub)
     s = sub.add_parser("add-photos", help="register a folder of page photos")
-    s.add_argument("dir"); s.add_argument("--title", required=True); s.add_argument("--author", default="")
+    s.add_argument("dir")
+    s.add_argument("--title", required=True)
+    s.add_argument("--author", default="")
     s.add_argument("--expected-range", nargs=2, type=int, metavar=("FIRST", "LAST"), help="printed page range the photos must cover")
     s.add_argument("--order-file", help="explicit reading order (one photo name per line, #left/#right for spreads)")
     s.set_defaults(fn=cmd_add_photos)
     s = sub.add_parser("add-books", help="register an Apple Books title for UI capture")
-    s.add_argument("--title", required=True, help="book title (as shown in the Books window)"); s.add_argument("--author", default="")
+    s.add_argument("--title", required=True, help="book title (as shown in the Books window)")
+    s.add_argument("--author", default="")
     s.add_argument("--authorized", required=True, help="why capturing this title is permitted for your personal use")
-    s.add_argument("--profile", default="books", choices=["books", "preview", "kindle"]); s.add_argument("--rtl", action="store_true")
-    s.add_argument("--start", default="beginning", choices=["beginning", "current"]); s.add_argument("--window-title")
+    s.add_argument("--profile", default="books", choices=["books", "preview", "kindle"])
+    s.add_argument("--rtl", action="store_true")
+    s.add_argument("--start", default="beginning", choices=["beginning", "current"])
+    s.add_argument("--window-title")
     s.set_defaults(fn=cmd_add_books)
-    for name, fn, h in (("run", cmd_run, "process a book (resumes automatically)"), ("resume", cmd_resume, "resume a PAUSED/FAILED book after fixing the cause")):
-        s = sub.add_parser(name, help=h); s.add_argument("book"); s.add_argument("--until", default="SUMMARY_PENDING", choices=["PDF_READY", "SUMMARY_PENDING"]); s.set_defaults(fn=fn)
+
+
+def _add_processing_commands(sub) -> None:
+    """Processing, redoing and repairing a book."""
+    for name, fn, h in (("run", cmd_run, "process a book (resumes automatically)"),
+                        ("resume", cmd_resume, "resume a PAUSED/FAILED book after fixing the cause")):
+        s = sub.add_parser(name, help=h)
+        s.add_argument("book")
+        s.add_argument("--until", default="SUMMARY_PENDING", choices=["PDF_READY", "SUMMARY_PENDING"])
+        s.set_defaults(fn=fn)
     s = sub.add_parser("redo", help="re-run a stage and those after it (never re-captures)")
-    s.add_argument("book"); s.add_argument("--stage", required=True, choices=[x for x in STAGES if x != "summary"]); s.add_argument("--until", default="SUMMARY_PENDING"); s.add_argument("--clean-scan", action="store_true", help="a rescanned scanned book: clean its pages (use with --stage acquire)"); s.add_argument("--swap-pages", action="append", metavar="A,B", help="a rescanned PDF whose pages A and B are in the wrong order: swap them (use with --stage acquire; repeatable)"); s.add_argument("--ocr-passes", type=int, metavar="N", help="an old scan OCR misreads: read each page N more times from varied images and vote word by word (0 turns it off; use with --stage ocr)"); s.add_argument("--reread-suspects", metavar="WORDS", help="a scan OCR misreads the same way often: read its suspect words again from the ink at three sizes (WORDS: extra words seen misread, comma-separated, may be empty; 'off' turns it off; use with --stage ocr)"); s.add_argument("--labels-last", choices=["on", "off"], help="a book with picture labels beside its text (parts of a drawing): read them at the end of their page (use with --stage ocr)"); s.add_argument("--ocr-corrections", metavar="FILE", help="a JSON list of this book's corrections checked against the page images: {page, find, replace}, {page, below, text}, {page, drop}, {page, keep} or {page, label} ('off' clears; use with --stage ocr)"); s.add_argument("--handwriting-pages", metavar="PAGES", help="pages carrying a reader's handwriting (e.g. 198-202): kept on the page images, left out of the text layer (use with --stage ocr; \"\" clears)"); s.set_defaults(fn=cmd_redo)
-    s = sub.add_parser("regress", help="rebuild the reviewed books from saved screens and compare with the answer key"); s.add_argument("--update", action="store_true", help="save the current results as the answer key"); s.add_argument("--set", nargs="+", help="choose the regression books (ids or titles)"); s.add_argument("--workers", type=int, default=3, help="books rebuilt at a time"); s.set_defaults(fn=cmd_regress)
-    s = sub.add_parser("books-queue", help="capture several Apple Books titles from a queue file, one after another"); s.add_argument("queue"); s.set_defaults(fn=cmd_books_queue)
-    s = sub.add_parser("rebuild-pages", help="re-derive a captured book's page images from its saved screens (no reader app)"); s.add_argument("book"); s.add_argument("--until", default="SUMMARY_PENDING"); s.set_defaults(fn=cmd_rebuild_pages)
-    s = sub.add_parser("redo-page", help="re-OCR one page and rebuild downstream"); s.add_argument("book"); s.add_argument("page", type=int); s.add_argument("--until", default="SUMMARY_PENDING"); s.set_defaults(fn=cmd_redo_page)
-    s = sub.add_parser("recapture", help="discard captured screens from N on and capture again from there"); s.add_argument("book"); s.add_argument("--from", dest="from_screen", type=int, required=True); s.set_defaults(fn=cmd_recapture)
+    s.add_argument("book")
+    s.add_argument("--stage", required=True, choices=[x for x in STAGES if x != "summary"])
+    s.add_argument("--until", default="SUMMARY_PENDING")
+    s.add_argument("--clean-scan", action="store_true", help="a rescanned scanned book: clean its pages (use with --stage acquire)")
+    s.add_argument("--swap-pages", action="append", metavar="A,B",
+        help="a rescanned PDF whose pages A and B are in the wrong order: swap them (use with --stage "
+             "acquire; repeatable)")
+    s.add_argument("--ocr-passes", type=int, metavar="N",
+        help="an old scan OCR misreads: read each page N more times from varied images and vote word "
+             "by word (0 turns it off; use with --stage ocr)")
+    s.add_argument("--reread-suspects", metavar="WORDS",
+        help="a scan OCR misreads the same way often: read its suspect words again from the ink at "
+             "three sizes (WORDS: extra words seen misread, comma-separated, may be empty; 'off' turns"
+             " it off; use with --stage ocr)")
+    s.add_argument("--labels-last", choices=["on", "off"],
+        help="a book with picture labels beside its text (parts of a drawing): read them at the end of"
+             " their page (use with --stage ocr)")
+    s.add_argument("--ocr-corrections", metavar="FILE",
+        help="a JSON list of this book's corrections checked against the page images: {page, find, "
+             "replace}, {page, below, text}, {page, drop}, {page, keep} or {page, label} ('off' "
+             "clears; use with --stage ocr)")
+    s.add_argument("--handwriting-pages", metavar="PAGES",
+        help="pages carrying a reader's handwriting (e.g. 198-202): kept on the page images, left out "
+             "of the text layer (use with --stage ocr; \"\" clears)")
+    s.set_defaults(fn=cmd_redo)
+    s = sub.add_parser("regress", help="rebuild the reviewed books from saved screens and compare with the answer key")
+    s.add_argument("--update", action="store_true", help="save the current results as the answer key")
+    s.add_argument("--set", nargs="+", help="choose the regression books (ids or titles)")
+    s.add_argument("--workers", type=int, default=3, help="books rebuilt at a time")
+    s.set_defaults(fn=cmd_regress)
+    s = sub.add_parser("books-queue", help="capture several Apple Books titles from a queue file, one after another")
+    s.add_argument("queue")
+    s.set_defaults(fn=cmd_books_queue)
+    s = sub.add_parser("rebuild-pages", help="re-derive a captured book's page images from its saved screens (no reader app)")
+    s.add_argument("book")
+    s.add_argument("--until", default="SUMMARY_PENDING")
+    s.set_defaults(fn=cmd_rebuild_pages)
+    s = sub.add_parser("redo-page", help="re-OCR one page and rebuild downstream")
+    s.add_argument("book")
+    s.add_argument("page", type=int)
+    s.add_argument("--until", default="SUMMARY_PENDING")
+    s.set_defaults(fn=cmd_redo_page)
+    s = sub.add_parser("recapture", help="discard captured screens from N on and capture again from there")
+    s.add_argument("book")
+    s.add_argument("--from", dest="from_screen", type=int, required=True)
+    s.set_defaults(fn=cmd_recapture)
     s = sub.add_parser("strip-lines", help="leave a stamped line (e.g. a download site's name) out of the PDF")
-    s.add_argument("book"); s.add_argument("--text", action="append"); s.add_argument("--note"); s.add_argument("--clear", action="store_true")
+    s.add_argument("book")
+    s.add_argument("--text", action="append")
+    s.add_argument("--note")
+    s.add_argument("--clear", action="store_true")
     s.set_defaults(fn=cmd_strip_lines)
-    s = sub.add_parser("accept", help="accept a NEEDS_REVIEW book after checking it"); s.add_argument("book"); s.add_argument("--note", required=True); s.add_argument("--until", default="SUMMARY_PENDING"); s.set_defaults(fn=cmd_accept)
-    s = sub.add_parser("status", help="show every book's state"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_status)
-    s = sub.add_parser("show", help="details for one book"); s.add_argument("book"); s.set_defaults(fn=cmd_show)
+    s = sub.add_parser("accept", help="accept a NEEDS_REVIEW book after checking it")
+    s.add_argument("book")
+    s.add_argument("--note", required=True)
+    s.add_argument("--until", default="SUMMARY_PENDING")
+    s.set_defaults(fn=cmd_accept)
+
+
+def _add_status_and_queue_commands(sub) -> None:
+    """Status, batches and the page-review queue."""
+    s = sub.add_parser("status", help="show every book's state")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_status)
+    s = sub.add_parser("show", help="details for one book")
+    s.add_argument("book")
+    s.set_defaults(fn=cmd_show)
     bp = sub.add_parser("batch", help="batch queue").add_subparsers(dest="bcmd", required=True)
-    s = bp.add_parser("add"); s.add_argument("file"); s.set_defaults(fn=cmd_batch_add)
-    s = bp.add_parser("run"); s.add_argument("name"); s.add_argument("--approve", action="store_true"); s.add_argument("--until", default="SUMMARY_PENDING"); s.set_defaults(fn=cmd_batch_run)
-    s = bp.add_parser("list"); s.set_defaults(fn=cmd_batch_list)
+    s = bp.add_parser("add")
+    s.add_argument("file")
+    s.set_defaults(fn=cmd_batch_add)
+    s = bp.add_parser("run")
+    s.add_argument("name")
+    s.add_argument("--approve", action="store_true")
+    s.add_argument("--until", default="SUMMARY_PENDING")
+    s.set_defaults(fn=cmd_batch_run)
+    s = bp.add_parser("list")
+    s.set_defaults(fn=cmd_batch_list)
     rp = sub.add_parser("review", help="multimodal review queue").add_subparsers(dest="rcmd", required=True)
-    s = rp.add_parser("export"); s.add_argument("book"); s.add_argument("--size", type=int, default=25); s.add_argument("--max-tokens", type=int); s.set_defaults(fn=cmd_review_export)
-    s = rp.add_parser("import"); s.add_argument("book"); s.add_argument("results"); s.set_defaults(fn=cmd_review_import)
-    s = sub.add_parser("summary", help="summary-framework handoff"); s.add_argument("action", choices=["prepare", "record"]); s.add_argument("book"); s.add_argument("--summary"); s.set_defaults(fn=cmd_summary)
-    s = sub.add_parser("upload-plan", help="show what would be uploaded to Drive (uploads are off)"); s.add_argument("book"); s.set_defaults(fn=cmd_upload_plan)
-    s = sub.add_parser("meta", help="record published/edition/isbn/category/read for a book"); s.add_argument("book"); s.add_argument("--set", nargs="*", metavar="KEY=VALUE"); s.set_defaults(fn=cmd_meta)
-    s = sub.add_parser("structure", help="show the detected chapter structure, set it by hand, or accept it as detected"); s.add_argument("action", choices=["show", "set", "accept"]); s.add_argument("book"); s.add_argument("file", nargs="?"); s.set_defaults(fn=cmd_structure)
+    s = rp.add_parser("export")
+    s.add_argument("book")
+    s.add_argument("--size", type=int, default=25)
+    s.add_argument("--max-tokens", type=int)
+    s.set_defaults(fn=cmd_review_export)
+    s = rp.add_parser("import")
+    s.add_argument("book")
+    s.add_argument("results")
+    s.set_defaults(fn=cmd_review_import)
+
+
+def _add_library_commands(sub) -> None:
+    """Summary handoff, metadata and chapter structure."""
+    s = sub.add_parser("summary", help="summary-framework handoff")
+    s.add_argument("action", choices=["prepare", "record"])
+    s.add_argument("book")
+    s.add_argument("--summary")
+    s.set_defaults(fn=cmd_summary)
+    s = sub.add_parser("upload-plan", help="show what would be uploaded to Drive (uploads are off)")
+    s.add_argument("book")
+    s.set_defaults(fn=cmd_upload_plan)
+    s = sub.add_parser("meta", help="record published/edition/isbn/category/read for a book")
+    s.add_argument("book")
+    s.add_argument("--set", nargs="*", metavar="KEY=VALUE")
+    s.set_defaults(fn=cmd_meta)
+    s = sub.add_parser("structure", help="show the detected chapter structure, set it by hand, or accept it as detected")
+    s.add_argument("action", choices=["show", "set", "accept"])
+    s.add_argument("book")
+    s.add_argument("file", nargs="?")
+    s.set_defaults(fn=cmd_structure)
+
+
+def _add_production_commands(sub) -> None:
+    """Summary production, approval, Drive upload and the index."""
     s = sub.add_parser("produce", help="source gate, summary, validation, corrections, recheck → READY_FOR_APPROVAL")
-    s.add_argument("book"); s.add_argument("--runner", choices=["session", "cli"], default="session")
+    s.add_argument("book")
+    s.add_argument("--runner", choices=["session", "cli"], default="session")
     s.add_argument("--until", default="READY_FOR_APPROVAL", choices=["source", "write", "READY_FOR_APPROVAL"])
     s.add_argument("--redo", help="reset this production stage and the ones after it first")
     s.add_argument("--record-usage", nargs=3, metavar=("STAGE", "TOKENS", "SECONDS"), help="session runner: log an agent run's usage")
     s.add_argument("--transcript", help="with --record-usage: the agent's transcript (.jsonl), audited for file access")
     s.add_argument("--adopt-unaudited", metavar="STAGE", help="adopt a stage's current outputs without a transcript audit (needs --note)")
-    s.add_argument("--add-findings", metavar="FILE", help="queue one targeted correction round from operator/audit findings (JSON), then recheck and re-decide")
-    s.add_argument("--length-exception", metavar="REASON", help="record a documented editorial exception for a summary over 20%% of the book, then re-decide")
-    s.add_argument("--note", default=""); s.set_defaults(fn=cmd_produce)
-    s = sub.add_parser("approve", help="approve a READY_FOR_APPROVAL book's two files for upload"); s.add_argument("book"); s.add_argument("--note", required=True); s.set_defaults(fn=cmd_approve)
+    s.add_argument("--add-findings", metavar="FILE",
+        help="queue one targeted correction round from operator/audit findings (JSON), then recheck "
+             "and re-decide")
+    s.add_argument("--length-exception", metavar="REASON",
+        help="record a documented editorial exception for a summary over 20%% of the book, then re-"
+             "decide")
+    s.add_argument("--note", default="")
+    s.set_defaults(fn=cmd_produce)
+    s = sub.add_parser("approve", help="approve a READY_FOR_APPROVAL book's two files for upload")
+    s.add_argument("book")
+    s.add_argument("--note", required=True)
+    s.set_defaults(fn=cmd_approve)
     s = sub.add_parser("upload", help="Drive uploads of an approved book: plan | prepare | record")
-    s.add_argument("action", choices=["plan", "prepare", "record"]); s.add_argument("book")
-    s.add_argument("--i-authorize-upload", action="store_true"); s.add_argument("--kind", choices=["book", "summary"])
-    s.add_argument("--drive-id"); s.add_argument("--md5"); s.add_argument("--sha256"); s.add_argument("--size", type=int)
+    s.add_argument("action", choices=["plan", "prepare", "record"])
+    s.add_argument("book")
+    s.add_argument("--i-authorize-upload", action="store_true")
+    s.add_argument("--kind", choices=["book", "summary"])
+    s.add_argument("--drive-id")
+    s.add_argument("--md5")
+    s.add_argument("--sha256")
+    s.add_argument("--size", type=int)
     s.add_argument("--downloaded-copy", help="fresh bytes downloaded from this Drive file id for local hashing")
     s.add_argument("--remote-parent", help="parent ID read from Drive metadata")
     s.add_argument("--remote-name", help="file name read from Drive metadata")
     s.set_defaults(fn=cmd_upload)
-    s = sub.add_parser("index", help="regenerate library/INDEX.md from the summaries' front matter"); s.add_argument("--out"); s.set_defaults(fn=cmd_index)
+    s = sub.add_parser("index", help="regenerate library/INDEX.md from the summaries' front matter")
+    s.add_argument("--out")
+    s.set_defaults(fn=cmd_index)
+
+
+def _add_check_commands(sub) -> None:
+    """Checks on finished PDFs."""
     s = sub.add_parser("qa", help="check every page of a built book; write a review file of flagged pages")
-    s.add_argument("book"); s.add_argument("--out"); s.add_argument("--sample", type=int, default=8)
-    s.add_argument("--accept", help="pages whose current problems you checked and passed (e.g. '188 263')"); s.add_argument("--note")
+    s.add_argument("book")
+    s.add_argument("--out")
+    s.add_argument("--sample", type=int, default=8)
+    s.add_argument("--accept", help="pages whose current problems you checked and passed (e.g. '188 263')")
+    s.add_argument("--note")
     s.set_defaults(fn=cmd_qa)
     s = sub.add_parser("scorecard", help="score finished PDFs' text layers against the reader's page text (read-only)")
-    s.add_argument("books", nargs="*"); s.add_argument("--out", required=True); s.add_argument("--workers", type=int, default=6)
+    s.add_argument("books", nargs="*")
+    s.add_argument("--out", required=True)
+    s.add_argument("--workers", type=int, default=6)
     s.set_defaults(fn=cmd_scorecard)
-    s = sub.add_parser("check-pdf", help="independent text-layer check of any PDF"); s.add_argument("pdf"); s.add_argument("--find", nargs="*"); s.set_defaults(fn=cmd_check_pdf)
+    s = sub.add_parser("check-pdf", help="independent text-layer check of any PDF")
+    s.add_argument("pdf")
+    s.add_argument("--find", nargs="*")
+    s.set_defaults(fn=cmd_check_pdf)
+
+
+def main(argv=None) -> int:
+    p = build_parser()
     a = p.parse_args(argv)
     try:
         cfg = load_config()
