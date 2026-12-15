@@ -9,7 +9,8 @@ Turn a book you're allowed to use into a **searchable PDF** and **Markdown text 
 carries its page number**, so any quote can be traced back to the page it came from.
 
 It works from an existing PDF, a DRM-free EPUB, photos of a print book, or an Apple Books title you
-may capture, on macOS. Text the OCR couldn't read with certainty is flagged, never guessed.
+may capture, on macOS. Lines the OCR read with low confidence are flagged in the text, not silently
+corrected.
 
 Specified and QA'd by Jonathan Ferry; built with [Claude Code](https://claude.com/claude-code).
 
@@ -32,18 +33,23 @@ Nobody kept a ledger that winter. ⟦issue: ocr-uncertain: PDF 42, line reads �
 - `⟦PDF 41 · p. 29⟧` is the PDF page and the page number printed in the book.
 - `## …` headings come from the book's own contents page or outline.
 - `⟦issue: …⟧` marks anything uncertain: a low-confidence OCR line, a missing page, a figure without
-  a description. Nothing is silently fixed.
+  a description. Routine OCR repairs (look-alike letters, line edges, corrections checked against the
+  reader's own text) are counted in the book's record; anything the pipeline can't settle is marked.
 
 ## Why trust the output
 
-- **No page goes missing unnoticed.** A book is marked complete only with independent evidence that
-  every page is there; otherwise it stops at `NEEDS_REVIEW` and says why.
+- **A missing page stops the book.** A book reaches `PDF_READY` only when the completeness checks
+  pass (for a capture: every page turn proven, and printed page numbers in order); when a check can't
+  prove it, the book stops at `NEEDS_REVIEW` and says why. An operator's acceptance covers only the
+  finding they reviewed.
 - **The search layer is checked three ways.** Every PDF is read back with poppler, pypdf and Apple
   PDFKit (the engine behind Preview), and compared against the page images.
-- **Changes can't quietly break old books.** A regression gate rebuilds a reference set of books and
-  compares them before any change that could alter a book's text is merged.
-- **Nothing is lost.** Every step is resumable; a crash or a closed laptop lid loses nothing, and
-  captures are quarantined, never deleted.
+- **Changes are checked against real books, too.** CI runs on generated fixtures only. Before merging
+  a change that could alter a book's text, the maintainer runs a separate, manual regression check
+  (`bin/bookcap regress`) that rebuilds a private reference set and compares it page by page.
+- **Interrupted runs resume.** Every step is resumable from its last committed record. Crashes during
+  a page turn, a screenshot, a file rename and a journal write are simulated in the tests, each resumed
+  with every screen kept exactly once. Captures that can't be matched are moved aside, never deleted.
 - **648 automated tests**, all run by CI on macOS on every change (Vision OCR and PDFKit included),
   plus the leak guard and core suites on Linux.
 
