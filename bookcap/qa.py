@@ -6,7 +6,9 @@ page image. A page is flagged when:
 - missed ink: a word-sized mark on the paper that no selection covers (a list number, bullet, blank,
   label or line OCR dropped);
 - text in a picture: a selection inside a figure, or on a page that is a picture;
-- off-centre: a line's selection sits higher or lower than its letters, or covers no letters at all;
+- off-centre: a line's selection sits higher or lower than its letters, or covers no letters at all
+  (on a page whose text layer is the source PDF's own: further off than its usual offset for lines of
+  that size, by more than a quarter of the line);
 - merged line: a line's selection is about twice the usual height with a full line of words in it;
 - garbled text: most words of a line are unknown to the macOS spell checker;
 - highlight left: the reader's highlight colour is still on the page.
@@ -35,6 +37,8 @@ FOOTER_FRAC = 0.075          # the drawn page number lives in the bottom 7.5% of
 CELL = 6                     # px: grid for grouping missed ink
 OFF_CENTRE = 0.10            # a selection more than a tenth of its height off its letters' centre (measured
                              # 2026-11-29: typical lines are 1.5% off, 99 in 100 within 4-9%)
+KEPT_OFF_CENTRE = 0.25       # the same for a text layer kept from the source PDF, against its usual offset:
+                             # a publisher's boxes follow font metrics, so only a clear misplacement counts
 _FOREIGN = set("et est sed non quod ad cum ut atque enim vel nec etiam qui quae sunt esse "
                "und der die das ist nicht kann du ich wir mit von zu "
                "che il la le lo gli non per si sono "
@@ -114,8 +118,11 @@ def _ink(g: np.ndarray) -> np.ndarray:
     return g < 150
 
 
-def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figures: list, unknown: set) -> dict:
-    """Problems on one page. `sel`: PDFKit lines in points; `scale`: image px per point."""
+def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figures: list, unknown: set,
+               kept_layer: bool = False) -> dict:
+    """Problems on one page. `sel`: PDFKit lines in points; `scale`: image px per point. `kept_layer`: the
+    page's text layer is the source PDF's own, whose selection boxes follow the font's ascent and descent
+    rather than the letters: a line is off-centre there only when it differs from the page's usual offset."""
     g = np.asarray(img.convert("L")).astype(np.int16)
     rgb = np.asarray(img.convert("RGB")).astype(np.int16)
     H, W = g.shape
@@ -149,6 +156,7 @@ def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figur
                 break
 
     # off-centre, empty and merged selections
+    offsets = []                                  # (offset, box, text) of lines that can be judged
     for x, y, w, h, t in rects:
         if h < 6:
             continue
@@ -179,12 +187,31 @@ def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figur
         a_, b_ = max(runs, key=lambda r: r[1] - r[0])
         expect = b_ - 0.5 * (b_ - a_)
         off = (expect - (y1 - y0) / 2.0) / max(1.0, h)
-        if abs(off) > OFF_CENTRE and len(t.split()) >= 3 and b_ < (y1 - y0) and re.search(r"[a-z]{3}", t):
-            add("off-centre", (x, y, w, h), f'"{t[:40]}" selection is {abs(off) * 100:.0f}% of its height '
-                                           f'{"above" if off > 0 else "below"} the letters')
+        if len(t.split()) >= 3 and b_ < (y1 - y0) and re.search(r"[a-z]{3}", t):
+            offsets.append((off, (x, y, w, h), t))
         words = len(re.findall(r"[A-Za-z]{2,}", t))
         if h > 1.7 * med and words >= 8 and _two_bodies(ink):
             add("merged line", (x, y, w, h), f'"{t[:40]}" is {h / med:.1f}x the usual line height')
+    # our own layer is fitted to the letters, so any offset is a fault. A kept layer's boxes come from its
+    # fonts, whose ascent and descent differ by size and face (body text, a boxed quote, small print): each
+    # line is judged against the usual offset of the page's lines of about its height (three or more), or
+    # of the whole page (five or more)
+    def base_for(h):
+        if not kept_layer:
+            return 0.0
+        same = sorted(o for o, b, _ in offsets if abs(b[3] - h) <= 0.15 * h)
+        if len(same) >= 3:
+            return same[len(same) // 2]
+        allo = sorted(o for o, _, _ in offsets)
+        return allo[len(allo) // 2] if len(allo) >= 5 else 0.0
+    for off, box, t in offsets:
+        if kept_layer and box[3] > 1.7 * med:
+            continue                  # a selection over several lines (a boxed quote): no single centre to judge
+        base = base_for(box[3])
+        if abs(off - base) > (KEPT_OFF_CENTRE if kept_layer else OFF_CENTRE):
+            rel = " than the page's other lines" if base else ""
+            add("off-centre", box, f'"{t[:40]}" selection is {abs(off - base) * 100:.0f}% of its height '
+                                   f'{"above" if off - base > 0 else "below"} the letters{rel}')
 
     # garbled text (a reference list is names, titles and other languages: the spell check can't judge it)
     biblio = sum(1 for r in rects if re.search(r"\((1[5-9]|20)\d\d[a-z]?\)|\b(1[5-9]|20)\d\d[a-z]?\)?\.\s", r[4])) >= 3
@@ -425,7 +452,8 @@ def run(book, pdf_path: Path, out_html: Path | None = None, sample: int = 8, see
         with Image.open(page_image(root, e)) as im:
             im.load()
             scale = im.width / pl["w"] if pl["w"] else 1.0
-            res = check_page(im, pl["lines"], scale, ocr, figs_by_page.get(n, []), unknown)
+            res = check_page(im, pl["lines"], scale, ocr, figs_by_page.get(n, []), unknown,
+                             kept_layer=e.get("ocr_kind") == "text_layer")
         res["problems"] = [q for q in res["problems"] if not _is_accepted(accepted, i + 1, q)]
         pages.append({"page": i + 1, "label": e.get("print_label"), **res})
     flagged = [p for p in pages if p["problems"]]
