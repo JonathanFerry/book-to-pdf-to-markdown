@@ -1,15 +1,19 @@
 """OCR (Apple Vision) with caching and bounded concurrency, plus conversion of
 an existing PDF text layer into the same page-JSON shape.
 
-OCR results are cached by the image's sha256, so re-running a stage, a
-resumed job or a rebuilt PDF never pays for OCR twice, and a single page can
-be re-OCR'd by deleting its cache entry (`bookcap redo-page`).
+OCR results are cached by the request: the image's sha256, the ordered
+recognition languages, the recognition options and the cache format version.
+Re-running a stage, a resumed job or a rebuilt PDF never pays for OCR twice
+for the same request, a changed language is read again, and a single page can
+be re-OCR'd by removing its cache entry (`bookcap redo-page`, via `cache_key`).
 """
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import html
+import json
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -22,22 +26,56 @@ from .util import BookcapError, TransientError, atomic_write_json, read_json, ru
 GLOBAL_OCR_SLOTS: "threading.BoundedSemaphore | None" = None   # set by the batch runner
 
 
-def cached_ocr_path(cache_dir: Path, image_sha: str) -> Path:
-    return cache_dir / f"{image_sha}.json"
+# Bump when the cached result's meaning changes (new fields the pipeline relies on, a different helper
+# request). Worker counts and timeouts are not part of a request: they do not change the result.
+CACHE_SCHEMA = 2
+# What `native.ocr_batch` asks Vision for besides the languages: the accurate level, language
+# correction on, the OS's default recognizer revision.
+RECOGNITION = {"level": "accurate", "correction": True, "revision": 0}
+
+
+def language_list(languages: str | list[str]) -> list[str]:
+    items = languages.split(",") if isinstance(languages, str) else list(languages)
+    return [x.strip() for x in items if x.strip()]
+
+
+def cache_key(image_sha: str, languages: str | list[str]) -> str:
+    """The cache name for one OCR request. Shared by the pipeline and `bookcap redo-page`."""
+    req = json.dumps({"schema": CACHE_SCHEMA, "languages": language_list(languages), **RECOGNITION}, sort_keys=True)
+    return f"{image_sha}-{hashlib.sha256(req.encode()).hexdigest()[:16]}"
+
+
+def cached_ocr_path(cache_dir: Path, image_sha: str, languages: str | list[str]) -> Path:
+    return cache_dir / f"{cache_key(image_sha, languages)}.json"
+
+
+def _legacy_entry(cache_dir: Path, image_sha: str, languages: str | list[str]) -> dict | None:
+    """A result cached before requests were part of the name (`<sha>.json`). Reused only when it records
+    the same languages in the same order; otherwise left in place, unused, and the image is read again."""
+    d = read_json(cache_dir / f"{image_sha}.json")
+    if d is None or "languages" not in d:
+        return None
+    return d if language_list(d["languages"]) == language_list(languages) else None
 
 
 def ocr_images(images: list[Path], cache_dir: Path, languages: str, workers: int = 3,
                timeout_per_page: float = 120, progress=None) -> dict[Path, dict]:
-    """OCR every image (cached). Returns {image_path: ocr_json}."""
+    """OCR every image (cached per request). Returns {image_path: ocr_json}."""
     cache_dir.mkdir(parents=True, exist_ok=True)
     shas = {p: sha256_file(p) for p in images}
-    todo = [p for p in images if not cached_ocr_path(cache_dir, shas[p]).exists()]
+    for p in images:                       # adopt a matching result cached under the old name
+        path = cached_ocr_path(cache_dir, shas[p], languages)
+        if not path.exists():
+            old = _legacy_entry(cache_dir, shas[p], languages)
+            if old is not None:
+                atomic_write_json(path, old)
+    todo = [p for p in images if not cached_ocr_path(cache_dir, shas[p], languages).exists()]
     if todo:
         chunks = [todo[i::max(1, workers)] for i in range(max(1, workers))]
         chunks = [c for c in chunks if c]
 
         def work(chunk: list[Path]) -> list[dict]:
-            jobs = [(p, cached_ocr_path(cache_dir, shas[p])) for p in chunk]
+            jobs = [(p, cached_ocr_path(cache_dir, shas[p], languages)) for p in chunk]
             slot = GLOBAL_OCR_SLOTS or contextlib.nullcontext()
             with slot:
                 return native.ocr_batch(jobs, languages, timeout=timeout_per_page * len(chunk) + 60)
@@ -49,7 +87,7 @@ def ocr_images(images: list[Path], cache_dir: Path, languages: str, workers: int
             raise TransientError(f"OCR failed on {len(failed)} image(s): {failed[0].get('error')}")
     out = {}
     for p in images:
-        d = read_json(cached_ocr_path(cache_dir, shas[p]))
+        d = read_json(cached_ocr_path(cache_dir, shas[p], languages))
         if d is None:
             raise BookcapError(f"OCR result missing for {p.name}")
         out[p] = d

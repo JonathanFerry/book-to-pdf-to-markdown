@@ -126,6 +126,7 @@ class Pipeline:
             try:
                 self._disk_guard()
                 self._verify_done_artifacts()
+                self._check_ocr_settings()
                 order = [("acquire", "CAPTURING", self.stage_acquire), ("ocr", "OCR", self.stage_ocr),
                          ("analyze", "OCR", self.stage_analyze), ("pdf", "VALIDATING", self.stage_pdf),
                          ("validate", "VALIDATING", self.stage_validate), ("structure", "VALIDATING", self.stage_structure),
@@ -172,6 +173,17 @@ class Pipeline:
                 import traceback
                 b.event("traceback", text=traceback.format_exc()[-4000:])   # (where it failed, for the fix)
                 return b.state
+
+    def _check_ocr_settings(self) -> None:
+        """A book read with other OCR languages than config.toml now names is not silently mixed: ask."""
+        st = self.book.m["stages"].get("ocr") or {}
+        rec = st.get("languages")
+        if self.book.stage_done("ocr") and rec is not None and \
+                ocr_mod.language_list(rec) != ocr_mod.language_list(self.cfg.ocr_languages):
+            raise NeedsIntervention(
+                f"this book was read with OCR languages {rec}, but config.toml now says {self.cfg.ocr_languages}",
+                f"Run `bin/bookcap redo {self.book.book_id} --stage ocr` to read it again with the new languages, "
+                f"or set ocr_languages back in config.toml.", code="ocr_settings")
 
     def _current_stage(self) -> str:
         for name, st in self.book.m["stages"].items():
@@ -763,6 +775,8 @@ class Pipeline:
         # OCR reads it as well as any page), so cleaning the picture never changes the searchable text.
         imgs = [self.absp(e.get("ocr_image") or e["image"]) for e in todo]
         res = ocr_mod.ocr_images(imgs, b.d("ocr") / "cache", self.cfg.ocr_languages, self.cfg.limits.max_ocr_workers)
+        st["languages"] = self.cfg.ocr_languages
+        st["ocr_cache_schema"] = ocr_mod.CACHE_SCHEMA
         datas = []
         for e, img in zip(todo, imgs):
             data = json.loads(json.dumps(res[img]))          # copy: the cache keeps the raw OCR
