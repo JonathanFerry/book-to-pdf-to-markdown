@@ -76,6 +76,24 @@ class ConfigValues(TempWorkspace):
         self.assertIn("error:", err.getvalue())
 
 
+class UnenforcedLimits(TempWorkspace):
+    def test_an_unenforced_limit_loads_with_a_note(self):
+        import contextlib
+        import io
+        self.cfg.home.mkdir(parents=True, exist_ok=True)
+        (self.cfg.home / "config.toml").write_text("[limits]\ntool_timeout_s = 60\nmax_agent_usd_per_batch = 5\n")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            cfg = config.load_config(self.cfg.home)
+        self.assertEqual(cfg.limits.tool_timeout_s, 60)
+        self.assertIn("'tool_timeout_s' is accepted but not enforced", err.getvalue())
+        self.assertIn("'max_agent_usd_per_batch' is accepted but not enforced", err.getvalue())
+
+    def test_every_unenforced_name_is_a_real_limit(self):
+        from dataclasses import fields
+        self.assertLessEqual(set(config.UNENFORCED), {f.name for f in fields(config.Limits)})
+
+
 class BatchValues(TempWorkspace):
     def setUp(self):
         super().setUp()

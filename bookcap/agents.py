@@ -13,7 +13,12 @@ Two backends, chosen per run (`bookcap produce --runner`):
 
 Either way, a stage is done only when its required outputs exist and pass their checks; a relaunch is
 bounded (``max_agent_attempts``) and continues from whatever a stopped agent left in its output folder.
-Agent transcripts (cli backend) are audited for file access outside the task folder.
+
+Outputs are adopted only with evidence tied to them: a clean transcript audit recorded with the digests of
+the output files as they are now (the cli runner records one after every run; for the session runner,
+``bookcap produce --record-usage … --transcript``), or the operator's explicit, noted decision to adopt
+them unaudited (``bookcap produce --adopt-unaudited STAGE --note …``). A flagged audit quarantines the
+outputs; a missing, incomplete or out-of-date audit stops the book for review (``NeedsAudit``).
 """
 
 from __future__ import annotations
@@ -47,6 +52,14 @@ class AwaitingAgent(Exception):
 
 class AgentFailed(Exception):
     pass
+
+
+class NeedsAudit(Exception):
+    """The stage's outputs exist but nothing ties a clean audit (or an operator decision) to them."""
+
+    def __init__(self, stage: str, reason: str):
+        super().__init__(f"{stage}: outputs not adopted: {reason}")
+        self.stage, self.reason = stage, reason
 
 
 @dataclass
@@ -103,6 +116,10 @@ class Task:
     def quarantine(self, why: str) -> Path:
         """Move this attempt's outputs aside (never deleted) so a retry can't adopt them."""
         dst = self.root / f"out.rejected-{int(time.time())}"
+        n = 1
+        while dst.exists():                       # two rejections within a second keep both
+            n += 1
+            dst = self.root / f"out.rejected-{int(time.time())}-{n}"
         if self.out_dir.exists():
             self.out_dir.rename(dst)
             atomic_write_text(dst / "REJECTED.txt", why + "\n")
@@ -166,9 +183,56 @@ def cost_record(stage: str, res: dict, backend: str) -> dict:
             "session_id": res.get("session_id")}
 
 
+def projects_dir() -> Path:
+    """Where the Claude CLI keeps transcripts (overridable for tests)."""
+    return Path(os.environ.get("BOOKCAP_CLAUDE_PROJECTS") or Path.home() / ".claude" / "projects")
+
+
+def output_digests(out_dir: Path) -> dict[str, str]:
+    """sha256 of every file in an output folder, by path relative to it: what an audit or a decision covers."""
+    import hashlib
+    out_dir = Path(out_dir)
+    return {str(f.relative_to(out_dir)): hashlib.sha256(f.read_bytes()).hexdigest()
+            for f in sorted(out_dir.rglob("*")) if f.is_file()} if out_dir.exists() else {}
+
+
+def adoption_evidence(ledger: Path, task: "Task") -> tuple[bool, str]:
+    """Whether the stage's current outputs may be adopted: the latest evidence for the stage must be a clean,
+    complete audit or an operator decision, recorded for exactly these output files."""
+    recs = [r for r in read_jsonl(ledger) if r.get("stage") == task.stage and (r.get("audit") or r.get("operator_adopted"))]
+    if not recs:
+        return False, "no transcript audit or operator decision is recorded for this stage"
+    r = recs[-1]
+    if r.get("outputs") != output_digests(task.out_dir):
+        return False, "the output files changed after their audit or decision was recorded"
+    if r.get("operator_adopted"):
+        return True, "adopted by the operator: " + r["operator_adopted"].get("note", "")
+    a = r["audit"]
+    if not a.get("audited"):
+        return False, f"the transcript was not audited ({a.get('note', 'no transcript')})"
+    if not a.get("tool_calls"):
+        return False, "the audited transcript records no tool calls, so it cannot be the run that wrote these files"
+    if not a.get("clean", False):
+        return False, "the transcript audit flagged this run"
+    return True, "clean transcript audit"
+
+
+def record_operator_adoption(ledger: Path, stage: str, task_root: Path, note: str) -> dict:
+    """The operator's explicit decision to adopt a stage's outputs without a transcript audit."""
+    if not note or len(note.strip()) < 10:
+        raise BookcapError("say why these outputs can be adopted without an audit (--note, a sentence)")
+    out = Path(task_root) / "out"
+    if not output_digests(out):
+        raise BookcapError(f"no outputs to adopt in {out}")
+    rec = {"at": now_iso(), "stage": stage, "backend": "operator", "cost_usd_api_rate": None,
+           "operator_adopted": {"note": note.strip()}, "outputs": output_digests(out)}
+    append_jsonl(ledger, rec)
+    return rec
+
+
 def audit_transcript(session_id: str, task_root: Path, allowed_extra: list[Path] = ()) -> dict:
-    """Audit a cli agent's transcript, found by its session id under ~/.claude/projects."""
-    projects = Path.home() / ".claude" / "projects"
+    """Audit a cli agent's transcript, found by its session id in the CLI's projects folder."""
+    projects = projects_dir()
     hits = list(projects.glob(f"*/{session_id}.jsonl")) if session_id else []
     if not hits:
         return {"audited": False, "note": "transcript not found"}
@@ -208,13 +272,17 @@ def last_audit(ledger: Path, stage: str) -> dict | None:
 
 def run_task(book, task: Task, cfg, backend: str, ledger: Path, log: Callable[[str], None]) -> dict:
     """Run (or adopt) one agent stage. Returns a summary dict; raises AwaitingAgent or AgentFailed.
-    Outputs whose run was flagged by the transcript audit are never adopted: they are quarantined."""
+    Outputs whose run was flagged by the transcript audit are never adopted: they are quarantined. Outputs
+    without a clean audit or operator decision recorded for them are not adopted either (NeedsAudit)."""
     if not task.problems():
         a = last_audit(ledger, task.stage)
         if a and a.get("audited") and not a.get("clean", True):
             task.quarantine(f"transcript audit flagged this run: {a.get('flags', [])[:5]}")
             raise AgentFailed("the agent's transcript audit was not clean; its outputs were quarantined")
-        return {"status": "done", "adopted": True}
+        ok, why = adoption_evidence(ledger, task)
+        if not ok:
+            raise NeedsAudit(task.stage, why)
+        return {"status": "done", "adopted": True, "evidence": why}
     if backend == "session":
         task.prepare()
         raise AwaitingAgent(task.stage, task.prompt_file)
@@ -224,6 +292,7 @@ def run_task(book, task: Task, cfg, backend: str, ledger: Path, log: Callable[[s
     res = run_cli(task, cfg, log)
     rec = cost_record(task.stage, res, "cli")
     rec["audit"] = audit_transcript(res.get("session_id", ""), task.root)
+    rec["outputs"] = output_digests(task.out_dir)
     append_jsonl(ledger, rec)
     if rec["audit"].get("audited") and not rec["audit"].get("clean", True):
         task.quarantine(f"transcript audit flagged this run: {rec['audit'].get('flags', [])[:5]}")
@@ -231,6 +300,9 @@ def run_task(book, task: Task, cfg, backend: str, ledger: Path, log: Callable[[s
     probs = task.problems()
     if probs:
         raise AgentFailed("; ".join(probs))
+    ok, why = adoption_evidence(ledger, task)
+    if not ok:
+        raise NeedsAudit(task.stage, why)
     return {"status": "done", "cost": rec}
 
 
@@ -240,6 +312,7 @@ def record_session_usage(ledger: Path, stage: str, tokens: int, duration_s: floa
            "note": note, "cost_usd_api_rate": None}
     if transcript and task_root:
         rec["audit"] = audit_transcript_file(Path(transcript), task_root)
+        rec["outputs"] = output_digests(Path(task_root) / "out")
         c = transcript_cost(Path(transcript))
         rec.update(requests=c["requests"], output_tokens=c["output"], cache_read_tokens=c["cache_read"],
                    cost_usd_api_rate=c["usd"], cost_basis="transcript usage at API rates")

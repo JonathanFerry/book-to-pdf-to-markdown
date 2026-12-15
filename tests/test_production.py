@@ -25,7 +25,7 @@ class ProdBase(TempWorkspace):
         self.logs = []
 
     def tearDown(self):
-        for k in ("BOOKCAP_CLAUDE", "FAKE_STATE", "FAKE_MODE"):
+        for k in ("BOOKCAP_CLAUDE", "FAKE_STATE", "FAKE_MODE", "BOOKCAP_CLAUDE_PROJECTS"):
             os.environ.pop(k, None)
         super().tearDown()
 
@@ -66,7 +66,9 @@ class TestProduction(ProdBase):
         self.assertEqual(self.calls().count("write"), 1)
         self.assertEqual(len(self.calls()), 4)
 
-    def test_interrupted_process_outputs_are_adopted(self):
+    def test_interrupted_process_outputs_wait_for_the_operator(self):
+        """Outputs left by a run whose audit was never recorded are not adopted on their own: the book stops for
+        review, and continues once the operator adopts them with a reason."""
         self.produce(until="write")
         # a validator finished its work but the pipeline process died before recording it
         pr = Producer(self.cfg, self.book, "cli")
@@ -75,9 +77,19 @@ class TestProduction(ProdBase):
         out = self.book.root / "production" / "tasks" / "validate" / "out"
         out.mkdir(parents=True)
         (out / "validation.json").write_text(json.dumps({"issues": [], "chapters": {"Chapter 1: Small Steps": "ok"}}))
+        self.assertEqual(self.produce(), "NEEDS_REVIEW")
+        recovery = (self.book.root / "RECOVERY.md").read_text()
+        self.assertIn("no transcript audit or operator decision", recovery)
+        self.assertIn("--adopt-unaudited validate", recovery)
+        from bookcap.cli import main
+        self.assertEqual(main(["produce", self.book.book_id, "--adopt-unaudited", "validate",
+                               "--note", "checked the findings file by hand"]), 0)
+        self.book.load()
         self.assertEqual(self.produce(), "READY_FOR_APPROVAL")
         self.assertNotIn("independent", self.calls())
         self.assertNotIn("targeted", self.calls())     # nothing to correct
+        adopted = [r for r in read_jsonl(self.book.root / "production" / "costs.jsonl") if r.get("operator_adopted")]
+        self.assertEqual(adopted[0]["operator_adopted"]["note"], "checked the findings file by hand")
 
     def test_failed_agent_is_retried_once(self):
         os.environ["FAKE_MODE"] = "fail-validate-once"
@@ -94,9 +106,14 @@ class TestProduction(ProdBase):
             seen.append(st.split(":")[1])
             prompt = Path(self.book.m["production"]["awaiting"]["prompt"])
             task_root = prompt.parent
-            # the operator runs the agent with exactly this prompt (here: the fake CLI)
-            subprocess.run([os.environ["BOOKCAP_CLAUDE"], "-p", prompt.read_text()], cwd=task_root, check=True,
-                           capture_output=True)
+            # the operator runs the agent with exactly this prompt (here: the fake CLI) and records its transcript
+            r = subprocess.run([os.environ["BOOKCAP_CLAUDE"], "-p", prompt.read_text()], cwd=task_root, check=True,
+                               capture_output=True, text=True)
+            sid = json.loads(r.stdout.strip().splitlines()[-1])["session_id"]
+            transcript = self.state / "projects" / "fake-project" / f"{sid}.jsonl"
+            from bookcap.agents import record_session_usage
+            record_session_usage(self.book.root / "production" / "costs.jsonl", task_root.name, 0, 0, "",
+                                 transcript, task_root)
         self.assertEqual(st, "READY_FOR_APPROVAL")
         self.assertEqual(seen, ["write", "validate", "correct-1", "recheck-1"])
 

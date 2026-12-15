@@ -20,8 +20,9 @@ class TestReviewProbes(ProdBase):
         def flagged_once(session_id, task_root, allowed_extra=()):
             calls["n"] += 1
             if calls["n"] == 2:          # the validator's first run touches a file outside its folder
-                return {"audited": True, "clean": False, "flags": [{"tool": "Read", "path": "/Users/x/other-book.md"}]}
-            return {"audited": True, "clean": True, "flags": []}
+                return {"audited": True, "clean": False, "tool_calls": 2,
+                        "flags": [{"tool": "Read", "path": "/Users/x/other-book.md"}]}
+            return {"audited": True, "clean": True, "tool_calls": 2, "flags": []}
 
         with mock.patch.object(agents, "audit_transcript", side_effect=flagged_once):
             self.produce()
