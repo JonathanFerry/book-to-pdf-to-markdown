@@ -4,8 +4,9 @@ Every durable write in the pipeline goes through `atomic_write_*`: write to a
 temp file in the same directory, fsync it, rename over the target, fsync the
 directory. A crash at any point leaves either the old file or the new file,
 never a truncated one. Append-only journals use `append_jsonl`, which fsyncs
-each record; a torn final line (crash mid-append) is detected and dropped by
-`read_jsonl`.
+each record. A torn final line (crash mid-append) is skipped by `read_jsonl`,
+which never changes the file, and is moved aside by `repair_jsonl_tail` (called
+by the next `append_jsonl`) so that later records stay readable.
 """
 
 from __future__ import annotations
@@ -117,31 +118,115 @@ def read_json(path: Path | str, default: Any = None) -> Any:
         return default
 
 
+TORN_SUFFIX = ".torn"
+_TAIL_CHUNK = 64 * 1024
+
+
+def _line_start(f, end: int) -> int:
+    """Offset just after the last b"\n" before `end` (0 if none). Reads backwards
+    in chunks, so the cost depends on the last line's length, not the file's."""
+    pos = end
+    while pos > 0:
+        step = min(_TAIL_CHUNK, pos)
+        pos -= step
+        f.seek(pos)
+        i = f.read(step).rfind(b"\n")
+        if i >= 0:
+            return pos + i + 1
+    return 0
+
+
+def _repair_tail_locked(f, path: Path) -> dict | None:
+    size = f.seek(0, os.SEEK_END)
+    if size == 0:
+        return None
+    f.seek(size - 1)
+    has_newline = f.read(1) == b"\n"
+    content_end = size - 1 if has_newline else size
+    start = _line_start(f, content_end)
+    f.seek(start)
+    tail = f.read(content_end - start)
+    if not tail.strip():
+        return None
+    try:
+        json.loads(tail.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        pass
+    else:
+        if has_newline:
+            return None
+        f.seek(0, os.SEEK_END)             # a whole record that only lost its newline
+        f.write(b"\n")
+        f.flush()
+        os.fsync(f.fileno())
+        return {"action": "newline_restored", "offset": start, "bytes": len(tail)}
+    side = path.with_name(path.name + TORN_SUFFIX)
+    with open(side, "ab") as q:            # keep every damaged tail for diagnosis
+        q.write(tail + b"\n")
+        q.flush()
+        os.fsync(q.fileno())
+    f.truncate(start)
+    f.flush()
+    os.fsync(f.fileno())
+    return {"action": "quarantined", "offset": start, "bytes": len(tail), "to": str(side)}
+
+
+def repair_jsonl_tail(path: Path | str) -> dict | None:
+    """Make a journal safe to append to after a crash mid-append.
+
+    The final line is either a whole record (a missing newline is restored)
+    or a torn one: its bytes are appended to `<journal>.torn` and cut
+    from the journal, leaving every complete record in place. Returns what was
+    done, or None when the journal was already clean. Corruption before the last
+    line is not touched here; `read_jsonl` still reports it as an error."""
+    path = Path(path)
+    try:
+        f = open(path, "r+b")
+    except FileNotFoundError:
+        return None
+    with f:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        try:
+            return _repair_tail_locked(f, path)
+        finally:
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+
+
 def append_jsonl(path: Path | str, record: dict) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    line = json.dumps(record, sort_keys=True, ensure_ascii=False) + "\n"
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(line)
-        f.flush()
-        os.fsync(f.fileno())
+    line = (json.dumps(record, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
+    with open(path, "a+b") as f:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        try:
+            _repair_tail_locked(f, path)
+            f.seek(0, os.SEEK_END)
+            f.write(line)
+            f.flush()
+            os.fsync(f.fileno())
+        finally:
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
 def read_jsonl(path: Path | str) -> list[dict]:
-    """Read a journal, dropping a torn trailing record left by a crash."""
+    """Read a journal. A torn final record left by a crash is skipped (the file
+    is not changed); a damaged record anywhere else is an error."""
     out: list[dict] = []
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            lines = f.read().split("\n")
+        with open(path, "rb") as f:
+            lines = f.read().split(b"\n")
     except FileNotFoundError:
         return out
-    for i, line in enumerate(lines):
-        if not line.strip():
+    last = len(lines) - 1
+    while last >= 0 and not lines[last].strip():
+        last -= 1
+    for i, raw in enumerate(lines):
+        if not raw.strip():
             continue
         try:
-            out.append(json.loads(line))
-        except json.JSONDecodeError:
-            if i >= len(lines) - 2:  # torn tail only; corruption elsewhere is an error
+            out.append(json.loads(raw.decode("utf-8")))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            if i == last:                  # torn tail from a crash mid-append
                 break
             raise BookcapError(f"corrupt journal record at line {i + 1} of {path}")
     return out

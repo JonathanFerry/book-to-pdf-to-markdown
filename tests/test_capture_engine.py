@@ -169,6 +169,38 @@ class TestScenarios(EngineCase):
         self.assert_complete()
         self.assertTrue(any((self.book.captures_dir / ".orphans").iterdir()))
 
+    def test_08c_crash_during_journal_write(self):
+        """8c. Power loss halfway through writing a journal line: resume moves the torn bytes aside
+        (kept, not deleted), re-commits that screen, and a second interruption later resumes too.
+        Every screen ends up exactly once, in order, with one journal record each."""
+        self.make()
+        real = engine_mod.append_jsonl
+
+        def torn_at(n):
+            calls = {"n": 0}
+
+            def flaky(path, rec):
+                calls["n"] += 1
+                if calls["n"] == n:
+                    line = json.dumps(rec, sort_keys=True).encode()
+                    with open(path, "ab") as f:
+                        f.write(line[: len(line) // 2])
+                    raise SimCrash("power loss mid-write")
+                return real(path, rec)
+            return flaky
+
+        for n in (6, 4):                       # second crash comes 4 records into the resumed run
+            with mock.patch.object(engine_mod, "append_jsonl", torn_at(n)):
+                with self.assertRaises(SimCrash):
+                    self.engine().run()
+        self.engine().run()
+        self.assert_complete()
+        torn = self.book.captures_journal.with_name(self.book.captures_journal.name + ".torn")
+        self.assertEqual(len(torn.read_bytes().splitlines()), 2)
+        self.assertIn("journal_torn_tail", self.kinds())
+        recs = read_jsonl(self.book.captures_journal)
+        self.assertEqual(len(recs), len({r["seq"] for r in recs}))
+
     def test_09_resume_when_reader_moved(self):
         """9. Resume after the reader was moved ahead or back while the job was stopped: the engine
         finds its position by matching captures and continues without gaps or repeats."""

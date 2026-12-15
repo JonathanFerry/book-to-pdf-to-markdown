@@ -19,7 +19,7 @@ commits **exactly** the book's screens, once each, in order, with start and end 
 | 5 | `test_05_missing_page_cannot_pass_silently` | a jump beyond repair pauses; only the contiguous prefix is committed |
 | 6 | `test_06_delayed_transition_and_loading_placeholder` | slow renders, white placeholders and an animated spinner are waited out, never committed |
 | 7 | `test_07_focus_loss` | focus loss: one re-activation then continue, or pause; keys never go elsewhere |
-| 8 | `test_08_crash_mid_capture_then_resume`, `test_08b_…` | process death during a press, a screenshot, or between file rename and journal append loses nothing; resume completes exactly |
+| 8 | `test_08_crash_mid_capture_then_resume`, `test_08b_…`, `test_08c_…` | process death during a press, a screenshot, between file rename and journal append, or halfway through writing a journal line loses nothing; resume completes exactly, also after a second interruption |
 | 9 | `test_09_resume_when_reader_moved`, `test_09b_…` | resume finds the position when the reader was moved ahead or back; pauses with a recovery target when it is far away |
 | 10 | `test_10_false_end_of_book`, `10b`, `10c` | a frozen reader pauses (not "end"); a reader reporting "6 of 14" contradicts an apparent end; distinct look-alike pages that satisfy **upstream's** end rule are all captured |
 | 11 | `test_11_legitimate_blank_or_repeated_pages` | blank pages don't end the book; an exactly repeated page is kept when the reader reports positions |
@@ -42,7 +42,7 @@ commits **exactly** the book's screens, once each, in order, with start and end 
 | — | `test_crash_during_capture_then_rerun_resumes` | resume through the whole pipeline after a mid-capture kill |
 | 18 | `test_18_batch_with_one_failed_book` | one corrupt source fails, three books complete, the status files say so, a rerun skips finished books |
 | — | approval / duplicates / retries | unapproved batches don't run; duplicate jobs are refused; transient failures back off exponentially (bounded) and persistent ones end FAILED |
-| — | `TestManifest` | torn journal tails dropped, corrupt middles refused, atomic writes leave no partial file, legal transitions only, one process per book |
+| — | `TestManifest` | torn journal tails skipped on read and moved to `<journal>.torn` before the next append (also mid-UTF-8, missing newline, repeated), corrupt middles refused, atomic writes leave no partial file, legal transitions only, one process per book |
 | — | `TestLeakGuard` | PDFs, images, manifests, journals, tokens, denylisted strings and fingerprinted book text are refused |
 | — | `TestQuoteRepair`, `TestFolioRepair`, `TestSuspectFlags` | garbled closing quotes are repaired only inside an open quotation and never eat a real letter ("If", "Jimi", hyphenated words); a folio is corrected only to the predicted number and never duplicated; italic misreads and unread drop caps are flagged, never changed |
 | — | `TestEpub` | a DRM-free EPUB is preserved byte for byte with paragraph markers; FairPlay, Adobe ADEPT and encrypted EPUBs are skipped; font obfuscation alone is allowed |

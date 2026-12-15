@@ -48,6 +48,7 @@ from ..util import (
     dir_size,
     now_iso,
     read_jsonl,
+    repair_jsonl_tail,
     rewrite_jsonl,
     sha256_file,
 )
@@ -523,6 +524,12 @@ class CaptureEngine:
 
     # ------------------------------------------------------------------ journal / resume
     def load_journal(self) -> None:
+        fix = repair_jsonl_tail(self.book.captures_journal)
+        if fix and fix["action"] == "quarantined":
+            self.book.suspect("journal_torn_tail", "warn",
+                              f"an interrupted journal write ({fix['bytes']} bytes) was moved to "
+                              f"{Path(fix['to']).name}; resuming from the last complete record",
+                              stage="acquire")
         recs = read_jsonl(self.book.captures_journal)
         valid: list[dict] = []
         for r in recs:
