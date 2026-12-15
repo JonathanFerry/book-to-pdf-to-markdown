@@ -9,7 +9,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import library, native, review as review_mod, status as status_mod, summary_iface, upload
+from . import hints, library, native, review as review_mod, status as status_mod, summary_iface, upload
 from .config import load_config
 from .manifest import STAGES
 from .pipeline import Pipeline
@@ -100,8 +100,9 @@ def cmd_run(cfg, a):
     st = Pipeline(cfg, b).run(until=a.until)
     status_mod.write_status(cfg)
     print(f"{b.book_id}: {st}")
-    if st == "PAUSED":
-        print(f"  see {b.root / 'RECOVERY.md'}")
+    b.load()
+    for line in hints.next_steps(b, st):
+        print(f"  {line}")
     return 0 if st in ("PDF_READY", "SUMMARY_PENDING", "READY_FOR_APPROVAL", "APPROVED", "COMPLETE") else 3
 
 
@@ -413,8 +414,12 @@ def cmd_batch_run(cfg, a):
     # exit codes: 0 every book is where it was asked to go (or was already done); 1 at least one book
     # needs you (PAUSED, NEEDS_REVIEW, FAILED, SKIPPED or not started); 2 an error stopped the batch
     if rep["needs_attention"]:
-        print(f"{len(rep['needs_attention'])} book(s) need attention: "
-              + ", ".join(f"{b} {rep['outcome'][b]}" for b in rep["needs_attention"]), file=sys.stderr)
+        print(f"{len(rep['needs_attention'])} book(s) need attention:", file=sys.stderr)
+        for bid in rep["needs_attention"]:
+            book = library.resolve(cfg, bid)
+            print(f"{bid}: {rep['outcome'][bid]}", file=sys.stderr)
+            for line in hints.next_steps(book, rep["outcome"][bid], batch=a.name):
+                print(f"  {line}", file=sys.stderr)
         return 1
     return 0
 
