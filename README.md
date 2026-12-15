@@ -5,14 +5,14 @@
 [![license](https://img.shields.io/github/license/JonathanFerry/book-to-pdf-to-markdown)](LICENSE)
 ![macOS](https://img.shields.io/badge/platform-macOS-lightgrey)
 
-Turn a book you're allowed to use into a **searchable PDF** and **Markdown text where every passage
-carries its page number**, so any quote can be traced back to the page it came from.
+A macOS command-line tool for tracing a quotation back to the page it came from. It turns a book you're
+allowed to use (an existing PDF, photos of a print book, or an Apple Books title you may capture) into a
+**searchable PDF** and **Markdown where every passage carries its page number**. A DRM-free EPUB is
+kept as it is, and its Markdown cites printed pages when the EPUB lists them, or paragraphs otherwise.
 
-It works from an existing PDF, a DRM-free EPUB, photos of a print book, or an Apple Books title you
-may capture, on macOS. Conversion runs on your Mac, with Apple Vision for OCR where a page has no usable
-text. Lines the OCR read with low confidence are flagged in the text, not silently corrected, and a book
-whose checks can't be passed stops for your review. Summaries and Drive uploads are optional and off by
-default.
+Conversion runs on your Mac, with Apple Vision for OCR where a page has no usable text. Every repair is
+counted in the book's record, uncertain text is marked in the Markdown, and a book stops for your review
+when a check it needs can't be passed. Summaries and Drive uploads are optional and off by default.
 
 | Source | You get | Citations in the Markdown | What it needs |
 |---|---|---|---|
@@ -61,6 +61,28 @@ Nobody kept a ledger that winter. ‚ü¶issue: ocr-uncertain: PDF 42, line reads ‚Ä
   with every screen kept exactly once. Captures that can't be matched are moved aside, never deleted.
 - **Over 700 automated tests**, all run by CI on macOS on every pull request (Vision OCR and PDFKit
   included), plus the leak guard and core suites on Linux.
+
+## Why every page turn is proven
+
+The decision I'd defend first. When a capture finishes, the obvious check is to compare the number of
+screens saved with the number of pages the book has. I rejected that as the proof, because a count can
+match when the capture is wrong: one key press that turns two pages, and a later press that doesn't
+register and saves the same screen twice, cancel out. The count is right, one page is missing and
+another is duplicated, and nothing downstream would notice. The script this project started from had
+no such proof: it waited a fixed two seconds after each press and trusted that the turn happened.
+
+So after each turn the capture presses "previous" once and requires the screen it last saved, exactly,
+then "next" to return. If "previous" shows anything else, the turn skipped pages: it walks back, saves
+the skipped pages in reading order, and carries on. A jump too far to walk back (a link, a menu) stops
+the capture with only the pages before the jump kept. The cost is about three key presses per page;
+when the reader shows page numbers, a number that goes up by exactly one stands in for the back-step,
+and anything else falls back to it.
+
+The tests, in [tests/test_capture_engine.py](tests/test_capture_engine.py), run against a simulated
+reader that makes these faults on purpose: `test_03_turn_advances_too_far` (a double and a triple turn,
+recovered in order), `test_04_duplicate_screenshot_never_committed_twice`,
+`test_05_missing_page_cannot_pass_silently` (a jump from screen 8 to 12 stops the capture) and
+`test_double_advance_is_caught_by_the_page_number`. The demo below runs the jump case.
 
 ## How text is repaired, and where it stops
 
