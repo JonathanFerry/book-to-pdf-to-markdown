@@ -125,6 +125,11 @@ bin/bookcap batch run batch-1
 bin/bookcap batch list
 ```
 
+`batch run` prints a report with an `outcome` for every book in the batch (the state this run left it
+in, a state it was already held in, or `DEFERRED` when it was not started, e.g. for low disk space) and
+lists the ones that need you under `needs_attention`. Exit codes: **0** every book reached the requested
+stage or was already done; **1** at least one book needs attention; **2** an error stopped the batch.
+
 Limits (concurrency, retries, timeouts, disk, batch size, AI token budget) are in
 `<workspace>/config.toml` under `[limits]`; defaults in `bookcap/config.py`.
 

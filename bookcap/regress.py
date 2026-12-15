@@ -219,7 +219,14 @@ def _rebuild(args):
 def run(cfg, update: bool = False, log=print, workers: int = 3) -> dict:
     from concurrent.futures import ProcessPoolExecutor
     reg = cfg.home / "regression"
-    books = json.loads((reg / "books.json").read_text())["books"]
+    try:
+        books = json.loads((reg / "books.json").read_text())["books"]
+    except FileNotFoundError:
+        raise BookcapError("no regression set yet: choose its books with `bookcap regress --set <id> …`, then "
+                           "save their answer key with `bookcap regress --update` (see docs/OPERATOR_GUIDE.md)") from None
+    if not books:
+        raise BookcapError("the regression set is empty, so nothing would be verified: choose books with "
+                           "`bookcap regress --set <id> …`")
     (reg / "expected").mkdir(parents=True, exist_ok=True)
     report = {}
     if update:

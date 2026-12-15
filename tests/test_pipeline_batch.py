@@ -21,6 +21,7 @@ from bookcap.capture.sim import Faults, SimCrash, SimReader, make_text_screens
 from bookcap.manifest import Book
 from bookcap.pipeline import Pipeline
 from bookcap.queue import Runner, add_batch
+from bookcap import cli as cli_mod
 from bookcap.util import BookcapError, TransientError, append_jsonl, atomic_write_json, read_jsonl, repair_jsonl_tail
 from tests.helpers import TempWorkspace, book_pages, cer
 from tests.test_ocr_pdf import make_text_pdf
@@ -223,6 +224,49 @@ author = "B"
         again = Runner(self.cfg, log=lambda s: None, driver_factory=fac, sleep=lambda s: None).run(ids, approved=True)
         self.assertEqual(again["results"], {})
         self.assertEqual(len(again["skipped_already_done_or_held"]), 4)
+        # every requested book has an outcome; the failed one needs attention, both times
+        self.assertEqual(set(out["outcome"]), set(ids))
+        self.assertEqual(len(out["needs_attention"]), 1)
+        self.assertEqual(out["outcome"][out["needs_attention"][0]], "FAILED")
+        self.assertEqual(set(again["outcome"]), set(ids))
+        self.assertEqual(len(again["already_done"]), 3)
+        self.assertEqual(list(again["held_before_run"].values()), ["FAILED"])
+        self.assertEqual(again["needs_attention"], out["needs_attention"])
+
+    def test_low_disk_defers_captures_and_batch_run_exits_1(self):
+        """Captures not started for low disk space are reported as DEFERRED, never left out, and
+        `batch run` exits 1 when any book needs attention, 0 when all are done."""
+        import argparse
+        sims = [self.sim_book(f"Sim {i}") for i in range(2)]
+        ids = [s.book_id for s in sims]
+        fac = SimFactory()
+        with mock.patch("bookcap.queue.free_disk_bytes", return_value=0):
+            rep = Runner(self.cfg, log=lambda s: None, driver_factory=fac, sleep=lambda s: None).run(ids, approved=True)
+        self.assertEqual(rep["outcome"], {i: "DEFERRED" for i in ids})
+        self.assertEqual(rep["needs_attention"], sorted(ids))
+        q = {"batches": {"b": {"books": ids, "approved": True}}}
+        atomic_write_json(self.cfg.queue_dir / "batches.json", q)
+
+        def runner(cfg, until):
+            return Runner(cfg, until=until, log=lambda s: None, driver_factory=fac, sleep=lambda s: None)
+
+        args = argparse.Namespace(name="b", until="SUMMARY_PENDING", approve=False)
+        with mock.patch("bookcap.queue.free_disk_bytes", return_value=0), mock.patch.object(cli_mod, "Runner", runner), \
+                mock.patch.object(cli_mod, "_print"), mock.patch("sys.stderr"):
+            self.assertEqual(cli_mod.cmd_batch_run(self.cfg, args), 1)
+        with mock.patch.object(cli_mod, "Runner", runner), mock.patch.object(cli_mod, "_print"):
+            self.assertEqual(cli_mod.cmd_batch_run(self.cfg, args), 0)
+
+    def test_regression_check_without_books_is_an_error_not_a_pass(self):
+        from bookcap import regress
+        with self.assertRaises(BookcapError) as cm:
+            regress.run(self.cfg)
+        self.assertIn("--set", str(cm.exception))
+        (self.cfg.home / "regression").mkdir(parents=True)
+        (self.cfg.home / "regression" / "books.json").write_text('{"books": []}')
+        with self.assertRaises(BookcapError) as cm:
+            regress.run(self.cfg)
+        self.assertIn("empty", str(cm.exception))
 
     def test_batch_requires_approval_and_rejects_duplicates(self):
         """Batches never run unapproved; the same source twice in a batch is refused; registering an

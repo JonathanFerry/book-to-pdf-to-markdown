@@ -173,14 +173,17 @@ class Runner:
             raise BookcapError(f"{len(book_ids)} books exceed limits.max_books_per_batch")
         t0 = time.monotonic()
         books = [library.resolve(self.cfg, i) for i in book_ids]
-        todo, skipped = [], []
+        todo, skipped, done_before, held_before = [], [], [], {}
         for b in books:
             if b.state in DONE_STATES and self._artifacts_ok(b):
                 skipped.append(b.book_id)
+                done_before.append(b.book_id)
             elif b.state in HOLD_STATES:
                 skipped.append(b.book_id)
+                held_before[b.book_id] = b.state
             else:
                 todo.append(b)
+        deferred: dict[str, str] = {}
         gui = [b for b in todo if b.m["source"]["type"] in ("apple_books", "sim") and not b.stage_done("acquire")]
         rest = [b for b in todo if b not in gui]
         results: dict[str, str] = {}
@@ -189,9 +192,11 @@ class Runner:
             futures = {}
             for b in rest:
                 futures[b.book_id] = pool.submit(self._process, b)
-            for b in gui:
+            for i, b in enumerate(gui):
                 if free_disk_bytes(self.cfg.home) < self.cfg.limits.min_free_disk_gb * 1e9:
                     self.log("disk space below minimum: not starting further captures")
+                    for later in gui[i:]:
+                        deferred[later.book_id] = "not started: free disk space below limits.min_free_disk_gb"
                     break
                 self.log(f"[{b.book_id}] UI capture (foreground, one at a time)")
                 st = self._with_retries(b, lambda b=b: Pipeline(self.cfg, b, self.log, self.driver_factory).run(until="CAPTURED_ONLY"))
@@ -202,8 +207,23 @@ class Runner:
             for bid, fut in futures.items():
                 results[bid] = fut.result()
         self._status()
+        # every requested book gets an outcome: where this run left it, or why it was not run
+        outcome: dict[str, str] = {}
+        for bid in book_ids:
+            b = library.resolve(self.cfg, bid)
+            if bid in deferred:
+                outcome[bid] = "DEFERRED"
+            elif bid in results:
+                outcome[bid] = results[bid]
+            elif bid in held_before:
+                outcome[bid] = held_before[bid]
+            else:
+                outcome[bid] = b.state
+        attention = sorted(bid for bid, st in outcome.items() if st in HOLD_STATES or st == "DEFERRED")
         report = {"finished": now_iso(), "elapsed_s": round(time.monotonic() - t0, 1),
-                  "results": results, "skipped_already_done_or_held": skipped}
+                  "results": results, "skipped_already_done_or_held": skipped,
+                  "already_done": done_before, "held_before_run": held_before, "deferred": deferred,
+                  "outcome": outcome, "needs_attention": attention}
         atomic_write_json(self.cfg.queue_dir / "last_run.json", report)
         return report
 
