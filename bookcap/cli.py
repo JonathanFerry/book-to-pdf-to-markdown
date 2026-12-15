@@ -24,6 +24,9 @@ def _print(obj) -> None:
 def cmd_doctor(cfg, a) -> int:
     ok = True
     print(f"workspace: {cfg.home}")
+    py_ok = sys.version_info >= (3, 12)
+    print(f"  {'ok ' if py_ok else 'OLD'} python {sys.version.split()[0]} (3.12+ required)")
+    ok &= py_ok
     for tool in ("pdftotext", "pdftoppm", "pdfinfo", "pdffonts", "qpdf", "swiftc", "screencapture", "caffeinate"):
         found = shutil.which(tool)
         print(f"  {'ok ' if found else 'MISSING'} {tool}")
@@ -44,6 +47,12 @@ def cmd_doctor(cfg, a) -> int:
     except ImportError as e:
         print(f"  MISSING python package: {e}")
         ok = False
+    print("optional (library/ and highlights/ scripts only; not needed to convert books):")
+    try:
+        import openpyxl  # noqa: F401
+        print("  ok  openpyxl")
+    except ImportError:
+        print("  --  openpyxl not installed (pip install -r requirements-optional.txt)")
     print(f"  uploads_enabled = {cfg.uploads_enabled} (keep false until you authorize uploads)")
     return 0 if ok else 1
 
@@ -69,6 +78,8 @@ def cmd_add_epub(cfg, a):
 def cmd_add_photos(cfg, a):
     opts = {}
     if a.expected_range:
+        from .queue import check_page_range
+        check_page_range(a.expected_range, "--expected-range")
         opts["expected_printed_range"] = a.expected_range
     if a.order_file:
         opts["order_file"] = str(Path(a.order_file).resolve())
@@ -391,7 +402,10 @@ def cmd_batch_run(cfg, a):
     if a.name not in q["batches"]:
         raise BookcapError(f"no batch named {a.name}; add it first")
     bt = q["batches"][a.name]
-    rep = Runner(cfg, until=a.until).run(bt["books"], approved=bt["approved"] or a.approve)
+    stored = bt.get("approved", False)
+    if not isinstance(stored, bool):
+        raise BookcapError(f"batch {a.name}: its stored approval is not true or false; add the batch file again")
+    rep = Runner(cfg, until=a.until).run(bt["books"], approved=stored or a.approve)
     _print(rep)
     return 0
 
@@ -635,8 +649,8 @@ def main(argv=None) -> int:
     s.set_defaults(fn=cmd_scorecard)
     s = sub.add_parser("check-pdf", help="independent text-layer check of any PDF"); s.add_argument("pdf"); s.add_argument("--find", nargs="*"); s.set_defaults(fn=cmd_check_pdf)
     a = p.parse_args(argv)
-    cfg = load_config()
     try:
+        cfg = load_config()
         return a.fn(cfg, a)
     except BookcapError as e:
         print(f"error: {e}", file=sys.stderr)
