@@ -21,7 +21,16 @@ fi
 .venv/bin/pip install -q --upgrade pip
 .venv/bin/pip install -q -r requirements.txt
 .venv/bin/python -c "from bookcap import native; print('native helper:', native.ensure_built())"
+# Leak-guard hooks. A hooks path you set yourself is kept: say so and stop rather than replace it.
+HOOKS="$(git config --get core.hooksPath || true)"
+if [[ -n "$HOOKS" && "$HOOKS" != ".githooks" && "$HOOKS" != "$ROOT/.githooks" ]]; then
+  echo "core.hooksPath is already set to '$HOOKS'. The leak guard's hooks are in .githooks/."
+  echo "Call them from your hooks (pre-commit, commit-msg, pre-push), or run: git config core.hooksPath .githooks"
+  exit 1
+fi
 git config core.hooksPath .githooks
-mkdir -p "${BOOKCAP_HOME:-$ROOT/../workspace}/leakguard"
+# The workspace holds book data: it must be outside this repository (bookcap.config.workspace_root).
+WS="$(.venv/bin/python -c 'from bookcap.config import workspace_root; print(workspace_root())')" || exit 1
+mkdir -p "$WS/leakguard"
 echo "setup complete. Next: bin/bookcap doctor"
 echo "Optional: python3 -I tools/check_no_content.py --build-fingerprints   (book-text leak detection)"

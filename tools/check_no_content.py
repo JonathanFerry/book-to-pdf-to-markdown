@@ -4,6 +4,7 @@
 Usage:
   python3 -I tools/check_no_content.py --staged        # pre-commit hook
   python3 -I tools/check_no_content.py --all           # every tracked file (pre-push, CI)
+  python3 -I tools/check_no_content.py --pre-push      # every file version + message being pushed (stdin from git)
   python3 -I tools/check_no_content.py --paths a b     # specific files (tests)
   python3 -I tools/check_no_content.py --message FILE      # commit-msg hook
   python3 -I tools/check_no_content.py --build-titles BOOKLIST.xlsx
@@ -56,6 +57,11 @@ FORBIDDEN_NAME = [
     re.compile(r"(^|/)AI Summary", re.I), re.compile(r"(^|/)Markdown[:_ ]"), re.compile(r"(^|/)\.env(\.|$)"),
     re.compile(r"credentials?\.json$", re.I), re.compile(r"token\.json$", re.I), re.compile(r"client_secret", re.I),
     re.compile(r"(^|/)status\.(json|md)$"), re.compile(r"(^|/)RECOVERY"),
+    # a workspace's own files, wherever they turn up: settings with paths and Drive ids, the reading
+    # inventory, review pages (they embed page images), queue/regression/lock/log folders, databases
+    re.compile(r"(^|/)(config|library)\.toml$"), re.compile(r"(^|/)inventory\.csv$"),
+    re.compile(r"(^|/)review\.html$"), re.compile(r"(^|/)(workspace|leakguard|queue|regression|locks|logs|qa|notes|drive)/"),
+    re.compile(r"\.(sqlite3?|db)(-[a-z]+)?$"),
 ]
 SECRET = [
     re.compile(r"gh[opsu]_[A-Za-z0-9]{30,}"), re.compile(r"github_pat_[A-Za-z0-9_]{40,}"),
@@ -68,7 +74,10 @@ MAX_BYTES = 300_000
 SHINGLE_K = 10
 SAMPLE_MOD = 16
 REPO = Path(__file__).resolve().parent.parent
-GUARD_DIR = Path(os.environ.get("BOOKCAP_HOME", str(REPO.parent / "workspace"))) / "leakguard"
+sys.path.insert(0, str(REPO))
+from bookcap.config import workspace_root  # noqa: E402  (same workspace as bookcap; refuses one in the repo)
+
+GUARD_DIR = workspace_root() / "leakguard"
 # Code folders are never fingerprinted as "book text" (they sit inside book-notes).
 NOT_BOOK_TEXT = [REPO, REPO.parent / "upstream-book-capture"]
 ALLOW_TEXT_FILES = {"LICENSE", "LICENSE-UPSTREAM-MIT", "NOTICE"}
@@ -152,6 +161,56 @@ def staged_files() -> list[tuple[str, bytes]]:
         if name:
             blob = subprocess.run(["git", "show", f":{name}"], capture_output=True, check=True).stdout
             out.append((name, blob))
+    return out
+
+
+ZERO = "0" * 40
+
+
+def outgoing_commits(push_lines: str) -> list[str]:
+    """The commits a push would send, from the lines git gives a pre-push hook:
+    `<local ref> <local sha> <remote ref> <remote sha>`. A deletion sends nothing; a new branch, or a
+    remote tip this clone doesn't have (a force push), sends what no remote-tracking branch has yet."""
+    commits: list[str] = []
+    for line in push_lines.splitlines():
+        parts = line.split()
+        if len(parts) != 4 or parts[1] == ZERO:
+            continue
+        local, remote = parts[1], parts[3]
+        known = remote != ZERO and subprocess.run(["git", "cat-file", "-e", f"{remote}^{{commit}}"],
+                                                  capture_output=True).returncode == 0
+        rng = [f"{remote}..{local}"] if known else [local, "--not", "--remotes"]
+        for c in git("rev-list", *rng).split():
+            if c not in commits:
+                commits.append(c)
+    return commits
+
+
+def outgoing_files(commits: list[str]) -> list[tuple[str, bytes]]:
+    """Every file version added or changed by these commits (merges compared with each parent),
+    each distinct blob once, whatever the working folder holds now."""
+    seen: set[str] = set()
+    out = []
+    for c in commits:
+        raw = git("diff-tree", "-r", "-m", "--root", "--no-commit-id", "-z", "--diff-filter=ACMRT", c)
+        fields = raw.split("\0")
+        i = 0
+        while i < len(fields) - 1:
+            meta = fields[i].split()
+            if len(meta) < 5:
+                i += 1
+                continue
+            blob, status = meta[3], meta[4]
+            i += 1
+            if status.startswith(("R", "C")):
+                i += 1                          # renames and copies list the old path first
+            name = fields[i]
+            i += 1
+            if blob in seen or blob == ZERO or meta[1] == "160000":
+                continue
+            seen.add(blob)
+            data = subprocess.run(["git", "cat-file", "blob", blob], capture_output=True, check=True).stdout
+            out.append((name, data))
     return out
 
 
@@ -250,6 +309,23 @@ def main(argv: list[str]) -> int:
             print(f"leak guard: refusing commit message — names {len(hits)} book(s) from your reading "
                   f"list (e.g. \"{hits[0].strip()}\"); use a neutral label such as \"Book 12\".", file=sys.stderr)
             return 1
+        return 0
+    if "--pre-push" in argv:
+        commits = outgoing_commits(sys.stdin.read())
+        files = outgoing_files(commits)
+        problems = check(files)
+        titles = load_titles()
+        for c in commits:
+            hits = title_hits(git("show", "-s", "--format=%B", c), titles) if titles else []
+            if hits:
+                problems.append(f"commit {c[:7]} message names a book from your reading list (e.g. \"{hits[0].strip()}\")")
+        if problems:
+            print(f"leak guard: refusing push — {len(problems)} problem(s) in {len(commits)} outgoing commit(s):",
+                  file=sys.stderr)
+            for p in problems:
+                print("  - " + p, file=sys.stderr)
+            return 1
+        print(f"leak guard: {len(commits)} outgoing commit(s), {len(files)} file version(s) clean")
         return 0
     if "--staged" in argv:
         files = staged_files()

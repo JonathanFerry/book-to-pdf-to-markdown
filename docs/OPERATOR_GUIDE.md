@@ -177,3 +177,14 @@ encrypted, capture blocked, no authorization).
 holds the summary, the chapter analysis, `qc/` (draft_v0, checks, validation, corrections, diffs,
 rechecks), `tasks/` (each agent's folder), `REVIEW.md` and `costs.jsonl`;
 `captures/`, `pages/`, `ocr/` are the local processing cache. Nothing here is uploaded or committed.
+
+## Keeping private files out of Git
+
+Everything bookcap makes from a book lives in the workspace (`$BOOKCAP_HOME`, else `../workspace`
+next to the repository). bookcap, setup, the library scripts and the leak guard share one definition of
+it (`bookcap.config.workspace_root`) and refuse a workspace inside the repository, symlinks included; an
+old workspace there is not moved for you. `bookcap qa --out review.html` pages embed page images: write
+them to the workspace or another folder outside the repository. `.gitignore` also lists workspace file
+names at the repository root as a backstop, and the pre-push hook checks every file version and commit
+message being pushed, not only the files as they are now.
+

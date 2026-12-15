@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -416,6 +417,104 @@ class TestLeakGuard(TempWorkspace):
         c, out = self.run_guard({"docs/example.md": excerpt.encode()})
         self.assertEqual(c, 1, out)
 
+
+class TestPrePushGuard(TempWorkspace):
+    """The pre-push check reads the commits being pushed, not the working folder."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "test@example.invalid")
+        self.git("config", "user.name", "Test")
+        self.git("config", "commit.gpgsign", "false")
+        self.git("config", "core.hooksPath", "/dev/null")
+
+    def git(self, *args) -> str:
+        return subprocess.run(["git", *args], cwd=self.repo, capture_output=True, text=True, check=True).stdout.strip()
+
+    def commit(self, files: dict[str, bytes] | None = None, remove: list[str] = (), msg: str = "change") -> str:
+        for n, data in (files or {}).items():
+            (self.repo / n).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / n).write_bytes(data)
+            self.git("add", n)
+        for n in remove:
+            self.git("rm", "-q", n)
+        self.git("commit", "-q", "--allow-empty", "-m", msg)
+        return self.git("rev-parse", "HEAD")
+
+    def push(self, local: str, remote: str = "0" * 40) -> tuple[int, str]:
+        line = f"refs/heads/main {local} refs/heads/main {remote}\n"
+        r = subprocess.run([sys.executable, "-I", str(REPO / "tools/check_no_content.py"), "--pre-push"],
+                           cwd=self.repo, input=line, capture_output=True, text=True,
+                           env=dict(os.environ, BOOKCAP_HOME=str(self.tmp / "ws")))
+        return r.returncode, r.stderr + r.stdout
+
+    def test_file_added_then_removed_in_the_pushed_commits_is_refused(self):
+        self.commit({"ok.py": b"print(1)\n"})
+        self.commit({"book.pdf": b"%PDF-1.4"})
+        tip = self.commit(remove=["book.pdf"])
+        code, out = self.push(tip)                       # new branch: every commit is outgoing
+        self.assertEqual(code, 1, out)
+        self.assertIn("book.pdf", out)
+
+    def test_clean_commits_pass_and_only_new_commits_are_read(self):
+        first = self.commit({"book.pdf": b"%PDF-1.4"})  # already on the remote
+        self.commit(remove=["book.pdf"])
+        tip = self.commit({"a.py": b"x = 1\n", "b.py": b"y = 2\n"})
+        code, out = self.push(tip, remote=first)
+        self.assertEqual(code, 0, out)
+        self.assertIn("2 outgoing commit(s)", out)
+
+    def test_dirty_working_folder_does_not_matter(self):
+        tip = self.commit({"a.py": b"x = 1\n"})
+        (self.repo / "page.png").write_bytes(b"\x89PNG")    # untracked, never pushed
+        self.assertEqual(self.push(tip)[0], 0)
+
+    def test_branch_deletion_sends_nothing(self):
+        self.commit({"book.pdf": b"%PDF-1.4"})
+        line = f"(delete) {'0' * 40} refs/heads/old {self.git('rev-parse', 'HEAD')}"
+        r = subprocess.run([sys.executable, "-I", str(REPO / "tools/check_no_content.py"), "--pre-push"],
+                           cwd=self.repo, input=line, capture_output=True, text=True,
+                           env=dict(os.environ, BOOKCAP_HOME=str(self.tmp / "ws")))
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_reading_list_title_in_a_message_is_refused(self):
+        guard = self.tmp / "ws" / "leakguard"
+        guard.mkdir(parents=True)
+        (guard / "titles.txt").write_text("the invented example volume\n")
+        tip = self.commit({"a.py": b"x = 1\n"}, msg="Fix the Invented Example Volume page 3")
+        code, out = self.push(tip)
+        self.assertEqual(code, 1, out)
+
+    def test_workspace_inside_the_repository_is_refused(self):
+        r = subprocess.run([sys.executable, "-I", str(REPO / "tools/check_no_content.py"), "--all"],
+                           cwd=self.repo, capture_output=True, text=True,
+                           env=dict(os.environ, BOOKCAP_HOME=str(REPO / "workspace")))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("inside this repository", r.stderr)
+
+class TestWorkspaceLocation(unittest.TestCase):
+    def setUp(self):
+        self._old = os.environ.get("BOOKCAP_HOME")
+        self.addCleanup(lambda: os.environ.__setitem__("BOOKCAP_HOME", self._old) if self._old is not None
+                        else os.environ.pop("BOOKCAP_HOME", None))
+
+    def test_workspace_in_or_linked_into_the_repository_is_refused(self):
+        from bookcap.config import WorkspaceInRepoError, workspace_root
+        tmp = Path(tempfile.mkdtemp(prefix="bookcap-ws-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        link = tmp / "ws-link"
+        link.symlink_to(REPO / "docs")
+        for bad in (str(REPO), str(REPO / "workspace"), str(link)):
+            os.environ["BOOKCAP_HOME"] = bad
+            with self.assertRaises(WorkspaceInRepoError):
+                workspace_root()
+        os.environ["BOOKCAP_HOME"] = str(tmp / "ws")
+        self.assertEqual(workspace_root(), tmp / "ws")
+        os.environ["BOOKCAP_HOME"] = "~/bookcap-test-not-created"
+        self.assertEqual(workspace_root(), Path.home() / "bookcap-test-not-created")
 
 if __name__ == "__main__":
     unittest.main()
