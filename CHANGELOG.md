@@ -5,7 +5,10 @@ They come from the original private development repository, where every change w
 one "Merge pull request #N" commit per entry. Book titles and authors are replaced with neutral labels
 ("Book 01", "A. Author"), as in the commit history. Dates are UTC.
 
-## Unreleased
+## v1.1.0 — 2026-12-15
+
+Fixes and checks from an outside engineering review of v1.0.0 (#10–#29). Python 3.12 or newer is now
+required. Existing books' PDFs and text are unaffected: nothing below changes how they are made.
 
 - Fixed: after a crash halfway through writing a journal line, the next record appended to that
   journal was unreadable and the one after it made the journal fail as corrupt. The torn bytes are now
