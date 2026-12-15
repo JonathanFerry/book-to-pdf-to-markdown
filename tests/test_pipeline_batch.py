@@ -20,7 +20,7 @@ from bookcap.capture.sim import Faults, SimCrash, SimReader, make_text_screens
 from bookcap.manifest import Book
 from bookcap.pipeline import Pipeline
 from bookcap.queue import Runner, add_batch
-from bookcap.util import BookcapError, TransientError, append_jsonl, atomic_write_json, read_jsonl
+from bookcap.util import BookcapError, TransientError, append_jsonl, atomic_write_json, read_jsonl, repair_jsonl_tail
 from tests.helpers import TempWorkspace, book_pages, cer
 from tests.test_ocr_pdf import make_text_pdf
 
@@ -279,6 +279,60 @@ class TestManifest(TempWorkspace):
         with open(p, "a") as f:
             f.write('{"seq": 3, "fi')
         self.assertEqual([r["seq"] for r in read_jsonl(p)], [0, 1, 2])
+
+    def test_append_after_torn_tail_keeps_every_record(self):
+        p = self.tmp / "torn.jsonl"
+        append_jsonl(p, {"seq": 1})
+        with open(p, "ab") as f:
+            f.write(b'{"seq":')
+        self.assertEqual(read_jsonl(p), [{"seq": 1}])
+        self.assertEqual(p.read_bytes().count(b'{"seq":'), 2)      # reading changes nothing
+        append_jsonl(p, {"seq": 2})
+        append_jsonl(p, {"seq": 3})
+        self.assertEqual([r["seq"] for r in read_jsonl(p)], [1, 2, 3])
+        self.assertEqual((self.tmp / "torn.jsonl.torn").read_bytes(), b'{"seq":\n')
+
+    def test_torn_tail_inside_a_multibyte_character(self):
+        p = self.tmp / "utf8.jsonl"
+        append_jsonl(p, {"t": "caf\u00e9"})
+        with open(p, "ab") as f:
+            f.write('{"t": "caf\u00e9'.encode("utf-8")[:-1])     # cut inside the 2-byte e-acute
+        self.assertEqual(read_jsonl(p), [{"t": "caf\u00e9"}])
+        append_jsonl(p, {"t": "x"})
+        self.assertEqual(read_jsonl(p), [{"t": "caf\u00e9"}, {"t": "x"}])
+
+    def test_whole_record_missing_its_newline_is_kept(self):
+        p = self.tmp / "nl.jsonl"
+        p.write_bytes(b'{"seq": 1}\n{"seq": 2}')
+        append_jsonl(p, {"seq": 3})
+        self.assertEqual([r["seq"] for r in read_jsonl(p)], [1, 2, 3])
+        self.assertFalse((self.tmp / "nl.jsonl.torn").exists())
+
+    def test_file_holding_only_a_torn_record(self):
+        p = self.tmp / "only.jsonl"
+        p.write_bytes(b'{"se')
+        self.assertEqual(read_jsonl(p), [])
+        append_jsonl(p, {"seq": 1})
+        self.assertEqual(read_jsonl(p), [{"seq": 1}])
+
+    def test_repeated_interruptions_and_repairs(self):
+        p = self.tmp / "twice.jsonl"
+        append_jsonl(p, {"seq": 1})
+        for n, frag in ((2, b'{"seq": 9'), (3, b'{"s')):
+            with open(p, "ab") as f:
+                f.write(frag)
+            self.assertEqual(repair_jsonl_tail(p)["action"], "quarantined")
+            self.assertIsNone(repair_jsonl_tail(p))                  # idempotent
+            append_jsonl(p, {"seq": n})
+        self.assertEqual([r["seq"] for r in read_jsonl(p)], [1, 2, 3])
+        self.assertEqual((self.tmp / "twice.jsonl.torn").read_bytes().splitlines(), [b'{"seq": 9', b'{"s'])
+
+    def test_damaged_record_before_the_tail_still_raises_after_repair(self):
+        p = self.tmp / "mid.jsonl"
+        p.write_bytes(b'{"a": 1}\nnot json\n{"a": 2}\n')
+        self.assertIsNone(repair_jsonl_tail(p))
+        with self.assertRaises(BookcapError):
+            read_jsonl(p)
 
     def test_corrupt_middle_record_raises(self):
         p = self.tmp / "j2.jsonl"

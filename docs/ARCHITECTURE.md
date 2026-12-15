@@ -109,8 +109,9 @@ Per screen:
 **Start**: "previous" must be a no-op (else the book is rewound, bounded). **End**: "next" does
 nothing after retries, "previous" still works and shows the screen before the last, "next" returns
 to the last, and a reader-reported position (if any) does not contradict. Otherwise PAUSED
-(`frozen`, `false_end`, …). **Resume**: committed files are re-hashed; the journal is cut at the
-first bad record; the reader's current screen is matched against the captures (forward replay if
+(`frozen`, `false_end`, …). **Resume**: a journal line torn by a crash mid-write is moved to
+`captures.jsonl.torn` (kept for diagnosis, reported as `journal_torn_tail`); committed files are
+re-hashed; the journal is cut at the first bad record; the reader's current screen is matched against the captures (forward replay if
 it is behind; a backward search if it is ahead); if it is nowhere near, PAUSED with
 `RECOVERY_TARGET.png`.
 

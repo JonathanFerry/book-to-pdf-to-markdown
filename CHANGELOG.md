@@ -7,6 +7,10 @@ one "Merge pull request #N" commit per entry. Book titles and authors are replac
 
 ## Unreleased
 
+- Fixed: after a crash halfway through writing a journal line, the next record appended to that
+  journal was unreadable and the one after it made the journal fail as corrupt. The torn bytes are now
+  moved to `<journal>.torn` before the next append, a final record that only lost its newline is kept,
+  and reading a journal never changes it. Found by an outside engineering review.
 - Code comments, docstrings and messages refer to "the operator" instead of a named person, and no
   longer cite a private to-do list (#7).
 - The 46 test files named by date (`test_fixes_1203d.py`, `test_reader_regressions_1206b.py`, …) are
