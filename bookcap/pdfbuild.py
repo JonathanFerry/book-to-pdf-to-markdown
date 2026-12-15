@@ -27,6 +27,10 @@ from PIL import Image
 
 from .config import workspace_root
 from .util import atomic_copy
+from .webaddress import (ADDR_IN as _ADDR_IN, EMAIL as _EMAIL, TLDS as _TLDS, URL as _URL,  # noqa: F401
+                         URL_PIECE as _URL_PIECE, address_goes_on as _address_goes_on, bare_address,
+                         dict_words as _dict_words, join_address, printed_url as _printed_url,
+                         real_tld as _real_tld, trim_address as _trim_address)
 
 FONT_NAME = "GlyphLessFont"
 _ASC, _DESC, _ADV = 800, -200, 500
@@ -664,32 +668,6 @@ def build_searchable_pdf(out: Path, pages: list[dict], title: str, author: str, 
             **({"web_printed": printed} if printed else {})}
 
 
-_URL = re.compile(r"^(?:https?://|www\.)[^\s]+$|^(?:[a-z0-9-]+\.)+(?:com|org|net|edu|gov|io|co|uk)(?:/[^\s]*)?$", re.I)
-_EMAIL = re.compile(r"^[\w.+-]+@[\w-]+(?:\.[\w-]+)+$")
-
-
-def _trim_address(t: str) -> str:
-    """An address without the sentence's punctuation after it or a closing bracket it doesn't open
-    ("www.rescuetime.com)" is www.rescuetime.com; "en.wikipedia.org/wiki/X_(film)" keeps its bracket)."""
-    while t and (t[-1] in ".,;:!?\u201d\u2019\"'" or (t[-1] in ")]}" and t.count(t[-1]) > t.count({")": "(", "]": "[", "}": "{"}[t[-1]]))):
-        t = t[:-1]
-    return t
-
-
-def bare_address(text: str) -> str | None:
-    """An address as a link's text shows it in running prose ("(www.doodle.com)", "Donorschoose.org.",
-    "(www.example.com.)", "(www.example-site.-" broken at a line end): the address alone, or None when the
-    text is not one address."""
-    t = (text or "").strip()
-    if _URL.match(t) or _EMAIL.match(t):
-        return t if t.endswith("-") else (_trim_address(t) or t)
-    s = t.lstrip("([{\u201c\u2018\"'")
-    s = s if s.endswith("-") else _trim_address(s)
-    if s and (_URL.match(s) or _EMAIL.match(s)) and s != t:
-        return s
-    return None
-
-
 # OCR sometimes reads Latin capitals as Cyrillic look-alikes ("З Мау 1950" for "3 May 1950")
 _LOOKALIKE = str.maketrans("АВЕЗКМНОРСТУХаеорсухіІЗıİłŁøØ", "ABE3KMHOPCTYXaeopcyxiI3iIlLoO")
 
@@ -737,21 +715,6 @@ def _line_hits(key: str, page_lines: list, exclude: int, fuzzy: bool) -> list[in
         return hits
     # OCR misreads a heading now and then ("IF TWERE YOU"): a close line counts
     return [j for j, lines in enumerate(page_lines) if j != exclude and any(_close(key, ln) for ln in lines)]
-
-
-_TLDS = set("com org net edu gov mil int info biz name pro aero coop museum mobi asia tel travel jobs io co ai app "
-             "dev me tv fm ly gl to ws cc la am im is it xyz online site blog news tech store shop media live life "
-             "world today global email link club space website page cloud agency digital network solutions".split())
-
-
-def _real_tld(t: str) -> bool:
-    """A host's last label is a real top-level domain: a common one, two letters (a country), or a short
-    name that isn't an English word."""
-    t = t.lower()
-    if t in _TLDS or re.fullmatch(r"[a-z]{2}", t):
-        return True
-    # a newer one (".nyc", ".berlin"): a short name that is not an English word ("www.the", "www.fool")
-    return bool(re.fullmatch(r"[a-z]{3,6}", t)) and t not in _dict_words()
 
 
 def _under(ax: float, aw: float, bb) -> bool:
@@ -1165,47 +1128,6 @@ def _matter_score(key: str, lines, cover_lines) -> int:
     if key.startswith("copyright") and "copyright" in text:
         return 2
     return 0
-
-
-_WORDS: set | None = None
-_URL_PIECE = re.compile(r"[A-Za-z0-9][/._=?&%#~-][A-Za-z0-9]")
-
-
-def _dict_words() -> set:
-    global _WORDS
-    if _WORDS is None:
-        try:
-            with open("/usr/share/dict/words") as f:
-                _WORDS = {w.strip().lower() for w in f if w.strip().isalpha()}
-        except OSError:
-            _WORDS = set()
-    return _WORDS
-
-
-def join_address(head: str, tail: str, words: set | None = None) -> str:
-    """Join two pieces of an address that a line break split. A hyphen at the break is the typesetter's
-    in the host name, and in the path when the two halves make one word ("pro-" + "gram"); it belongs to
-    the address in a hyphenated slug ("...-while-microsofts-" + "zune") or between two whole words
-    ("sleep-" + "polls"). Without a word list only the slug rule applies."""
-    if not head.endswith("-"):
-        return head + tail
-    body = head[:-1]
-    if "/" not in re.sub(r"^[a-z]+://\s*", "", body, flags=re.I):
-        return body + tail
-    words = _dict_words() if words is None else words
-    seg = re.split(r"[/_.=?&]", body)[-1]
-    left = seg.split("-")[-1].lower()
-    right = re.match(r"[A-Za-z]*", tail).group(0).lower()
-    def word(w):                 # the system list has few plurals: "polls", "companies", "functions"
-        return w in words or (w.endswith("s") and w[:-1] in words) or \
-            (w.endswith("es") and w[:-2] in words) or (w.endswith("ies") and w[:-3] + "y" in words)
-    if left and right and word(left + right):
-        return body + tail
-    if "-" in seg or (left and right and word(left) and word(right)):
-        return head + tail
-    if left and right and len(left) <= 3 and not word(left) and word(right):
-        return head + tail      # a short prefix on a word: "wp-" + "content" is wp-content
-    return body + tail
 
 
 def _ends_open(t: str) -> bool:
@@ -1642,52 +1564,6 @@ def index_letter_pages(pages: list[dict], index: set) -> dict[str, int]:
         if j is not None:
             out[c] = j
     return out
-
-
-_ADDR_IN = re.compile(r"(?:https?://|www\.)[^\s\u2014\u2013()\[\]{}<>\"\u201c\u201d]+|"
-                      r"\b(?:[a-z0-9-]+\.)+(?:com|org|net|edu|gov)/[^\s\u2014\u2013()\[\]{}<>\"\u201c\u201d]*", re.I)
-
-
-def _printed_url(addr: str) -> str | None:
-    """The address a printed web address opens, or None when it can't be one: a host without a common
-    top-level domain ("www.examplesite.comor", two words run together), or no host at all ("www.")."""
-    a = _trim_address(addr)
-    if a.endswith(("-", "_")):
-        return None              # still broken (its end is on another page or already a link): not a whole address
-    m = re.match(r"^(?:(https?)://)?([^/?#]+)(.*)$", a, re.I)
-    if not m:
-        return None
-    host = m.group(2).lower()
-    labels = host.split(".")
-    if len(labels) < 2 or not all(labels) or not (labels[-1] in _TLDS or re.fullmatch(r"[a-z]{2}", labels[-1])):
-        return None
-    if host.startswith("www.") and len(labels) < 3:
-        return None
-    return a if m.group(1) else "http://" + a
-
-
-def _address_goes_on(addr: str, nxt: str) -> bool:
-    """Whether the next line's first word finishes an address that a line break split without a hyphen:
-    "https://hbr." / "org/2015/05/...", "www.telegraph." / "co.uk/...", ".../site/" / "newsweek/",
-    "...weightshock." / "htm.", "...parents_" / "b_2735929". Not a note number ("71."), not a word of
-    prose, not a repeat of the address's own end, and not after an address that already looks whole
-    (ending in a file name like ".html", or a bare host before anything but a path)."""
-    tail = nxt.rstrip(".,;:)]}\u201d\u2019")
-    if not tail or not re.fullmatch(r"[A-Za-z0-9_%~=&?#./:+-]+", tail) or re.fullmatch(r"\d{1,3}", tail):
-        return False
-    a = addr.rstrip(",;:)")
-    if a.endswith(".") and re.fullmatch(r"(?:html?|shtml|php|aspx?|pdf|jsp|cfm)", tail, re.I):
-        return True                           # a file name broken before its extension ("weightshock." / "htm.")
-    if not re.search(r"[/._=&?%-]|\d", tail):
-        return False
-    if a.rstrip(".").lower().endswith(tail.lower()):
-        return False                          # the address's end printed again
-    body = re.sub(r"^[a-z]+://", "", a, flags=re.I)
-    if re.search(r"\.(?:html?|shtml|php|aspx?|pdf|jsp|cfm)$", a, re.I):
-        return False
-    if "/" not in body:                       # a host: only "org/..." after "hbr." or a path after "www.x.com"
-        return bool(a.endswith(".") and re.match(r"^(?:[a-z]{2,6})(?:\.[a-z]{2})?(?:/|$)", tail)) or tail.startswith("/")
-    return a[-1] in "/._=&?-~" or tail.startswith("/") or bool(re.search(r"[/_-]", tail)) and tail[0].islower()
 
 
 # the name (/NM) on links made over printed addresses: they are not among the reader's links that
