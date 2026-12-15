@@ -49,7 +49,7 @@ Nobody kept a ledger that winter. ‚ü¶issue: ocr-uncertain: PDF 42, line reads ‚Ä
 
 ## Install (macOS)
 
-Needs macOS 14+, Xcode command-line tools (`swiftc`), Homebrew `poppler` and `qpdf`, and Python 3.11+.
+Needs macOS 14+, Xcode command-line tools (`swiftc`), Homebrew `poppler` and `qpdf`, and Python 3.12+ (CI tests 3.12 on Linux and 3.13 on macOS).
 
 ```bash
 git clone https://github.com/JonathanFerry/book-to-pdf-to-markdown.git

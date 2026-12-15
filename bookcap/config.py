@@ -14,6 +14,8 @@ import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
+from .util import BookcapError
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -97,27 +99,75 @@ class Config:
         return self.home / "locks" / "gui.lock"
 
 
+# Limits that must be above zero (a zero worker count or timeout would stall or fail every run), and
+# shares that must lie between 0 and 1. Every other limit must be zero or more.
+_POSITIVE = {"max_ocr_workers", "max_ai_concurrency", "stage_timeout_s", "tool_timeout_s", "max_screens_per_book",
+             "max_capture_minutes", "settle_timeout_s", "settle_poll_s", "settle_stable_frames",
+             "max_books_per_batch", "max_agent_attempts", "agent_timeout_write_s", "agent_timeout_review_s",
+             "agent_timeout_recheck_s", "verify_sample_every"}
+_SHARE = {"low_confidence_line", "low_confidence_page", "pdf_jpeg_quality", "same_fraction"}
+
+
+class ConfigError(BookcapError):
+    """A setting in config.toml or a batch file that has the wrong type or range. The message names
+    the file and the key and gives a safe example; it never repeats the value (which may be private)."""
+
+
+def require_bool(path: Path | str, key: str, value) -> bool:
+    if not isinstance(value, bool):
+        raise ConfigError(f"{path}: '{key}' must be true or false, a TOML boolean without quotes "
+                          f"(for example: {key} = false)")
+    return value
+
+
+_CHOICES = {"verify_mode": ("location", "every", "sample", "off")}
+
+
+def _check_limit(path: Path, key: str, kind: str, value):
+    if kind == "str":
+        if value not in _CHOICES.get(key, (value,)) or not isinstance(value, str):
+            raise ConfigError(f"{path}: limits.{key} must be one of {', '.join(_CHOICES[key])} (quoted)")
+        return value
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or (kind == "int" and not isinstance(value, int)):
+        raise ConfigError(f"{path}: limits.{key} must be {'a whole number' if kind == 'int' else 'a number'}, "
+                          f"without quotes (for example: {key} = {getattr(Limits(), key)})")
+    if value < 0 or (key in _POSITIVE and value == 0) or (key in _SHARE and value > 1):
+        rng = "between 0 and 1" if key in _SHARE else "above zero" if key in _POSITIVE else "zero or more"
+        raise ConfigError(f"{path}: limits.{key} must be {rng} (default {getattr(Limits(), key)})")
+    return float(value) if kind == "float" else value
+
+
 def load_config(home: Path | None = None) -> Config:
     cfg = Config(home=home or workspace_root())
     path = cfg.home / "config.toml"
     if path.exists():
-        with open(path, "rb") as f:
-            data = tomllib.load(f)
+        try:
+            with open(path, "rb") as f:
+                data = tomllib.load(f)
+        except tomllib.TOMLDecodeError as e:
+            raise ConfigError(f"{path} is not valid TOML: {e}") from None
         lim = data.get("limits", {})
+        if not isinstance(lim, dict):
+            raise ConfigError(f"{path}: 'limits' must be a table ([limits])")
         known = {f.name: f.type for f in fields(Limits)}
         for k, v in lim.items():
             if k not in known:
-                raise ValueError(f"unknown limit in {path}: {k}")
-            setattr(cfg.limits, k, v)
+                raise ConfigError(f"{path}: unknown limit '{k}'")
+            setattr(cfg.limits, k, _check_limit(path, k, str(known[k]), v))
+        for k in ("ocr_languages", "agent_cli", "agent_model", "agent_effort", "summary_framework_dir"):
+            if k in data and not isinstance(data[k], str):
+                raise ConfigError(f"{path}: '{k}' must be a quoted string")
         if "ocr_languages" in data:
-            cfg.ocr_languages = str(data["ocr_languages"])
+            cfg.ocr_languages = data["ocr_languages"]
         if "uploads_enabled" in data:
-            cfg.uploads_enabled = bool(data["uploads_enabled"])
+            cfg.uploads_enabled = require_bool(path, "uploads_enabled", data["uploads_enabled"])
         if "drive" in data:
+            if not isinstance(data["drive"], dict):
+                raise ConfigError(f"{path}: 'drive' must be a table ([drive])")
             cfg.drive = dict(data["drive"])
         for k in ("agent_cli", "agent_model", "agent_effort"):
             if k in data:
-                setattr(cfg, k, str(data[k]))
+                setattr(cfg, k, data[k])
         if "summary_framework_dir" in data:
             cfg.summary_framework_dir = Path(data["summary_framework_dir"]).expanduser()
     return cfg

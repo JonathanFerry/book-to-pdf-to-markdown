@@ -8,8 +8,16 @@ for t in swiftc pdftotext pdftoppm pdfinfo pdffonts qpdf; do
   command -v "$t" >/dev/null || { echo "missing $t  (xcode-select --install; brew install poppler qpdf)"; exit 1; }
 done
 PY="${PYTHON:-python3}"
-"$PY" -c 'import sys; assert sys.version_info >= (3, 11), "Python 3.11+ required"'
-[[ -d .venv ]] || "$PY" -m venv .venv
+# Python 3.12+ (the pinned NumPy needs it; CI runs 3.12 on Linux and 3.13 on macOS).
+"$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)' \
+  || { echo "Python 3.12+ required; $PY is $("$PY" -V 2>&1). Set PYTHON=/path/to/python3.12 (or newer) and run again."; exit 1; }
+if [[ -d .venv ]]; then
+  .venv/bin/python -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)' 2>/dev/null \
+    || { echo "the existing .venv is not Python 3.12+ ($(.venv/bin/python -V 2>&1 || echo unusable)). It was left as it is:"
+         echo "move it aside yourself (mv .venv .venv.old) and run this script again."; exit 1; }
+else
+  "$PY" -m venv .venv
+fi
 .venv/bin/pip install -q --upgrade pip
 .venv/bin/pip install -q -r requirements.txt
 .venv/bin/python -c "from bookcap import native; print('native helper:', native.ensure_built())"

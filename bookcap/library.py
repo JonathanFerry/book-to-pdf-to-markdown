@@ -93,7 +93,7 @@ def register(cfg: Config, source: dict, options: dict | None = None, authorizati
                      and bool((b.m.get("options") or {}).get("rescan")) == rescan), None)
     if existing:
         return existing, False
-    if src["type"] == "apple_books" and not (authorization and authorization.get("note")):
+    if src["type"] == "apple_books" and not (authorization and str(authorization.get("note") or "").strip()):
         raise BookcapError("Apple Books capture needs an authorization note (--authorized \"...\"): "
                            "say why capturing this title is permitted for your personal use")
     title = src.get("title") or Path(src.get("path", "book")).stem

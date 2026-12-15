@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import library, ocr as ocr_mod
-from .config import Config
+from .config import Config, require_bool
 from .manifest import Book
 from .pipeline import Pipeline
 from .status import write_status
@@ -71,12 +71,30 @@ def job_to_source(job: dict) -> tuple[dict, dict, dict | None]:
         if job.get("window_title"):
             src["window_title"] = job["window_title"]
     opts = {k: job[k] for k in ("profile", "rtl", "start", "expected_printed_range", "order_file", "capture_dpi") if k in job}
-    auth = {"note": job["authorized"], "recorded": now_iso()} if job.get("authorized") else None
+    auth = None
+    if "authorized" in job:
+        note = job["authorized"]
+        if not isinstance(note, str) or not note.strip():
+            raise BookcapError(f"job '{src['title'] or src.get('path')}': authorized must be a quoted, non-empty "
+                               f"reason (for example: authorized = \"my own purchase, for personal study\")")
+        auth = {"note": note.strip(), "recorded": now_iso()}
+    rng = opts.get("expected_printed_range")
+    if rng is not None:
+        check_page_range(rng, "expected_printed_range")
     return src, opts, auth
+
+
+def check_page_range(rng, name: str = "expected range") -> None:
+    """A printed page range: two whole numbers, first >= 1, first <= last."""
+    ok = (isinstance(rng, (list, tuple)) and len(rng) == 2
+          and all(isinstance(x, int) and not isinstance(x, bool) for x in rng) and 1 <= rng[0] <= rng[1])
+    if not ok:
+        raise BookcapError(f"{name} must be two page numbers, first at least 1 and not after last (for example: [1, 240])")
 
 
 def add_batch(cfg: Config, path: Path) -> dict:
     data = load_batch(path)
+    approved = require_bool(path, "approved", data["batch"]["approved"]) if "approved" in data["batch"] else False
     name = data["batch"].get("name") or path.stem
     jobs = data["book"]
     if len(jobs) > cfg.limits.max_books_per_batch:
@@ -99,7 +117,7 @@ def add_batch(cfg: Config, path: Path) -> dict:
         (added if created else existing).append(b.book_id)
     q = read_json(cfg.queue_dir / "batches.json", {"batches": {}})
     q["batches"][name] = {"file": str(path.resolve()), "books": added + existing,
-                          "approved": bool(data["batch"].get("approved")), "added": now_iso()}
+                          "approved": approved, "added": now_iso()}
     atomic_write_json(cfg.queue_dir / "batches.json", q)
     return {"batch": name, "added": added, "already_registered": existing, "approved": q["batches"][name]["approved"]}
 

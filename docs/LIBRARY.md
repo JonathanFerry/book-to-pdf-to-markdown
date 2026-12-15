@@ -1,7 +1,7 @@
 # Library and highlights
 
-Two small tool sets that sit after capture. Both are plain Python 3.11+ (`openpyxl` for the
-highlight scripts); neither touches Git-tracked data.
+Two small tool sets that sit after capture. Both are plain Python 3.12+ (`openpyxl` for the
+highlight scripts and the Book List: `pip install -r requirements-optional.txt`); neither touches Git-tracked data.
 
 | Folder | What it does |
 |---|---|
