@@ -92,3 +92,16 @@ quarantined and is run again, never adopted; the recheck receives the findings a
 verify; a restored chapter verified under a differently punctuated name passes; a summary over 20% of the
 book blocks until a documented editorial exception is recorded, which a new `write` clears; Drive
 connector-style metadata (`parentId`, `title`, `fileSize`) verifies.
+
+## Warnings and dependencies
+
+- CI runs on every push and pull request. Check a change for unclosed files with
+  `.venv/bin/python -W always::ResourceWarning -m unittest discover -s tests -t .`: it should report none.
+- GitHub Actions in `.github/workflows/checks.yml` are pinned to full commit SHAs, with the release they
+  came from in a comment. To update one, look up the new release's commit
+  (`gh api repos/actions/checkout/commits/<tag> --jq .sha`), read its release notes, and change the SHA
+  and the comment together.
+- Python packages are pinned in `requirements.txt` (core), `requirements-dev.txt` and, where present,
+  `requirements-optional.txt`. Every few months, or when a security advisory names one of them, check
+  `pip list --outdated` in the virtual environment, raise one pin at a time, and merge only with the full
+  suite green on macOS.

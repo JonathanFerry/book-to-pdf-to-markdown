@@ -49,7 +49,8 @@ def dictionary() -> set[str]:
     global _DICT
     if _DICT is None:
         try:
-            _DICT = {w.strip().lower() for w in open("/usr/share/dict/words", encoding="utf-8", errors="ignore")}
+            with open("/usr/share/dict/words", encoding="utf-8", errors="ignore") as fh:
+                _DICT = {w.strip().lower() for w in fh}
         except OSError:
             _DICT = set()
     return _DICT

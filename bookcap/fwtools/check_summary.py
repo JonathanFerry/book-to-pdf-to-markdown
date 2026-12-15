@@ -123,7 +123,8 @@ def expand_pages(spec):
 
 
 def load_fulltext(path):
-    raw = open(path, encoding="utf-8").read()
+    with open(path, encoding="utf-8") as fh:
+        raw = fh.read()
     fm, body, _ = front_matter(raw)
     fm = fm or {}
     code_free = blank_code(body)
@@ -281,7 +282,8 @@ def main(argv):
     spath, fpath = argv[1], argv[2]
     opt = lambda k: argv[argv.index(k) + 1] if k in argv else None
     ft = load_fulltext(fpath)
-    raw = open(spath, encoding="utf-8").read()
+    with open(spath, encoding="utf-8") as fh:
+        raw = fh.read()
     fm, body, _ = front_matter(raw)
     fails, warns, info = [], [], {}
     cites = lambda t: [ft["alias"].get(l, l) for l in cites_in(t)]
@@ -305,7 +307,8 @@ def main(argv):
             fails.append(f"S1 front matter: source_text_sha256 {given[:12]}… doesn't match the source text ({ft['sha'][:12]}…)")
     src = opt("--source")
     if src and fm.get("source_sha256"):
-        h = hashlib.sha256(open(src, "rb").read()).hexdigest()
+        with open(src, "rb") as fh:
+            h = hashlib.sha256(fh.read()).hexdigest()
         if not h.startswith(fm["source_sha256"].rstrip("…")):
             fails.append(f"S1 front matter: source_sha256 doesn't match the permanent source file ({h[:12]}…)")
 

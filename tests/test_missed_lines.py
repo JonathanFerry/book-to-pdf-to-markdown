@@ -32,7 +32,8 @@ class MissedLines(unittest.TestCase):
             # the latest model returns nothing at 1x (as seen), something at 2x
             if len(calls) == 1:
                 return {"lines": []}
-            w, h = Image.open(path).size
+            with Image.open(path) as im:
+                w, h = im.size
             return {"lines": [{"text": "line three", "box": [60, 60, w - 120, h - 120],
                                "words": [{"text": "line three", "box": [60, 60, w - 120, h - 120]}]}]}
 
