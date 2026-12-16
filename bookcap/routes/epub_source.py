@@ -77,7 +77,14 @@ class EpubReader:
             if size > MAX_MEMBER_BYTES:
                 raise BookcapError(f"EPUB member {name} is {size:,} bytes (limit {MAX_MEMBER_BYTES:,})")
             return self.zip.read(name)
-        return (self.path / name).read_bytes()
+        root = self.path.resolve()
+        f = (root / name).resolve()
+        if not f.is_relative_to(root):
+            raise BookcapError(f"EPUB member {name} points outside the EPUB folder")
+        size = f.stat().st_size
+        if size > MAX_MEMBER_BYTES:
+            raise BookcapError(f"EPUB member {name} is {size:,} bytes (limit {MAX_MEMBER_BYTES:,})")
+        return f.read_bytes()
 
     def close(self) -> None:
         if self.zip:
