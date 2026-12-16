@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import re
 import shutil
 import sys
@@ -74,7 +75,24 @@ def _register(cfg, src, opts, auth) -> int:
     return 0
 
 
+def _check_pdf(path: str) -> None:
+    """Refuse a file that isn't a PDF pikepdf can open (or needs a password) now, not at `run`."""
+    import pikepdf
+
+    p = Path(os.path.expanduser(path))
+    if not p.is_file():
+        return  # library.register reports a missing source
+    try:
+        with pikepdf.open(p):
+            pass
+    except pikepdf.PasswordError:
+        raise BookcapError(f"{p} needs a password to open; save an unlocked copy and add that") from None
+    except (pikepdf.PdfError, OSError) as e:
+        raise BookcapError(f"{p} is not a readable PDF ({e})") from None
+
+
 def cmd_add_pdf(cfg, a):
+    _check_pdf(a.path)
     return _register(
         cfg,
         {"type": "pdf", "path": a.path, "title": a.title, "author": a.author},
