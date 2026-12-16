@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import os
 import re
 import tempfile
@@ -38,6 +39,8 @@ from .util import (
     sha256_file,
 )
 
+logger = logging.getLogger(__name__)
+
 
 def _garbled(line: str) -> bool:
     """Mostly words the macOS spell checker doesn't know (an OCR misreading), lower-case words only."""
@@ -52,6 +55,7 @@ def _garbled(line: str) -> bool:
         )
         unknown = set(json.loads(res.stdout.strip().split("\n")[-1]).get("unknown", []))
     except Exception:
+        logger.debug("spell check unavailable", exc_info=True)
         return False
     return sum(1 for w in ws if w in unknown) >= 0.5 * len(ws)
 
@@ -874,6 +878,7 @@ class Pipeline:
                     r = native.call("ocr", str(path), timeout=90)
                     return [" ".join(ln["text"].split()) for ln in r.get("lines", [])]
                 except Exception:
+                    logger.debug("Vision OCR call failed (attempt %s)", attempt, exc_info=True)
                     if attempt:
                         return None
 
@@ -1488,6 +1493,7 @@ class Pipeline:
         try:
             return any(r.get("label_kind") == "print" for r in read_jsonl(self.book.captures_journal))
         except Exception:
+            logger.debug("could not read the capture journal", exc_info=True)
             return False
 
     def _pdf_pages(self) -> list[dict]:

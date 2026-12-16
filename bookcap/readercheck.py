@@ -16,10 +16,13 @@ from __future__ import annotations
 
 import difflib
 import json
+import logging
 import re
 from pathlib import Path
 
 from . import scorecard as sc
+
+logger = logging.getLogger(__name__)
 
 LOST_RUN = 5  # reader words in a row missing from the PDF (about half a printed line)
 NEAR = 2  # pages either side where a run may have gone (a screen running past its print page)
@@ -120,7 +123,8 @@ def figure_pages(book_dir: Path) -> set:
     (the review queue, the summary's figure write-ups), so words lost there are noted, not a stop."""
     try:
         ana = json.loads((Path(book_dir) / "output" / "analysis.json").read_text())
-    except Exception:
+    except (OSError, ValueError):
+        logger.debug("no analysis.json", exc_info=True)
         return set()
     out = set()
     for p in ana.get("pages", []):
@@ -130,7 +134,8 @@ def figure_pages(book_dir: Path) -> set:
         # a real picture or table, not a drop-cap paragraph taken for one: at least a tenth of the page high
         try:
             H = json.loads((Path(book_dir) / "ocr" / f"page_{p['page']:04d}.json").read_text()).get("height") or 1918
-        except Exception:
+        except (OSError, ValueError, AttributeError):
+            logger.debug("page height unknown; assuming 1918", exc_info=True)
             H = 1918
         if any((f.get("bbox") or [0, 0, 0, 0])[3] >= 0.1 * H for f in p.get("figures", [])):
             out.add(p["page"])
@@ -140,7 +145,8 @@ def figure_pages(book_dir: Path) -> set:
 def _ocr_text(book_dir: Path, page: int) -> str:
     try:
         o = json.loads((Path(book_dir) / "ocr" / f"page_{page:04d}.json").read_text())
-    except Exception:
+    except (OSError, ValueError):
+        logger.debug("no OCR for page %s", page, exc_info=True)
         return ""
     t = "\n".join(
         ln.get("text", "") for ln in o.get("lines", []) if ln.get("text") and not ln.get("exclude_from_text_layer")
@@ -167,6 +173,7 @@ def check(book_dir: Path, pages: list[dict], pdf_path: Path, figs: set | None = 
 
         alt = [re.sub(r"(\w)[-\u2010\u00ad]\n(?=[a-z])", r"\1", t) for t in pdfverify.pdftotext_pages(Path(pdf_path))]
     except Exception:
+        logger.debug("pdftotext reading unavailable", exc_info=True)
         alt = None
     # a third reading: the text layer's own lines, one by one (a boxed sidebar beside a column, which
     # both extractors read interleaved with the column's lines)

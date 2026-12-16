@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import re
 import subprocess
 from dataclasses import dataclass
@@ -21,6 +22,8 @@ from .. import native
 from ..imaging import ImageInvalid
 from ..util import NeedsIntervention, run
 from .driver import Clock, Context, Location, Preflight
+
+logger = logging.getLogger(__name__)
 
 KEY_RIGHT, KEY_LEFT, KEY_DOWN, KEY_UP, KEY_PGDN, KEY_PGUP = 124, 123, 125, 126, 121, 116
 
@@ -177,6 +180,7 @@ class MacReaderDriver:
         try:
             self.known_window_ids = {w["id"] for w in native.windows(owner=self.p.app_name)}
         except Exception:
+            logger.debug("could not list windows at capture start", exc_info=True)
             self.known_window_ids = None
 
     def preflight(self) -> Preflight:
@@ -250,6 +254,7 @@ class MacReaderDriver:
         try:
             c = native.call("cursor", timeout=10)
         except Exception:
+            logger.debug("could not read the pointer position", exc_info=True)
             return False
         x0, y0, ww, hh = w["bounds"]
         m = 6
@@ -258,6 +263,7 @@ class MacReaderDriver:
         try:
             screens = native.screens()
         except Exception:
+            logger.debug("could not list screens", exc_info=True)
             screens = []
         primary_h = next((s["frame"][3] for s in screens if s["frame"][0] == 0 and s["frame"][1] == 0), 0)
         rects = [
@@ -353,6 +359,7 @@ end tell'''
         try:
             ax = native.ax_texts(w["pid"], 300, window=(w.get("title") or "")[:40])
         except Exception:
+            logger.debug("could not read the window's accessibility text", exc_info=True)
             return None
         texts = [t.get("value") or t.get("description") or t.get("title") or "" for t in ax.get("texts", [])]
         return parse_location(texts)
@@ -499,6 +506,7 @@ end tell'''
         try:
             ax = native.ax_texts(w["pid"], 400, window=(w.get("title") or "")[:40])
         except Exception:
+            logger.debug("could not read the window's accessibility text", exc_info=True)
             return None
         title = (ax.get("window_title") or "").strip()
         out = []
@@ -517,6 +525,7 @@ end tell'''
         try:
             res = native.call("ax-links", "--pid", str(w["pid"]), "--window", (w.get("title") or "")[:40], timeout=30)
         except Exception:
+            logger.debug("could not read the window's links", exc_info=True)
             return []
         x0, y0, ww, hh = w["bounds"]
         out = []

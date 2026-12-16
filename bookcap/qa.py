@@ -23,6 +23,7 @@ import base64
 import html
 import io
 import json
+import logging
 import random
 import re
 from pathlib import Path
@@ -33,6 +34,8 @@ from PIL import Image, ImageDraw
 from . import native
 from .imaging import BOOKS_HIGHLIGHTS
 from .util import BookcapError, atomic_write_json
+
+logger = logging.getLogger(__name__)
 
 FOOTER_FRAC = 0.075  # the drawn page number lives in the bottom 7.5% of the page
 CELL = 6  # px: grid for grouping missed ink
@@ -430,7 +433,8 @@ def _overlay(img: Image.Image, sel: list[dict], scale: float, problems: list[dic
 def _load_accepted(qa_dir: Path) -> list[dict]:
     try:
         return json.loads((qa_dir / "accepted.json").read_text())
-    except Exception:
+    except (OSError, ValueError):
+        logger.debug("no accepted QA flags", exc_info=True)
         return []
 
 
@@ -525,7 +529,8 @@ def run(book, pdf_path: Path, out_html: Path | None = None, sample: int = 8, see
         )
     try:
         analysis = json.loads((root / "output" / "analysis.json").read_text())["pages"]
-    except Exception:
+    except (OSError, ValueError, KeyError):
+        logger.debug("no analysis.json", exc_info=True)
         analysis = []
     figs_by_page = {a.get("page"): [f["bbox"] for f in a.get("figures", [])] for a in analysis}
     # one spell-check call for the whole book
@@ -543,7 +548,8 @@ def run(book, pdf_path: Path, out_html: Path | None = None, sample: int = 8, see
         )
         try:
             unknown = {w.lower() for w in json.loads(res.stdout.strip().split("\n")[-1]).get("unknown", [])}
-        except Exception:
+        except (ValueError, IndexError, AttributeError):
+            logger.debug("spell check returned no result", exc_info=True)
             unknown = set()
     accepted = _load_accepted(qa_dir)
     pages = []
@@ -615,7 +621,8 @@ def _write_html(book, idx, pdfl, flagged, spot, report, out: Path) -> None:
     # questions the reviewer can't answer from a flag (book/qa/notes.json: [{"q": ..., "pages": [..]}])
     try:
         notes = json.loads((book.root / "qa" / "notes.json").read_text())
-    except Exception:
+    except (OSError, ValueError):
+        logger.debug("no QA notes", exc_info=True)
         notes = []
     qs = "".join(
         f"<li>{html.escape(n['q'])}"

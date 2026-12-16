@@ -23,12 +23,15 @@ text/summary stage.
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 from pathlib import Path
 
 from . import pdfverify
 from .review import build_review_queue
 from .util import read_json, read_jsonl
+
+logger = logging.getLogger(__name__)
 
 BLOCKING = {
     "printed_page_gap",
@@ -419,6 +422,7 @@ def verify_preserved_pdf(pl, pdf_path: Path, title: str, author: str) -> dict:
         try:
             o = pl.ocr_for(e) if e.get("ocr") else None
         except Exception:
+            logger.debug("could not load OCR for a page", exc_info=True)
             o = None
         return None if o is None else sum(len(pdfverify.letters(ln.get("text", ""))) for ln in o.get("lines", []))
 

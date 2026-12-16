@@ -18,6 +18,7 @@ store page, which the runner never clicks, so it is recorded as "did not open".
 from __future__ import annotations
 
 import json
+import logging
 import time
 import urllib.parse
 import urllib.request
@@ -26,6 +27,8 @@ from pathlib import Path
 
 from . import library
 from .util import atomic_write_json, atomic_write_text, now_iso, run
+
+logger = logging.getLogger(__name__)
 
 DONE_STATES = ("PDF_READY", "SUMMARY_PENDING", "READY_FOR_APPROVAL", "APPROVED", "COMPLETE")
 
@@ -80,6 +83,7 @@ def window_snapshot() -> dict:
     try:
         return {w["id"]: w["title"] for w in _windows()}
     except Exception:
+        logger.debug("could not list reader windows", exc_info=True)
         return {}
 
 

@@ -101,3 +101,20 @@ class CliParser(unittest.TestCase):
         ):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 self.p.parse_args(argv)
+
+    def test_verbose_is_off_by_default_and_logs_to_stderr_when_on(self):
+        self.assertFalse(self.p.parse_args(["status"]).verbose)
+        self.assertTrue(self.p.parse_args(["-v", "status"]).verbose)
+        import logging
+
+        log = logging.getLogger("bookcap")
+        before = list(log.handlers), log.level
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                cli._verbose_logging()
+                log.handlers[-1].stream = err
+                logging.getLogger("bookcap.qa").debug("no QA notes")
+        finally:
+            log.handlers[:], log.level = before[0], before[1]
+        self.assertIn("DEBUG bookcap.qa: no QA notes", err.getvalue())

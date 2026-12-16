@@ -22,10 +22,13 @@ from __future__ import annotations
 import collections
 import difflib
 import json
+import logging
 import re
 import unicodedata
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 TR = str.maketrans(
     {
@@ -180,11 +183,13 @@ def book(d: str):
     b = d.name
     try:
         pages = json.loads((d / "pages.json").read_text())["pages"]
-    except Exception:
+    except (OSError, ValueError, KeyError):
+        logger.debug("no pages.json in %s", d, exc_info=True)
         return b, None
     try:
         art = json.loads((d / "manifest.json").read_text()).get("artifacts", {}).get("searchable_pdf") or {}
-    except Exception:
+    except (OSError, ValueError, AttributeError):
+        logger.debug("no manifest artifacts in %s", d, exc_info=True)
         art = {}
     pdfs = [art["path"]] if art.get("path") and Path(art["path"]).exists() else []
     if not pdfs or sum(1 for e in pages if e.get("page_text")) < 0.8 * len(pages):

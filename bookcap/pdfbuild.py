@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import logging
 import math
 import re
 import zlib
@@ -40,6 +41,8 @@ from .webaddress import (
     real_tld as _real_tld,
     trim_address as _trim_address,
 )
+
+logger = logging.getLogger(__name__)
 
 FONT_NAME = "GlyphLessFont"
 _ASC, _DESC, _ADV = 800, -200, 500
@@ -616,6 +619,7 @@ def draw_page_number(im: Image.Image, label: str) -> Image.Image:
         font = ImageFont.truetype(FOOTER_FONT, max(8, round(22 * s)))
         font.set_variation_by_axes([100, 17, 400, 590])
     except Exception:
+        logger.debug("footer font unavailable; using the default font", exc_info=True)
         font = ImageFont.load_default()
     im = im.copy()
     d = ImageDraw.Draw(im)
@@ -2108,6 +2112,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             try:
                 extra[i] = blue_runs(p["image"], p.get("ocr"))
             except Exception:
+                logger.debug("could not measure link colour on page %s", i, exc_info=True)
                 extra[i] = []
         continue_across_pages(extra, {i: p.get("ocr") for i, p in enumerate(pages)})
     index = index_pages(pages)

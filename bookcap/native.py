@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 import platform
 import subprocess
@@ -17,6 +18,8 @@ from pathlib import Path
 
 from .config import REPO_ROOT
 from .util import BookcapError, TransientError, run
+
+logger = logging.getLogger(__name__)
 
 SRC = REPO_ROOT / "native" / "BookcapNative.swift"
 BIN = REPO_ROOT / "native" / "bookcap-native"
@@ -68,7 +71,8 @@ class _OcrHelper:
             try:
                 self.p.stdin.close()
                 self.p.wait(timeout=5)
-            except Exception:
+            except (OSError, subprocess.TimeoutExpired):
+                logger.debug("helper did not stop cleanly; killing it", exc_info=True)
                 self.p.kill()
                 self.p.wait()
         for f in (self.p.stdin, self.p.stdout):

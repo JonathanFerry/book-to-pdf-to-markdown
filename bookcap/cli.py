@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import re
 import shutil
 import sys
@@ -718,6 +719,9 @@ def cmd_index(cfg, a):
 def build_parser() -> argparse.ArgumentParser:
     """The command line: one helper per group of related commands, in the order `--help` lists them."""
     p = argparse.ArgumentParser(prog="bookcap", description="Reliable, resumable book capture → searchable PDF")
+    p.add_argument(
+        "-v", "--verbose", action="store_true", help="also log fallbacks and skipped optional checks to stderr"
+    )
     sub = p.add_subparsers(dest="cmd", required=True)
     _add_setup_and_source_commands(sub)
     _add_processing_commands(sub)
@@ -999,9 +1003,20 @@ def _add_check_commands(sub) -> None:
     s.set_defaults(fn=cmd_check_pdf)
 
 
+def _verbose_logging() -> None:
+    """Debug messages from bookcap's modules go to stderr; normal output (stdout) is unchanged."""
+    h = logging.StreamHandler(sys.stderr)
+    h.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+    root = logging.getLogger("bookcap")
+    root.addHandler(h)
+    root.setLevel(logging.DEBUG)
+
+
 def main(argv=None) -> int:
     p = build_parser()
     a = p.parse_args(argv)
+    if a.verbose:
+        _verbose_logging()
     try:
         cfg = load_config()
         return a.fn(cfg, a)

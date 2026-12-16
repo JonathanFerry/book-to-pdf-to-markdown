@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import glob
 import json
+import logging
 import re
 import shutil
 import tempfile
@@ -30,6 +31,8 @@ from pathlib import Path
 from . import library
 from .config import load_config
 from .util import BookcapError, atomic_write_json
+
+logger = logging.getLogger(__name__)
 
 
 def _page_texts(pdf: Path) -> list[str]:
@@ -71,6 +74,7 @@ def _reader_pages(b, pdf: Path) -> dict | None:
         pages = json.loads((b.root / "pages.json").read_text())["pages"]
         rc = readercheck.check(b.root, pages, pdf)
     except Exception:
+        logger.debug("reader-text check failed", exc_info=True)
         return None
     if not rc.get("available"):
         return None

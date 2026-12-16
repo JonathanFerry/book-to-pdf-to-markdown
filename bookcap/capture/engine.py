@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import contextlib
 import itertools
+import logging
 import os
 import shutil
 from collections.abc import Callable
@@ -53,6 +54,8 @@ from ..util import (
     sha256_file,
 )
 from .driver import Context, Location, ReaderDriver
+
+logger = logging.getLogger(__name__)
 
 # Screenshots of an unchanged window are bit-identical on macOS (lossless PNG,
 # deterministic rendering), so "same screen" tolerates almost nothing: fewer than
@@ -501,6 +504,7 @@ class CaptureEngine:
         try:
             return fn()
         except Exception:
+            logger.debug("driver probe failed", exc_info=True)
             return None
 
     def commit(
@@ -540,6 +544,7 @@ class CaptureEngine:
                 try:
                     lab = pfn()
                 except Exception:
+                    logger.debug("could not read the reader's page label", exc_info=True)
                     lab = None
                 rec["print_label"] = lab
                 rec["label_kind"] = "print" if getattr(self.d, "print_map", False) else "reader"
@@ -548,6 +553,7 @@ class CaptureEngine:
                 try:
                     txt = fn()
                 except Exception:
+                    logger.debug("could not read the reader's page text", exc_info=True)
                     txt = None
                 if txt:
                     rec["page_text"] = txt
