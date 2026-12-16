@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
+from typing import Any
 
 import pikepdf
 
@@ -66,7 +67,7 @@ def inspect_pdf(path: Path) -> dict:
         markup_pages = 0
         content_hashes = []
         for page in pdf.pages:
-            annots = page.obj.get("/Annots") or []
+            annots: Any = page.obj.get("/Annots") or []
             has = False
             for a in annots:
                 st = str(a.get("/Subtype"))

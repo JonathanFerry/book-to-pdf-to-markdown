@@ -79,7 +79,7 @@ def pen_mask(gray: np.ndarray) -> tuple[np.ndarray, dict]:
     pen = [k for k in tall if k not in big]
     # strokes near one another on a row make one mark ("(", "pg", "79", ")"); what lies inside goes with it
     groups: list[list[int]] = []
-    boxes = []
+    boxes: list = []
     for k in sorted(pen, key=lambda k: comps[k][2]):
         y0, y1, x0, x1, _ = comps[k]
         for b, gr in zip(boxes, groups, strict=False):
@@ -160,7 +160,7 @@ def drop_pen_words(ocr: dict, marks: list, xh: float, img_w: float | None = None
             a, z = int(max(0.0, m[0] - b[0])), int(min(b[2], m[0] + m[2] - b[0]))
             if z > a:
                 cover[a:z] = True
-        return cover.mean() >= 0.5
+        return bool(cover.mean() >= 0.5)
 
     def wordlike(t: str, first: bool) -> bool:
         if first and re.fullmatch(r"\d{1,3}\.", t or ""):

@@ -534,7 +534,7 @@ def run(book, pdf_path: Path, out_html: Path | None = None, sample: int = 8, see
         analysis = []
     figs_by_page = {a.get("page"): [f["bbox"] for f in a.get("figures", [])] for a in analysis}
     # one spell-check call for the whole book
-    words = set()
+    words: set[str] = set()
     for p in pdfl:
         for ln in p["lines"]:
             words.update(w.lower() for w in re.findall(r"[A-Za-z][a-z']+", ln.get("text", "")) if len(w) >= 3)
@@ -543,11 +543,11 @@ def run(book, pdf_path: Path, out_html: Path | None = None, sample: int = 8, see
         import subprocess
 
         exe = native.ensure_built()
-        res = subprocess.run(
+        spell = subprocess.run(
             [str(exe), "spell"], input="\n".join(sorted(words)), capture_output=True, text=True, timeout=600
         )
         try:
-            unknown = {w.lower() for w in json.loads(res.stdout.strip().split("\n")[-1]).get("unknown", [])}
+            unknown = {w.lower() for w in json.loads(spell.stdout.strip().split("\n")[-1]).get("unknown", [])}
         except (ValueError, IndexError, AttributeError):
             logger.debug("spell check returned no result", exc_info=True)
             unknown = set()

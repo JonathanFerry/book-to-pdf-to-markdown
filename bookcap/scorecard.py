@@ -178,7 +178,7 @@ def score_page(rtext, ptext, figwords, near=""):
     return c, ex
 
 
-def book(d: str):
+def book(d: str | Path):
     d = Path(d)
     b = d.name
     try:
@@ -195,15 +195,15 @@ def book(d: str):
     if not pdfs or sum(1 for e in pages if e.get("page_text")) < 0.8 * len(pages):
         return b, {"skipped": "no output PDF" if not pdfs else "no reader text"}
     pp = pdf_pages(pdfs[-1])
-    tot = collections.Counter()
+    tot: collections.Counter[str] = collections.Counter()
     worst = []
-    examples = collections.defaultdict(list)
+    examples: collections.defaultdict[str, list] = collections.defaultdict(list)
     for i, e in enumerate(pages):
         rt = e.get("page_text")
         if not rt or i >= len(pp):
             continue
         rt = "\n".join(rt) if isinstance(rt, list) else rt
-        figw = set()
+        figw: set = set()
         f = d / "ocr" / f"page_{i + 1:04d}.json"
         if f.exists():
             for ln in json.loads(f.read_text()).get("figure_lines", []):
