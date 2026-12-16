@@ -29,8 +29,14 @@
 # Spreadsheets, documents, exports (reading lists, highlight exports)
 *.xlsx
 *.xls
+*.ods
 *.csv
 *.tsv
+*.json
+# the repository's own tool config (tools/check_no_content.py ALLOW_DATA_FILES)
+!.claude/settings.json
+!.claude-plugin/plugin.json
+!.claude-plugin/marketplace.json
 *.docx
 *.doc
 *.pptx

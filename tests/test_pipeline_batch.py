@@ -497,6 +497,34 @@ class TestLeakGuard(TempWorkspace):
         c, out = self.run_guard({"docs/example.md": excerpt.encode()})
         self.assertEqual(c, 1, out)
 
+    def test_reading_list_exports_are_refused_but_the_repos_own_config_is_not(self):
+        for name in (
+            "goodreads_library_export.csv",
+            "reading.tsv",
+            "highlights_export.json",
+            "BookList.xls",
+            "list.ods",
+            "notes/highlights.jsonl",
+        ):
+            c, out = self.run_guard({name: b"Title,Author\nSome Book,A. Author\n"})
+            self.assertEqual(c, 1, f"{name} should be refused: {out}")
+        c, out = self.run_guard({".claude/settings.json": b'{"permissions": {}}\n'})
+        self.assertEqual(c, 0, out)
+
+    def test_reading_list_title_in_a_file_name_is_refused(self):
+        guard = self.tmp / "ws" / "leakguard"
+        guard.mkdir(parents=True)
+        (guard / "titles.txt").write_text("The Invented Example Volume\n")
+        for name in (
+            "the-invented-example-volume notes.md",
+            "the.invented.example.volume/notes.md",
+            "docs/The Invented Example Volume.md",
+        ):
+            c, out = self.run_guard({name: b"chapter notes, nothing else\n"})
+            self.assertEqual(c, 1, f"{name} should be refused: {out}")
+            self.assertIn("the file name", out)
+        self.assertEqual(self.run_guard({"docs/book-12 notes.md": b"chapter notes\n"})[0], 0)
+
 
 class TestPrePushGuard(TempWorkspace):
     """The pre-push check reads the commits being pushed, not the working folder."""
@@ -524,8 +552,8 @@ class TestPrePushGuard(TempWorkspace):
         self.git("commit", "-q", "--allow-empty", "-m", msg)
         return self.git("rev-parse", "HEAD")
 
-    def push(self, local: str, remote: str = "0" * 40) -> tuple[int, str]:
-        line = f"refs/heads/main {local} refs/heads/main {remote}\n"
+    def push(self, local: str, remote: str = "0" * 40, ref: str = "refs/heads/main") -> tuple[int, str]:
+        line = f"{ref} {local} {ref} {remote}\n"
         r = subprocess.run(
             [sys.executable, "-I", str(REPO / "tools/check_no_content.py"), "--pre-push"],
             cwd=self.repo,
@@ -590,6 +618,16 @@ class TestPrePushGuard(TempWorkspace):
         tip = self.commit({"a.py": b"x = 1\n"}, msg="Fix the Invented Example Volume page 3")
         code, out = self.push(tip)
         self.assertEqual(code, 1, out)
+
+    def test_reading_list_title_in_a_branch_name_is_refused(self):
+        guard = self.tmp / "ws" / "leakguard"
+        guard.mkdir(parents=True)
+        (guard / "titles.txt").write_text("the invented example volume\n")
+        tip = self.commit({"a.py": b"x = 1\n"})
+        code, out = self.push(tip, ref="refs/heads/fix/the-invented-example-volume")
+        self.assertEqual(code, 1, out)
+        self.assertIn("ref refs/heads/fix/the-invented-example-volume", out)
+        self.assertEqual(self.push(tip, ref="refs/heads/fix/book-12")[0], 0)
 
     def test_workspace_inside_the_repository_is_refused(self):
         r = subprocess.run(

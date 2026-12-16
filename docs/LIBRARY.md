@@ -55,7 +55,8 @@ python3 contrib/library/slim.py               # dry run: trim finished books dow
 ## Leak guard
 
 The pre-commit, commit-msg and pre-push hooks refuse any change that names a book from your reading
-list, in a file or in a commit message. Build the list from your reading-list export once (and again
+list, in a file's contents, its name or path, a commit message, or the name of a branch or tag being
+pushed. Build the list from your reading-list export once (and again
 when it changes):
 
 ```bash
@@ -63,7 +64,10 @@ python3 -I tools/check_no_content.py --build-titles "<notes_root>/source/booklis
 ```
 
 Short forms and nicknames go in `<workspace>/leakguard/titles-extra.txt`, one per line. Use a neutral
-label such as "Book 12" in code, tests and commit messages.
+label such as "Book 12" in code, tests, file and branch names, and commit messages. Data exports
+(`.csv`, `.tsv`, `.xls`, `.ods`, `.json`, `.jsonl`) are refused whatever they contain; the only JSON the
+repository may hold is the tool config listed in `ALLOW_DATA_FILES` in the guard (and un-ignored in
+`.gitignore`).
 
 Commit messages are checked like files for titles, for the strings in
 `<workspace>/leakguard/denylist.txt` and for secrets (API keys and tokens by pattern).
