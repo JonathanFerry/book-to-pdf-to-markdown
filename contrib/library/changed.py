@@ -7,14 +7,13 @@
 Drive for desktop can lag behind Drive (it has shown a days-old copy after an upload), so its copy
 can make a file look CHANGED when Drive already has the new version, or NEW when a just-uploaded
 file hasn't reached it yet (uploading that NEW file again makes a second Drive file of the same name).
-Before uploading an unexpected NEW or CHANGED file, download it straight from Drive (the Drive
-connector download_file_content) into a fresh folder, saved under its Drive name (or "Book
+Before uploading an unexpected NEW or CHANGED file, download it straight from Drive into a fresh folder, saved under its Drive name (or "Book
 Summaries.md" for the master), and re-run with --remote <dir>. Files found there are compared
 against that download instead of the Drive for desktop copy. Use a new folder each time: an old
 download is trusted as-is.
 
-NEW = no Drive file of that name yet (upload with the Drive connector create_file).
-CHANGED = a Drive file exists but differs (upload a new version of that same file: Manage versions in Chrome).
+NEW = no Drive file of that name yet (upload it as a new file).
+CHANGED = a Drive file exists but differs (upload a new version of that same Drive file, keeping its id).
 """
 
 import argparse
@@ -32,7 +31,7 @@ import settings as S  # noqa: E402
 OUT = S.CACHE / "build"
 LIB = S.DRIVE_LIBRARY
 FOLDER_ID = S.DRIVE_FOLDER_ID  # the Drive library folder
-MASTER_ID = S.MASTER_ID  # its "Markdown: Book Summaries" file
+MASTER_ID = S.MASTER_ID  # its master file (S.MASTER_NAME)
 
 
 def sha(p):
@@ -49,7 +48,7 @@ def main():
         sys.exit(f"--remote folder not found: {rdir}")
     if not LIB.is_dir():
         sys.exit(f"Drive library folder not found: {LIB}")
-    pairs = [(OUT / "Drive/Book Summaries.md", "Markdown: Book Summaries")]
+    pairs = [(OUT / "Drive/Book Summaries.md", S.MASTER_NAME)]
     for b in json.load(open(OUT / "manifest.json")):
         for f in b["files"]:
             pairs.append((OUT / "Drive/Text" / f["file"], f["drive"]))
@@ -104,7 +103,7 @@ def main():
                     "bytes": dst.stat().st_size,
                     "sha256": sha(dst),
                     "parent": FOLDER_ID,
-                    "drive_id": MASTER_ID if name == "Markdown: Book Summaries" else None,
+                    "drive_id": MASTER_ID if name == S.MASTER_NAME else None,
                 }
             )
         json.dump(stage, open(d / "stage.json", "w"), indent=1, ensure_ascii=False)

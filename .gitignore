@@ -90,6 +90,7 @@ BookCapture/
 /books/
 /config.toml
 /library.toml
+/library-text.toml
 /inventory.csv
 /leakguard/
 /notes/

@@ -1,0 +1,73 @@
+# Wording of the generated library files (contrib/library/build_library.py and build_master.py).
+# Copy to <workspace>/library-text.toml to change it. $placeholders are filled in by the scripts:
+# $owner (library.toml owner) everywhere; master_intro: $books $files $built $folder $master_name $prefix
+# $mount $tools; master_header: $master_name; highlights_intro: $count; book_highlights_first: $where.
+
+master_intro = '''
+# Library Master
+
+$owner's library: the full text of every captured book, with $owner's highlights. $books books, $files book files. Built $built.
+
+Two kinds of file, all in $folder:
+- **$master_name** (this file): Part A is this master (start here), Part B the Library Index (concepts, people and studies → books and pages), Part C optional notes.
+- One file per book, named "${prefix}<title> by <author>": the book's full text, every page marked, the highlights listed together at the top and marked ★ on their pages.
+
+## How to answer a question from this library
+
+- Answer from the books, not from memory. If the library doesn't cover something, say so.
+- Cite every claim as (Short title, p. N), where N is the PDF page shown as `[p. N · printed X]` in the book files. Quote only words that appear on that page.
+- Lines starting with ★ are $owner's highlights; "★ Picture" lines describe a highlighted picture or table.
+- The index is a starting point, not complete: search too.
+
+The book files are at `$mount`.
+- Search pages: `python3 $tools/search.py "terms" [--book ID] [-k N]` (add `--highlights` to search only ★ lines).
+- Read whole pages: `python3 $tools/page.py ID N [N …]`
+- Check quotes: `python3 $tools/check.py ID N "quote" [ID N "quote" …]`
+
+## Books
+
+Each entry: title — author · `book id` · date read · category · highlight count · book file · one-line thesis.
+
+'''
+
+master_header = '''
+# $master_name
+
+$owner's library except the books themselves, in three parts. Read Part A first.
+
+- **Part A: Library Master** (the books, how to read them)
+- **Part B: Library Index** (concepts, people, studies → books and pages)
+- **Part C: Notes** (optional, from library.toml supplemental_script)
+
+Built by `contrib/library/build_master.py`; edit the sources, not this file.
+
+---
+
+'''
+
+highlights_intro = '''
+
+# $owner's highlights ($count)
+
+In reading order, with the PDF page each sits on. The same passages are marked ★ in the full text below.
+'''
+
+book_file_intro = '''
+How to read this file: `[p. N · printed X]` starts PDF page N (X = the page number printed in the book). Cite as (Title, p. N). Lines starting with ★ are $owner's highlights on that page; ★ Picture lines describe a highlighted picture or table. The book's own index pages are left out.
+
+'''
+
+book_highlights_first = '''
+$where starts with all of $owner's highlights for the whole book; the full text follows.
+
+'''
+
+own_notes_intro = '''
+
+## $owner's notes on this book
+
+(An outline written while reading; not tied to pages.)
+
+'''
+
+outline_label = "reader's notes"

@@ -6,6 +6,10 @@ All notable changes, newest first.
 
 - `CLAUDE.md`, `.claude/` and `docs/history/` are no longer tracked; they stay as local files. The
   page-reviewer agent definition is now `examples/page-reviewer.md`.
+- `contrib/library` reads its Drive names, folders and the wording of the generated files from the
+  workspace (`library.toml`, `config.toml`, `library-text.toml`) instead of the code. New
+  `library.toml` keys: `book_file_prefix`, `master_name`, `drive_pdfs_folder`, `notes_skip_dirs`,
+  `summaries_doc`, `text_template`.
 - The `cli` agent runner keeps the operator's own Claude Code setup out of agent runs: `--permission-mode
   dontAsk`, project settings only, safe mode (no CLAUDE.md, skills, plugins or hooks), auto-memory off and
   deny rules for network commands.

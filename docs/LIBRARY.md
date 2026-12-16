@@ -26,6 +26,12 @@ drive_folder_id = ""                            # optional, for upload staging
 master_id = ""
 supplemental_script = ""                        # optional script that writes Part C of the master file
 outside_extractor = []                          # notes you made by hand (not by extract_books.py)
+book_file_prefix = "Markdown: "                 # Drive names of the book files start with this
+master_name = "Markdown: Book Summaries"        # Drive name of the master file
+drive_pdfs_folder = ""                          # Drive folder recorded by slim.py; default: from drive_pdfs
+notes_skip_dirs = []                            # folders under notes_root not searched for highlight notes
+summaries_doc = ""                              # older summaries file the extractor reads; default <notes_root>/archive/source/Book Summaries.md
+text_template = ""                              # wording of the generated files; default <workspace>/library-text.toml
 
 [exclude]       # bookcap record -> why it is left out of the library
 [sheet_title]   # bookcap record -> its reading-list title, where the Apple Books title differs
@@ -33,7 +39,13 @@ outside_extractor = []                          # notes you made by hand (not by
 [structure_ok]  # exact CHECK line from build_library.py -> why it was checked and is fine (stops it repeating)
 ```
 
-`contrib/library/settings.py` reads this file; every script imports it.
+`contrib/library/settings.py` reads this file; every script imports it. The master file names its Drive
+folder from `config.toml` (`[drive] summaries_folder_path`), else from the `drive_library` mount.
+
+The wording of the generated files (the master's reading instructions, the note at the top of each
+book file) comes from `<workspace>/library-text.toml`. Copy
+[contrib/library/library-text.example.toml](../contrib/library/library-text.example.toml) there to
+change it.
 
 ## Use
 

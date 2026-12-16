@@ -16,7 +16,7 @@ LIB = pathlib.Path(
     os.environ.get("BOOK_LIBRARY_DIR", S.DRIVE_LIBRARY)
 )  # the library folder, via Google Drive for desktop
 CACHE = S.CACHE / "index.sqlite"
-NOT_BOOKS = {"Markdown: Book Summaries"}
+NOT_BOOKS = {S.MASTER_NAME}
 PAGE_RE = re.compile(r"^\[p\. (\d+)(?: · printed ([^\]]*))?\]\n", re.M)
 ID_RE = re.compile(r"\*\*Book id:\*\* `([^`]+)`")
 
@@ -28,7 +28,7 @@ def norm(s):
 def book_files():
     if not LIB.is_dir():
         sys.exit(f"Library folder not found: {LIB}\nIs Google Drive for desktop running and signed in?")
-    return sorted(p for p in LIB.iterdir() if p.name.startswith("Markdown: ") and p.name not in NOT_BOOKS)
+    return sorted(p for p in LIB.iterdir() if p.name.startswith(S.BOOK_FILE_PREFIX) and p.name not in NOT_BOOKS)
 
 
 def parse(path):

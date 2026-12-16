@@ -6,7 +6,7 @@ Reads:  <books>/*/production/Summary - *.md (front matter only) and each book's 
 Writes: <library>/INDEX.md (one row per book, plus the topic strings in use). Generated: never hand-edit it;
         change a summary's front matter instead. Standard library only.
 
-Canonical copy: book-to-pdf-to-markdown/contrib/bookcap_contrib/fwtools/ (Git); summary-framework/tools/ runs this file.
+This is the tested copy; a summary framework's own tools may run it from here.
 """
 
 import glob

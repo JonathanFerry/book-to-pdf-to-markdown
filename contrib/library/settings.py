@@ -3,19 +3,23 @@
 Read from <workspace>/library.toml, which stays outside Git (it holds your paths, Drive ids and
 per-book lists). <workspace> is $BOOKCAP_HOME, else the folder next to this repository named
 "workspace" (the same one bookcap uses). Every key is optional; see docs/LIBRARY.md.
+
+The wording of the generated library files comes from a text template: <workspace>/library-text.toml if it
+exists (or the file library.toml's text_template names), else library-text.example.toml next to this file.
 """
 
 from __future__ import annotations
 
 import os
 import pathlib
+import string
 import sys
 import tomllib
 
 REPO = pathlib.Path(__file__).resolve().parents[2]  # contrib/library/ -> the repository
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
-from bookcap.config import workspace_root  # noqa: E402  (one definition of the workspace)
+from bookcap.config import load_config, workspace_root  # noqa: E402  (one definition of the workspace)
 
 WORKSPACE = workspace_root()
 FILE = WORKSPACE / "library.toml"
@@ -53,3 +57,29 @@ STRUCTURE_OK: dict[str, str] = _c.get("structure_ok", {})  # exact CHECK line ->
 SUPPLEMENTAL = _c.get("supplemental_script", "")  # optional: script that builds Part C of the master file
 GDOC_BOOK: dict = _c.get("gdoc_book", {})  # optional: one book whose highlights come from a Google Doc export
 OUTSIDE_EXTRACTOR: set[str] = set(_c.get("outside_extractor", []))  # highlight notes made by hand, not extract_books.py
+
+
+def _drive_folder(path: pathlib.Path) -> str:
+    """A Drive for desktop path as its Drive folder ("My Drive/A/B"), else just the folder's name."""
+    parts = path.parts
+    return "/".join(parts[parts.index("My Drive") :]) if "My Drive" in parts else path.name
+
+
+BOOK_FILE_PREFIX = _c.get("book_file_prefix", "Markdown: ")  # Drive names of the book files start with this
+MASTER_NAME = _c.get("master_name", f"{BOOK_FILE_PREFIX}Book Summaries")  # Drive name of the master file
+NOTES_SKIP_DIRS: list[str] = list(_c.get("notes_skip_dirs", []))  # folders under notes_root not searched for notes
+# Drive folder of the library: config.toml [drive] summaries_folder_path, else the mount's folder
+LIBRARY_FOLDER = load_config(WORKSPACE).drive.get("summaries_folder_path") or _drive_folder(DRIVE_LIBRARY)
+SUMMARIES_DOC = _path("summaries_doc", NOTES / "archive/source/Book Summaries.md")  # older notes, read by the extractor
+DRIVE_PDFS_FOLDER = _c.get("drive_pdfs_folder") or _drive_folder(DRIVE_PDFS)  # recorded in drive_pdf.json
+
+_TEXT_FILE = _path("text_template", WORKSPACE / "library-text.toml")
+TEXT_FILE = _TEXT_FILE if _TEXT_FILE.exists() else pathlib.Path(__file__).with_name("library-text.example.toml")
+TEXT: dict[str, str] = tomllib.loads(TEXT_FILE.read_text(encoding="utf-8"))
+
+
+def text(key: str, **values) -> str:
+    """One passage of the text template, with its $placeholders filled in (owner is always available)."""
+    if key not in TEXT:
+        sys.exit(f"{TEXT_FILE}: missing '{key}' (see library-text.example.toml)")
+    return string.Template(TEXT[key]).substitute({"owner": OWNER, **values})

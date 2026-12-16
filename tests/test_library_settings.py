@@ -29,6 +29,9 @@ class Settings(unittest.TestCase):
             self.assertEqual(s.BOOKS, Path(d) / "books")
             self.assertEqual(s.EXCLUDE, {})
             self.assertEqual(s.OWNER, "the reader")
+            self.assertEqual((s.MASTER_NAME, s.NOTES_SKIP_DIRS), ("Markdown: Book Summaries", []))
+            self.assertEqual(s.TEXT_FILE.name, "library-text.example.toml")
+            self.assertIn("the reader's highlights (2)", s.text("highlights_intro", count=2))
 
     def test_values_from_file(self):
         with tempfile.TemporaryDirectory() as d:
