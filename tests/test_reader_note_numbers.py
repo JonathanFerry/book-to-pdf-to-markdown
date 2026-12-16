@@ -1,9 +1,7 @@
-"""12-06 r13 audit (every reader-text book rebuilt with the reader's punctuation, pages whose letters or
-digits changed read one by one): the new rules took too much in a few places. A note number OCR read
-after a stop was kept from the reader ("2." / "2.18" refused as another number, "1975-" / "19752"); a
-bracket put on a figure's label ("PRONUCLEUS" / "pronucleus)."); the reader's blank-image mark pasted in
-("to￼;"); a speaker's label in the margin ("pist:") matched to the body beside it; and the reader's
-note numbers run into a note's first word ("45Wikiquote") doubling the one OCR reads in the margin."""
+"""Limits on the reader-text rules: a note number OCR read after a stop is kept, not refused as another
+number; no bracket is added to a figure's label; the reader's blank-image mark is never pasted in; a
+speaker's label in the margin is not matched to the body beside it; and the reader's note numbers run into
+a note's first word don't double the one OCR reads in the margin."""
 
 import unittest
 

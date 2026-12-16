@@ -144,7 +144,7 @@ class RestoreTest(unittest.TestCase):
 
 
 class PrecisionTest(unittest.TestCase):
-    """Audit 12-05: three wrong-change patterns of the first version."""
+    """Patterns an earlier version changed wrongly, which must be left alone."""
 
     def test_opening_quote_of_the_next_word_is_not_a_closing_quote(self):
         # P1: "Lincoln, “he": a garbled run stood for the opening quote; no closing quote to add

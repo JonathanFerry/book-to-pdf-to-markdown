@@ -1,5 +1,5 @@
-"""12-03: notes that start with a blue phrase of the text they comment on
-link back to where that phrase is printed; ~2,000 such links were dead. Placed in the text's order."""
+"""Notes that start with a blue phrase of the text they comment on link back to where that phrase is
+printed, placed in the text's order."""
 
 import unittest
 

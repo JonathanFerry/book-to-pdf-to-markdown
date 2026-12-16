@@ -1,4 +1,4 @@
-"""12-02 OCR fixes: three printed lines read as one, a drop cap whose word goes on in lower case ("I" +
+"""OCR line fixes: three printed lines read as one, a drop cap whose word goes on in lower case ("I" +
 "deas"), and lines where OCR put its can't-read mark (¿) for lost curly quotes."""
 
 import tempfile

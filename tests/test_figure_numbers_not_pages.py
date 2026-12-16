@@ -1,6 +1,5 @@
-"""12-03: a book held for review with "printed page numbers jump 65 -> 102"
-and "goes backwards 95 -> 62": figure pages each carrying one figure ("Figure 62", "Figure 65" three
-pages on) backed each other up as a run of page numbers inside the book's own run (offset 9)."""
+"""Figure pages that each carry one figure number are not taken for a run of printed page numbers inside
+the book's own run, so they don't make the page numbers look like they jump or go backwards."""
 
 import unittest
 from types import SimpleNamespace

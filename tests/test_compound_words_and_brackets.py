@@ -1,6 +1,5 @@
-"""12-03 exhaustive pass on one book: a highlight on one short word ("1.") was left; a compound
-broken at a line's end came out "all-" "-nighter" in the text layer (2,445 lines in 73 books); OCR's "l"
-for a closing bracket ("inactivel," / "[inactive],") was not corrected."""
+"""A highlight on one short word is cleaned; a compound broken at a line's end is not split into two
+hyphenated halves in the text layer; OCR's "l" read for a closing bracket is corrected."""
 
 import unittest
 

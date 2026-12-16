@@ -1,5 +1,5 @@
-"""12-03: a line whose box takes in a drop cap spans two rows of text; its baseline is its own row's, not
-the row above (a line "after the storm..." was laid among the words of the line above)."""
+"""A line whose box takes in a drop cap spans two rows of text; its baseline is its own row's, not the
+row above."""
 
 import tempfile
 import unittest

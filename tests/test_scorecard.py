@@ -1,4 +1,4 @@
-"""12-06 text-layer scorecard: a finished PDF's text, as Preview copies it, against the reader's own page
+"""Text-layer scorecard: a finished PDF's text, as Preview copies it, against the reader's own page
 text. Each difference falls in one class; the reader's own quirks (a paragraph repeated, a screen page
 running past the printed one, a carried-over paragraph's dropped stop) are not counted as losses."""
 

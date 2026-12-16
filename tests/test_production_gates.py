@@ -1,5 +1,6 @@
-"""Regression tests for weaknesses found while reviewing PR #1: audit bypass on retry, recheck inputs,
-chapter-key matching, the documented length exception, and connector-style Drive metadata."""
+"""Production gates: outputs from a flagged run aren't adopted on retry, recheck inputs, chapter-key
+matching, the documented length exception, connector-style Drive metadata, and the agent run's isolation
+and transcript audit."""
 
 import json
 import os

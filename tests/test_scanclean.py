@@ -1,5 +1,5 @@
-"""12-03: scanned books should come out like born-digital PDFs: white paper, straight and
-unwarped lines, the text block centred on pages of one size, nothing of the scanner's edge."""
+"""Scanned books come out like born-digital PDFs: white paper, straight and unwarped lines, the text
+block centred on pages of one size, nothing of the scanner's edge."""
 
 import tempfile
 import unittest

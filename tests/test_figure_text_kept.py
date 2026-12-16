@@ -1,6 +1,6 @@
-"""12-03: a line the reader's own text has stays in the text layer however the page lays it out: a sidebar
-box or table that the analysis stage finds inside a figure or a captioned table, or on a page with no
-running text, is the book's text when Apple Books' page text has it. A picture's own labels still leave."""
+"""A line the reader's own text has stays in the text layer however the page lays it out: a sidebar box or
+table that the analysis stage finds inside a figure or a captioned table, or on a page with no running
+text, is the book's text when Apple Books' page text has it. A picture's own labels still leave."""
 
 import unittest
 

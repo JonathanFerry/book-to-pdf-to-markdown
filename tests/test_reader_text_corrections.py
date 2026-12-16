@@ -1,5 +1,5 @@
-"""12-02 evening: words OCR misread ("8" read as "L" in an index) corrected from the reader's own
-text of the same screen, which Apple Books captures carry."""
+"""Words OCR misread (an "8" read as "L" in an index) are corrected from the reader's own text of the same
+screen, which Apple Books captures carry."""
 
 import unittest
 
@@ -60,7 +60,7 @@ if __name__ == "__main__":
 
 
 class Round2(unittest.TestCase):
-    """12-02 night, measuring misreads against the reader's text across the library."""
+    """More misreads, measured against the reader's text."""
 
     def test_more_misreads(self):
         self.assertEqual(ocrfix.reader_word("(ames", "(James", True), "(James")
@@ -115,7 +115,7 @@ class TableTextKept(unittest.TestCase):
 
 
 class ReconcileLines(unittest.TestCase):
-    """12-02 night: each line set to the reader's words for it, prose measured at about 0.01% wrong."""
+    """Each line is set to the reader's words for it."""
 
     def test_garbled_quotes_line(self):
         ocr = {
@@ -172,7 +172,7 @@ class ReconcileLines(unittest.TestCase):
 
 
 class WordsStayInPlace(unittest.TestCase):
-    """12-02 night rebuild: two books failed PDF checks after line correction."""
+    """Line correction keeps each word in its own box, so the PDF checks still pass."""
 
     def test_spaced_word_is_split_into_its_own_boxes(self):
         ln = {"text": "x", "box": [100, 100, 400, 30], "words": [{"text": "I later", "box": [100, 100, 70, 30]}]}

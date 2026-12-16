@@ -1,6 +1,6 @@
-"""12-02 checker tuning: a footnote alone on a page read as one garbled line (sparse pages use the book's
-line height, and the re-read must read better), stripped lines left out of the checks, a photo with its
-caption beside it, and front matter in a contents page with unnumbered chapters."""
+"""Checker tuning: a footnote alone on a page that OCR read as one garbled line is re-read at the book's
+line height and kept only if the re-read reads better; stripped lines stay out of the checks; a photo with
+its caption beside it; front matter in a contents page with unnumbered chapters."""
 
 import tempfile
 import unittest

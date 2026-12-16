@@ -1,5 +1,5 @@
-"""12-03: 1948's title page read "1948" in the OCR line but "I948" in the PDF: repair_glyphs fixed the line's
-text and left its words, which the text layer is drawn from."""
+"""Glyph repair updates a line's words as well as its text, since the text layer is drawn from the
+words."""
 
 import unittest
 

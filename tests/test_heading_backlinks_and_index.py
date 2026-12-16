@@ -1,7 +1,6 @@
-"""12-02 evening, from the operator's review of two books: chapter headings set over
-several lines link back to the contents, an index's A-Z bar links each letter to its section, an index's
-short last page is still the index, and an index number opens the screen that shows the entry when the
-printed page runs on past the screen it begins on."""
+"""Chapter headings set over several lines link back to the contents, an index's A-Z bar links each
+letter to its section, an index's short last page is still the index, and an index number opens the screen
+that shows the entry when the printed page runs on past the screen it begins on."""
 
 import unittest
 
@@ -90,8 +89,8 @@ if __name__ == "__main__":
 
 
 class IndexRunOnAudit(unittest.TestCase):
-    """12-02 final build: four books stopped at the
-    link audit, which wanted an index number to open the screen labelled with its printed page."""
+    """The link audit accepts an index number that opens the screen showing the entry, not only the screen
+    labelled with its printed page."""
 
     def test_index_link_to_the_screen_the_page_runs_on_to_passes(self):
         from bookcap import linkaudit
@@ -127,8 +126,8 @@ class IndexRunOnAudit(unittest.TestCase):
 
 
 class AlphabetBarTextLayer(unittest.TestCase):
-    """12-02 final build: a book's A-Z bar links sat on the wrong letters ('F' on 'EG'): OCR had
-    read the bar as two words with a letter doubled and one missing."""
+    """An A-Z bar that OCR read as two words, with a letter doubled and one missing, still gets each link on
+    its own letter."""
 
     def test_bar_is_drawn_as_the_whole_alphabet(self):
         self.assertTrue(pdfbuild.alphabet_bar("ABCDEFGHIIKLMNOPQR STUVWXYZ"))

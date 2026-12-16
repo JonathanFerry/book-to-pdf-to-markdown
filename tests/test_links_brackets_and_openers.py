@@ -1,5 +1,5 @@
-"""12-02 link fixes: addresses printed in brackets, footnote numbers with a full stop, chapter openers that
-print their number over the title, and notes keyed by a phrase of the text ("GO TO NOTE REFERENCE IN TEXT",
+"""Links for addresses printed in brackets, footnote numbers with a full stop, chapter openers that print
+their number over the title, and notes keyed by a phrase of the text ("GO TO NOTE REFERENCE IN TEXT",
 "[>]") instead of a number."""
 
 import unittest

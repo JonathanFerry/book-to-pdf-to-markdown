@@ -1,5 +1,5 @@
-"""12-03: 'If we can go' came out of the text layer as "Ifwe": fitted word boxes
-that touch left the space between them 0.05 font sizes wide, and text extraction joined the words."""
+"""Fitted word boxes that touch keep a space wide enough for text extraction to see, so two words don't
+come out joined."""
 
 import subprocess
 import tempfile

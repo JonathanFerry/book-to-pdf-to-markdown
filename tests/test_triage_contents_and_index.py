@@ -1,7 +1,6 @@
-"""Fixes from the 12-02 triage of flagged books: contents entries open the page a heading opens (not a page
-that mentions it), letter-spaced and spelled-out chapter openers, OCR look-alike letters, epigraphs listed
-in a contents page, indexes that cite sections, notes taken for an index, and note links the checker took
-for wrong ones."""
+"""Contents and index links: contents entries open the page a heading opens (not a page that mentions it),
+letter-spaced and spelled-out chapter openers, OCR look-alike letters, epigraphs listed in a contents page,
+indexes that cite sections, notes taken for an index, and note links the checker took for wrong ones."""
 
 import unittest
 

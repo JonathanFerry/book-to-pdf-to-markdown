@@ -1,4 +1,4 @@
-"""12-02 night: table and sidebar text the reader's own text has stays searchable however OCR ordered it,
+"""Table and sidebar text the reader's own text has stays searchable however OCR ordered it,
 and a line OCR never read is set in the gap the page leaves for it."""
 
 import tempfile

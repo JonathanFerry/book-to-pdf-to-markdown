@@ -1,5 +1,5 @@
-"""Single-image OCR goes through one long-lived helper per process, not a new process per image: two
-rebuild workers launching ~25 helpers a second made WindowServer stop responding (12-01 23:49)."""
+"""Single-image OCR goes through one long-lived helper per process, not a new process per image, so
+parallel rebuild workers don't launch helpers faster than the window server can take."""
 
 import os
 import tempfile

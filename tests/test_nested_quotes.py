@@ -1,6 +1,6 @@
-"""12-05: a nested quote closing a line ('end.’ ”', the reader's text with a no-break space before the
-outer quote) lost its outer quote when the line took the reader's words: the outer quote is a token of its
-own, and a line whose end is open was given no more tokens than OCR read there."""
+"""A nested quote closing a line (single then double, with a no-break space before the outer one in the
+reader's text) keeps its outer quote when the line takes the reader's words: the outer quote is a token of
+its own, and a line whose end is open is not limited to the tokens OCR read there."""
 
 import unittest
 
