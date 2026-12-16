@@ -119,7 +119,7 @@ class AfterReaderDashes(unittest.TestCase):
 
     def test_pipeline_runs_it_after_reader_typography(self):
         src = (Path(ocrfix.__file__).parent / "pipeline.py").read_text()
-        self.assertLess(src.index("ocrfix.reader_typography(data"), src.index("ocrfix.outer_quote_from_ink("))
+        self.assertLess(src.index("ocrfix.reader_typography("), src.index("ocrfix.outer_quote_from_ink("))
 
 
 if __name__ == "__main__":
