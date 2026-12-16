@@ -11,7 +11,8 @@ Usage:
   python3 -I tools/check_no_content.py --build-fingerprints [ROOT ...]
 
 Checks, in order:
-1. forbidden file types (PDF, EPUB, images, archives, databases, office files…);
+1. forbidden file types (PDF, EPUB, images, archives, databases, office files, and data
+   exports such as .csv/.tsv/.json, apart from the config files in ALLOW_DATA_FILES);
 2. forbidden names/paths (manifests, capture journals, OCR output, workspace folders,
    "Full Text …", "AI Summary …", highlight notes "Markdown: …");
 3. size: any file over 300 KB;
@@ -19,7 +20,7 @@ Checks, in order:
 5. local denylist (optional): literal strings, one per line, in
    <workspace>/leakguard/denylist.txt — e-mail addresses, names, Drive ids you never
    want in Git. Kept outside the repository on purpose;
-6. book titles (optional): every title on your reading list, in
+6. book titles (optional), in file contents and in file names and paths: every title on your reading list, in
    <workspace>/leakguard/titles.txt (built with --build-titles from an export of the
    Book List .xlsx) plus hand-added short forms in titles-extra.txt. Matched without
    regard to case, line breaks or comment markers.
@@ -29,7 +30,8 @@ Checks, in order:
    quotation may not be (documented limitation).
 
 Commit messages get checks 4-6 (secrets, denylist, titles): --message for the commit-msg hook,
---pre-push for the messages being pushed, --all for every message on the branch.
+--pre-push for the messages being pushed, --all for every message on the branch. --pre-push also
+checks the names of the branches and tags being pushed (they are public once pushed).
 
 Standard library only. Exit 1 if anything is found.
 """
@@ -68,6 +70,13 @@ FORBIDDEN_EXT = {
     ".doc",
     ".pptx",
     ".xlsx",
+    ".xls",
+    ".ods",
+    # reading-list and highlight exports (Goodreads, StoryGraph, Books/Kindle export tools)
+    ".csv",
+    ".tsv",
+    ".json",
+    ".jsonl",
     ".odt",
     ".rtf",
     ".pages",
@@ -150,6 +159,10 @@ GUARD_DIR = workspace_root() / "leakguard"
 # Code folders are never fingerprinted as "book text" (they sit inside book-notes).
 NOT_BOOK_TEXT = [REPO, REPO.parent / "upstream-book-capture"]
 ALLOW_TEXT_FILES = {"LICENSE", "LICENSE-UPSTREAM-MIT", "NOTICE"}
+# The only paths that may have an otherwise refused data extension (.json): tool configuration the repo may
+# share. They still get every other check. Each needs a matching "!" line in .gitignore
+# (tests/test_gitignore_sync.py).
+ALLOW_DATA_FILES = (".claude/settings.json", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json")
 # README screenshots and GIFs. Make them from the invented demo book (examples/demo.py) only.
 DOC_IMAGE_DIR = "docs/img/"
 DOC_IMAGE_EXT = {".png", ".gif", ".jpg", ".jpeg", ".webp"}
@@ -316,6 +329,33 @@ def message_problems(label: str, text: str, deny: set, titles: list[str]) -> lis
     return out
 
 
+def path_problems(label: str, name: str, deny: set, titles: list[str]) -> list[str]:
+    """A file, branch or tag name must not carry a reading-list title or a denylisted string either.
+    Path separators and dots count as spaces, so "the.orchard.ledger/notes" matches like "the orchard ledger"."""
+    spaced = re.sub(r"[./+]+", " ", name)
+    hits = (title_hits(name, titles) or title_hits(spaced, titles)) if titles else []
+    out = []
+    if hits:
+        out.append(f'{label} names a book from your reading list (e.g. "{hits[0].strip()}")')
+    low = name.lower()
+    if any(lit and lit.lower() in low for lit in deny):
+        out.append(f"{label} contains a denylisted string (see {GUARD_DIR / 'denylist.txt'})")
+    return out
+
+
+def pushed_ref_names(push_lines: str) -> list[str]:
+    """The local and remote ref names of a push (not of a deletion: that removes a name, it doesn't publish one)."""
+    names: list[str] = []
+    for line in push_lines.splitlines():
+        parts = line.split()
+        if len(parts) != 4 or parts[1] == ZERO:
+            continue
+        for ref in (parts[0], parts[2]):
+            if ref not in names and ref != "HEAD":
+                names.append(ref)
+    return names
+
+
 def check(files: list[tuple[str, bytes]]) -> list[str]:
     problems: list[str] = []
     deny = load_set("denylist.txt")
@@ -325,12 +365,15 @@ def check(files: list[tuple[str, bytes]]) -> list[str]:
     for name, data in files:
         low = name.lower()
         ext = Path(low).suffix
+        problems += path_problems(f"{name}: the file name", name, deny, titles)
         if name.startswith(DOC_IMAGE_DIR) and ext in DOC_IMAGE_EXT:
             if len(data) > DOC_IMAGE_MAX_BYTES:
                 problems.append(f"{name}: {len(data):,} bytes (limit {DOC_IMAGE_MAX_BYTES:,} for docs images)")
             continue
-        if ext in FORBIDDEN_EXT:
-            problems.append(f"{name}: file type {ext} is never committed (book content, images, binaries)")
+        if ext in FORBIDDEN_EXT and name not in ALLOW_DATA_FILES:
+            problems.append(
+                f"{name}: file type {ext} is never committed (book content, images, binaries, data exports)"
+            )
             continue
         for pat in FORBIDDEN_NAME:
             if pat.search(name):
@@ -426,10 +469,13 @@ def main(argv: list[str]) -> int:
             return 1
         return 0
     if "--pre-push" in argv:
-        commits = outgoing_commits(sys.stdin.read())
+        push_lines = sys.stdin.read()
+        commits = outgoing_commits(push_lines)
         files = outgoing_files(commits)
         problems = check(files)
         titles, deny = load_titles(), load_set("denylist.txt")
+        for ref in pushed_ref_names(push_lines):
+            problems += path_problems(f"ref {ref}", ref, deny, titles)
         for c in commits:
             problems += message_problems(f"commit {c[:7]} message", git("show", "-s", "--format=%B", c), deny, titles)
         if problems:

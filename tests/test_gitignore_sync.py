@@ -27,6 +27,17 @@ class GitignoreSync(unittest.TestCase):
         missing = [ext for ext in sorted(guard.FORBIDDEN_EXT) if not self.ignored(f"some/dir/sample{ext}")]
         self.assertEqual(missing, [])
 
+    def test_allowed_data_files_are_not_ignored_and_others_are(self):
+        for path in guard.ALLOW_DATA_FILES:
+            self.assertFalse(self.ignored(path), path)
+            self.assertIn(Path(path).suffix, guard.FORBIDDEN_EXT, path)  # an allow entry is an exception to a refusal
+        negations = [
+            ln[1:] for ln in (ROOT / ".gitignore").read_text().splitlines() if ln.startswith("!") and "*" not in ln
+        ]
+        self.assertEqual(sorted(negations), sorted(guard.ALLOW_DATA_FILES))
+        for path in ("highlights_export.json", "exports/goodreads_library_export.csv", "reading.tsv", "list.ods"):
+            self.assertTrue(self.ignored(path), path)
+
     def test_workspace_files_at_the_root_are_ignored(self):
         for p in ("config.toml", "library.toml", "inventory.csv", "review.html", "workspace/x", "captures/x"):
             self.assertTrue(self.ignored(p), p)

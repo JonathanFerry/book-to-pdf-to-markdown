@@ -17,16 +17,19 @@ bounded (``max_agent_attempts``) and continues from whatever a stopped agent lef
 
 Outputs are adopted only with evidence tied to them: a clean transcript audit recorded with the digests of
 the output files as they are now (the cli runner records one after every run; for the session runner,
-``bookcap produce --record-usage … --transcript``), or the operator's explicit, noted decision to adopt
+``bookcap produce --record-usage … --transcript``, which must be this task's run: started in the task folder
+or with its prompt, which carries the task id, and the writer of its required outputs), or the operator's explicit, noted decision to adopt
 them unaudited (``bookcap produce --adopt-unaudited STAGE --note …``). A flagged audit quarantines the
 outputs; a missing, incomplete or out-of-date audit stops the book for review (``NeedsAudit``).
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -42,8 +45,9 @@ PRE = (
     "You are one isolated agent in a book-processing pipeline. Read the task file {task} and follow it exactly. "
     "It names the only folders you may read and write; open nothing else on this computer, and use no web search, "
     "web fetch, connector tools or subagents. Put any temporary or helper files only in {scratch} "
-    "(not in a shared scratchpad)."
+    "(not in a shared scratchpad). Task id: {task_id}."
 )
+TASK_ID_FILE = "TASK_ID"
 
 
 class AwaitingAgent(Exception):
@@ -124,7 +128,7 @@ class Task:
         )
         atomic_write_text(self.task_file, text)
         write_task_commands(self.root, self.commands)
-        prompt = PRE.format(task=self.task_file, scratch=self.root / "scratch")
+        prompt = PRE.format(task=self.task_file, scratch=self.root / "scratch", task_id=task_id(self.root))
         atomic_write_text(self.prompt_file, prompt)
         return prompt
 
@@ -179,6 +183,23 @@ def checker_command(task_root: Path, summary_name: str, source_name: str, analys
         argv += ["--analysis", str(root / "out" / "analysis.md")]
     argv += ["--json", str(root / "out" / "check.json")]
     return shlex.join(argv)
+
+
+def task_id(task_root: Path) -> str:
+    """The task's id, made once when it is first prepared and kept: the session runner's prompt carries it, so a
+    transcript can be tied to this task (see bind_session_transcript)."""
+    f = Path(task_root) / TASK_ID_FILE
+    try:
+        tid = f.read_text(encoding="utf-8").strip()
+    except OSError:
+        tid = ""
+    if not re.fullmatch(r"[0-9a-f]{16,64}", tid):
+        tid = secrets.token_hex(12)
+        if f.exists():
+            f.chmod(0o644)
+        atomic_write_text(f, tid + "\n")
+        f.chmod(0o444)
+    return tid
 
 
 def write_task_commands(task_root: Path, commands: list[str]) -> None:
@@ -332,8 +353,6 @@ def projects_dir() -> Path:
 
 def output_digests(out_dir: Path) -> dict[str, str]:
     """sha256 of every file in an output folder, by path relative to it: what an audit or a decision covers."""
-    import hashlib
-
     out_dir = Path(out_dir)
     return (
         {
@@ -366,7 +385,29 @@ def adoption_evidence(ledger: Path, task: Task) -> tuple[bool, str]:
         return False, "the audited transcript records no tool calls, so it cannot be the run that wrote these files"
     if not a.get("clean", False):
         return False, "the transcript audit flagged this run"
+    if r.get("backend") == "session":
+        missing = sorted(set(task.required) - set(task.seed or {}) - _written_since_last_flag(ledger, task.stage))
+        if missing:
+            return (
+                False,
+                f"the recorded transcript never wrote {', '.join(missing)}, so it is not the run that made them",
+            )
     return True, "clean transcript audit"
+
+
+def _written_since_last_flag(ledger: Path, stage: str) -> set[str]:
+    """Output files (relative to out/) written by the stage's clean session runs since its last flagged run
+    (whose outputs were quarantined): a relaunched agent continues from what a stopped one left."""
+    written: set[str] = set()
+    for r in read_jsonl(ledger):
+        a = r.get("audit") or {}
+        if r.get("stage") != stage or not a.get("audited"):
+            continue
+        if not a.get("clean", False):
+            written.clear()
+        elif r.get("backend") == "session":
+            written |= set(a.get("written") or [])
+    return written
 
 
 def record_operator_adoption(ledger: Path, stage: str, task_root: Path, note: str) -> dict:
@@ -462,12 +503,28 @@ def audit_transcript_file(
     writable = [root / "out", root / "scratch"]
     exact = task_commands(task_root) if commands is None else list(commands)
     flags, calls = [], 0
+    written: set[str] = set()
+    cwds: set[str] = set()
+    prompts: list[str] = []
     for line in Path(path).read_text(encoding="utf-8", errors="ignore").splitlines():
         try:
             x = json.loads(line)
         except json.JSONDecodeError:
             continue
-        for c in (x.get("message") or {}).get("content") or []:
+        if not isinstance(x, dict):
+            continue
+        if isinstance(x.get("cwd"), str):
+            cwds.add(x["cwd"])
+        content = (x.get("message") or {}).get("content") or []
+        if x.get("type") == "user" or (x.get("message") or {}).get("role") == "user":
+            # the prompt the agent was given: plain user text, never a tool result (which could be a file it read)
+            if isinstance(content, str):
+                prompts.append(content)
+            else:
+                prompts += [str(c.get("text", "")) for c in content if isinstance(c, dict) and c.get("type") == "text"]
+        if not isinstance(content, list):
+            continue
+        for c in content:
             if not isinstance(c, dict) or c.get("type") != "tool_use":
                 continue
             calls += 1
@@ -492,12 +549,25 @@ def audit_transcript_file(
             for p in paths:
                 if not _inside(p, scope, root):
                     flags.append({"tool": name, "path": p[:200]})
+                elif name in _WRITE_TOOLS and (rp := _resolve(p, root)) is not None and rp.is_relative_to(root / "out"):
+                    written.add(str(rp.relative_to(root / "out")))
             # absolute paths mentioned anywhere else in the input (kept from the first audit; content is not parsed)
             text = json.dumps(inp)
             for p in re.findall(r"(?<![\w.])(/(?:Users|private|tmp|Volumes|var)/[^\s\"'\\]+)", text):
                 if p not in paths and not _inside(p, allowed) and "/.claude/projects/" not in p:
                     flags.append({"tool": name, "path": p[:200]})
-    return {"audited": True, "transcript": str(path), "tool_calls": calls, "flags": flags[:50], "clean": not flags}
+    tid_file = root / TASK_ID_FILE
+    tid = tid_file.read_text(encoding="utf-8").strip() if tid_file.is_file() else ""
+    return {
+        "audited": True,
+        "transcript": str(path),
+        "tool_calls": calls,
+        "flags": flags[:50],
+        "clean": not flags,
+        "written": sorted(written),
+        "in_task_folder": bool(cwds) and all(_resolve(c, root) == root for c in cwds),
+        "task_id_in_prompt": bool(tid) and any(tid in t for t in prompts),
+    }
 
 
 def last_audit(ledger: Path, stage: str) -> dict | None:
@@ -560,7 +630,10 @@ def record_session_usage(
         "cost_usd_api_rate": None,
     }
     if transcript and task_root:
-        rec["audit"] = audit_transcript_file(Path(transcript), task_root)
+        audit = audit_transcript_file(Path(transcript), task_root)
+        bind_session_transcript(ledger, stage, Path(transcript), audit)
+        rec["audit"] = audit
+        rec["transcript_sha256"] = hashlib.sha256(Path(transcript).read_bytes()).hexdigest()
         rec["outputs"] = output_digests(Path(task_root) / "out")
         c = transcript_cost(Path(transcript))
         rec.update(
@@ -572,6 +645,29 @@ def record_session_usage(
         )
     append_jsonl(ledger, rec)
     return rec
+
+
+def bind_session_transcript(ledger: Path, stage: str, transcript: Path, audit: dict) -> None:
+    """Refuse a transcript that isn't this task's run: it must have run in the task folder or have been given the
+    task's prompt (which carries its task id), and must not be one already recorded for another stage. Whether
+    it wrote the stage's outputs is checked when they are adopted (adoption_evidence)."""
+    if not (audit.get("in_task_folder") or audit.get("task_id_in_prompt")):
+        raise BookcapError(
+            f"{transcript} is not this task's run: it neither ran in the task folder nor was given the task's "
+            f"prompt (PROMPT.txt, with its task id). Record the transcript of the agent that ran that prompt, or "
+            f"adopt the outputs yourself with --adopt-unaudited {stage} --note …"
+        )
+    resolved = str(Path(transcript).resolve())
+    digest = hashlib.sha256(Path(transcript).read_bytes()).hexdigest()
+    for r in read_jsonl(ledger):
+        if r.get("stage") == stage or r.get("backend") != "session":
+            continue
+        a = r.get("audit") or {}
+        same_path = a.get("transcript") and str(Path(a["transcript"]).resolve()) == resolved
+        if same_path or r.get("transcript_sha256") == digest:
+            raise BookcapError(
+                f"{transcript} is already recorded for stage {r.get('stage')}; each stage needs its own run"
+            )
 
 
 # API-rate prices per token (USD) for the cost estimate of session-runner agents; the cli runner reports its own.

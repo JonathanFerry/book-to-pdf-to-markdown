@@ -284,7 +284,9 @@ if "no-transcript" not in mode:
     uses += [{"type": "tool_use", "name": "Write", "input": {"file_path": str(f)}} for f in sorted(out.rglob("*")) if f.is_file()]
     if "out-of-scope" in mode:
         uses.append({"type": "tool_use", "name": "Read", "input": {"file_path": "/Users/someone/another-book.md"}})
-    tr.write_text("".join(json.dumps({"message": {"content": [u]}}) + "\n" for u in uses))
+    lines = [{"type": "user", "cwd": os.getcwd(), "sessionId": sid, "message": {"role": "user", "content": prompt}}]
+    lines += [{"type": "assistant", "cwd": os.getcwd(), "sessionId": sid, "message": {"content": [u]}} for u in uses]
+    tr.write_text("".join(json.dumps(x) + "\n" for x in lines))
 print(json.dumps({"type": "result", "is_error": False, "result": "done", "num_turns": 7, "session_id": sid,
                   "total_cost_usd": 2.25, "duration_ms": 1000,
                   "usage": {"input_tokens": 100, "output_tokens": 50, "cache_read_input_tokens": 1000,
