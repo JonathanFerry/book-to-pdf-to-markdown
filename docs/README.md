@@ -6,6 +6,7 @@ Start with the [README](../README.md) for what the project does and how to insta
 |---|---|
 | [OPERATOR_GUIDE.md](OPERATOR_GUIDE.md) | run it: every command, what you do by hand, recovery, batches, regression runs |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | understand the code: stages, files, state, how each source type is handled |
+| [DESIGN.md](DESIGN.md) | see why the main design choices were made: page-turn proof, text repair rules, citation formats |
 | [TESTING.md](TESTING.md) | see what the tests prove and what stays heuristic |
 | [LIBRARY.md](LIBRARY.md) | build a searchable library of finished books, with your highlights |
 | [PRODUCTION.md](PRODUCTION.md) | use the optional LLM summary stage |
