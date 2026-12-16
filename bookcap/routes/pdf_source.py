@@ -30,9 +30,26 @@ from .. import imaging, ocr as ocr_mod
 from ..pdfverify import letters, similarity
 from ..util import Skip, atomic_copy, run, sha256_file
 
-MARKUP_SUBTYPES = {"/Text", "/FreeText", "/Line", "/Square", "/Circle", "/Polygon", "/PolyLine", "/Highlight",
-                   "/Underline", "/Squiggly", "/StrikeOut", "/Stamp", "/Caret", "/Ink", "/FileAttachment",
-                   "/Sound", "/Redact", "/Popup"}
+MARKUP_SUBTYPES = {
+    "/Text",
+    "/FreeText",
+    "/Line",
+    "/Square",
+    "/Circle",
+    "/Polygon",
+    "/PolyLine",
+    "/Highlight",
+    "/Underline",
+    "/Squiggly",
+    "/StrikeOut",
+    "/Stamp",
+    "/Caret",
+    "/Ink",
+    "/FileAttachment",
+    "/Sound",
+    "/Redact",
+    "/Popup",
+}
 
 
 def inspect_pdf(path: Path) -> dict:
@@ -60,13 +77,22 @@ def inspect_pdf(path: Path) -> dict:
             markup_pages += has
             content_hashes.append(_content_hash(page))
         meta = {str(k)[1:]: str(v) for k, v in pdf.docinfo.items()} if pdf.docinfo else {}
-        return {"pages": len(pdf.pages), "markup": markup, "markup_pages": markup_pages,
-                "content_hashes": content_hashes, "docinfo": meta}
+        return {
+            "pages": len(pdf.pages),
+            "markup": markup,
+            "markup_pages": markup_pages,
+            "content_hashes": content_hashes,
+            "docinfo": meta,
+        }
 
 
 def _content_hash(page) -> str:
     h = hashlib.sha256()
-    for s in (page.obj.get("/Contents") if isinstance(page.obj.get("/Contents"), pikepdf.Array) else [page.obj.get("/Contents")]):
+    for s in (
+        page.obj.get("/Contents")
+        if isinstance(page.obj.get("/Contents"), pikepdf.Array)
+        else [page.obj.get("/Contents")]
+    ):
         if s is not None:
             h.update(s.read_bytes())
     return h.hexdigest()
@@ -109,7 +135,9 @@ def clean_copy(src: Path, dst: Path) -> dict:
 def page_text_and_ink(pdf: Path, workdir: Path, dpi: int = 40) -> list[dict]:
     """Per page: text-layer characters and ink fraction of the render (annotations hidden)."""
     layer = ocr_mod.text_layer_pages(pdf)
-    run(["pdftoppm", "-hide-annotations", "-r", str(dpi), "-gray", "-png", str(pdf), str(workdir / "ink")], timeout=1800)
+    run(
+        ["pdftoppm", "-hide-annotations", "-r", str(dpi), "-gray", "-png", str(pdf), str(workdir / "ink")], timeout=1800
+    )
     renders = sorted(workdir.glob("ink-*.png"))
     out = []
     for i, page in enumerate(layer):
@@ -129,8 +157,23 @@ def render_pages(pdf: Path, pages: list[int], out_dir: Path, dpi: int = 300) -> 
         prefix = out_dir / f"page_{p:04d}"
         target = prefix.with_suffix(".png")
         if not target.exists():
-            run(["pdftoppm", "-hide-annotations", "-r", str(dpi), "-f", str(p), "-l", str(p), "-png", "-singlefile",
-                 str(pdf), str(prefix)], timeout=600)
+            run(
+                [
+                    "pdftoppm",
+                    "-hide-annotations",
+                    "-r",
+                    str(dpi),
+                    "-f",
+                    str(p),
+                    "-l",
+                    str(p),
+                    "-png",
+                    "-singlefile",
+                    str(pdf),
+                    str(prefix),
+                ],
+                timeout=600,
+            )
         res[p] = target
     return res
 
@@ -149,6 +192,7 @@ def text_layer_agreement(layer_pages: list[dict], ocr_results: dict[int, dict]) 
 def is_bitonal(path) -> bool:
     """Every image the PDF draws is black and white (1 bit): a scan made in pure black and white."""
     import subprocess
+
     try:
         out = subprocess.run(["pdfimages", "-list", str(path)], capture_output=True, text=True, timeout=300).stdout
     except (OSError, subprocess.SubprocessError):

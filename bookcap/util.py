@@ -155,13 +155,13 @@ def _repair_tail_locked(f, path: Path) -> dict | None:
     else:
         if has_newline:
             return None
-        f.seek(0, os.SEEK_END)             # a whole record that only lost its newline
+        f.seek(0, os.SEEK_END)  # a whole record that only lost its newline
         f.write(b"\n")
         f.flush()
         os.fsync(f.fileno())
         return {"action": "newline_restored", "offset": start, "bytes": len(tail)}
     side = path.with_name(path.name + TORN_SUFFIX)
-    with open(side, "ab") as q:            # keep every damaged tail for diagnosis
+    with open(side, "ab") as q:  # keep every damaged tail for diagnosis
         q.write(tail + b"\n")
         q.flush()
         os.fsync(q.fileno())
@@ -226,7 +226,7 @@ def read_jsonl(path: Path | str) -> list[dict]:
         try:
             out.append(json.loads(raw.decode("utf-8")))
         except (UnicodeDecodeError, json.JSONDecodeError):
-            if i == last:                  # torn tail from a crash mid-append
+            if i == last:  # torn tail from a crash mid-append
                 break
             raise BookcapError(f"corrupt journal record at line {i + 1} of {path}")
     return out

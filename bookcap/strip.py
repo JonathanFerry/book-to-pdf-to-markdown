@@ -21,8 +21,11 @@ def _norm(t: str) -> str:
 
 def matching_lines(ocr: dict | None, texts: list[str]) -> list[dict]:
     want = {_norm(t) for t in texts if _norm(t)}
-    return [l for l in (ocr or {}).get("lines", []) + (ocr or {}).get("figure_lines", [])
-            if l.get("box") and _norm(l.get("text", "")) in want]
+    return [
+        l
+        for l in (ocr or {}).get("lines", []) + (ocr or {}).get("figure_lines", [])
+        if l.get("box") and _norm(l.get("text", "")) in want
+    ]
 
 
 def _ring(im: Image.Image, x0: int, y0: int, x1: int, y1: int, w: int) -> list[tuple]:

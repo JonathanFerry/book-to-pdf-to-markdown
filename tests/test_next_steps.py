@@ -14,8 +14,9 @@ COMMANDS = {"resume", "run", "qa", "produce", "show", "redo", "redo-page", "acce
 class NextSteps(TempWorkspace):
     def book(self):
         pdf = self.tmp / "x.pdf"
-        make_text_pdf(pdf, [f"Page {i}. An ordinary page of text with enough words to count as text." * 3
-                            for i in range(3)])
+        make_text_pdf(
+            pdf, [f"Page {i}. An ordinary page of text with enough words to count as text." * 3 for i in range(3)]
+        )
         b, _ = library.register(self.cfg, {"type": "pdf", "path": str(pdf), "title": "Hints"})
         return b
 
@@ -30,12 +31,23 @@ class NextSteps(TempWorkspace):
 
     def test_every_state_names_a_real_command(self):
         b = self.book()
-        for st in ("PDF_READY", "SUMMARY_PENDING", "PAUSED", "FAILED", "NEEDS_REVIEW", "SKIPPED", "DEFERRED",
-                   "READY_FOR_APPROVAL", "APPROVED", "COMPLETE", "OCR"):
+        for st in (
+            "PDF_READY",
+            "SUMMARY_PENDING",
+            "PAUSED",
+            "FAILED",
+            "NEEDS_REVIEW",
+            "SKIPPED",
+            "DEFERRED",
+            "READY_FOR_APPROVAL",
+            "APPROVED",
+            "COMPLETE",
+            "OCR",
+        ):
             lines = hints.next_steps(b, st, batch="b1")
             self.assertTrue(lines, st)
             self.assertLessEqual(set(self.commands(lines)), COMMANDS, st)
-        for cmd in COMMANDS:                       # each is a real subcommand
+        for cmd in COMMANDS:  # each is a real subcommand
             with self.assertRaises(SystemExit) as cm, contextlib.redirect_stdout(io.StringIO()):
                 cli.main([cmd, "--help"])
             self.assertEqual(cm.exception.code, 0, cmd)

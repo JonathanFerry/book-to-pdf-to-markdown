@@ -33,7 +33,7 @@ def book_status(b) -> dict:
     elif m["state"] == "READY_FOR_APPROVAL":
         holds = "operator approval (production/REVIEW.md)"
     elif m["state"] in ("FAILED", "SKIPPED"):
-        holds = (m["failures"][-1]["error"] if m["failures"] else m["state_history"][-1].get("reason"))
+        holds = m["failures"][-1]["error"] if m["failures"] else m["state_history"][-1].get("reason")
     return {
         "book_id": b.book_id,
         "title": m["source"].get("title"),
@@ -53,7 +53,9 @@ def book_status(b) -> dict:
             "suspects": len(m.get("suspects", [])),
         },
         "production": {k: v.get("status") for k, v in (m.get("production") or {}).get("stages", {}).items()} or None,
-        "awaiting_agent": ((m.get("production") or {}).get("awaiting") or {}).get("stage") if m["state"] == "SUMMARY_PENDING" else None,
+        "awaiting_agent": ((m.get("production") or {}).get("awaiting") or {}).get("stage")
+        if m["state"] == "SUMMARY_PENDING"
+        else None,
         "resources": m.get("resources"),
         "artifacts": {k: a["path"] for k, a in m.get("artifacts", {}).items()},
         "updated": m.get("updated"),
@@ -65,39 +67,58 @@ def collect(cfg: Config) -> dict:
     counts: dict[str, int] = {}
     for s in books:
         counts[s["state"]] = counts.get(s["state"], 0) + 1
-    res = {"generated": now_iso(), "workspace": str(cfg.home), "counts": counts, "books": books,
-           "totals": {
-               "elapsed_s": round(sum((s["resources"] or {}).get("elapsed_s", 0) for s in books), 1),
-               "cpu_s": round(sum((s["resources"] or {}).get("cpu_s", 0) for s in books), 1),
-               "disk_bytes": sum((s["resources"] or {}).get("disk_bytes", 0) for s in books),
-               "ai_tokens_est_queued": sum((s["resources"] or {}).get("ai_tokens_est_queue", 0) for s in books),
-           }}
+    res = {
+        "generated": now_iso(),
+        "workspace": str(cfg.home),
+        "counts": counts,
+        "books": books,
+        "totals": {
+            "elapsed_s": round(sum((s["resources"] or {}).get("elapsed_s", 0) for s in books), 1),
+            "cpu_s": round(sum((s["resources"] or {}).get("cpu_s", 0) for s in books), 1),
+            "disk_bytes": sum((s["resources"] or {}).get("disk_bytes", 0) for s in books),
+            "ai_tokens_est_queued": sum((s["resources"] or {}).get("ai_tokens_est_queue", 0) for s in books),
+        },
+    }
     return res
 
 
 def render_md(st: dict) -> str:
-    lines = [f"# Book capture status — {st['generated']}", "",
-             "| State | Count |", "|---|---|"]
+    lines = [f"# Book capture status — {st['generated']}", "", "| State | Count |", "|---|---|"]
     for k, v in sorted(st["counts"].items()):
         lines.append(f"| {k} | {v} |")
-    lines += ["", "| Book | Route | State | Stage | Progress | Completeness | PDF ok | Needs |", "|---|---|---|---|---|---|---|---|"]
+    lines += [
+        "",
+        "| Book | Route | State | Stage | Progress | Completeness | PDF ok | Needs |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
     for b in st["books"]:
         prog = ", ".join(f"{k} {v}" for k, v in b["progress"].items())
-        stage = b["stage"] if b["state"] not in ("SUMMARY_PENDING", "READY_FOR_APPROVAL", "APPROVED") or not b.get("production") else \
-            next((f"produce:{k}" for k, v in b["production"].items() if v != "done"), "produce:done") + \
-            (f" (awaiting agent: {b['awaiting_agent']})" if b.get("awaiting_agent") else "")
-        lines.append(f"| {b['title'] or b['book_id']} | {b['route']} | **{b['state']}** | {stage} | {prog} | "
-                     f"{b['qc']['completeness'] or ''} | {b['qc']['pdf_verified'] if b['qc']['pdf_verified'] is not None else ''} | "
-                     f"{(b['awaiting'] or '')[:120]} |")
+        stage = (
+            b["stage"]
+            if b["state"] not in ("SUMMARY_PENDING", "READY_FOR_APPROVAL", "APPROVED") or not b.get("production")
+            else next((f"produce:{k}" for k, v in b["production"].items() if v != "done"), "produce:done")
+            + (f" (awaiting agent: {b['awaiting_agent']})" if b.get("awaiting_agent") else "")
+        )
+        lines.append(
+            f"| {b['title'] or b['book_id']} | {b['route']} | **{b['state']}** | {stage} | {prog} | "
+            f"{b['qc']['completeness'] or ''} | {b['qc']['pdf_verified'] if b['qc']['pdf_verified'] is not None else ''} | "
+            f"{(b['awaiting'] or '')[:120]} |"
+        )
     t = st["totals"]
-    lines += ["", f"Totals: {t['elapsed_s'] / 60:.1f} min elapsed, {t['cpu_s'] / 60:.1f} min CPU, "
-                  f"{t['disk_bytes'] / 1e9:.2f} GB on disk, ~{t['ai_tokens_est_queued']:,} review tokens queued (not spent).", ""]
+    lines += [
+        "",
+        f"Totals: {t['elapsed_s'] / 60:.1f} min elapsed, {t['cpu_s'] / 60:.1f} min CPU, "
+        f"{t['disk_bytes'] / 1e9:.2f} GB on disk, ~{t['ai_tokens_est_queued']:,} review tokens queued (not spent).",
+        "",
+    ]
     waiting = [b for b in st["books"] if b["state"] in ("PAUSED", "NEEDS_REVIEW", "FAILED", "READY_FOR_APPROVAL")]
     if waiting:
         lines += ["## Waiting for you", ""]
         for b in waiting:
-            lines.append(f"- **{b['title']}** ({b['state']}): {b['awaiting']}" +
-                         (f" — see `{b['recovery_file']}`" if b["recovery_file"] else ""))
+            lines.append(
+                f"- **{b['title']}** ({b['state']}): {b['awaiting']}"
+                + (f" — see `{b['recovery_file']}`" if b["recovery_file"] else "")
+            )
     return "\n".join(lines) + "\n"
 
 

@@ -32,7 +32,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 def save_photo(im: Image.Image, path: Path, when: str | None, orientation: int = 1) -> None:
     """Write a JPEG 'camera photo' with EXIF capture time and orientation."""
-    if orientation == 6:      # camera stored the pixels rotated; tag says rotate 90° CW to display
+    if orientation == 6:  # camera stored the pixels rotated; tag says rotate 90° CW to display
         im = im.transpose(Image.Transpose.ROTATE_90)
     exif = Image.Exif()
     exif[0x0112] = orientation
@@ -68,7 +68,9 @@ class TestPhotos(TempWorkspace):
         return src, texts
 
     def run_book(self, src: Path, **opts):
-        b, _ = library.register(self.cfg, {"type": "photos", "path": str(src), "title": "Photo Book", "author": "A"}, opts)
+        b, _ = library.register(
+            self.cfg, {"type": "photos", "path": str(src), "title": "Photo Book", "author": "A"}, opts
+        )
         st = Pipeline(self.cfg, b, log=lambda s: None).run()
         return b, st
 
@@ -88,6 +90,7 @@ class TestPhotos(TempWorkspace):
         self.assertEqual(st, "SUMMARY_PENDING", b.m["validation"])
         self.assertTrue((b.output_dir / "order-preview.html").exists())
         from bookcap import pdfverify
+
         pages = pdfverify.pdftotext_pages(Path(b.m["artifacts"]["searchable_pdf"]["path"]))
         for i, (t, g) in enumerate(zip(texts, pages)):
             self.assertLess(cer(f"TEST BOOK {t} {11 + i}", g), 0.03, f"page {i}")
@@ -190,7 +193,10 @@ class TestPipeline(TempWorkspace):
         """18. A batch of four: one book has a corrupt source and fails; the others complete; the
         report and status files say exactly that. Rerunning skips the finished books."""
         good_pdf = self.tmp / "good.pdf"
-        make_text_pdf(good_pdf, [f"Page {i}. This is a normal page of text with enough words to count as text." * 3 for i in range(3)])
+        make_text_pdf(
+            good_pdf,
+            [f"Page {i}. This is a normal page of text with enough words to count as text." * 3 for i in range(3)],
+        )
         bad_pdf = self.tmp / "bad.pdf"
         bad_pdf.write_bytes(b"%PDF-1.4\n%garbage that is not a valid document\n")
         batch = self.tmp / "batch.toml"
@@ -217,7 +223,9 @@ author = "B"
         out = Runner(self.cfg, log=lambda s: None, driver_factory=fac, sleep=lambda s: None).run(ids, approved=True)
         states = out["results"]
         detail = {bid: library.resolve(self.cfg, bid).m["validation"].get("blocking") for bid in states}
-        self.assertEqual(sorted(states.values()), ["FAILED", "SUMMARY_PENDING", "SUMMARY_PENDING", "SUMMARY_PENDING"], detail)
+        self.assertEqual(
+            sorted(states.values()), ["FAILED", "SUMMARY_PENDING", "SUMMARY_PENDING", "SUMMARY_PENDING"], detail
+        )
         status = json.loads((self.cfg.home / "status.json").read_text())
         self.assertEqual(status["counts"].get("FAILED"), 1)
         self.assertIn("Waiting for you", (self.cfg.home / "status.md").read_text())
@@ -237,6 +245,7 @@ author = "B"
         """Captures not started for low disk space are reported as DEFERRED, never left out, and
         `batch run` exits 1 when any book needs attention, 0 when all are done."""
         import argparse
+
         sims = [self.sim_book(f"Sim {i}") for i in range(2)]
         ids = [s.book_id for s in sims]
         fac = SimFactory()
@@ -251,14 +260,19 @@ author = "B"
             return Runner(cfg, until=until, log=lambda s: None, driver_factory=fac, sleep=lambda s: None)
 
         args = argparse.Namespace(name="b", until="SUMMARY_PENDING", approve=False)
-        with mock.patch("bookcap.queue.free_disk_bytes", return_value=0), mock.patch.object(cli_mod, "Runner", runner), \
-                mock.patch.object(cli_mod, "_print"), mock.patch("sys.stderr"):
+        with (
+            mock.patch("bookcap.queue.free_disk_bytes", return_value=0),
+            mock.patch.object(cli_mod, "Runner", runner),
+            mock.patch.object(cli_mod, "_print"),
+            mock.patch("sys.stderr"),
+        ):
             self.assertEqual(cli_mod.cmd_batch_run(self.cfg, args), 1)
         with mock.patch.object(cli_mod, "Runner", runner), mock.patch.object(cli_mod, "_print"):
             self.assertEqual(cli_mod.cmd_batch_run(self.cfg, args), 0)
 
     def test_regression_check_without_books_is_an_error_not_a_pass(self):
         from bookcap import regress
+
         with self.assertRaises(BookcapError) as cm:
             regress.run(self.cfg)
         self.assertIn("--set", str(cm.exception))
@@ -277,8 +291,10 @@ author = "B"
         pdf = self.tmp / "x.pdf"
         make_text_pdf(pdf, ["Enough words on this page to be a page of text for the test." * 2])
         f = self.tmp / "dup.toml"
-        f.write_text(f'[batch]\nname="d"\napproved=true\n[[book]]\nsource="pdf"\npath="{pdf}"\ntitle="X"\n'
-                     f'[[book]]\nsource="pdf"\npath="{pdf}"\ntitle="X again"\n')
+        f.write_text(
+            f'[batch]\nname="d"\napproved=true\n[[book]]\nsource="pdf"\npath="{pdf}"\ntitle="X"\n'
+            f'[[book]]\nsource="pdf"\npath="{pdf}"\ntitle="X again"\n'
+        )
         with self.assertRaises(BookcapError):
             add_batch(self.cfg, f)
         b1, c1 = library.register(self.cfg, {"type": "pdf", "path": str(pdf), "title": "X"})
@@ -303,7 +319,9 @@ author = "B"
 
         sleeps = []
         with mock.patch.object(ocr_mod, "ocr_images", flaky):
-            out = Runner(self.cfg, log=lambda s: None, driver_factory=fac, sleep=sleeps.append).run([b.book_id], approved=True)
+            out = Runner(self.cfg, log=lambda s: None, driver_factory=fac, sleep=sleeps.append).run(
+                [b.book_id], approved=True
+            )
         self.assertEqual(out["results"][b.book_id], "SUMMARY_PENDING")
         self.assertEqual(len(sleeps), 2)
         self.assertLess(sleeps[0], sleeps[1] * 1.01 + self.cfg.limits.backoff_base_s)
@@ -312,7 +330,9 @@ author = "B"
         self.assertEqual(len(b.m["retries"]), 2)
         b2 = self.sim_book("Dead")
         with mock.patch.object(ocr_mod, "ocr_images", side_effect=TransientError("down")):
-            out = Runner(self.cfg, log=lambda s: None, driver_factory=fac, sleep=lambda s: None).run([b2.book_id], approved=True)
+            out = Runner(self.cfg, log=lambda s: None, driver_factory=fac, sleep=lambda s: None).run(
+                [b2.book_id], approved=True
+            )
         self.assertEqual(out["results"][b2.book_id], "FAILED")
 
 
@@ -331,7 +351,7 @@ class TestManifest(TempWorkspace):
         with open(p, "ab") as f:
             f.write(b'{"seq":')
         self.assertEqual(read_jsonl(p), [{"seq": 1}])
-        self.assertEqual(p.read_bytes().count(b'{"seq":'), 2)      # reading changes nothing
+        self.assertEqual(p.read_bytes().count(b'{"seq":'), 2)  # reading changes nothing
         append_jsonl(p, {"seq": 2})
         append_jsonl(p, {"seq": 3})
         self.assertEqual([r["seq"] for r in read_jsonl(p)], [1, 2, 3])
@@ -341,7 +361,7 @@ class TestManifest(TempWorkspace):
         p = self.tmp / "utf8.jsonl"
         append_jsonl(p, {"t": "caf\u00e9"})
         with open(p, "ab") as f:
-            f.write('{"t": "caf\u00e9'.encode("utf-8")[:-1])     # cut inside the 2-byte e-acute
+            f.write('{"t": "caf\u00e9'.encode("utf-8")[:-1])  # cut inside the 2-byte e-acute
         self.assertEqual(read_jsonl(p), [{"t": "caf\u00e9"}])
         append_jsonl(p, {"t": "x"})
         self.assertEqual(read_jsonl(p), [{"t": "caf\u00e9"}, {"t": "x"}])
@@ -367,7 +387,7 @@ class TestManifest(TempWorkspace):
             with open(p, "ab") as f:
                 f.write(frag)
             self.assertEqual(repair_jsonl_tail(p)["action"], "quarantined")
-            self.assertIsNone(repair_jsonl_tail(p))                  # idempotent
+            self.assertIsNone(repair_jsonl_tail(p))  # idempotent
             append_jsonl(p, {"seq": n})
         self.assertEqual([r["seq"] for r in read_jsonl(p)], [1, 2, 3])
         self.assertEqual((self.tmp / "twice.jsonl.torn").read_bytes().splitlines(), [b'{"seq": 9', b'{"s'])
@@ -409,9 +429,11 @@ class TestManifest(TempWorkspace):
     def test_second_process_cannot_work_on_same_book(self):
         b = Book.create(self.tmp / "lk", "lk", {"type": "sim"})
         with b.locked():
-            code = ("import sys; sys.path.insert(0, %r)\nfrom bookcap.manifest import Book\n"
-                    "from pathlib import Path\ntry:\n  b=Book.open(Path(%r))\n  b.locked().__enter__()\n  print('GOT')\n"
-                    "except Exception as e:\n  print('BLOCKED')") % (str(REPO), str(b.root))
+            code = (
+                "import sys; sys.path.insert(0, %r)\nfrom bookcap.manifest import Book\n"
+                "from pathlib import Path\ntry:\n  b=Book.open(Path(%r))\n  b.locked().__enter__()\n  print('GOT')\n"
+                "except Exception as e:\n  print('BLOCKED')"
+            ) % (str(REPO), str(b.root))
             out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout
         self.assertIn("BLOCKED", out)
 
@@ -427,8 +449,13 @@ class TestLeakGuard(TempWorkspace):
             p.write_bytes(data)
             names.append(n)
         env = dict(os.environ, BOOKCAP_HOME=str(self.tmp / "ws"))
-        r = subprocess.run([sys.executable, "-I", str(REPO / "tools/check_no_content.py"), "--paths", *names],
-                           cwd=d, capture_output=True, text=True, env=env)
+        r = subprocess.run(
+            [sys.executable, "-I", str(REPO / "tools/check_no_content.py"), "--paths", *names],
+            cwd=d,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
         return r.returncode, r.stderr + r.stdout
 
     def test_blocks_content_secrets_and_personal_strings(self):
@@ -462,8 +489,12 @@ class TestLeakGuard(TempWorkspace):
         src = self.tmp / "books"
         src.mkdir()
         (src / "Full Text - B.md").write_text(book_text)
-        subprocess.run([sys.executable, "-I", str(REPO / "tools/check_no_content.py"), "--build-fingerprints", str(src)],
-                       env=dict(os.environ, BOOKCAP_HOME=str(self.tmp / "ws")), capture_output=True, check=True)
+        subprocess.run(
+            [sys.executable, "-I", str(REPO / "tools/check_no_content.py"), "--build-fingerprints", str(src)],
+            env=dict(os.environ, BOOKCAP_HOME=str(self.tmp / "ws")),
+            capture_output=True,
+            check=True,
+        )
         excerpt = " ".join(book_text.split()[300:600])
         c, out = self.run_guard({"docs/example.md": excerpt.encode()})
         self.assertEqual(c, 1, out)
@@ -497,16 +528,21 @@ class TestPrePushGuard(TempWorkspace):
 
     def push(self, local: str, remote: str = "0" * 40) -> tuple[int, str]:
         line = f"refs/heads/main {local} refs/heads/main {remote}\n"
-        r = subprocess.run([sys.executable, "-I", str(REPO / "tools/check_no_content.py"), "--pre-push"],
-                           cwd=self.repo, input=line, capture_output=True, text=True,
-                           env=dict(os.environ, BOOKCAP_HOME=str(self.tmp / "ws")))
+        r = subprocess.run(
+            [sys.executable, "-I", str(REPO / "tools/check_no_content.py"), "--pre-push"],
+            cwd=self.repo,
+            input=line,
+            capture_output=True,
+            text=True,
+            env=dict(os.environ, BOOKCAP_HOME=str(self.tmp / "ws")),
+        )
         return r.returncode, r.stderr + r.stdout
 
     def test_file_added_then_removed_in_the_pushed_commits_is_refused(self):
         self.commit({"ok.py": b"print(1)\n"})
         self.commit({"book.pdf": b"%PDF-1.4"})
         tip = self.commit(remove=["book.pdf"])
-        code, out = self.push(tip)                       # new branch: every commit is outgoing
+        code, out = self.push(tip)  # new branch: every commit is outgoing
         self.assertEqual(code, 1, out)
         self.assertIn("book.pdf", out)
 
@@ -520,15 +556,20 @@ class TestPrePushGuard(TempWorkspace):
 
     def test_dirty_working_folder_does_not_matter(self):
         tip = self.commit({"a.py": b"x = 1\n"})
-        (self.repo / "page.png").write_bytes(b"\x89PNG")    # untracked, never pushed
+        (self.repo / "page.png").write_bytes(b"\x89PNG")  # untracked, never pushed
         self.assertEqual(self.push(tip)[0], 0)
 
     def test_branch_deletion_sends_nothing(self):
         self.commit({"book.pdf": b"%PDF-1.4"})
         line = f"(delete) {'0' * 40} refs/heads/old {self.git('rev-parse', 'HEAD')}"
-        r = subprocess.run([sys.executable, "-I", str(REPO / "tools/check_no_content.py"), "--pre-push"],
-                           cwd=self.repo, input=line, capture_output=True, text=True,
-                           env=dict(os.environ, BOOKCAP_HOME=str(self.tmp / "ws")))
+        r = subprocess.run(
+            [sys.executable, "-I", str(REPO / "tools/check_no_content.py"), "--pre-push"],
+            cwd=self.repo,
+            input=line,
+            capture_output=True,
+            text=True,
+            env=dict(os.environ, BOOKCAP_HOME=str(self.tmp / "ws")),
+        )
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_reading_list_title_in_a_message_is_refused(self):
@@ -540,20 +581,31 @@ class TestPrePushGuard(TempWorkspace):
         self.assertEqual(code, 1, out)
 
     def test_workspace_inside_the_repository_is_refused(self):
-        r = subprocess.run([sys.executable, "-I", str(REPO / "tools/check_no_content.py"), "--all"],
-                           cwd=self.repo, capture_output=True, text=True,
-                           env=dict(os.environ, BOOKCAP_HOME=str(REPO / "workspace")))
+        r = subprocess.run(
+            [sys.executable, "-I", str(REPO / "tools/check_no_content.py"), "--all"],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            env=dict(os.environ, BOOKCAP_HOME=str(REPO / "workspace")),
+        )
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("inside this repository", r.stderr)
+
 
 class TestWorkspaceLocation(unittest.TestCase):
     def setUp(self):
         self._old = os.environ.get("BOOKCAP_HOME")
-        self.addCleanup(lambda: os.environ.__setitem__("BOOKCAP_HOME", self._old) if self._old is not None
-                        else os.environ.pop("BOOKCAP_HOME", None))
+        self.addCleanup(
+            lambda: (
+                os.environ.__setitem__("BOOKCAP_HOME", self._old)
+                if self._old is not None
+                else os.environ.pop("BOOKCAP_HOME", None)
+            )
+        )
 
     def test_workspace_in_or_linked_into_the_repository_is_refused(self):
         from bookcap.config import WorkspaceInRepoError, workspace_root
+
         tmp = Path(tempfile.mkdtemp(prefix="bookcap-ws-"))
         self.addCleanup(shutil.rmtree, tmp, True)
         link = tmp / "ws-link"
@@ -566,6 +618,7 @@ class TestWorkspaceLocation(unittest.TestCase):
         self.assertEqual(workspace_root(), tmp / "ws")
         os.environ["BOOKCAP_HOME"] = "~/bookcap-test-not-created"
         self.assertEqual(workspace_root(), Path.home() / "bookcap-test-not-created")
+
 
 if __name__ == "__main__":
     unittest.main()

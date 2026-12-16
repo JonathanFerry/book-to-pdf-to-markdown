@@ -30,6 +30,7 @@ lines moved are figure text. A line the rule gets wrong is put right per book wi
 entry ("drop" or "keep").
 
 Plain numpy (no scipy): the grids are small (about 90 x 130 cells)."""
+
 from __future__ import annotations
 
 import re
@@ -145,7 +146,7 @@ def _ocr_boxes(ocr: dict) -> list:
     out = []
     for k in ("lines", "figure_lines"):
         for l in ocr.get(k) or []:
-            for w in (l.get("words") or [l]):
+            for w in l.get("words") or [l]:
                 if w.get("box"):
                     out.append(w["box"])
     return out
@@ -181,7 +182,8 @@ def find_regions(img, ocr: dict, target: int = 700) -> list[dict]:
         return []
 
     def cells(m):
-        return m[:gh * c, :gw * c].reshape(gh, c, gw, c).mean(axis=(1, 3))
+        return m[: gh * c, : gw * c].reshape(gh, c, gw, c).mean(axis=(1, 3))
+
     nt_ink = cells(ink & ~tm)
     npf = cells(nonpaper)
     tone = cells(nonpaper & ~ink & ~tm)
@@ -224,9 +226,15 @@ def find_regions(img, ocr: dict, target: int = 700) -> list[dict]:
             kind = "photo" if (tonef > 0.45 or colorf > 0.25) else "drawing"
             if kind == "drawing" and sub_tm.mean() > 0.35:
                 kind = "textblock"
-        regions.append({"kind": kind, "mask": _dilate(_fill_holes(cm)), "cell": (c / sx, c / sy),
-                        "box": [rx0 / sx, ry0 / sy, (rx1 - rx0) / sx, (ry1 - ry0) / sy],
-                        "textcov": float(sub_tm.mean())})
+        regions.append(
+            {
+                "kind": kind,
+                "mask": _dilate(_fill_holes(cm)),
+                "cell": (c / sx, c / sy),
+                "box": [rx0 / sx, ry0 / sy, (rx1 - rx0) / sx, (ry1 - ry0) / sy],
+                "textcov": float(sub_tm.mean()),
+            }
+        )
     return regions
 
 
@@ -246,7 +254,9 @@ def _frac_in(box, r) -> float:
 # ---------------------------------------------------------------- lines
 
 NEAR_CELLS = 4
-_CAPTION = re.compile(r"(?i)^\s*(fig(ure)?\.?\s*\d|table\s*\d|chart\s*\d|source|photo|credit|courtesy|©|\(c\)|chapter|part\s+\w+$)")
+_CAPTION = re.compile(
+    r"(?i)^\s*(fig(ure)?\.?\s*\d|table\s*\d|chart\s*\d|source|photo|credit|courtesy|©|\(c\)|chapter|part\s+\w+$)"
+)
 _FOLIO = re.compile(r"[•\-–_ ]*\d{1,3}[ l.]*")
 
 
@@ -270,6 +280,7 @@ def candidates(lines: list[dict], regions: list[dict], W: float, H: float) -> li
             par[a] = par[par[a]]
             a = par[a]
         return a
+
     for i in range(n):
         bi = boxes[i]
         for j in range(i + 1, n):
@@ -305,16 +316,33 @@ def candidates(lines: list[dict], regions: list[dict], W: float, H: float) -> li
         elif r is not None and d <= NEAR_CELLS and nw <= 5 and w < 0.3 * W and not para and not margin and not folio:
             flag = "near"
         short = nw <= 4 and w < 0.25 * W and not para and not margin and not folio
-        out.append({"flag": flag, "region": r if flag else None, "frac": fr, "nwords": nw, "short": short,
-                    "hr": h / max(lh, 1e-6)})
+        out.append(
+            {
+                "flag": flag,
+                "region": r if flag else None,
+                "frac": fr,
+                "nwords": nw,
+                "short": short,
+                "hr": h / max(lh, 1e-6),
+            }
+        )
     # callouts on leader lines: 3 or more short lone lines round one figure (its box grown by 12% of the page)
     for r in figs:
         x, y, w, h = r["box"]
         gx, gy = 0.12 * W, 0.12 * H
-        mem = [k for k, o in enumerate(out) if o["short"] and o["flag"] is None and
-               boxes[k][0] >= x - gx and boxes[k][0] + boxes[k][2] <= x + w + gx and
-               boxes[k][1] >= y - gy and boxes[k][1] + boxes[k][3] <= y + h + gy]
-        near = sum(1 for o in out if o["flag"] == "near" and o["region"] is not None and o["region"]["kind"] == r["kind"])
+        mem = [
+            k
+            for k, o in enumerate(out)
+            if o["short"]
+            and o["flag"] is None
+            and boxes[k][0] >= x - gx
+            and boxes[k][0] + boxes[k][2] <= x + w + gx
+            and boxes[k][1] >= y - gy
+            and boxes[k][1] + boxes[k][3] <= y + h + gy
+        ]
+        near = sum(
+            1 for o in out if o["flag"] == "near" and o["region"] is not None and o["region"]["kind"] == r["kind"]
+        )
         if len(mem) + near >= 3:
             for k in mem:
                 out[k]["flag"] = "cluster"

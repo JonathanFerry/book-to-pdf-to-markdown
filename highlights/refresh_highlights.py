@@ -16,71 +16,129 @@ With --install new (what add-book uses) the new notes are copied into <notes_roo
 books_sha.tsv; --install all also takes changed notes, which needs the owner's OK first.
 New-book checks (new_book_checks.py) and the verifier run on every refresh; read their reports before installing.
 """
+
 import argparse, datetime, glob, hashlib, os, pathlib, shutil, subprocess, sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent/"library")); import settings as S  # noqa: E402
+sys.path.insert(0, str(HERE.parent / "library"))
+import settings as S  # noqa: E402
+
 BN = S.NOTES
 NOTES = S.HIGHLIGHT_NOTES
 DATA = S.HIGHLIGHTS_DATA
-OUTSIDE = S.OUTSIDE_EXTRACTOR   # notes not made by extract_books.py
+OUTSIDE = S.OUTSIDE_EXTRACTOR  # notes not made by extract_books.py
 PY = [sys.executable, "-I"]
 
-def sha(p): return hashlib.sha256(open(p, "rb").read()).hexdigest()
+
+def sha(p):
+    return hashlib.sha256(open(p, "rb").read()).hexdigest()
+
 
 def run(args, log):
     r = subprocess.run(PY + [str(a) for a in args], cwd=HERE, capture_output=True, text=True)
     open(log, "w").write(r.stdout + r.stderr)
-    if r.returncode: sys.exit(f"FAILED: {args[0]} (see {log})\n{r.stderr[-1500:]}")
+    if r.returncode:
+        sys.exit(f"FAILED: {args[0]} (see {log})\n{r.stderr[-1500:]}")
     return r.stdout
+
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("backup"); ap.add_argument("--booklist"); ap.add_argument("--work")
+    ap.add_argument("backup")
+    ap.add_argument("--booklist")
+    ap.add_argument("--work")
     ap.add_argument("--install", choices=["none", "new", "all"], default="none")
     a = ap.parse_args()
     bk = pathlib.Path(a.backup).expanduser()
-    xlsx = pathlib.Path(a.booklist).expanduser() if a.booklist else pathlib.Path(sorted(glob.glob(str(BN/"source/booklist-*/Book List.xlsx")))[-1])
+    xlsx = (
+        pathlib.Path(a.booklist).expanduser()
+        if a.booklist
+        else pathlib.Path(sorted(glob.glob(str(BN / "source/booklist-*/Book List.xlsx")))[-1])
+    )
     work = pathlib.Path(a.work or f"/tmp/highlight-refresh-{datetime.datetime.now():%Y%m%d-%H%M%S}")
-    (work/"db").mkdir(parents=True, exist_ok=True); (work/"toc").mkdir(exist_ok=True)
-    for sub in ("AEAnnotation", "BKLibrary"):                    # work on copies only (opening can write -wal/-shm)
-        for f in (bk/sub).glob("*.sqlite*"): shutil.copy2(f, work/"db"/f.name)
-    ann = next((work/"db").glob("AEAnnotation*.sqlite")); lib = next((work/"db").glob("BKLibrary*.sqlite"))
+    (work / "db").mkdir(parents=True, exist_ok=True)
+    (work / "toc").mkdir(exist_ok=True)
+    for sub in ("AEAnnotation", "BKLibrary"):  # work on copies only (opening can write -wal/-shm)
+        for f in (bk / sub).glob("*.sqlite*"):
+            shutil.copy2(f, work / "db" / f.name)
+    ann = next((work / "db").glob("AEAnnotation*.sqlite"))
+    lib = next((work / "db").glob("BKLibrary*.sqlite"))
     inv_csv = S.INVENTORY_CSV
-    out = work/"notes"
-    run(["inventory_ibooks.py", ann, lib, inv_csv, work/"inv.json"], work/"inventory.log")
-    run(["extract_books.py", ann, lib, work/"toc", xlsx, inv_csv, work/"inv.json", BN/"archive/source/Book Summaries.md", out, work/"report.json"], work/"extract.log")
-    run(["verify_books.py", ann, out, work/"report.json", xlsx, work/"verify.json"], work/"verify.log")
-    run(["new_book_checks.py", ann, out, work/"report.json", bk/"books", BN/"source/sideloaded-book-files-2026-11-18",
-         BN/"archive/source/image-highlight-rows-2026-11-20.tsv", BN/"archive/source/toc-check-2026-11-18-after.json",
-         work/"new_book_checks.md", work/"new_book_checks.json"], work/"checks.log")
+    out = work / "notes"
+    run(["inventory_ibooks.py", ann, lib, inv_csv, work / "inv.json"], work / "inventory.log")
+    run(
+        [
+            "extract_books.py",
+            ann,
+            lib,
+            work / "toc",
+            xlsx,
+            inv_csv,
+            work / "inv.json",
+            BN / "archive/source/Book Summaries.md",
+            out,
+            work / "report.json",
+        ],
+        work / "extract.log",
+    )
+    run(["verify_books.py", ann, out, work / "report.json", xlsx, work / "verify.json"], work / "verify.log")
+    run(
+        [
+            "new_book_checks.py",
+            ann,
+            out,
+            work / "report.json",
+            bk / "books",
+            BN / "source/sideloaded-book-files-2026-11-18",
+            BN / "archive/source/image-highlight-rows-2026-11-20.tsv",
+            BN / "archive/source/toc-check-2026-11-18-after.json",
+            work / "new_book_checks.md",
+            work / "new_book_checks.json",
+        ],
+        work / "checks.log",
+    )
 
-    tsv = [l.rstrip("\n").split("\t") for l in open(DATA/"books_sha.tsv")]
+    tsv = [l.rstrip("\n").split("\t") for l in open(DATA / "books_sha.tsv")]
     cur = {r[1]: r[0] for r in tsv}
     built = sorted(f for f in os.listdir(out) if f.endswith(".md"))
-    same = [f for f in built if cur.get(f) == sha(out/f)]
+    same = [f for f in built if cur.get(f) == sha(out / f)]
     changed = [f for f in built if f in cur and f not in same]
     new = [f for f in built if f not in cur]
     missing = [f for f in cur if f not in built and f not in OUTSIDE]
-    lines = [f"# Highlight refresh {datetime.datetime.now():%Y-%m-%d %H:%M}", f"Backup: {bk}", f"Book List: {xlsx}", f"Work folder: {work}", "",
-             f"- identical: {len(same)}", f"- new: {len(new)}" + "".join(f"\n  - {f}" for f in new),
-             f"- changed: {len(changed)}" + "".join(f"\n  - {f}" for f in changed),
-             f"- missing: {len(missing)}" + "".join(f"\n  - {f}" for f in missing), "",
-             f"Reports: {work/'new_book_checks.md'} (read before installing), {work/'verify.json'}, {work/'extract.log'}"]
+    lines = [
+        f"# Highlight refresh {datetime.datetime.now():%Y-%m-%d %H:%M}",
+        f"Backup: {bk}",
+        f"Book List: {xlsx}",
+        f"Work folder: {work}",
+        "",
+        f"- identical: {len(same)}",
+        f"- new: {len(new)}" + "".join(f"\n  - {f}" for f in new),
+        f"- changed: {len(changed)}" + "".join(f"\n  - {f}" for f in changed),
+        f"- missing: {len(missing)}" + "".join(f"\n  - {f}" for f in missing),
+        "",
+        f"Reports: {work / 'new_book_checks.md'} (read before installing), {work / 'verify.json'}, {work / 'extract.log'}",
+    ]
     take = new + (changed if a.install == "all" else []) if a.install != "none" else []
     if take:
         NOTES.mkdir(exist_ok=True)
-        shutil.copy2(DATA/"books_sha.tsv", DATA/f"books_sha.pre-refresh-{datetime.datetime.now():%Y%m%d-%H%M%S}.tsv")
+        shutil.copy2(
+            DATA / "books_sha.tsv", DATA / f"books_sha.pre-refresh-{datetime.datetime.now():%Y%m%d-%H%M%S}.tsv"
+        )
         for f in take:
-            shutil.copy2(out/f, NOTES/f); h = sha(out/f)
+            shutil.copy2(out / f, NOTES / f)
+            h = sha(out / f)
             row = next((r for r in tsv if r[1] == f), None)
-            if row: row[0] = h
-            else: tsv.append([h, f] + ([""] * (len(tsv[0]) - 2) if tsv else []))
-        open(DATA/"books_sha.tsv", "w").write("".join("\t".join(r) + "\n" for r in tsv))
+            if row:
+                row[0] = h
+            else:
+                tsv.append([h, f] + ([""] * (len(tsv[0]) - 2) if tsv else []))
+        open(DATA / "books_sha.tsv", "w").write("".join("\t".join(r) + "\n" for r in tsv))
         lines += ["", f"Installed into {NOTES}: " + ", ".join(take)]
-    (work/"REFRESH.md").write_text("\n".join(lines) + "\n")
+    (work / "REFRESH.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
-    if changed and a.install != "all": print("\nCHANGED notes need the owner's OK before --install all.")
+    if changed and a.install != "all":
+        print("\nCHANGED notes need the owner's OK before --install all.")
+
 
 if __name__ == "__main__":
     main()

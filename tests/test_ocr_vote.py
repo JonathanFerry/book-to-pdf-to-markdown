@@ -8,7 +8,7 @@ from PIL import Image
 
 from bookcap import ocrvote
 
-UNKNOWN = {"zorb", "qlimt", "vlarn", "ploon"}      # what the (fake) spell checker does not know
+UNKNOWN = {"zorb", "qlimt", "vlarn", "ploon"}  # what the (fake) spell checker does not know
 
 
 def page(*lines):
@@ -36,8 +36,14 @@ class Voting(unittest.TestCase):
     def test_known_word_breaks_a_split_vote(self):
         # three readings of one word: the known one wins on the bonus though it has no more votes
         base = page(("a qlimt bell", 50))
-        others = [page(("a qlimt bell", 50)), page(("a vlarn bell", 50)), page(("a vlarn bell", 50)),
-                  page(("a climb bell", 50)), page(("a climb bell", 50)), page(("a climb bell", 50))]
+        others = [
+            page(("a qlimt bell", 50)),
+            page(("a vlarn bell", 50)),
+            page(("a vlarn bell", 50)),
+            page(("a climb bell", 50)),
+            page(("a climb bell", 50)),
+            page(("a climb bell", 50)),
+        ]
         ocrvote.vote_page([base] + others, UNKNOWN)
         self.assertEqual(texts(base), ["a climb bell"])
 
@@ -67,11 +73,14 @@ class Voting(unittest.TestCase):
 
     def test_missing_list_number_is_added_to_its_line(self):
         base = page(("rule one", 50), ("rule two", 100))
+
         def with_number():
             d = page(("rule one", 50), ("rule two", 100))
-            d["lines"].insert(1, {"text": "2)", "box": [40, 100, 30, 20],
-                                  "words": [{"text": "2)", "box": [40, 100, 30, 20]}]})
+            d["lines"].insert(
+                1, {"text": "2)", "box": [40, 100, 30, 20], "words": [{"text": "2)", "box": [40, 100, 30, 20]}]}
+            )
             return d
+
         others = [with_number() for _ in range(4)] + [page(("rule one", 50), ("rule two", 100))]
         st = ocrvote.vote_page([base] + others, UNKNOWN)
         self.assertEqual(texts(base), ["rule one", "2) rule two"])
@@ -80,10 +89,14 @@ class Voting(unittest.TestCase):
 
     def test_a_word_only_a_minority_sees_is_not_added(self):
         base = page(("rule one", 50))
+
         def extra():
             d = page(("rule one", 50))
-            d["lines"].append({"text": "x", "box": [400, 300, 20, 20], "words": [{"text": "x", "box": [400, 300, 20, 20]}]})
+            d["lines"].append(
+                {"text": "x", "box": [400, 300, 20, 20], "words": [{"text": "x", "box": [400, 300, 20, 20]}]}
+            )
             return d
+
         others = [extra(), extra()] + [page(("rule one", 50)) for _ in range(4)]
         ocrvote.vote_page([base] + others, UNKNOWN)
         self.assertEqual(texts(base), ["rule one"])
@@ -91,18 +104,20 @@ class Voting(unittest.TestCase):
     def test_no_base_word_is_deleted(self):
         base = page(("keep every word", 50))
         others = [page(("keep word", 50)) for _ in range(6)]
-        for d in others:      # 'every' missing in all other passes: the words keep their own places
+        for d in others:  # 'every' missing in all other passes: the words keep their own places
             d["lines"][0]["words"][1]["box"] = [200, 50, 40, 20]
         ocrvote.vote_page([base] + others, UNKNOWN)
         self.assertEqual(texts(base), ["keep every word"])
 
     def test_merged_word_in_another_pass_is_one_slot(self):
         base = page(("gold fish swim", 50))
+
         def merged():
             d = page(("gold fish swim", 50))
             ln = d["lines"][0]
             ln["words"] = [ln["words"][0], {"text": "fish,swim", "box": [150, 50, 90, 20]}]
             return d
+
         slots = ocrvote.slots([base, merged(), merged()])
         joined = [s for s in slots if any(t["text"] == "fish,swim" for t in s)][0]
         self.assertEqual(ocrvote.reading(joined, 0), "fish swim")
@@ -111,20 +126,24 @@ class Voting(unittest.TestCase):
     def test_a_slot_that_gains_other_words_is_left_alone(self):
         # other passes read a longer stretch over the base's one word (a line read out of place)
         base = page(("the zorb sat", 50))
+
         def longer():
             d = page(("the zorb sat", 50))
             d["lines"][0]["words"][1] = {"text": "quiet blue orbit", "box": [150, 50, 40, 20]}
             return d
+
         ocrvote.vote_page([base] + [longer() for _ in range(6)], UNKNOWN)
         self.assertEqual(texts(base), ["the zorb sat"])
 
     def test_same_characters_split_differently_may_change(self):
         base = page(("by 1942(21 then", 50))
+
         def split():
             d = page(("by 1942(21 then", 50))
             ln = d["lines"][0]
             ln["words"][1:2] = [{"text": "1942", "box": [150, 50, 25, 20]}, {"text": "(21", "box": [178, 50, 12, 20]}]
             return d
+
         ocrvote.vote_page([base] + [split() for _ in range(6)], UNKNOWN)
         self.assertEqual(texts(base), ["by 1942 (21 then"])
 
@@ -155,7 +174,9 @@ class Passes(unittest.TestCase):
             v = ocrvote.make_variant(im, name)
             s = ocrvote.VARIANTS[name][0]
             self.assertEqual(v.size, (round(100 * s), round(80 * s)))
-        d = ocrvote.scaled({"lines": [{"text": "a", "box": [20, 40, 10, 8], "words": [{"text": "a", "box": [20, 40, 10, 8]}]}]}, 2.0)
+        d = ocrvote.scaled(
+            {"lines": [{"text": "a", "box": [20, 40, 10, 8], "words": [{"text": "a", "box": [20, 40, 10, 8]}]}]}, 2.0
+        )
         self.assertEqual(d["lines"][0]["words"][0]["box"], [10, 20, 5, 4])
 
     def test_variant_names(self):
@@ -177,6 +198,7 @@ class Passes(unittest.TestCase):
                     with Image.open(p) as im:
                         out[p] = {"lines": [], "width": im.width}
                 return out
+
             out = ocrvote.run_passes([img], td / "work", ["x2", "blur"], fake_ocr)
             self.assertEqual([s for s, _ in out[0]], [2.0, 1.0])
             self.assertEqual(out[0][0][1]["width"], 120)

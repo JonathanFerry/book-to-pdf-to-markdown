@@ -36,7 +36,7 @@ class RescanIdentity(TempWorkspace):
             self.assertFalse(created)
             self.assertEqual(same.book_id, expected.book_id)
         self.assertEqual(len(library.all_books(self.cfg)), 2)
-        self.assertEqual(sha256_file(self.pdf), self.digest)          # the original is untouched
+        self.assertEqual(sha256_file(self.pdf), self.digest)  # the original is untouched
 
     def test_preserve_then_rescan(self):
         self.check_pair(first_rescan=False)
@@ -60,7 +60,7 @@ class RescanIdentity(TempWorkspace):
         fp = library.fingerprint({"type": "pdf", "path": str(other)})
         taken = self.cfg.books_dir / f"demo-{fp.split(':', 1)[1][:8]}"
         taken.mkdir(parents=True)
-        (taken / "manifest.json").write_text("{}")          # unreadable: skipped by all_books, name still taken
+        (taken / "manifest.json").write_text("{}")  # unreadable: skipped by all_books, name still taken
         b, created = library.register(self.cfg, {"title": "Demo", "type": "pdf", "path": str(other)})
         self.assertTrue(created)
         self.assertEqual(b.book_id, taken.name + "-2")
@@ -106,12 +106,12 @@ class OCRCacheKey(TempWorkspace):
         self.assertEqual(self.read("en-US")["languages"], ["en-US"])
         self.assertEqual(self.read("en-US")["languages"], ["en-US"])
         self.assertEqual(self.read("fr-FR")["languages"], ["fr-FR"])
-        self.assertEqual(self.read("fr-FR")["languages"], ["fr-FR"])       # a second restart reuses it
+        self.assertEqual(self.read("fr-FR")["languages"], ["fr-FR"])  # a second restart reuses it
         self.assertEqual(self.calls, ["en-US", "fr-FR"])
 
     def test_language_order_is_part_of_the_request(self):
         self.read("en-US,fr-FR")
-        self.read("en-US, fr-FR")                                          # same list, other spacing
+        self.read("en-US, fr-FR")  # same list, other spacing
         self.read("fr-FR,en-US")
         self.assertEqual(self.calls, ["en-US,fr-FR", "fr-FR,en-US"])
 
@@ -124,7 +124,7 @@ class OCRCacheKey(TempWorkspace):
         self.assertEqual(self.calls, [])
         self.assertEqual(self.read("de-DE")["languages"], ["de-DE"])
         self.assertEqual(self.calls, ["de-DE"])
-        self.assertTrue(legacy.exists())                                   # never deleted by a mismatch
+        self.assertTrue(legacy.exists())  # never deleted by a mismatch
 
     def test_old_entry_without_recorded_languages_is_not_trusted(self):
         self.cache.mkdir()
@@ -150,8 +150,13 @@ class RedoPageAndSettings(TempWorkspace):
         display, ocr_input = root / "display.png", root / "ocr_input.png"
         Image.new("L", (160, 240), 255).save(display)
         Image.new("L", (160, 240), 0).save(ocr_input)
-        atomic_write_json(root / "pages.json", {"route": "pdf", "pages": [
-            {"index": 1, "image": "display.png", "ocr_image": "ocr_input.png", "ocr_kind": "vision"}]})
+        atomic_write_json(
+            root / "pages.json",
+            {
+                "route": "pdf",
+                "pages": [{"index": 1, "image": "display.png", "ocr_image": "ocr_input.png", "ocr_kind": "vision"}],
+            },
+        )
         cache = root / "ocr" / "cache"
         keep = ocr.cached_ocr_path(cache, sha256_file(display), self.cfg.ocr_languages)
         drop = ocr.cached_ocr_path(cache, sha256_file(ocr_input), self.cfg.ocr_languages)
@@ -164,6 +169,7 @@ class RedoPageAndSettings(TempWorkspace):
 
     def test_changed_languages_after_ocr_ask_for_a_redo(self):
         from bookcap.pipeline import Pipeline
+
         st = self.book.stage("ocr")
         st.update({"status": "done", "languages": "en-US"})
         self.book.save()
@@ -173,4 +179,4 @@ class RedoPageAndSettings(TempWorkspace):
             pl._check_ocr_settings()
         self.assertIn("redo", cm.exception.instructions)
         self.cfg.ocr_languages = "en-US"
-        pl._check_ocr_settings()                                           # same languages: no stop
+        pl._check_ocr_settings()  # same languages: no stop

@@ -25,15 +25,20 @@ def _page(d, short_at):
 
 
 def _ocr():
-    return {"width": 1000, "height": 1000,
-            "lines": [{"text": f"a full line of the paragraph number {i}", "box": [100, 100 + 50 * i, 800, 25]}
-                      for i in range(4)]}
+    return {
+        "width": 1000,
+        "height": 1000,
+        "lines": [
+            {"text": f"a full line of the paragraph number {i}", "box": [100, 100 + 50 * i, 800, 25]} for i in range(4)
+        ],
+    }
 
 
 def _reads(text):
     def fake(band, td, tag):
         h, w = band.shape
         return [(text, [0, 0, w, h], [{"text": text, "box": [0, 0, w, h]}])]
+
     return fake
 
 
@@ -66,8 +71,9 @@ class ParagraphEnds(unittest.TestCase):
 
 class AddressPrefix(unittest.TestCase):
     def test_short_prefix_keeps_its_hyphen(self):
-        self.assertEqual(join_address("http://www.example.com/wp-", "content/uploads"),
-                         "http://www.example.com/wp-content/uploads")
+        self.assertEqual(
+            join_address("http://www.example.com/wp-", "content/uploads"), "http://www.example.com/wp-content/uploads"
+        )
         self.assertEqual(join_address("https://x.com/pro-", "gram"), "https://x.com/program")
 
 

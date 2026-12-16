@@ -27,10 +27,20 @@ from PIL import Image
 
 from .config import workspace_root
 from .util import atomic_copy
-from .webaddress import (ADDR_IN as _ADDR_IN, EMAIL as _EMAIL, TLDS as _TLDS, URL as _URL,  # noqa: F401
-                         URL_PIECE as _URL_PIECE, address_goes_on as _address_goes_on, bare_address,
-                         dict_words as _dict_words, join_address, printed_url as _printed_url,
-                         real_tld as _real_tld, trim_address as _trim_address)
+from .webaddress import (
+    ADDR_IN as _ADDR_IN,
+    EMAIL as _EMAIL,
+    TLDS as _TLDS,
+    URL as _URL,  # noqa: F401
+    URL_PIECE as _URL_PIECE,
+    address_goes_on as _address_goes_on,
+    bare_address,
+    dict_words as _dict_words,
+    join_address,
+    printed_url as _printed_url,
+    real_tld as _real_tld,
+    trim_address as _trim_address,
+)
 
 FONT_NAME = "GlyphLessFont"
 _ASC, _DESC, _ADV = 800, -200, 500
@@ -66,31 +76,58 @@ def _tounicode_cmap() -> bytes:
     ranges = [f"<{hi:02X}00> <{hi:02X}FF> <{hi:02X}00>" for hi in range(256) if not (0xD8 <= hi <= 0xDF)]
     blocks = []
     for i in range(0, len(ranges), 100):
-        chunk = ranges[i:i + 100]
+        chunk = ranges[i : i + 100]
         blocks.append(f"{len(chunk)} beginbfrange\n" + "\n".join(chunk) + "\nendbfrange")
-    return ("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
-            "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n"
-            "/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n"
-            "1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n" + "\n".join(blocks) +
-            "\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n").encode("ascii")
+    return (
+        "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
+        "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n"
+        "/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n"
+        "1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n"
+        + "\n".join(blocks)
+        + "\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n"
+    ).encode("ascii")
 
 
 def make_font(pdf: pikepdf.Pdf) -> pikepdf.Object:
     font_file = pikepdf.Stream(pdf, glyphless_font_bytes())
-    descriptor = pdf.make_indirect(pikepdf.Dictionary(
-        Type=pikepdf.Name.FontDescriptor, FontName=pikepdf.Name(f"/{FONT_NAME}"), Flags=5,
-        FontBBox=[0, _DESC, _ADV, _ASC], ItalicAngle=0, Ascent=_ASC, Descent=_DESC, CapHeight=_ASC,
-        StemV=80, FontFile2=font_file))
+    descriptor = pdf.make_indirect(
+        pikepdf.Dictionary(
+            Type=pikepdf.Name.FontDescriptor,
+            FontName=pikepdf.Name(f"/{FONT_NAME}"),
+            Flags=5,
+            FontBBox=[0, _DESC, _ADV, _ASC],
+            ItalicAngle=0,
+            Ascent=_ASC,
+            Descent=_DESC,
+            CapHeight=_ASC,
+            StemV=80,
+            FontFile2=font_file,
+        )
+    )
     cid2gid = pikepdf.Stream(pdf, zlib.compress(b"\x00\x01" * 65536, 9))
     cid2gid.Filter = pikepdf.Name.FlateDecode
-    cidfont = pdf.make_indirect(pikepdf.Dictionary(
-        Type=pikepdf.Name.Font, Subtype=pikepdf.Name.CIDFontType2, BaseFont=pikepdf.Name(f"/{FONT_NAME}"),
-        CIDSystemInfo=pikepdf.Dictionary(Registry="Adobe", Ordering="Identity", Supplement=0),
-        FontDescriptor=descriptor, DW=_ADV, CIDToGIDMap=cid2gid))
+    cidfont = pdf.make_indirect(
+        pikepdf.Dictionary(
+            Type=pikepdf.Name.Font,
+            Subtype=pikepdf.Name.CIDFontType2,
+            BaseFont=pikepdf.Name(f"/{FONT_NAME}"),
+            CIDSystemInfo=pikepdf.Dictionary(Registry="Adobe", Ordering="Identity", Supplement=0),
+            FontDescriptor=descriptor,
+            DW=_ADV,
+            CIDToGIDMap=cid2gid,
+        )
+    )
     tounicode = pikepdf.Stream(pdf, _tounicode_cmap())
-    return pdf.make_indirect(pikepdf.Dictionary(
-        Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type0, BaseFont=pikepdf.Name(f"/{FONT_NAME}"),
-        Encoding=pikepdf.Name("/Identity-H"), DescendantFonts=[cidfont], ToUnicode=tounicode))
+    return pdf.make_indirect(
+        pikepdf.Dictionary(
+            Type=pikepdf.Name.Font,
+            Subtype=pikepdf.Name.Type0,
+            BaseFont=pikepdf.Name(f"/{FONT_NAME}"),
+            Encoding=pikepdf.Name("/Identity-H"),
+            DescendantFonts=[cidfont],
+            ToUnicode=tounicode,
+        )
+    )
 
 
 def _hex(text: str) -> str:
@@ -180,13 +217,13 @@ def _paragraph_grid(lines: list, med: float) -> dict:
             if best is None or e < best[0]:
                 best = (e, cut)
         if best and best[0] < 0.5 * max(res):
-            return pieces(idx[:best[1]]) + pieces(idx[best[1]:])
+            return pieces(idx[: best[1]]) + pieces(idx[best[1] :])
         return [idx]
 
     out = {}
     for run0 in runs:
         if len(run0) < 4:
-            continue        # a heading or a short block: its own boxes; even spacing is for paragraphs
+            continue  # a heading or a short block: its own boxes; even spacing is for paragraphs
         for run in pieces(run0):
             mx, my, slope, res = fit(run)
             band = band_of(run, slope)
@@ -212,7 +249,7 @@ def _paragraph_grid(lines: list, med: float) -> dict:
             margin = lefts[len(lefts) // 2]
             for i, k in enumerate(run):
                 if res[i] > 0.6 * band:
-                    continue                                     # not this paragraph's line after all
+                    continue  # not this paragraph's line after all
                 c = my + slope * (i - mx)
                 if body[k].get("baseline") is not None and abs(centres[k] - c) <= 0.25 * band:
                     # the line's own measured centre: spacing in a block isn't always even (notes are set
@@ -236,19 +273,22 @@ def alphabet_bar(text: str) -> bool:
     if len(t) < 20 or not re.fullmatch(r"[A-Z]+", t):
         return False
     import difflib
+
     return difflib.SequenceMatcher(None, t, ALPHABET).ratio() >= 0.85
 
 
-SPACE_MIN = 0.12    # the narrowest space between two words of a line, in font sizes (pdftotext breaks words at 0.1)
+SPACE_MIN = 0.12  # the narrowest space between two words of a line, in font sizes (pdftotext breaks words at 0.1)
 
 
-def column_order_blocks(flat: list[dict], med: float, H: float, rules: list | None = None,
-                        hints: list | None = None) -> list[list[dict]]:
+def column_order_blocks(
+    flat: list[dict], med: float, H: float, rules: list | None = None, hints: list | None = None
+) -> list[list[dict]]:
     """The text layer's level lines grouped into the page's columns, in reading order (see
     analysis.column_blocks); one group holding every line when the page isn't set in columns.
     `hints`: lines taken out of the text layer by a book's corrections (a picture's labels), which still
     mark out the page's columns: found with them, the columns are those the page had before."""
     from .analysis import column_blocks, rule_marks, text_box
+
     # a picture's labels (marked at OCR) after the page's text, where they split no sentence
     labels = [it for it in flat if it["line"].get("label")]
     if labels:
@@ -267,8 +307,13 @@ def column_order_blocks(flat: list[dict], med: float, H: float, rules: list | No
     # the lines as OCR found them (not as evened out for selection): the same layout the analysis sees,
     # with a title's large type still large
     boxes = [text_box(it["line"]) for it in flat]
-    blocks = column_blocks(boxes, med, H, texts=[it["line"].get("text") or "" for it in flat],
-                           rules=list(rules or []) + rule_marks([it["line"] for it in flat], med))
+    blocks = column_blocks(
+        boxes,
+        med,
+        H,
+        texts=[it["line"].get("text") or "" for it in flat],
+        rules=list(rules or []) + rule_marks([it["line"] for it in flat], med),
+    )
     if not blocks:
         return [flat]
     return [[flat[i] for i in blk] for blk in blocks]
@@ -281,9 +326,13 @@ def _step_captions(flat: list[dict], med: float, multi: bool) -> dict:
     caption under the photo the number stands over), else the text just above it (a number set under its
     caption). From the line found, up to its paragraph's first line."""
     from .analysis import text_box
+
     box = lambda it: text_box(it["line"])
-    num = lambda it: (bool(re.fullmatch(r"\d{1,2}", (it["line"].get("text") or "").strip()))
-                      and box(it)[3] >= 1.4 * med and (multi or bool(it["line"].get("fixed_box"))))
+    num = lambda it: (
+        bool(re.fullmatch(r"\d{1,2}", (it["line"].get("text") or "").strip()))
+        and box(it)[3] >= 1.4 * med
+        and (multi or bool(it["line"].get("fixed_box")))
+    )
     nums = [it for it in flat if num(it)]
     text = [it for it in flat if not num(it) and re.search(r"\w", it["line"].get("text") or "")]
     out = {}
@@ -291,8 +340,14 @@ def _step_captions(flat: list[dict], med: float, multi: bool) -> dict:
     def first_of_paragraph(it):
         while True:
             x, y, w, h = box(it)
-            up = [o for o in text if o is not it and abs(box(o)[0] - x) <= 2 * med
-                  and box(o)[1] < y and -0.5 * med <= y - (box(o)[1] + box(o)[3]) <= 0.8 * med]
+            up = [
+                o
+                for o in text
+                if o is not it
+                and abs(box(o)[0] - x) <= 2 * med
+                and box(o)[1] < y
+                and -0.5 * med <= y - (box(o)[1] + box(o)[3]) <= 0.8 * med
+            ]
             if not up:
                 return it
             it = max(up, key=lambda o: box(o)[1])
@@ -300,8 +355,13 @@ def _step_captions(flat: list[dict], med: float, multi: bool) -> dict:
     for n in nums:
         x, y, w, h = box(n)
         cx = x + w / 2.0
-        beside = [o for o in text if 0 <= box(o)[0] - (x + w) <= 3 * med
-                  and box(o)[1] < y + h + 0.5 * med and box(o)[1] + box(o)[3] > y - 0.5 * med]
+        beside = [
+            o
+            for o in text
+            if 0 <= box(o)[0] - (x + w) <= 3 * med
+            and box(o)[1] < y + h + 0.5 * med
+            and box(o)[1] + box(o)[3] > y - 0.5 * med
+        ]
         cover = lambda o: box(o)[0] - med <= cx <= box(o)[0] + box(o)[2] + med
         below = [o for o in text if box(o)[1] >= y and cover(o)]
         above = [o for o in text if 0 <= y - (box(o)[1] + box(o)[3]) <= 4 * med and cover(o)]
@@ -317,7 +377,9 @@ def _step_captions(flat: list[dict], med: float, multi: bool) -> dict:
     return out
 
 
-def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FBC", level: bool = False) -> tuple[str, int]:
+def text_layer_ops(
+    ocr: dict, page_w: float, page_h: float, font_res: str = "/FBC", level: bool = False
+) -> tuple[str, int]:
     """PDF operators drawing every OCR word invisibly inside its box.
 
     Each OCR line is ONE text run: one text matrix at the line's start (rotated
@@ -335,8 +397,9 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
     # the page's typical line height, centred on their own, so selection looks even; headings and other
     # clearly larger or smaller lines keep their own height.
     # (a word boxed on its own ink by a correction, a step's number in its ring, is not the page's type)
-    heights = sorted(l["box"][3] for l in ocr.get("lines", []) if l.get("box") and l["box"][3] > 0
-                     and not l.get("fixed_box"))
+    heights = sorted(
+        l["box"][3] for l in ocr.get("lines", []) if l.get("box") and l["box"][3] > 0 and not l.get("fixed_box")
+    )
     med = heights[len(heights) // 2] if heights else 0
     grid = _paragraph_grid(ocr.get("lines", []), med) if level and med else {}
     items = []
@@ -372,8 +435,13 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
     flat = [it for it in items if not it["angle"]]
     if level and med:
         # a page set in columns (two columns of text, step captions side by side) is read column by column
-        blocks = column_order_blocks(flat, med, H, [r["x"] for r in ocr.get("rules", [])],
-                                     [l for l in ocr.get("figure_lines", []) if l.get("dropped") and l.get("box")])
+        blocks = column_order_blocks(
+            flat,
+            med,
+            H,
+            [r["x"] for r in ocr.get("rules", [])],
+            [l for l in ocr.get("figure_lines", []) if l.get("dropped") and l.get("box")],
+        )
         blk_of = {id(it): b for b, mem in enumerate(blocks) for it in mem}
         if len(blocks) > 1:
             # one type size through a column: a reader starts a new block where the size changes by 5%
@@ -381,7 +449,7 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
             for mem in blocks:
                 run_, bot_ = [], None
                 runs_ = []
-                ob = lambda i: i["line"]["box"]                   # OCR's own box: a title's lines are tall
+                ob = lambda i: i["line"]["box"]  # OCR's own box: a title's lines are tall
                 for i in sorted(mem, key=lambda i: ob(i)[1]):
                     if run_ and ob(i)[1] - bot_ > 0.6 * min(ob(i)[3], med * 1.5):
                         runs_.append(run_)
@@ -406,9 +474,9 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
                     continue
                 ca, cb = a["top"] + a["hgt"] / 2.0, b["top"] + b["hgt"] / 2.0
                 if abs(ca - cb) <= 0.3 * min(a["hgt"], b["hgt"]):
-                    continue                                     # the same row (a speaker's label and its line)
+                    continue  # the same row (a speaker's label and its line)
                 if max(a["hgt"], b["hgt"]) <= 1.2 * med and min(a["hgt"], b["hgt"]) >= 0.8 * med:
-                    continue                                     # two columns of body text
+                    continue  # two columns of body text
                 up, dn = (a, b) if ca < cb else (b, a)
                 if up["top"] + up["hgt"] <= dn["top"]:
                     continue
@@ -431,8 +499,11 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
                     rows.append([c, it, [it]])
             # a step's number set large beside its caption (a circled "2") is read before the caption, not
             # inside the caption's line it happens to sit level with
-            big_num = (lambda i: len(blocks) > 1 and re.fullmatch(r"\d{1,2}", (i["line"].get("text") or "").strip())
-                       and i["line"]["box"][3] >= 1.4 * med)
+            big_num = lambda i: (
+                len(blocks) > 1
+                and re.fullmatch(r"\d{1,2}", (i["line"].get("text") or "").strip())
+                and i["line"]["box"][3] >= 1.4 * med
+            )
             for r, (_, _, mem) in enumerate(rows):
                 mem.sort(key=lambda i: i["left"])
                 for j, it in enumerate(mem):
@@ -450,8 +521,14 @@ def text_layer_ops(ocr: dict, page_w: float, page_h: float, font_res: str = "/FB
                 b_, r_, _ = rank[id(cap)]
                 rank[n_id] = (b_, r_, -1)
                 next(i for i in flat if id(i) == n_id)["space_after"] = False
-        items = sorted(items, key=lambda i: rank.get(id(i), (-1, -1, 0)) if not i["angle"] else
-                       (0, min((r for b_, r, _ in rank.values() if b_ == 0), default=0), -1))
+        items = sorted(
+            items,
+            key=lambda i: (
+                rank.get(id(i), (-1, -1, 0))
+                if not i["angle"]
+                else (0, min((r for b_, r, _ in rank.values() if b_ == 0), default=0), -1)
+            ),
+        )
     for it in items:
         line, words, angle, q = it["line"], it["words"], it["angle"], it["q"]
         c, s = math.cos(angle), math.sin(angle)
@@ -521,6 +598,7 @@ FOOTER_REF_H = 1926.0
 
 def draw_page_number(im: "Image.Image", label: str) -> "Image.Image":
     from PIL import ImageDraw, ImageFont
+
     s = im.height / FOOTER_REF_H
     try:
         font = ImageFont.truetype(FOOTER_FONT, max(8, round(22 * s)))
@@ -541,13 +619,14 @@ def _palette_text_page(pdf: pikepdf.Pdf, im: "Image.Image"):
     size and identical to the eye. None when the page isn't like that (a photo, several colours), so it
     stays JPEG."""
     import numpy as np
+
     a = np.asarray(im, dtype=np.int32)
     lum = (a[..., 0] * 299 + a[..., 1] * 587 + a[..., 2] * 114) // 1000
     if not (((lum > 40) & (lum < 215)).mean() < 0.06 and (lum >= 250).mean() > 0.6):
         return None
     ch = a.max(axis=2) - a.min(axis=2)
     if ch.max() < 30:
-        return None                                   # no colour at all: the grey route handles it
+        return None  # no colour at all: the grey route handles it
     accent = np.median(a[ch >= 0.6 * ch.max()], axis=0)
     greys = [[v, v, v] for v in np.linspace(0, 255, 10).round().astype(int)]
     ramp = [list((accent * t + 255 * (1 - t)).round().astype(int)) for t in (1, 0.8, 0.6, 0.42, 0.26, 0.12)]
@@ -559,7 +638,7 @@ def _palette_text_page(pdf: pikepdf.Pdf, im: "Image.Image"):
     back = np.asarray(pal, dtype=np.int32).reshape(16, 3)[idx]
     colour = ch > 40
     if colour.any() and np.abs(back[colour] - a[colour]).mean() > 8:
-        return None                                   # a second colour the palette can't hold
+        return None  # a second colour the palette can't hold
     if idx.shape[1] % 2:
         idx = np.pad(idx, ((0, 0), (0, 1)))
     st = pikepdf.Stream(pdf, zlib.compress(((idx[:, 0::2] << 4) | idx[:, 1::2]).tobytes(), 9))
@@ -572,8 +651,9 @@ def _palette_text_page(pdf: pikepdf.Pdf, im: "Image.Image"):
     return st
 
 
-def _image_stream(pdf: pikepdf.Pdf, path: Path, jpeg_quality: float, page_number: str | None = None
-                  ) -> tuple[pikepdf.Stream, int, int]:
+def _image_stream(
+    pdf: pikepdf.Pdf, path: Path, jpeg_quality: float, page_number: str | None = None
+) -> tuple[pikepdf.Stream, int, int]:
     with Image.open(path) as im:
         im.load()
         if im.mode not in ("RGB", "L"):
@@ -587,6 +667,7 @@ def _image_stream(pdf: pikepdf.Pdf, path: Path, jpeg_quality: float, page_number
             if max((max(p) - min(p)) for p in px) < 12:
                 im = im.convert("L")
         import numpy as np
+
         if im.mode == "RGB":
             st = _palette_text_page(pdf, im)
             if st is not None:
@@ -597,7 +678,7 @@ def _image_stream(pdf: pikepdf.Pdf, path: Path, jpeg_quality: float, page_number
             # band): 16 grey levels, losslessly
             # compressed. A quarter of a high-quality JPEG's size for type, no ringing around letters, and
             # OCR reads it identically. Pages with real mid-tones (a photo, a grey figure) stay JPEG.
-            q = np.round(g / 17.0).astype(np.uint8)     # 0..15
+            q = np.round(g / 17.0).astype(np.uint8)  # 0..15
             if q.shape[1] % 2:
                 q = np.pad(q, ((0, 0), (0, 1)))
             packed = (q[:, 0::2] << 4) | q[:, 1::2]
@@ -622,10 +703,20 @@ def _image_stream(pdf: pikepdf.Pdf, path: Path, jpeg_quality: float, page_number
     return st, w, h
 
 
-def build_searchable_pdf(out: Path, pages: list[dict], title: str, author: str, *, subject: str = "",
-                         keywords: str = "", jpeg_quality: float = 0.82, page_labels: list[tuple[int, str, int]] | None = None,
-                         outline: list[tuple[str, int]] | None = None, extra_info: dict | None = None,
-                         created: str | None = None) -> dict:
+def build_searchable_pdf(
+    out: Path,
+    pages: list[dict],
+    title: str,
+    author: str,
+    *,
+    subject: str = "",
+    keywords: str = "",
+    jpeg_quality: float = 0.82,
+    page_labels: list[tuple[int, str, int]] | None = None,
+    outline: list[tuple[str, int]] | None = None,
+    extra_info: dict | None = None,
+    created: str | None = None,
+) -> dict:
     """pages: [{"image": Path, "ocr": dict|None, "dpi": float}]. Written atomically."""
     pdf = pikepdf.new()
     font = make_font(pdf)
@@ -651,9 +742,11 @@ def build_searchable_pdf(out: Path, pages: list[dict], title: str, author: str, 
             ops, nwords = text_layer_ops(ocr, pw, ph, level=bool(p.get("level")))
             content += ops
         page = pikepdf.Dictionary(
-            Type=pikepdf.Name.Page, MediaBox=[0, 0, round(pw, 3), round(ph, 3)],
+            Type=pikepdf.Name.Page,
+            MediaBox=[0, 0, round(pw, 3), round(ph, 3)],
             Resources=pikepdf.Dictionary(XObject=pikepdf.Dictionary(Im0=img), Font=pikepdf.Dictionary(FBC=font)),
-            Contents=pikepdf.Stream(pdf, content.encode("latin-1")))
+            Contents=pikepdf.Stream(pdf, content.encode("latin-1")),
+        )
         pdf.pages.append(pikepdf.Page(page))
         report.append({"page": i + 1, "words": nwords, "width_pt": round(pw, 2), "height_pt": round(ph, 2)})
     link_report = add_links(pdf, pages)
@@ -664,8 +757,12 @@ def build_searchable_pdf(out: Path, pages: list[dict], title: str, author: str, 
     pdf.save(tmp, compress_streams=True, object_stream_mode=pikepdf.ObjectStreamMode.generate, deterministic_id=True)
     pdf.close()
     tmp.replace(out)
-    return {"pages": report, "bytes": out.stat().st_size, **({"links": link_report} if link_report else {}),
-            **({"web_printed": printed} if printed else {})}
+    return {
+        "pages": report,
+        "bytes": out.stat().st_size,
+        **({"links": link_report} if link_report else {}),
+        **({"web_printed": printed} if printed else {}),
+    }
 
 
 # OCR sometimes reads Latin capitals as Cyrillic look-alikes ("З Мау 1950" for "3 May 1950")
@@ -676,6 +773,7 @@ def _norm_words(t: str) -> str:
     """Lower-case words and numbers, with OCR's look-alike letters (Cyrillic "е", Turkish dotless "ı" in
     "Pairıng") and accents ("André") read as plain Latin letters."""
     import unicodedata
+
     t = unicodedata.normalize("NFKD", (t or "").translate(_LOOKALIKE))
     t = "".join(c for c in t if not unicodedata.combining(c))
     words = " ".join(re.findall(r"[a-z0-9]+", t.lower()))
@@ -683,8 +781,10 @@ def _norm_words(t: str) -> str:
     return _GLUED.sub(r"\1 ", words)
 
 
-_GLUED = re.compile(r"\b(chapter|part)(?=(?:\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|"
-                    r"twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b)")
+_GLUED = re.compile(
+    r"\b(chapter|part)(?=(?:\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|"
+    r"twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b)"
+)
 
 
 _ROMAN_TOKEN = re.compile(r"^[ivxlc]{1,7}$")
@@ -705,8 +805,12 @@ def _close(key: str, line: str) -> bool:
     """An OCR misread of the same heading: very similar letters, identical numbers ("IF TWERE YOU" is
     "IF I WERE YOU"; "CHAPTER 2" is never "CHAPTER 1", nor "CHAPTER II" "CHAPTER I")."""
     import difflib
-    return (abs(len(line) - len(key)) <= 4 and _numbering(key) == _numbering(line)
-            and difflib.SequenceMatcher(None, key, line).ratio() >= 0.85)
+
+    return (
+        abs(len(line) - len(key)) <= 4
+        and _numbering(key) == _numbering(line)
+        and difflib.SequenceMatcher(None, key, line).ratio() >= 0.85
+    )
 
 
 def _line_hits(key: str, page_lines: list, exclude: int, fuzzy: bool) -> list[int]:
@@ -749,11 +853,11 @@ def link_target(text: str, url: str, page_index: int, page_lines: list, hubs: se
         return ("uri", url)
     t = (text or "").strip()
     if _URL.match(t):
-        t = _trim_address(t)                    # the sentence's full stop is not part of the address
+        t = _trim_address(t)  # the sentence's full stop is not part of the address
         u = t if t.lower().startswith("http") else "http://" + t
         host = re.sub(r"^https?://", "", u, flags=re.I).split("/")[0].split("?")[0].split(":")[0]
         if "." not in host or not _real_tld(host.rsplit(".", 1)[1]):
-            return None          # half an address broken without a hyphen ("www.the" / "atlantic.com"): unlinked
+            return None  # half an address broken without a hyphen ("www.the" / "atlantic.com"): unlinked
         return ("uri", u)
     if _EMAIL.match(t):
         return ("uri", "mailto:" + t)
@@ -793,6 +897,7 @@ def snap_link(ln: dict, ocr: dict | None):
     words on a line near the reported height whose text matches the link text (or extends it, when the
     reader cut the text short). Returns (box, ocr_text) or None."""
     import difflib
+
     key = _norm_words(ln.get("text", ""))
     if not key or not ocr:
         return None
@@ -806,15 +911,24 @@ def snap_link(ln: dict, ocr: dict | None):
         ta = (a.get("text") or "").strip()
         if ta.endswith("-") and len(ta) > 1 and ta[-2].isalpha() and a.get("box"):
             ax, ay, aw, ah = a["box"]
-            below = [b for b in ocr.get("lines", []) if b.get("box") and ay + ah * 0.5 < b["box"][1] < ay + ah * 2.5
-                     and _under(ax, aw, b["box"])]
+            below = [
+                b
+                for b in ocr.get("lines", [])
+                if b.get("box") and ay + ah * 0.5 < b["box"][1] < ay + ah * 2.5 and _under(ax, aw, b["box"])
+            ]
             if below:
                 b = min(below, key=lambda l: l["box"][1])
                 bx0, by0 = min(ax, b["box"][0]), ay
-                bx1 = max(ax + aw, b["box"][0] + b["box"][2]); by1 = b["box"][1] + b["box"][3]
+                bx1 = max(ax + aw, b["box"][0] + b["box"][2])
+                by1 = b["box"][1] + b["box"][3]
                 box = [bx0, by0, bx1 - bx0, by1 - by0]
-                cands.append({"text": ta[:-1] + (b.get("text") or "").strip(), "box": box,
-                              "words": [{"text": ta[:-1] + (b.get("text") or "").strip(), "box": box}]})
+                cands.append(
+                    {
+                        "text": ta[:-1] + (b.get("text") or "").strip(),
+                        "box": box,
+                        "words": [{"text": ta[:-1] + (b.get("text") or "").strip(), "box": box}],
+                    }
+                )
     for line in cands:
         lb = line.get("box") or [0, 0, 0, 0]
         dy = abs(lb[1] + lb[3] / 2 - cy)
@@ -834,22 +948,28 @@ def snap_link(ln: dict, ocr: dict | None):
                 if ratio < 0.8:
                     continue
                 if key_digits and re.findall(r"\d+", acc) != key_digits:
-                    continue            # "chapter 5" never sits on "chapter. I" or "chapter 6"
+                    continue  # "chapter 5" never sits on "chapter. I" or "chapter 6"
                 score = (ratio, -dy)
                 if best is None or score > best[0]:
-                    bx = [wd["box"] for wd in words[i:j + 1]]
-                    x0 = min(b[0] for b in bx); y0 = min(b[1] for b in bx)
-                    x1 = max(b[0] + b[2] for b in bx); y1 = max(b[1] + b[3] for b in bx)
-                    best = (score, [x0, y0, x1 - x0, y1 - y0], " ".join(wd["text"] for wd in words[i:j + 1]))
+                    bx = [wd["box"] for wd in words[i : j + 1]]
+                    x0 = min(b[0] for b in bx)
+                    y0 = min(b[1] for b in bx)
+                    x1 = max(b[0] + b[2] for b in bx)
+                    y1 = max(b[1] + b[3] for b in bx)
+                    best = (score, [x0, y0, x1 - x0, y1 - y0], " ".join(wd["text"] for wd in words[i : j + 1]))
     return (best[1], best[2]) if best else None
 
 
 _SUPERS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
 _NOTE_NUM = re.compile(r"^\d{1,3}$")
-_GLUED_REF = re.compile(r"^(?=(?:.*[A-Za-z]){2}).*[A-Za-z.,;:!?)\]\"'”’](\d{1,3})[.,;:)\]”’\"']?$")  # a word (2+ letters) with a number stuck on
+_GLUED_REF = re.compile(
+    r"^(?=(?:.*[A-Za-z]){2}).*[A-Za-z.,;:!?)\]\"'”’](\d{1,3})[.,;:)\]”’\"']?$"
+)  # a word (2+ letters) with a number stuck on
 
 
-_AX_REF = re.compile(r"((?:[A-Za-z][A-Za-z'’]*[A-Za-z][.,;:!?)\]\"'”’]*)|(?:\d{1,3}(?:,\d{3})+[.,;:)\]”’]))(\d{1,3})(?=[\s.,;:)\]\"'”’]|$)")  # word or 1,000-style number
+_AX_REF = re.compile(
+    r"((?:[A-Za-z][A-Za-z'’]*[A-Za-z][.,;:!?)\]\"'”’]*)|(?:\d{1,3}(?:,\d{3})+[.,;:)\]”’]))(\d{1,3})(?=[\s.,;:)\]\"'”’]|$)"
+)  # word or 1,000-style number
 
 
 def _ax_ref_candidates(pages: list[dict]) -> list[dict]:
@@ -857,17 +977,17 @@ def _ax_ref_candidates(pages: list[dict]) -> list[dict]:
     through the OCR words just before it, which OCR keeps even when it drops the superscript."""
     out, seen = [], set()
     for i, p in enumerate(pages):
-        toks = []                                   # (token, line index, word) in reading order
+        toks = []  # (token, line index, word) in reading order
         for li, line in enumerate((p.get("ocr") or {}).get("lines", [])):
             for w in line.get("words") or []:
                 for t in _norm_words(w.get("text", "")).split():
                     toks.append((t, li, w))
         norms = [t for t, _, _ in toks]
-        cursor = 0                                  # references are placed in reading order on the page
+        cursor = 0  # references are placed in reading order on the page
         for para in p.get("page_text") or []:
             for m in _AX_REF.finditer(para):
-                ctx = _norm_words(para[:m.start(2)]).split()
-                key = (int(m.group(2)), " ".join(ctx[-3:]), para[m.end():m.end() + 30])
+                ctx = _norm_words(para[: m.start(2)]).split()
+                key = (int(m.group(2)), " ".join(ctx[-3:]), para[m.end() : m.end() + 30])
                 if key in seen or not ctx:
                     continue
                 # the longest context (6 words, down to 2) that occurs on the page after the previous
@@ -875,7 +995,9 @@ def _ax_ref_candidates(pages: list[dict]) -> list[dict]:
                 hit = None
                 for n in (6, 5, 4, 3, 2):
                     before = ctx[-n:]
-                    found = [k for k in range(cursor, len(toks) - len(before) + 1) if norms[k:k + len(before)] == before]
+                    found = [
+                        k for k in range(cursor, len(toks) - len(before) + 1) if norms[k : k + len(before)] == before
+                    ]
                     if found:
                         hit = (found[0], before)
                         break
@@ -885,8 +1007,16 @@ def _ax_ref_candidates(pages: list[dict]) -> list[dict]:
                     x, y, ww, hh = w["box"]
                     seen.add(key)
                     # the link covers the word the number is attached to plus the number's space
-                    out.append({"page": i, "line": li, "n": int(m.group(2)), "box": [x, y, ww + hh * 0.6, hh],
-                                "word": w["text"], "order": (i, li, x)})
+                    out.append(
+                        {
+                            "page": i,
+                            "line": li,
+                            "n": int(m.group(2)),
+                            "box": [x, y, ww + hh * 0.6, hh],
+                            "word": w["text"],
+                            "order": (i, li, x),
+                        }
+                    )
                     cursor = k + len(before)
     out.sort(key=lambda r: r["order"])
     return out
@@ -929,8 +1059,11 @@ def pair_notes(notes: list[dict], refs: list[dict]) -> dict[int, int]:
     return pairs
 
 
-_NOTES_OTHER = re.compile(r"^\s*(epilogue|appendix|preface|introduction|prologue|afterword|conclusion|"
-                          r"foreword|part\s+\w+)\b", re.I)
+_NOTES_OTHER = re.compile(
+    r"^\s*(epilogue|appendix|preface|introduction|prologue|afterword|conclusion|"
+    r"foreword|part\s+\w+)\b",
+    re.I,
+)
 _NOTES_CHAPTER = re.compile(r"^\s*chapter\s+(\d{1,3})\s*(?:$|[:.\u2013\u2014-])", re.I)
 
 
@@ -946,7 +1079,7 @@ def _joined_text(lines: list) -> tuple[str, list]:
         nxt = (lines[k + 1].get("text") or "").strip() if k + 1 < len(lines) else ""
         starts.append(len(run))
         if t.endswith("-") and len(t) > 1 and t[-2].isalpha() and nxt[:1].islower():
-            run += _norm_words(t[:-1])          # "occupa-" / "tional": one word
+            run += _norm_words(t[:-1])  # "occupa-" / "tional": one word
         else:
             run += _norm_words(t) + " "
     return run, starts
@@ -963,7 +1096,7 @@ def note_key(lines: list, li: int, back_box, prev_lines: list | None = None) -> 
     t = (line.get("text") or "").strip()
     lx = line["box"][0]
     if back_box[0] <= lx + 0.5 * line["box"][3] and not _BACK_LINK.match(t):
-        first = re.sub(r"^\s*\[?\s*[>»]\s*\]?\s*", "", t)          # the back link opens the note's line
+        first = re.sub(r"^\s*\[?\s*[>»]\s*\]?\s*", "", t)  # the back link opens the note's line
     else:
         # the lines since the previous note's back link (on the previous page too when none is above)
         seg = []
@@ -1000,7 +1133,7 @@ def phrase_note_targets(keys: list, pages: list[dict], body: range) -> list:
     broken across two pages counts on the page where it starts."""
     runs = {}
     for j in body:
-        lines = ((pages[j].get("ocr") or {}).get("lines") or [])
+        lines = (pages[j].get("ocr") or {}).get("lines") or []
         runs[j] = (lines, *_joined_text(lines))
     cands = []
     for key in keys:
@@ -1009,16 +1142,16 @@ def phrase_note_targets(keys: list, pages: list[dict], body: range) -> list:
             pat = " " + key + " "
             for j in body:
                 lines, run, starts = runs[j]
-                nxt = runs[j + 1][1][:len(key) + 40] if j + 1 in runs else ""
+                nxt = runs[j + 1][1][: len(key) + 40] if j + 1 in runs else ""
                 text = " " + run + nxt + " "
                 pos = text.find(pat)
-                while 0 <= pos and pos + 1 < len(run):         # (it starts on this page)
+                while 0 <= pos and pos + 1 < len(run):  # (it starts on this page)
                     k = max((n for n, s0 in enumerate(starts) if s0 <= pos), default=0)
                     found.append((j, lines[k]["box"][1] if lines else 0))
                     pos = text.find(pat, pos + 1)
         cands.append(found)
     # longest chain of (page, line top) that never goes back, one place per note at most
-    best: dict = {}           # (place, note) -> (chain length, previous (place, note))
+    best: dict = {}  # (place, note) -> (chain length, previous (place, note))
     for n, found in enumerate(cands):
         for c in set(found):
             prior = max(((v[0], k) for k, v in best.items() if k[0] <= c and k[1] < n), default=(0, None))
@@ -1031,8 +1164,9 @@ def phrase_note_targets(keys: list, pages: list[dict], body: range) -> list:
     return out
 
 
-def pair_notes_by_chapter(notes: list[dict], refs: list[dict], pages: list[dict], chap_start: dict,
-                          part_starts: list | None = None) -> dict[int, int]:
+def pair_notes_by_chapter(
+    notes: list[dict], refs: list[dict], pages: list[dict], chap_start: dict, part_starts: list | None = None
+) -> dict[int, int]:
     """pair_notes, one chapter at a time when the notes say which chapter they belong to. Notes printed in
     sections ("Chapter 3" over notes 1, 2, 3 ...) pair only with references on that chapter's pages, so a
     reference OCR missed costs one link instead of sliding every later note onto the next chapter's
@@ -1098,15 +1232,21 @@ def pair_notes_by_chapter(notes: list[dict], refs: list[dict], pages: list[dict]
 
 def _rect(box, sx, sy, ph, pad=2):
     x, y, w, h = box
-    return [round((x - pad) * sx, 2), round(ph - (y + h + pad) * sy, 2),
-            round((x + w + pad) * sx, 2), round(ph - (y - pad) * sy, 2)]
+    return [
+        round((x - pad) * sx, 2),
+        round(ph - (y + h + pad) * sy, 2),
+        round((x + w + pad) * sx, 2),
+        round(ph - (y - pad) * sy, 2),
+    ]
 
 
 _CHAPTER = re.compile(r"^chapters?\s+(\d{1,3})$", re.I)
 
 
-_MATTER = re.compile(r"^(cover|about the author|(other )?books by .*|also by .*|title page|copyright( page)?|"
-                     r"dedication|epigraph|acknowledg(e)?ments|index|notes|bibliography|(an )?excerpt from .*)$")
+_MATTER = re.compile(
+    r"^(cover|about the author|(other )?books by .*|also by .*|title page|copyright( page)?|"
+    r"dedication|epigraph|acknowledg(e)?ments|index|notes|bibliography|(an )?excerpt from .*)$"
+)
 
 
 def _matter_score(key: str, lines, cover_lines) -> int:
@@ -1117,14 +1257,16 @@ def _matter_score(key: str, lines, cover_lines) -> int:
     m = re.match(r"^(?:an |read an )?excerpt from (.+)$", key)
     if m and m.group(1) in text:
         return 2
-    if re.match(r"^(other )?books by|^also by", key) and any(ln.startswith("also by") or "books by" in ln for ln in lines):
+    if re.match(r"^(other )?books by|^also by", key) and any(
+        ln.startswith("also by") or "books by" in ln for ln in lines
+    ):
         return 2
     if key == "about the author" and re.search(r"\bauthor of\b|\bwas born\b|\blives in\b", text):
         return 2
     if key == "title page" and len(lines) <= 10 and sum(1 for ln in lines if ln and ln in cover_lines) >= 2:
         return 2
     if key.startswith("copyright") and "all rights reserved" in text:
-        return 3                                # the copyright notice itself, not a page that mentions it
+        return 3  # the copyright notice itself, not a page that mentions it
     if key.startswith("copyright") and "copyright" in text:
         return 2
     return 0
@@ -1144,14 +1286,25 @@ def _next_row_start(box, runs, ocr, used):
         return None
     row_top = min(l["box"][1] for l in below)
     row = [l for l in below if l["box"][1] < row_top + 0.5 * h]
-    words = sorted((w for l in row for w in (l.get("words") or []) if w.get("text")
-                    and not re.fullmatch(r"\d{1,3}[.)]?", w["text"].strip())), key=lambda w: w["box"][0])
+    words = sorted(
+        (
+            w
+            for l in row
+            for w in (l.get("words") or [])
+            if w.get("text") and not re.fullmatch(r"\d{1,3}[.)]?", w["text"].strip())
+        ),
+        key=lambda w: w["box"][0],
+    )
     if not words:
         return None
     first = words[0]
     for r in runs:
-        if id(r) not in used and r["box"][1] < row_top + 0.5 * h and r["box"][1] + r["box"][3] > row_top \
-                and abs(r["box"][0] - first["box"][0]) < max(4, h * 0.3):
+        if (
+            id(r) not in used
+            and r["box"][1] < row_top + 0.5 * h
+            and r["box"][1] + r["box"][3] > row_top
+            and abs(r["box"][0] - first["box"][0]) < max(4, h * 0.3)
+        ):
             return r
     if _URL_PIECE.search(first["text"]):
         return {"words": [first["text"]], "box": list(first["box"]), "pseudo": True}
@@ -1160,9 +1313,11 @@ def _next_row_start(box, runs, ocr, used):
 
 def _split_run(r: dict, k: int) -> dict:
     """Cut run `r` before word k: `r` keeps words[:k], the returned run holds the rest."""
+
     def union(bs):
         x0, y0 = min(b[0] for b in bs), min(b[1] for b in bs)
         return [x0, y0, max(b[0] + b[2] for b in bs) - x0, max(b[1] + b[3] for b in bs) - y0]
+
     rest = {"words": r["words"][k:], "wboxes": r["wboxes"][k:], "box": union(r["wboxes"][k:])}
     r["words"], r["wboxes"], r["box"] = r["words"][:k], r["wboxes"][:k], union(r["wboxes"][:k])
     return rest
@@ -1174,8 +1329,11 @@ def _chain_addresses(runs: list, ocr) -> None:
     bottom of the page is marked incomplete (continue_across_pages finishes it or leaves it unlinked)."""
     used = set()
     opening = lambda t: t.lstrip("([{\u201c\u2018\"'")
-    looks = lambda w: bool(bare_address(w)) or bool(_URL.match(opening(w).rstrip(".,;:)]}\u201d\u2019\"'"))) \
+    looks = lambda w: (
+        bool(bare_address(w))
+        or bool(_URL.match(opening(w).rstrip(".,;:)]}\u201d\u2019\"'")))
         or (opening(w).lower().startswith(("www.", "http")) and _ends_open(w))
+    )
     # a run holding addresses among other words ("(www.example.com, www.example.org)", "Example.net
     # (www.example.net)"): each word is a run of its own, so each address can be one link
     for r in list(runs):
@@ -1184,8 +1342,12 @@ def _chain_addresses(runs: list, ocr) -> None:
                 runs.append(_split_run(r, len(r["words"]) - 1))
     # a run whose last word starts an address ("see www.x.com/a-"): the address is a run of its own
     for r in list(runs):
-        if len(r["words"]) > 1 and len(r.get("wboxes", [])) == len(r["words"]) and \
-                _URL.match(r["words"][-1]) and _ends_open(r["words"][-1]):
+        if (
+            len(r["words"]) > 1
+            and len(r.get("wboxes", [])) == len(r["words"])
+            and _URL.match(r["words"][-1])
+            and _ends_open(r["words"][-1])
+        ):
             runs.append(_split_run(r, len(r["words"]) - 1))
     order = sorted(runs, key=lambda r: (r["box"][1], r["box"][0]))
     added = []
@@ -1193,9 +1355,9 @@ def _chain_addresses(runs: list, ocr) -> None:
     while n + 1 < len(order):
         n += 1
         r = order[n]
-        t = opening(" ".join(r["words"]).strip())      # "(www.rescuetime.-": the bracket isn't the address
+        t = opening(" ".join(r["words"]).strip())  # "(www.rescuetime.-": the bracket isn't the address
         if id(r) in used or not ((_URL.match(t) or re.fullmatch(r"(?:[A-Za-z0-9-]+\.)+-", t)) and _ends_open(t)):
-            continue                                    # ("expowest.-" / "com)": a bare name broken at its dot)
+            continue  # ("expowest.-" / "com)": a bare name broken at its dot)
         pieces, addr = [r], t
         used.add(id(r))
         while _ends_open(addr) and len(pieces) < 6:
@@ -1214,7 +1376,7 @@ def _chain_addresses(runs: list, ocr) -> None:
             addr = join_address(addr, nxt["words"][0].strip())
             pieces.append(nxt)
         if not _ends_open(addr):
-            addr = _trim_address(addr) or addr          # "www.example.com)": the closing bracket goes
+            addr = _trim_address(addr) or addr  # "www.example.com)": the closing bracket goes
         for p in pieces:
             p["address"], p["chain"] = addr, n
             if _ends_open(addr):
@@ -1236,11 +1398,20 @@ def continue_across_pages(extra: dict, ocrs: dict) -> None:
         lines = sorted(ocr.get("lines", []), key=lambda l: l["box"][1])
         if not lines:
             continue
-        first = min((w for w in (lines[0].get("words") or []) if w.get("text")), key=lambda w: w["box"][0], default=None)
+        first = min(
+            (w for w in (lines[0].get("words") or []) if w.get("text")), key=lambda w: w["box"][0], default=None
+        )
         if first is None:
             continue
-        cont = next((r for r in extra[i + 1] if abs(r["box"][1] - first["box"][1]) < first["box"][3] * 0.5
-                     and abs(r["box"][0] - first["box"][0]) < max(4, first["box"][3] * 0.3)), None)
+        cont = next(
+            (
+                r
+                for r in extra[i + 1]
+                if abs(r["box"][1] - first["box"][1]) < first["box"][3] * 0.5
+                and abs(r["box"][0] - first["box"][0]) < max(4, first["box"][3] * 0.3)
+            ),
+            None,
+        )
         if cont is None and _URL_PIECE.search(first["text"]):
             cont = {"shown": first["text"], "text": first["text"], "box": list(first["box"])}
             extra[i + 1].append(cont)
@@ -1260,6 +1431,7 @@ def blue_runs(image_path, ocr: dict | None) -> list[dict]:
     second source. Returns [{"text", "box"}] in reading order, one per run of consecutive blue words on
     a line; a bare number after a "chapter(s) N" run becomes "chapter M" (as in "chapters 1 - 5")."""
     import numpy as np
+
     if not ocr or not ocr.get("lines"):
         return []
     with Image.open(image_path) as im:
@@ -1271,14 +1443,14 @@ def blue_runs(image_path, ocr: dict | None) -> list[dict]:
         cur, prev_chapter = None, False
         for w in [w for w in (line.get("words") or []) if w.get("text")]:
             x, y, ww, hh = w["box"]
-            reg = a[int(y * sy):int((y + hh) * sy), int(x * sx):int((x + ww) * sx)].reshape(-1, 3)
+            reg = a[int(y * sy) : int((y + hh) * sy), int(x * sx) : int((x + ww) * sx)].reshape(-1, 3)
             ink = reg[reg.min(axis=1) < 200]
             blue = len(ink) > 8 and ((ink[:, 2] - ink[:, 0] > 60) & (ink[:, 2] - ink[:, 1] > 60)).mean() >= 0.6
             if blue:
                 if cur is None:
                     cur = {"words": [], "box": list(w["box"]), "wboxes": []}
                 if cur["words"] and cur["words"][-1].lower() in ("http://", "https://"):
-                    cur["words"][-1] += w["text"]              # "https:// example.org": one address
+                    cur["words"][-1] += w["text"]  # "https:// example.org": one address
                 else:
                     cur["words"].append(w["text"])
                     cur["wboxes"].append(list(w["box"]))
@@ -1295,27 +1467,48 @@ def blue_runs(image_path, ocr: dict | None) -> list[dict]:
     out, last_chapter_line = [], None
     for r in runs:
         if r.get("address"):
-            out.append({"text": r["address"], "shown": " ".join(r["words"]), "box": r["box"],
-                        "chain": r["chain"], **({"incomplete": True} if r.get("incomplete") else {})})
+            out.append(
+                {
+                    "text": r["address"],
+                    "shown": " ".join(r["words"]),
+                    "box": r["box"],
+                    "chain": r["chain"],
+                    **({"incomplete": True} if r.get("incomplete") else {}),
+                }
+            )
             continue
         shown = text = " ".join(r["words"]).strip()
         if len(re.findall(r"[A-Za-z0-9]", text)) < 2 and not re.fullmatch(r"\d", text):
-            continue                               # stray blue punctuation
+            continue  # stray blue punctuation
         if _chapter_number(text) is not None:
             last_chapter_line = r["box"][1]
-        elif re.fullmatch(r"\d{1,3}", text) and last_chapter_line is not None and abs(r["box"][1] - last_chapter_line) < r["box"][3]:
-            text = f"chapter {text}"               # "chapters 1 - 5": the 5 is chapter 5
+        elif (
+            re.fullmatch(r"\d{1,3}", text)
+            and last_chapter_line is not None
+            and abs(r["box"][1] - last_chapter_line) < r["box"][3]
+        ):
+            text = f"chapter {text}"  # "chapters 1 - 5": the 5 is chapter 5
         elif re.fullmatch(r"\d{1,3}[.)]?", text):
-            continue                               # a blue number on its own is a note number: handled elsewhere
+            continue  # a blue number on its own is a note number: handled elsewhere
         out.append({"text": text, "shown": shown, "box": r["box"]})
     return out
 
 
-_NUMBER_WORDS = {w: n for n, w in enumerate(
-    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
-    "seventeen eighteen nineteen twenty".split())}
-_NUMBER_WORDS.update({w: n for n, w in enumerate(
-    "zeroth first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth".split())})
+_NUMBER_WORDS = {
+    w: n
+    for n, w in enumerate(
+        "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
+        "seventeen eighteen nineteen twenty".split()
+    )
+}
+_NUMBER_WORDS.update(
+    {
+        w: n
+        for n, w in enumerate(
+            "zeroth first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth".split()
+        )
+    }
+)
 
 
 _NOTESISH = re.compile(r"\b(notes?|endnotes|references|sources|bibliography|citations|works cited)\b")
@@ -1332,7 +1525,9 @@ def _chapter_number(text: str) -> int | None:
 
 
 _IDX_NUM = re.compile(r"(\d{1,4})(?:\s*[\u2013\u2014-]\s*(\d{1,4}))?")
-_IDX_LINE = re.compile(r"^(?:[^\d\W].{0,90}?,\s*|\s*)\d{1,4}(?:\s*[\u2013\u2014-]\s*\d{1,4})?(?:\s*,\s*\d{1,4}(?:\s*[\u2013\u2014-]\s*\d{1,4})?)*[.,;]?$")
+_IDX_LINE = re.compile(
+    r"^(?:[^\d\W].{0,90}?,\s*|\s*)\d{1,4}(?:\s*[\u2013\u2014-]\s*\d{1,4})?(?:\s*,\s*\d{1,4}(?:\s*[\u2013\u2014-]\s*\d{1,4})?)*[.,;]?$"
+)
 
 
 _IDX_SEC = r"(?:[a-z]{1,4}\.?\s?)?\d{1,3}\.\d{1,2}"
@@ -1375,8 +1570,11 @@ def index_pages(pages: list[dict]) -> set[int]:
     j = max(found) + 1 if found else len(pages)
     while j < len(pages):
         # (a section's letter and the A-Z bar are part of an index page, not lines against it)
-        ls = [l for l in (pages[j].get("ocr") or {}).get("lines", []) if (l.get("text") or "").strip()
-              and not re.fullmatch(r"[A-Z]|[A-Z\s|]{15,}", (l.get("text") or "").strip())]
+        ls = [
+            l
+            for l in (pages[j].get("ocr") or {}).get("lines", [])
+            if (l.get("text") or "").strip() and not re.fullmatch(r"[A-Z]|[A-Z\s|]{15,}", (l.get("text") or "").strip())
+        ]
         hits = sum(_index_hits(pages[j]))
         if not hits or hits < 0.4 * len(ls):
             break
@@ -1395,6 +1593,7 @@ def print_page_screens(labels: list) -> dict[int, int]:
     """Printed page number -> index of the screen where that page begins (from the reader's print
     labels, cleaned as for the source text)."""
     from .textexport import print_label_starts
+
     where = {}
     for i, starts in enumerate(print_label_starts(labels)):
         for x in starts:
@@ -1419,7 +1618,7 @@ def index_links(page: dict, where: dict[int, int], screen_words: list | None = N
         for w in line.get("words") or []:
             wt = w.get("text", "")
             if not re.fullmatch(r"\d{1,4}(?:\s*[\u2013\u2014-]\s*\d{1,4})?[.,;]?", wt.strip()):
-                continue                       # a page number or range on its own, never digits inside a term
+                continue  # a page number or range on its own, never digits inside a term
             for m in _IDX_NUM.finditer(wt):
                 for g in (1, 2):
                     if not m.group(g):
@@ -1451,7 +1650,9 @@ def _overlap(a, b) -> float:
     return inter / max(1.0, min(a[2] * a[3], b[2] * b[3]))
 
 
-_LABEL = re.compile(r"^\s*(figure|worksheet|table|form|exhibit|box)s?\s+((?:\d{1,3}|[IVX]{1,4})(?:\.\d{1,3})?)\b(.*)$", re.I)
+_LABEL = re.compile(
+    r"^\s*(figure|worksheet|table|form|exhibit|box)s?\s+((?:\d{1,3}|[IVX]{1,4})(?:\.\d{1,3})?)\b(.*)$", re.I
+)
 
 
 def caption_pages(pages: list[dict]) -> dict:
@@ -1461,7 +1662,9 @@ def caption_pages(pages: list[dict]) -> dict:
     out, mid = {}, {}
     for i, p in enumerate(pages):
         ocr = p.get("ocr") or {}
-        for line in sorted(ocr.get("lines", []) + ocr.get("figure_lines", []), key=lambda l: (l.get("box") or [0, 0])[1]):
+        for line in sorted(
+            ocr.get("lines", []) + ocr.get("figure_lines", []), key=lambda l: (l.get("box") or [0, 0])[1]
+        ):
             m = _LABEL.match(line.get("text") or "")
             if not m or not line.get("box"):
                 continue
@@ -1470,7 +1673,9 @@ def caption_pages(pages: list[dict]) -> dict:
             small = {"a", "an", "and", "the", "of", "for", "to", "in", "on", "or", "with", "your", "my", "vs"}
             titled = rest[:1].isupper() and all(w[0].isupper() or w.lower() in small for w in words)
             # "FIGURE 1.1. Rainfall by month ...": a label set in capitals is a caption whatever follows
-            shouty = m.group(1).isupper() and len(m.group(1)) > 1 and (not rest or rest[:1] in ".:" or rest[:1].isupper())
+            shouty = (
+                m.group(1).isupper() and len(m.group(1)) > 1 and (not rest or rest[:1] in ".:" or rest[:1].isupper())
+            )
             key = (m.group(1).lower(), m.group(2).upper())
             if (not rest or titled or shouty) and key not in out:
                 out[key] = (i, list(line["box"]))
@@ -1488,7 +1693,7 @@ def label_targets(pending: list, captions: dict) -> None:
     """A reference to a numbered worksheet, figure or table opens its caption's page at the caption, the
     same page included. Also read: a run broken at a line end ("Work-" / "sheet 2.4", "Table" / "2.1") and
     a bare number after a labelled run on the same line ("Worksheets 2.1 - 2.3": the 2.3 is Worksheet 2.3)."""
-    last = None             # (page, y, kind) of the previous labelled reference
+    last = None  # (page, y, kind) of the previous labelled reference
     k = 0
     while k < len(pending):
         e = pending[k]
@@ -1504,7 +1709,12 @@ def label_targets(pending: list, captions: dict) -> None:
         kind = num = None
         if m:
             kind, num = m.group(1).lower(), m.group(2).upper()
-        elif re.fullmatch(r"\d{1,3}\.\d{1,3}", t) and last and last[0] == e[0] and abs(e[1][1] - last[1]) < 3 * max(e[1][3], 1):
+        elif (
+            re.fullmatch(r"\d{1,3}\.\d{1,3}", t)
+            and last
+            and last[0] == e[0]
+            and abs(e[1][1] - last[1]) < 3 * max(e[1][3], 1)
+        ):
             kind, num = last[2], t
         if kind:
             last = (e[0], e[1][1], kind)
@@ -1522,8 +1732,11 @@ def _address_text(text: str, box, lines: list) -> str:
     "guages.com."), which on its own names another site. Otherwise the text as it was."""
     if _URL.match(text or "") or not bare_address(text):
         return text
-    at = [l for l in lines if l.get("box") and
-          min(l["box"][1] + l["box"][3], box[1] + box[3]) - max(l["box"][1], box[1]) > 0.5 * box[3]]
+    at = [
+        l
+        for l in lines
+        if l.get("box") and min(l["box"][1] + l["box"][3], box[1] + box[3]) - max(l["box"][1], box[1]) > 0.5 * box[3]
+    ]
     own = min(at, key=lambda l: abs(l["box"][1] - box[1])) if at else None
     if own is not None and box[0] <= own["box"][0] + own["box"][3]:
         above = [l for l in lines if l.get("box") and l["box"][1] < own["box"][1] - 0.5 * own["box"][3]]
@@ -1558,9 +1771,11 @@ def index_letter_pages(pages: list[dict], index: set) -> dict[str, int]:
         if c in out:
             continue
         lo = max([head[x] for x in letters[:k] if x in head], default=order[0])
-        hi = min([head[x] for x in letters[k + 1:] if x in head], default=order[-1])
-        j = next((j for j in order if lo <= j <= hi and any(
-            _IDX_LINE.match(t) and t[:1].upper() == c for t in mains[j])), None)
+        hi = min([head[x] for x in letters[k + 1 :] if x in head], default=order[-1])
+        j = next(
+            (j for j in order if lo <= j <= hi and any(_IDX_LINE.match(t) and t[:1].upper() == c for t in mains[j])),
+            None,
+        )
         if j is not None:
             out[c] = j
     return out
@@ -1628,9 +1843,17 @@ def link_printed_addresses(pdf, pages: list[dict]) -> int:
                         pieces.insert(0, sub_box(pw_, head.start(), len(pt)))
                 # the address goes on in the next word on the line ("...item_id" "=1234&folder_id=5678")
                 k = wi
-                while k + 1 < len(ws) and m.end() == len(t) and ws[k + 1].get("box") and (
-                        re.match(r"^[=&?#/]", ws[k + 1].get("text") or "") or
-                        addr[-1:] in "=&?#/" and re.match(r"^[\w.~%-]", ws[k + 1].get("text") or "") and "?" in addr):
+                while (
+                    k + 1 < len(ws)
+                    and m.end() == len(t)
+                    and ws[k + 1].get("box")
+                    and (
+                        re.match(r"^[=&?#/]", ws[k + 1].get("text") or "")
+                        or addr[-1:] in "=&?#/"
+                        and re.match(r"^[\w.~%-]", ws[k + 1].get("text") or "")
+                        and "?" in addr
+                    )
+                ):
                     k += 1
                     more = re.match(r"[^\s\u2014\u2013()\[\]{}<>\"\u201c\u201d]+", ws[k]["text"]).group(0)
                     addr += more
@@ -1643,7 +1866,11 @@ def link_printed_addresses(pdf, pages: list[dict]) -> int:
                 # broken at the line's end: the next line's first word finishes it (also after a "/": "...site/"
                 # / "newsweek/")
                 last = k == len(ws) - 1
-                nxt = (lines[li + 1]["words"][0].get("text") or "") if li + 1 < len(lines) and lines[li + 1]["words"] else ""
+                nxt = (
+                    (lines[li + 1]["words"][0].get("text") or "")
+                    if li + 1 < len(lines) and lines[li + 1]["words"]
+                    else ""
+                )
                 if last and nxt and (addr.endswith("-") or _address_goes_on(addr, nxt)):
                     nw = lines[li + 1]["words"][0]
                     tail = re.match(r"[^\s\u2014\u2013()\[\]{}<>\"\u201c\u201d]+", nw.get("text") or "")
@@ -1655,10 +1882,14 @@ def link_printed_addresses(pdf, pages: list[dict]) -> int:
                 if not url:
                     continue
                 for b in pieces:
-                    a = pikepdf.Dictionary(Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Link,
-                                           Rect=_rect(b, sx, sy, ph), Border=[0, 0, 0],
-                                           A=pikepdf.Dictionary(S=pikepdf.Name.URI, URI=pikepdf.String(url)),
-                                           NM=pikepdf.String(PRINTED_LINK_NAME))
+                    a = pikepdf.Dictionary(
+                        Type=pikepdf.Name.Annot,
+                        Subtype=pikepdf.Name.Link,
+                        Rect=_rect(b, sx, sy, ph),
+                        Border=[0, 0, 0],
+                        A=pikepdf.Dictionary(S=pikepdf.Name.URI, URI=pikepdf.String(url)),
+                        NM=pikepdf.String(PRINTED_LINK_NAME),
+                    )
                     new.append(pdf.make_indirect(a))
                 added += 1
         if new:
@@ -1673,10 +1904,10 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     if not any(p.get("links") for p in pages):
         return None
     page_lines = []
-    body_lines = []     # the page's own text lines only (no words read off a picture)
-    page_tops = []      # the top of each page read as one run ("2 from harbours to hilltops the story ...")
-    heads_top = []      # each page's first three lines, normalised: where a heading that opens the page sits
-    top_spans = []      # per page: (prefix cut from page_tops, [(start, end, full-width)] of its lines)
+    body_lines = []  # the page's own text lines only (no words read off a picture)
+    page_tops = []  # the top of each page read as one run ("2 from harbours to hilltops the story ...")
+    heads_top = []  # each page's first three lines, normalised: where a heading that opens the page sits
+    top_spans = []  # per page: (prefix cut from page_tops, [(start, end, full-width)] of its lines)
     geo = []
     for p in pages:
         ocr = p.get("ocr") or {}
@@ -1690,8 +1921,11 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             if not (ta.endswith("-") and len(ta) > 1 and ta[-2].isalpha() and a.get("box")):
                 continue
             ax, ay, aw, ah = a["box"]
-            below = [b for b in shown if b.get("box") and ay + ah * 0.5 < b["box"][1] < ay + ah * 2.5
-                     and _under(ax, aw, b["box"])]
+            below = [
+                b
+                for b in shown
+                if b.get("box") and ay + ah * 0.5 < b["box"][1] < ay + ah * 2.5 and _under(ax, aw, b["box"])
+            ]
             if below:
                 b = min(below, key=lambda l: l["box"][1])
                 keys.add(_norm_words(ta[:-1] + (b.get("text") or "").strip()))
@@ -1700,12 +1934,15 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         page_lines.append(keys)
         body_lines.append({_norm_words(ln.get("text", "")) for ln in ocr.get("lines", [])})
         tops3 = {_norm_words(ln.get("text", "")) for ln in shown[:3]}
-        for a in shown[:4]:              # a heading broken with a hyphen near the top ("CHAP-" / "TER 5")
+        for a in shown[:4]:  # a heading broken with a hyphen near the top ("CHAP-" / "TER 5")
             ta = (a.get("text") or "").strip()
             if ta.endswith("-") and len(ta) > 1 and ta[-2].isalpha() and a.get("box"):
                 ax, ay, aw, ah = a["box"]
-                below = [b for b in shown[:6] if b.get("box") and ay + ah * 0.5 < b["box"][1] < ay + ah * 2.5
-                         and _under(ax, aw, b["box"])]
+                below = [
+                    b
+                    for b in shown[:6]
+                    if b.get("box") and ay + ah * 0.5 < b["box"][1] < ay + ah * 2.5 and _under(ax, aw, b["box"])
+                ]
                 if below:
                     tops3.add(_norm_words(ta[:-1] + (min(below, key=lambda l: l["box"][1]).get("text") or "")))
         heads_top.append(tops3)
@@ -1717,16 +1954,22 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             ta = (a.get("text") or "").strip()
             if ta.endswith("-") and len(ta) > 1 and ta[-2].isalpha() and a.get("box"):
                 ax, ay, aw, ah = a["box"]
-                below = [b for b in shown[:8] if b.get("box") and ay + ah * 0.5 < b["box"][1] < ay + ah * 2.5
-                         and _under(ax, aw, b["box"])]
+                below = [
+                    b
+                    for b in shown[:8]
+                    if b.get("box") and ay + ah * 0.5 < b["box"][1] < ay + ah * 2.5 and _under(ax, aw, b["box"])
+                ]
                 if below:
                     b = min(below, key=lambda l: l["box"][1])
                     skip.add(id(b))
                     ta = ta[:-1] + (b.get("text") or "").strip()
             run.append(_norm_words(ta))
             # a full-width line in mixed case: the first line of a paragraph, not a display heading
-            runw.append(bool(a.get("box")) and a["box"][2] >= max(0.8 * body_w, 0.5 * float(ocr.get("width") or 0))
-                        and bool(re.search(r"[a-z]{3}", ta)))
+            runw.append(
+                bool(a.get("box"))
+                and a["box"][2] >= max(0.8 * body_w, 0.5 * float(ocr.get("width") or 0))
+                and bool(re.search(r"[a-z]{3}", ta))
+            )
         whole_run = " ".join(run).strip()
         page_tops.append(re.sub(r"^(chapter|part|section)\s+", "", whole_run))
         # where each line of that run sits in it, and whether it is full-width body type
@@ -1736,8 +1979,10 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 spans.append((pos, pos + len(t_), w_))
                 pos += len(t_) + 1
         top_spans.append((len(whole_run) - len(page_tops[-1]), spans))
-    screen_words = [set(_norm_words(" ".join(l.get("text", "") for l in (p.get("ocr") or {}).get("lines", []))).split())
-                    for p in pages]
+    screen_words = [
+        set(_norm_words(" ".join(l.get("text", "") for l in (p.get("ocr") or {}).get("lines", []))).split())
+        for p in pages
+    ]
     for i, p in enumerate(pages):
         mb = [float(v) for v in pdf.pages[i].MediaBox]
         ocr = p.get("ocr") or {}
@@ -1752,19 +1997,23 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     placed: list[dict] = []
     annots: dict[int, list] = {}
     notes: list[dict] = []
-    backs: list = []        # (page, box, line) of each "GO TO NOTE REFERENCE IN TEXT" / "[>]"
+    backs: list = []  # (page, box, line) of each "GO TO NOTE REFERENCE IN TEXT" / "[>]"
 
     def add(i, box, text, tgt, dest_y=None, meaning=None, kind=None):
         nonlocal web, internal, web_incomplete
-        if tgt[0] == "uri" and re.match(r"^https?://", tgt[1]) and (
-                tgt[1].rstrip(".").endswith("-") or "." not in re.match(r"^https?://([^/]*)", tgt[1]).group(1)):
+        if (
+            tgt[0] == "uri"
+            and re.match(r"^https?://", tgt[1])
+            and (tgt[1].rstrip(".").endswith("-") or "." not in re.match(r"^https?://([^/]*)", tgt[1]).group(1))
+        ):
             # an address the book itself prints broken ("...publication-autism-.", "https://youtube/..."): it can't open
             # anything, so it stays plain text rather than a link to a page that doesn't exist
             web_incomplete += 1
             return
         sx, sy, ph = geo[i]
-        a = pikepdf.Dictionary(Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Link, Rect=_rect(box, sx, sy, ph),
-                               Border=[0, 0, 0])
+        a = pikepdf.Dictionary(
+            Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Link, Rect=_rect(box, sx, sy, ph), Border=[0, 0, 0]
+        )
         if tgt[0] == "uri":
             a.A = pikepdf.Dictionary(S=pikepdf.Name.URI, URI=pikepdf.String(tgt[1]))
             web += 1
@@ -1774,15 +2023,23 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 a.Dest = pikepdf.Array([pdf.pages[j].obj, pikepdf.Name.Fit])
             else:
                 _, tsy, tph = geo[j]
-                a.Dest = pikepdf.Array([pdf.pages[j].obj, pikepdf.Name.XYZ, None,
-                                        round(tph - max(0, dest_y - 20) * tsy, 2), None])
+                a.Dest = pikepdf.Array(
+                    [pdf.pages[j].obj, pikepdf.Name.XYZ, None, round(tph - max(0, dest_y - 20) * tsy, 2), None]
+                )
             internal += 1
         annots.setdefault(i, []).append(a)
         figs = (pages[i].get("ocr") or {}).get("figure_lines", [])
         over_pic = any(fl.get("box") and _overlap(box, fl["box"]) > 0.5 for fl in figs)
-        placed.append({"page": i + 1, "text": text, "target": tgt[1] if tgt[0] == "uri" else tgt[1] + 1,
-                       **({"meaning": meaning} if meaning and meaning != text else {}),
-                       **({"over_picture": True} if over_pic else {}), **({"kind": kind} if kind else {})})
+        placed.append(
+            {
+                "page": i + 1,
+                "text": text,
+                "target": tgt[1] if tgt[0] == "uri" else tgt[1] + 1,
+                **({"meaning": meaning} if meaning and meaning != text else {}),
+                **({"over_picture": True} if over_pic else {}),
+                **({"kind": kind} if kind else {}),
+            }
+        )
 
     # contents pages: pages carrying many links (the contents, a list of chapters)
     # links the reader didn't report but drew in link blue
@@ -1801,19 +2058,29 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         if not _letters and ix:
             _letters.update(index_letter_pages(pages, ix))
         return _letters
+
     numbered = index | {i for i, p in enumerate(pages) if _numbered_page(p)}
+
     def _entry_like(t: str) -> bool:
         # a contents entry, not a note number, a "see Worksheet 2.1" / "chapter 5" reference or an address
         t = (t or "").strip()
         if t.lower() in ("image", "picture", "graphic", "logo"):
-            return False                    # an image's link (the reader names it "image"), not an entry
-        return not (_NOTE_NUM.match(t) or _LABEL.match(t) or _chapter_number(t.rstrip(".,;:)")) is not None
-                    or re.fullmatch(r"[\d.,;:()\s\u2013-]+", t) or _URL.match(t) or _EMAIL.match(t))
+            return False  # an image's link (the reader names it "image"), not an entry
+        return not (
+            _NOTE_NUM.match(t)
+            or _LABEL.match(t)
+            or _chapter_number(t.rstrip(".,;:)")) is not None
+            or re.fullmatch(r"[\d.,;:()\s\u2013-]+", t)
+            or _URL.match(t)
+            or _EMAIL.match(t)
+        )
+
     # the notes section: from a page headed "Notes" through the run of pages of numbered notes after it
     def _numbered(j) -> bool:
         ts = [(l.get("text") or "").strip() for l in ((pages[j].get("ocr") or {}).get("lines") or [])]
         c = sum(1 for t in ts if re.match(r"^\d{1,3}[.)]?\s+\S", t))
         return c >= 3 and c >= 0.2 * len(ts)
+
     notes_zone: set = set()
     j = 0
     while j < len(pages):
@@ -1822,6 +2089,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 notes_zone.add(j)
                 j += 1
         j += 1
+
     def _split_hits(key: str, exclude: int) -> list[int]:
         """Pages whose chapter opener prints the number and the title on separate lines ("CHAPTER 6" /
         "Tides, the Moon…") for an entry that names both ("Chapter 6: Tides, the Moon…"): the entry read
@@ -1840,56 +2108,88 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             # HARBOUR. We'll look at the long road ..."); a subtitle under a display heading,
             # cut short by the contents entry's wrap, is fine
             return not any(w and s0 <= cut + 1 and end < e0 - 8 for s0, e0, w in spans)
+
         if bare == key:
             # "INTRODUCTION | The Quiet Valley" over "INTRODUCTION" / "The Quiet Valley"
-            found = [j for j, t in enumerate(page_tops) if j != exclude and len(key.split()) >= 3
-                     and key not in page_lines[j] and t.startswith(key) and display(j, key)]
+            found = [
+                j
+                for j, t in enumerate(page_tops)
+                if j != exclude
+                and len(key.split()) >= 3
+                and key not in page_lines[j]
+                and t.startswith(key)
+                and display(j, key)
+            ]
             if not found and len(key.split()) >= 3 and not re.match(r"\d", key):
                 # an opener that prints its number over the title ("1" / "First Steps and Missteps" /
                 # "HOW TO BEGIN ...") for an entry without it (the contents shows the number as a picture)
                 for j, t in enumerate(page_tops):
                     m = re.match(r"\d{1,3} ", t)
-                    if j != exclude and m and t[m.end():].startswith(key) and display(j, key, m.end()):
+                    if j != exclude and m and t[m.end() :].startswith(key) and display(j, key, m.end()):
                         found.append(j)
             return found
         title = re.sub(r"^\d{1,3}\s+", "", bare)
-        tops = [j for j, t in enumerate(page_tops) if j != exclude and (
-            (len(bare.split()) >= 3 and t.startswith(bare) and display(j, bare))
-            or (title != bare and len(title.split()) >= 2 and t.startswith(title) and display(j, title)))]
+        tops = [
+            j
+            for j, t in enumerate(page_tops)
+            if j != exclude
+            and (
+                (len(bare.split()) >= 3 and t.startswith(bare) and display(j, bare))
+                or (title != bare and len(title.split()) >= 2 and t.startswith(title) and display(j, title))
+            )
+        ]
         # "Chapter 9 Further Steps" / "Chapter Three: Harbour" also match a page headed "Chapter 9" /
         # "CHAPTER THREE"
         mnum = re.match(r"chapter (\d{1,3}|[a-z]+)\b", key)
         if mnum and not mnum.group(1).isdigit() and mnum.group(1) not in _NUMBER_WORDS:
             mnum = None
-        numbered = [j for j, lines in enumerate(page_lines) if j != exclude
-                    and f"chapter {mnum.group(1)}" in lines] if mnum and key != mnum.group(0) else []
-        rest = key[len(mnum.group(0)):].strip() if mnum else ""
+        numbered = (
+            [j for j, lines in enumerate(page_lines) if j != exclude and f"chapter {mnum.group(1)}" in lines]
+            if mnum and key != mnum.group(0)
+            else []
+        )
+        rest = key[len(mnum.group(0)) :].strip() if mnum else ""
         if not tops and not numbered and len(rest.split()) >= 2:
             # a display opener OCR broke up ("CHAP" / "TER ELEVEN" above "CHESAPEAKE BEACH"): the number
             # among the first words of the page's top, then the title within two more words
             split_open = re.compile(rf"^(?:[a-z]+ ){{0,3}}{mnum.group(1)}(?: [a-z]+){{0,2}} {re.escape(rest)}\b")
             numbered = [j for j, t in enumerate(page_tops) if j != exclude and split_open.match(t)]
         return tops + numbered
+
     def _names_headings(i, texts) -> bool:
         """A contents page's entries name headings found elsewhere in the book; a list of the author's
         other books (titles found nowhere else) is not a contents page."""
         keys = [_norm_words(t) for t in texts if _entry_like(t)]
         # (a split opener counts only for an entry set as a line of its own, as a contents entry is; a page
         # of running text with references in it, "(Step 6: Rest)", is not a contents page)
-        own_line = lambda k: any(l == k or l.startswith(k) or (len(l.split()) >= 3 and k.startswith(l))
-                                 for l in page_lines[i])
-        found = sum(1 for k in keys if len(k) >= 3 and (_line_hits(k, page_lines, i, fuzzy=True)
-                                                       or (own_line(k) and _split_hits(k, i))))
+        own_line = lambda k: any(
+            l == k or l.startswith(k) or (len(l.split()) >= 3 and k.startswith(l)) for l in page_lines[i]
+        )
+        found = sum(
+            1
+            for k in keys
+            if len(k) >= 3 and (_line_hits(k, page_lines, i, fuzzy=True) or (own_line(k) and _split_hits(k, i)))
+        )
         return found >= 2 and found >= 0.25 * len(keys)
-    hubs = {i for i, p in enumerate(pages) if i not in numbered and
-            max(sum(1 for ln in (p.get("links") or []) if _entry_like(ln.get("text"))),
-                sum(1 for r in extra.get(i, []) if _entry_like(r["text"]))) >= 5
-            and (_names_headings(i, [ln.get("text", "") for ln in (p.get("links") or [])])
-                 or _names_headings(i, [r["text"] for r in extra.get(i, [])]))}
+
+    hubs = {
+        i
+        for i, p in enumerate(pages)
+        if i not in numbered
+        and max(
+            sum(1 for ln in (p.get("links") or []) if _entry_like(ln.get("text"))),
+            sum(1 for r in extra.get(i, []) if _entry_like(r["text"])),
+        )
+        >= 5
+        and (
+            _names_headings(i, [ln.get("text", "") for ln in (p.get("links") or [])])
+            or _names_headings(i, [r["text"] for r in extra.get(i, [])])
+        )
+    }
     where = print_page_screens([p.get("print_label") for p in pages]) if index else {}
     index_unlinked = 0
     web_incomplete = 0
-    pending: list[list] = []            # [page, box, text, target or None] in reading order
+    pending: list[list] = []  # [page, box, text, target or None] in reading order
     for i, p in enumerate(pages):
         ocr = p.get("ocr") or {}
         lines = ocr.get("lines", [])
@@ -1898,8 +2198,13 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             if not snapped and _BACK_LINK.match(ln.get("text", "")) and lines:
                 # a bare "[>]" (no words to match): the marker opening the line at the reported height
                 y0 = ln["box"][1] + ln["box"][3] / 2
-                near = [l for l in lines if l.get("box") and abs(l["box"][1] + l["box"][3] / 2 - y0) < max(ln["box"][3], 30)
-                        and re.match(r"\s*[\[(]?\s*[>»]", l.get("text") or "")]
+                near = [
+                    l
+                    for l in lines
+                    if l.get("box")
+                    and abs(l["box"][1] + l["box"][3] / 2 - y0) < max(ln["box"][3], 30)
+                    and re.match(r"\s*[\[(]?\s*[>»]", l.get("text") or "")
+                ]
                 if near:
                     l0 = min(near, key=lambda l: abs(l["box"][1] + l["box"][3] / 2 - y0))
                     w0 = (l0.get("words") or [{"box": l0["box"]}])[0]
@@ -1908,8 +2213,13 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 # an index's A-Z bar, which OCR reads as one run of capitals ("ABCDEFGHIIKL..."): each
                 # letter's place along the bar, the letters evenly spaced
                 y0 = ln["box"][1] + ln["box"][3] / 2
-                bar = [l for l in lines if l.get("box") and abs(l["box"][1] + l["box"][3] / 2 - y0) < max(ln["box"][3], 30)
-                       and re.fullmatch(r"[A-Z\s|]{15,}", (l.get("text") or "").strip())]
+                bar = [
+                    l
+                    for l in lines
+                    if l.get("box")
+                    and abs(l["box"][1] + l["box"][3] / 2 - y0) < max(ln["box"][3], 30)
+                    and re.fullmatch(r"[A-Z\s|]{15,}", (l.get("text") or "").strip())
+                ]
                 if bar:
                     bx, by, bw, bh = bar[0]["box"]
                     k = ord(ln["text"].strip()) - ord("A")
@@ -1918,8 +2228,13 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 # a link the reader reported with no text (a contents entry known only by its address,
                 # "...chapter9.xhtml"): the first line that starts inside its frame, read from the page
                 x, y, w, h = ln["box"]
-                inside = [l for l in lines if l.get("box") and y - 0.3 * l["box"][3] <= l["box"][1] <= y + h - 0.5 * l["box"][3]
-                          and x - 2 * l["box"][3] <= l["box"][0] <= x + w]
+                inside = [
+                    l
+                    for l in lines
+                    if l.get("box")
+                    and y - 0.3 * l["box"][3] <= l["box"][1] <= y + h - 0.5 * l["box"][3]
+                    and x - 2 * l["box"][3] <= l["box"][0] <= x + w
+                ]
                 if inside:
                     l0 = min(inside, key=lambda l: (round(l["box"][1] / max(1.0, 0.5 * l["box"][3])), l["box"][0]))
                     snapped = (list(l0["box"]), l0.get("text") or "")
@@ -1930,17 +2245,17 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             box, ocr_text = snapped
             text = ln.get("text", "")
             if text.strip().lower() in ("image", "picture", "graphic", "logo"):
-                continue                                   # a picture's link: no words to sit on, no title to find
+                continue  # a picture's link: no words to sit on, no title to find
             if re.fullmatch(r"[A-Z]", text.strip()) and index and (i in index or i + 1 in index):
                 # a letter of the index's A-Z bar: the index page where that letter's section begins (its
                 # heading, the letter on a line of its own); a letter with no section is left unlinked
                 sec = letter_pages(index).get(text.strip())
                 if sec == i:
-                    continue                    # (that letter's section starts on this page: nowhere to go)
+                    continue  # (that letter's section starts on this page: nowhere to go)
                 pending.append([i, box, text, ("page", sec) if sec is not None else None, text])
                 continue
             if i in numbered and re.fullmatch(r"[\d\u2013\u2014,\s-]+", text.strip()):
-                continue                                   # index page numbers: linked below from the page itself
+                continue  # index page numbers: linked below from the page itself
             if _BACK_LINK.match(text):
                 # a note's way back to the text, keyed by a phrase of it, not a number: placed below
                 li = min(range(len(lines)), key=lambda k: abs(lines[k]["box"][1] - box[1])) if lines else 0
@@ -1949,12 +2264,20 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             if _NOTE_NUM.match(text.strip().rstrip(".")):
                 # a note's number ("14", or "14." as a footnote prints it): paired with its reference below
                 li = min(range(len(lines)), key=lambda k: abs(lines[k]["box"][1] - box[1])) if lines else 0
-                notes.append({"page": i, "line": li, "n": int(text.strip().rstrip(".")), "box": box,
-                              "dot": text.strip().endswith("."), "text": text})
+                notes.append(
+                    {
+                        "page": i,
+                        "line": li,
+                        "n": int(text.strip().rstrip(".")),
+                        "box": box,
+                        "dot": text.strip().endswith("."),
+                        "text": text,
+                    }
+                )
                 continue
             text = _address_text(text, box, lines)
             if _URL.match(text) and ocr_text.lower().startswith(text.lower()) and len(ocr_text) > len(text):
-                text = text + ocr_text[len(text):]          # the reader cut the address short
+                text = text + ocr_text[len(text) :]  # the reader cut the address short
             cont = None
             if _URL.match(text) and text.endswith("-"):
                 # an address broken across two lines ("www.10ofthose.-" / "com"): join the next line's
@@ -1966,16 +2289,25 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                     cont = (list(w0["box"]), w0["text"])
             shown = ln.get("text", "")
             tgt = link_target(text, ln.get("url", ""), i, page_lines, hubs)
-            if (tgt and tgt[0] == "page" and tgt[1] not in hubs and i not in hubs and
-                    box[1] < 0.25 * float(ocr.get("height") or 1e9) and _norm_words(text) in page_lines[i]
-                    and not page_lines[i] & {"contents", "table of contents"}):
-                tgt = None          # a chapter heading's own link goes back to the contents; none found: no guess
+            if (
+                tgt
+                and tgt[0] == "page"
+                and tgt[1] not in hubs
+                and i not in hubs
+                and box[1] < 0.25 * float(ocr.get("height") or 1e9)
+                and _norm_words(text) in page_lines[i]
+                and not page_lines[i] & {"contents", "table of contents"}
+            ):
+                tgt = None  # a chapter heading's own link goes back to the contents; none found: no guess
             pending.append([i, box, text, tgt, shown])
             if cont:
                 pending.append([i, cont[0], text, tgt, cont[1]])
         # blue runs the reader didn't report, in their place among the page's links (reading order)
-        taken = [e[1] for e in pending if e[0] == i] + [n["box"] for n in notes if n["page"] == i] + \
-            [b[1] for b in backs if b[0] == i]
+        taken = (
+            [e[1] for e in pending if e[0] == i]
+            + [n["box"] for n in notes if n["page"] == i]
+            + [b[1] for b in backs if b[0] == i]
+        )
         if i in index and p.get("print_edition", True) and not section_index(p):
             # an index: every page number links to the screen where that printed page begins (only with
             # print-edition page numbers: an index cites printed pages, which a book without them can't place)
@@ -1988,14 +2320,20 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         for run in extra.get(i, []):
             if run.get("incomplete"):
                 web_incomplete += 1
-                continue                                   # half an address: plain text, not a wrong link
+                continue  # half an address: plain text, not a wrong link
             if i in numbered and re.fullmatch(r"[\d\u2013\u2014,\s.-]+", run["text"].strip()):
                 continue
             if any(_overlap(run["box"], b) > 0.3 for b in taken):
                 continue
             n = _chapter_number(run["text"])
-            text = f"chapter {n}" if n is not None else _address_text(run["text"], run["box"], (p.get("ocr") or {}).get("lines", []))
-            pending.append([i, run["box"], text, link_target(text, "", i, page_lines, hubs), run.get("shown", run["text"])])
+            text = (
+                f"chapter {n}"
+                if n is not None
+                else _address_text(run["text"], run["box"], (p.get("ocr") or {}).get("lines", []))
+            )
+            pending.append(
+                [i, run["box"], text, link_target(text, "", i, page_lines, hubs), run.get("shown", run["text"])]
+            )
             taken.append(run["box"])
         # On a contents page every entry is a link, whether or not the reader reported it or drew it blue:
         # a line that matches a heading elsewhere, or names a usual front- or back-matter part.
@@ -2005,27 +2343,39 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                 # a link that is only a word of an entry line ("Stampede" of "Chapter Seventeen: The
                 # Stampede Trail", the rest not drawn or reported as a link) stands for the whole entry
                 lx, ly, lw, lh = line["box"]
-                frags = [e for e in pending if e[0] == i and _overlap(line["box"], e[1]) > 0.6
-                         and e[1][2] < 0.6 * lw and e[1][0] > lx + lh]
-                if frags and re.match(r"\s*(chapter|part|book|section|\d{1,3}[.:\s])", line.get("text") or "", re.I) \
-                        and not any(e[1][0] <= lx + lh and _overlap(line["box"], e[1]) > 0.3
-                                    for e in pending if e[0] == i):
+                frags = [
+                    e
+                    for e in pending
+                    if e[0] == i and _overlap(line["box"], e[1]) > 0.6 and e[1][2] < 0.6 * lw and e[1][0] > lx + lh
+                ]
+                if (
+                    frags
+                    and re.match(r"\s*(chapter|part|book|section|\d{1,3}[.:\s])", line.get("text") or "", re.I)
+                    and not any(e[1][0] <= lx + lh and _overlap(line["box"], e[1]) > 0.3 for e in pending if e[0] == i)
+                ):
                     for e in frags:
                         pending.remove(e)
                         taken[:] = [b for b in taken if b is not e[1]]
                 lt = (line.get("text") or "").strip()
-                if len(key) < 3 or key in ("contents", "table of contents") or \
-                        any(_overlap(line["box"], b) > 0.3 for b in taken):
+                if (
+                    len(key) < 3
+                    or key in ("contents", "table of contents")
+                    or any(_overlap(line["box"], b) > 0.3 for b in taken)
+                ):
                     continue
                 if (lt.endswith("-") and not _URL.match(lt)) or lt[:1].islower():
-                    continue        # a line of running prose (an epigraph printed on the contents page)
-                hits_l = [j for j in _line_hits(key, page_lines, i, fuzzy=True)
-                          if len(page_lines[j] & page_lines[i]) < 3]   # the same ad or notice printed twice
-                if any(j not in hubs for j in hits_l) or _MATTER.match(key) or \
-                        any(j not in hubs for j in _split_hits(key, i)):
+                    continue  # a line of running prose (an epigraph printed on the contents page)
+                hits_l = [
+                    j for j in _line_hits(key, page_lines, i, fuzzy=True) if len(page_lines[j] & page_lines[i]) < 3
+                ]  # the same ad or notice printed twice
+                if (
+                    any(j not in hubs for j in hits_l)
+                    or _MATTER.match(key)
+                    or any(j not in hubs for j in _split_hits(key, i))
+                ):
                     pending.append([i, list(line["box"]), line["text"], None, line["text"]])
                     taken.append(line["box"])
-        pending[-len(pending):] = sorted(pending, key=lambda e: (e[0], e[1][1], e[1][0]))
+        pending[-len(pending) :] = sorted(pending, key=lambda e: (e[0], e[1][1], e[1][0]))
     # Contents entries come in reading order: each one points to the first matching page after the
     # previous entry's target (a repeated title like "Interlude" gets the right one), never to a contents
     # page. An entry with no matching heading ("Cover", "Copyright") points between its neighbours:
@@ -2033,14 +2383,17 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     # page; else the one page in that range whose text has the entry.
     for e in pending:
         if e[0] in hubs and e[3] is None and (_URL.match((e[2] or "").strip()) or _EMAIL.match((e[2] or "").strip())):
-            e[3] = link_target(e[2], "", e[0], page_lines, hubs)      # an address on a contents page is a web link
+            e[3] = link_target(e[2], "", e[0], page_lines, hubs)  # an address on a contents page is a web link
     # every contents entry, however it was found (a reader link, a blue run the reader didn't report):
     # the chapter's own opener before a later page that prints the entry's words on one line
     for k in range(len(pending)):
         pending[k][3] = _earlier_opener(pending[k][2] or "", pending[k][3], pending[k][0], hubs, heads_top)
-        if pending[k][0] in hubs and _norm_words(pending[k][2] or "") in ("contents", "table of contents") \
-                and _norm_words(pending[k][2] or "") in heads_top[pending[k][0]]:
-            pending[k][3] = ("page", pending[k][0])     # the contents' own entry: this page
+        if (
+            pending[k][0] in hubs
+            and _norm_words(pending[k][2] or "") in ("contents", "table of contents")
+            and _norm_words(pending[k][2] or "") in heads_top[pending[k][0]]
+        ):
+            pending[k][3] = ("page", pending[k][0])  # the contents' own entry: this page
     on_hub = [k for k, e in enumerate(pending) if e[0] in hubs and (e[3] is None or e[3][0] == "page")]
     # Contents pages next to each other are one contents. A menu further on that the contents links to
     # (a P.S. section's own list) is a contents of its own, with its own reading order; any other page of
@@ -2054,21 +2407,26 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     heads = {}
     for h in hubs:
         _o = pages[h].get("ocr") or {}
-        top2 = sorted((_o.get("lines") or []) + (_o.get("figure_lines") or []), key=lambda l: (l.get("box") or [0, 0])[1])[:2]
+        top2 = sorted(
+            (_o.get("lines") or []) + (_o.get("figure_lines") or []), key=lambda l: (l.get("box") or [0, 0])[1]
+        )[:2]
         heads[h] = {_norm_words(l.get("text", "")) for l in top2}
     prev_t = None
     outer_t = None
     entry_hits = {}
-    entry_top = {}      # whether an entry's hits are pages that open with it (not mentions further down)
+    entry_top = {}  # whether an entry's hits are pages that open with it (not mentions further down)
     for k in on_hub:
         key = _norm_words(pending[k][2])
         hits = []
         if len(key) >= 3:
             exact = _line_hits(key, page_lines, pending[k][0], fuzzy=False)
-            close = [j for j, lines in enumerate(page_lines) if j != pending[k][0] and len(key) >= 8 and
-                     any(_close(key, ln) for ln in lines)]
+            close = [
+                j
+                for j, lines in enumerate(page_lines)
+                if j != pending[k][0] and len(key) >= 8 and any(_close(key, ln) for ln in lines)
+            ]
             hits = sorted({j for j in exact + close + _split_hits(key, pending[k][0]) if j not in hubs})
-            main = run_of[pending[k][0]] == main_run     # (the book's contents, not a page of note marks)
+            main = run_of[pending[k][0]] == main_run  # (the book's contents, not a page of note marks)
             if (main or len(key.split()) >= 3) and not _NOTESISH.search(key):
                 # the notes repeat the chapter titles as their own headings ("Chapter 3: The Untruth of
                 # ..."; "Epigraph"): a contents entry opens the chapter, never its notes
@@ -2096,45 +2454,58 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             if run_of[pending[k][0]] in menus:
                 if run_of[pending[on_hub[pos - 1]][0]] not in menus:
                     outer_t = prev_t
-                prev_t = None       # a menu the contents links to starts its own order
+                prev_t = None  # a menu the contents links to starts its own order
             elif run_of[pending[on_hub[pos - 1]][0]] in menus:
-                prev_t = outer_t    # after the menu, the order it interrupted goes on
+                prev_t = outer_t  # after the menu, the order it interrupted goes on
         hits = entry_hits[k]
         # the same page as the previous entry is allowed (a chapter number and its title both link there)
         later = [j for j in hits if prev_t is None or j >= prev_t]
         if later:
             # an entry whose match jumps past where the next entry can go is the odd one out (the second
             # line of a long title matching some later heading): leave it unlinked, keep the order
-            nxt = next((entry_hits[q] for q in on_hub[pos + 1:] if entry_hits[q]
-                        and pending[q][0] == pending[k][0]), [])   # the next entry on the same contents page
-            nq = next((q for q in on_hub[pos + 1:] if entry_hits[q] and pending[q][0] == pending[k][0]), None)
+            nxt = next(
+                (entry_hits[q] for q in on_hub[pos + 1 :] if entry_hits[q] and pending[q][0] == pending[k][0]), []
+            )  # the next entry on the same contents page
+            nq = next((q for q in on_hub[pos + 1 :] if entry_hits[q] and pending[q][0] == pending[k][0]), None)
             if nq is not None and entry_top.get(k) and not entry_top.get(nq):
-                nxt = []        # a mention further down a page doesn't outweigh a page that opens with the entry
+                nxt = []  # a mention further down a page doesn't outweigh a page that opens with the entry
             if any((prev_t is None or h >= prev_t) and h < later[0] for h in nxt):
                 later = []
         pending[k][3] = ("page", later[0]) if later else None
         if pending[k][3]:
             prev_t = later[0]
             r = run_of.get(later[0])
-            if r is not None and run_of[pending[k][0]] == main_run and r != main_run and \
-                    sum(1 for h in hubs if run_of[h] == r) <= 2:
-                menus.add(r)        # a short menu (not pages of notes) the main contents opens
+            if (
+                r is not None
+                and run_of[pending[k][0]] == main_run
+                and r != main_run
+                and sum(1 for h in hubs if run_of[h] == r) <= 2
+            ):
+                menus.add(r)  # a short menu (not pages of notes) the main contents opens
     for pos, k in enumerate(on_hub):
         if pending[k][3]:
             continue
         own = run_of[pending[k][0]] in menus
         same = lambda q: not own or run_of[pending[on_hub[q]][0]] == run_of[pending[k][0]]
-        prev_t = next((pending[on_hub[q]][3][1] for q in range(pos - 1, -1, -1) if pending[on_hub[q]][3] and same(q)), None)
-        next_t = next((pending[on_hub[q]][3][1] for q in range(pos + 1, len(on_hub)) if pending[on_hub[q]][3] and same(q)), None)
+        prev_t = next(
+            (pending[on_hub[q]][3][1] for q in range(pos - 1, -1, -1) if pending[on_hub[q]][3] and same(q)), None
+        )
+        next_t = next(
+            (pending[on_hub[q]][3][1] for q in range(pos + 1, len(on_hub)) if pending[on_hub[q]][3] and same(q)), None
+        )
         key = _norm_words(pending[k][2])
         if prev_t is None and key == "cover":
             pending[k][3] = ("page", 0)
             continue
         lo = 0 if prev_t is None else prev_t + 1
         hi = (next_t - 1) if next_t is not None else len(pages) - 1
-        rng = [j for j in range(lo, hi + 1) if j != pending[k][0] and
-               (j not in hubs or _norm_words(pending[k][2]).startswith("copyright"))
-               and (j != 0 or key in ("cover", "front cover", "title page"))]   # the cover's "Author of" is not "About the Author" 
+        rng = [
+            j
+            for j in range(lo, hi + 1)
+            if j != pending[k][0]
+            and (j not in hubs or _norm_words(pending[k][2]).startswith("copyright"))
+            and (j != 0 or key in ("cover", "front cover", "title page"))
+        ]  # the cover's "Author of" is not "About the Author"
         if len(rng) == 1 and _MATTER.match(key):
             # a front- or back-matter entry ("Cover", "Copyright") alone between its neighbours; any other
             # entry without a matching heading (a checklist printed as a picture) stays unlinked, not guessed
@@ -2180,11 +2551,16 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
                     pending[k][3] = ("page", fixed[0])
                     continue
             if kk.split()[0] in _NUMBER_WORDS:
-                continue                          # "two Bouncing Checks": a numbered entry spelled out
+                continue  # "two Bouncing Checks": a numbered entry spelled out
             # (and it starts its own line: a word picked out mid-line is not the rest of a title)
-            line_x = min((l["box"][0] for l in (pages[pending[k][0]].get("ocr") or {}).get("lines", [])
-                          if l.get("box") and min(l["box"][1] + l["box"][3], ky + kh) - max(l["box"][1], ky) > 0.5 * kh),
-                         default=kx)
+            line_x = min(
+                (
+                    l["box"][0]
+                    for l in (pages[pending[k][0]].get("ocr") or {}).get("lines", [])
+                    if l.get("box") and min(l["box"][1] + l["box"][3], ky + kh) - max(l["box"][1], ky) > 0.5 * kh
+                ),
+                default=kx,
+            )
             if kx > line_x + kh:
                 continue
             wrapped = qx + qw >= 0.85 * right and kx > qx + 0.5 * qh and _marker.match(tq) and not _marker.match(tk)
@@ -2193,8 +2569,13 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
     # A reference to a chapter in the text ("see Chapter 7") opens where the contents page says that
     # chapter starts; matching "Chapter 7" on later pages can land on a notes page that lists it.
     # (for pairing notes) where each chapter ends: the next chapter, or the next back-matter part the contents lists
-    part_starts = sorted({pending[k][3][1] for k in on_hub if pending[k][3] and pending[k][3][0] == "page"
-                          and _NOTES_OTHER.match(pending[k][2] or "")})
+    part_starts = sorted(
+        {
+            pending[k][3][1]
+            for k in on_hub
+            if pending[k][3] and pending[k][3][0] == "page" and _NOTES_OTHER.match(pending[k][2] or "")
+        }
+    )
     # a contents entry "Chapter 7" with no heading to match: the chapter opens on a page whose first line is
     # its number alone ("7", "SEVEN", "Chapter Seven"). Only when such openers run in
     # order through the book (at least three), each the first after the one before.
@@ -2210,7 +2591,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         if n and n not in openers and (not openers or (n > max(openers) and j > openers[max(openers)])):
             openers[n] = j
     if len(openers) >= 3:
-        for e in pending:              # (the contents page's entries, and "see chapter 7" in the text)
+        for e in pending:  # (the contents page's entries, and "see chapter 7" in the text)
             if e[3]:
                 continue
             m = re.match(r"\s*chapters?\s+(\d{1,3})\b", e[2] or "", re.I)
@@ -2235,9 +2616,9 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             if chap_start[n] != e[0]:
                 e[3] = ("page", chap_start[n])
             elif hubs and e[0] not in hubs:
-                e[3] = ("page", min(hubs))   # a chapter's own heading links back to the contents
+                e[3] = ("page", min(hubs))  # a chapter's own heading links back to the contents
         elif re.fullmatch(r"\s*chapters?[\s.,;:]*", e[2] or "", re.I):
-            e[3] = None             # "this chapter": no number, nothing to resolve
+            e[3] = None  # "this chapter": no number, nothing to resolve
     for e in pending:
         if e[0] in index and section_index(pages[e[0]]) and e[3] and e[3][0] == "page" and e[3][1] in index:
             # an ebook index that cites sections ("5.1, 7.1"): a sub-entry ("sleep and") matched on another
@@ -2256,16 +2637,31 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             continue
         t, key = tgt[1], _norm_words(pending[k][2])
         _o = pages[t].get("ocr") or {}
-        top = sorted((_o.get("lines") or []) + (_o.get("figure_lines") or []), key=lambda l: (l.get("box") or [0, 0])[1])[:4]
-        line = next((l for l in top if _norm_words(l.get("text", "")) == key or _close(key, _norm_words(l.get("text", "")))), None)
+        top = sorted(
+            (_o.get("lines") or []) + (_o.get("figure_lines") or []), key=lambda l: (l.get("box") or [0, 0])[1]
+        )[:4]
+        line = next(
+            (l for l in top if _norm_words(l.get("text", "")) == key or _close(key, _norm_words(l.get("text", "")))),
+            None,
+        )
         if line is None:
             # an opener that sets the number and the title on lines of their own, or breaks the title
             # ("2" / "Maps That Change the Map" / "EVERY ROAD IS LONGER" for the entry "Maps That
             # Change the Map: Every Road Is Longer"): the first line that begins the entry's title
             title = re.sub(r"^(?:(?:chapter|part)\s+\w+|\d{1,3})\s+", "", key)
             head = " ".join(title.split()[:4])
-            line = next((l for l in top if len(_norm_words(l.get("text", "")).split()) >= 2 and (
-                title.startswith(_norm_words(l.get("text", ""))) or _norm_words(l.get("text", "")).startswith(head))), None)
+            line = next(
+                (
+                    l
+                    for l in top
+                    if len(_norm_words(l.get("text", "")).split()) >= 2
+                    and (
+                        title.startswith(_norm_words(l.get("text", "")))
+                        or _norm_words(l.get("text", "")).startswith(head)
+                    )
+                ),
+                None,
+            )
         if not line or any(e[0] == t and _overlap(e[1], line["box"]) > 0.3 for e in pending):
             continue
         # (to the contents page that lists it: with a contents over two pages, "Notes" is on the second)
@@ -2279,14 +2675,18 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         add(i, box, shown, tgt[:2], dest_y=tgt[2] if len(tgt) > 2 else None, meaning=text)
 
     notes.sort(key=lambda n: (n["page"], n["line"]))
-    refs = (_ax_ref_candidates(pages) if any(p.get("page_text") for p in pages) else _ref_candidates(pages)) if notes else []
+    refs = (
+        (_ax_ref_candidates(pages) if any(p.get("page_text") for p in pages) else _ref_candidates(pages))
+        if notes
+        else []
+    )
     pairs = pair_notes_by_chapter(notes, refs, pages, chap_start, part_starts)
     dotted = [k for k, n in enumerate(notes) if n.get("dot")]
     if dotted and sum(1 for k in dotted if k in pairs) < 0.25 * len(dotted):
         # notes numbered "14." whose references were mostly not found: the few pairs are as likely to be
         # another chapter's same number as the right one (note 2 on reference 21). None linked.
         pairs = {k: v for k, v in pairs.items() if not notes[k].get("dot")}
-        for k in dotted:                  # (each kept as the plain link it was before: its text's page, if any)
+        for k in dotted:  # (each kept as the plain link it was before: its text's page, if any)
             tgt = link_target(notes[k]["text"], "", notes[k]["page"], page_lines, hubs)
             if tgt:
                 add(notes[k]["page"], notes[k]["box"], notes[k]["text"], tgt[:2])
@@ -2299,9 +2699,23 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
             continue
         r = refs[pairs[k]]
         if r["page"] == note["page"]:
-            continue                # a footnote under its own reference: nothing to jump to
-        add(r["page"], r["box"], r.get("word") or str(r["n"]), ("page", note["page"]), dest_y=note["box"][1], kind="note")
-        add(note["page"], note["box"], note.get("text") or str(note["n"]), ("page", r["page"]), dest_y=r["box"][1], kind="note")
+            continue  # a footnote under its own reference: nothing to jump to
+        add(
+            r["page"],
+            r["box"],
+            r.get("word") or str(r["n"]),
+            ("page", note["page"]),
+            dest_y=note["box"][1],
+            kind="note",
+        )
+        add(
+            note["page"],
+            note["box"],
+            note.get("text") or str(note["n"]),
+            ("page", r["page"]),
+            dest_y=r["box"][1],
+            kind="note",
+        )
     phrase_notes = {"found": len(backs), "linked": 0}
     if backs:
         keys = []
@@ -2329,7 +2743,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         keys = []
         for _, _, text, _ in cand:
             k = _norm_words(re.sub(r"[:;,.\s]+$", "", text))
-            keys.append(k if len(k.split()) >= 2 else None)     # (one word is too common to place)
+            keys.append(k if len(k.split()) >= 2 else None)  # (one word is too common to place)
         first = min(d[0] for d in cand)
         hits = phrase_note_targets(keys, pages, range(0, first))
         for d, hit in zip(cand, hits):
@@ -2344,11 +2758,17 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         pdf.pages[i].obj.Annots = pikepdf.Array([pdf.make_indirect(a) for a in lst])
     # placed is in page order for verification
     placed.sort(key=lambda e: e["page"])
-    return {"web": web, "internal": internal, "unresolved": unresolved, "unplaced": unplaced, "placed": placed,
-            "notes": {"found": len(notes), "linked": len(pairs), "unmatched": unmatched[:50]},
-            "phrase_notes": phrase_notes,
-            "index": {"pages": len(index), "unlinked_numbers": index_unlinked},
-            "web_incomplete": web_incomplete}
+    return {
+        "web": web,
+        "internal": internal,
+        "unresolved": unresolved,
+        "unplaced": unplaced,
+        "placed": placed,
+        "notes": {"found": len(notes), "linked": len(pairs), "unmatched": unmatched[:50]},
+        "phrase_notes": phrase_notes,
+        "index": {"pages": len(index), "unlinked_numbers": index_unlinked},
+        "web_incomplete": web_incomplete,
+    }
 
 
 def verify_links(pdf_path, expected: dict) -> list[str]:
@@ -2356,6 +2776,7 @@ def verify_links(pdf_path, expected: dict) -> list[str]:
     layer under the link box matches the link text) and points at an existing page or a URL."""
     import difflib
     import subprocess
+
     problems: list[str] = []
     placed = expected.get("placed") or []
     by_page: dict[int, list] = {}
@@ -2381,14 +2802,31 @@ def verify_links(pdf_path, expected: dict) -> list[str]:
                 # a few points of margin: the invisible text layer draws a word a little taller than the
                 # scanned word the link box was fitted to, and pdftotext only returns words fully inside
                 m = 6
-                res = subprocess.run(["pdftotext", "-f", str(n), "-l", str(n), "-x", str(int(r[0]) - 2),
-                                      "-y", str(int(ph - r[3]) - m), "-W", str(int(r[2] - r[0]) + 5),
-                                      "-H", str(int(r[3] - r[1]) + 1 + 2 * m), str(pdf_path), "-"],
-                                     capture_output=True, text=True)
+                res = subprocess.run(
+                    [
+                        "pdftotext",
+                        "-f",
+                        str(n),
+                        "-l",
+                        str(n),
+                        "-x",
+                        str(int(r[0]) - 2),
+                        "-y",
+                        str(int(ph - r[3]) - m),
+                        "-W",
+                        str(int(r[2] - r[0]) + 5),
+                        "-H",
+                        str(int(r[3] - r[1]) + 1 + 2 * m),
+                        str(pdf_path),
+                        "-",
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
                 under = _norm_words(res.stdout)
                 want_t = _norm_words(e["text"])
                 if e.get("over_picture") and not under:
-                    pass                    # a link over a picture's own words (kept out of the text layer)
+                    pass  # a link over a picture's own words (kept out of the text layer)
                 elif difflib.SequenceMatcher(None, want_t, under).ratio() < 0.6 and want_t not in under:
                     problems.append(f"page {n}: link '{e['text'][:40]}' sits on '{res.stdout.strip()[:40]}'")
                 if "/Dest" in a:
@@ -2432,7 +2870,7 @@ def _finish(pdf, title, author, subject, keywords, page_labels, outline, extra_i
             start_index, style, start_number = entry[:3]
             d = pikepdf.Dictionary()
             if len(entry) > 3 and entry[3]:
-                d.P = pikepdf.String(entry[3])          # a literal label, e.g. "57–58" (print pages on this screen)
+                d.P = pikepdf.String(entry[3])  # a literal label, e.g. "57–58" (print pages on this screen)
             elif style:
                 d.S = pikepdf.Name(f"/{style}")
             if not (len(entry) > 3 and entry[3]):
@@ -2450,6 +2888,7 @@ def page_labels_from_print_labels(labels: list[str | None]) -> list[tuple]:
     the source text's markers (textexport.print_label_starts): the print pages beginning on the screen
     ("57", "57–58"), or the page it continues; a screen before any print page keeps its position."""
     from .textexport import print_label_starts
+
     out, last = [], None
     for i, starts in enumerate(print_label_starts(labels)):
         if starts:

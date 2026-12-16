@@ -16,12 +16,19 @@ class ReviewQueueLineWithoutConfidence(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             Image.new("L", (400, 300), 255).save(d / "p.png")
-            ocr = {"width": 400, "height": 300,
-                   "lines": [{"text": "Zorbit quill", "box": [10, 10, 100, 20], "from_reader_text": True}]}
+            ocr = {
+                "width": 400,
+                "height": 300,
+                "lines": [{"text": "Zorbit quill", "box": [10, 10, 100, 20], "from_reader_text": True}],
+            }
             book = SimpleNamespace(review_dir=d / "review", m={"resources": {}})
-            pl = SimpleNamespace(book=book, pages_index=lambda: {"pages": [{"index": 1, "image": "p.png"}]},
-                                 ocr_for=lambda e: ocr, absp=lambda r: d / r,
-                                 cfg=SimpleNamespace(limits=SimpleNamespace(ai_token_budget_per_book=10 ** 6)))
+            pl = SimpleNamespace(
+                book=book,
+                pages_index=lambda: {"pages": [{"index": 1, "image": "p.png"}]},
+                ocr_for=lambda e: ocr,
+                absp=lambda r: d / r,
+                cfg=SimpleNamespace(limits=SimpleNamespace(ai_token_budget_per_book=10**6)),
+            )
             ana = {"pages": [{"page": 1, "flags": [{"kind": "possible_misread", "lines": [0]}]}]}
             out = review.build_review_queue(pl, ana)
         self.assertEqual(out["items"], 1)

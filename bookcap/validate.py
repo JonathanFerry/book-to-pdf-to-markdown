@@ -31,13 +31,32 @@ from .review import build_review_queue
 from .util import read_json, read_jsonl
 
 BLOCKING = {
-    "printed_page_gap", "printed_page_repeat", "printed_page_backwards", "duplicate_page", "extra_pages",
-    "near_duplicate_neighbours", "order_unverified", "ink_without_text", "near_empty_ocr", "image_unreadable",
-    "blurred_photo", "dark_photo", "journal_truncated", "possible_duplicate_photo",
+    "printed_page_gap",
+    "printed_page_repeat",
+    "printed_page_backwards",
+    "duplicate_page",
+    "extra_pages",
+    "near_duplicate_neighbours",
+    "order_unverified",
+    "ink_without_text",
+    "near_empty_ocr",
+    "image_unreadable",
+    "blurred_photo",
+    "dark_photo",
+    "journal_truncated",
+    "possible_duplicate_photo",
 }
-ROUTE_INFO_ONLY = {"pdf": {"printed_page_gap", "printed_page_repeat", "printed_page_backwards", "extra_pages",
-                           "duplicate_page", "near_duplicate_neighbours"}}
-LOW_CONF_PAGE_SHARE = 0.02   # more than 2 % unreadable pages blocks
+ROUTE_INFO_ONLY = {
+    "pdf": {
+        "printed_page_gap",
+        "printed_page_repeat",
+        "printed_page_backwards",
+        "extra_pages",
+        "duplicate_page",
+        "near_duplicate_neighbours",
+    }
+}
+LOW_CONF_PAGE_SHARE = 0.02  # more than 2 % unreadable pages blocks
 
 
 def capture_completeness(pl) -> dict:
@@ -52,11 +71,16 @@ def capture_completeness(pl) -> dict:
     proven = {"start", "backstep", "backstep-recovered", "backstep-resume", "location"}
     unproven = [r["seq"] for r in recs if r["verified"] not in proven]
     if unproven:
-        problems.append(f"{len(unproven)} screen(s) committed without adjacency proof (verify_mode={cap.get('verify_mode')})")
+        problems.append(
+            f"{len(unproven)} screen(s) committed without adjacency proof (verify_mode={cap.get('verify_mode')})"
+        )
     else:
         by_loc = sum(1 for r in recs if r["verified"] == "location")
-        how = ("back-step navigation" if not by_loc else
-               f"the reader's page number advancing by one ({by_loc}) and back-step navigation ({len(recs) - 1 - by_loc})")
+        how = (
+            "back-step navigation"
+            if not by_loc
+            else f"the reader's page number advancing by one ({by_loc}) and back-step navigation ({len(recs) - 1 - by_loc})"
+        )
         evidence.append(f"all {len(recs)} adjacencies proven by {how}")
         blanks = [r["seq"] for r in recs if "blank_page" in (r.get("flags") or [])]
         if blanks:
@@ -70,9 +94,14 @@ def capture_completeness(pl) -> dict:
     if recovered:
         evidence.append(f"{len(recovered)} multi-screen turn(s) detected and the skipped screens recovered")
     status = "verified" if not problems else ("heuristic" if recs else "failed")
-    return {"status": status, "evidence": evidence, "problems": problems, "screens": len(recs),
-            "scope": "every screen the reader app navigates through, in its own order; content the reader does not "
-                     "display (e.g. a sample's missing chapters) cannot be detected"}
+    return {
+        "status": status,
+        "evidence": evidence,
+        "problems": problems,
+        "screens": len(recs),
+        "scope": "every screen the reader app navigates through, in its own order; content the reader does not "
+        "display (e.g. a sample's missing chapters) cannot be detected",
+    }
 
 
 def photo_completeness(pl, ana: dict) -> dict:
@@ -84,9 +113,15 @@ def photo_completeness(pl, ana: dict) -> dict:
     opts = pl.book.m["options"]
     idx = pl.pages_index()
     evidence, problems = [], []
-    nums = [p["printed_num"] for p in ana["pages"] if p.get("printed_kind") == "arabic" and p.get("printed_num") is not None]
+    nums = [
+        p["printed_num"] for p in ana["pages"] if p.get("printed_kind") == "arabic" and p.get("printed_num") is not None
+    ]
     if not nums:
-        return {"status": "heuristic", "evidence": [], "problems": ["no printed page numbers were read; order and completeness rest on capture order"]}
+        return {
+            "status": "heuristic",
+            "evidence": [],
+            "problems": ["no printed page numbers were read; order and completeness rest on capture order"],
+        }
     if seq.get("repeats") or seq.get("backwards"):
         problems.append("printed page numbers repeat or go backwards")
     evidence.append(f"printed numbers read on {len(nums)} page(s), {min(nums)}–{max(nums)}")
@@ -97,13 +132,22 @@ def photo_completeness(pl, ana: dict) -> dict:
     status = "heuristic"
     if exp:
         lo, hi = int(exp[0]), int(exp[1])
-        in_range = [e for e in idx["pages"]
-                    if lo <= (e.get("inferred_printed") or (int(e["printed"]) if str(e.get("printed") or "").isdigit() else -1)) <= hi]
+        in_range = [
+            e
+            for e in idx["pages"]
+            if lo
+            <= (e.get("inferred_printed") or (int(e["printed"]) if str(e.get("printed") or "").isdigit() else -1))
+            <= hi
+        ]
         need = hi - lo + 1
         if len(in_range) < need:
-            problems.append(f"{need - len(in_range)} page(s) missing: {len(in_range)} photographed pages for printed pages {lo}–{hi} ({need})")
+            problems.append(
+                f"{need - len(in_range)} page(s) missing: {len(in_range)} photographed pages for printed pages {lo}–{hi} ({need})"
+            )
         elif len(in_range) > need:
-            problems.append(f"{len(in_range) - need} page(s) more than printed pages {lo}–{hi}: duplicate or misread numbers")
+            problems.append(
+                f"{len(in_range) - need} page(s) more than printed pages {lo}–{hi}: duplicate or misread numbers"
+            )
         else:
             evidence.append(f"page count matches printed pages {lo}–{hi} ({need})")
         if seq.get("gaps") and len(in_range) == need and not problems:
@@ -123,14 +167,20 @@ def evaluate(pl) -> dict:
         return evaluate_epub(pl, idx)
     if route == "pdf":
         n_src = b.m["stages"]["acquire"].get("pdf_info", {}).get("pages")
-        comp = {"status": "verified" if n_src == len(idx["pages"]) else "failed",
-                "evidence": [f"source PDF pages preserved: {n_src}"], "problems": [] if n_src == len(idx["pages"]) else ["page count mismatch"]}
+        comp = {
+            "status": "verified" if n_src == len(idx["pages"]) else "failed",
+            "evidence": [f"source PDF pages preserved: {n_src}"],
+            "problems": [] if n_src == len(idx["pages"]) else ["page count mismatch"],
+        }
     elif route == "capture" and pl.route == "pdf":
         # a PDF rescanned through the capture process: every source page rendered once
         n_src = b.m["stages"]["acquire"].get("pdf_info", {}).get("pages")
         ok = n_src == len(idx["pages"])
-        comp = {"status": "verified" if ok else "failed", "evidence": [f"every source PDF page rendered: {n_src}"],
-                "problems": [] if ok else ["page count mismatch"]}
+        comp = {
+            "status": "verified" if ok else "failed",
+            "evidence": [f"every source PDF page rendered: {n_src}"],
+            "problems": [] if ok else ["page count mismatch"],
+        }
     elif route == "photos":
         comp = photo_completeness(pl, ana)
     else:
@@ -145,23 +195,30 @@ def evaluate(pl) -> dict:
         links = b.stage("pdf").get("links")
         if links:
             from .pdfbuild import verify_links
+
             lp = verify_links(pdf_path, links)
             from .linkaudit import audit
             import pikepdf
+
             with pikepdf.open(pdf_path) as _pdf:
                 _labels = [str(pikepdf.Page(pg).label) for pg in _pdf.pages]
             la = audit(links.get("placed") or [], pl._pdf_pages(), _labels)
             lp += la["problems"]
             pdf_rep.setdefault("checks", {})["links"] = {
-                "web": links["web"], "internal": links["internal"], "unresolved": len(links["unresolved"]),
-                "unplaced": len(links.get("unplaced", [])), "audit": {"checked": la["checked"], "kinds": la["kinds"]},
-                "problems": lp[:20]}
+                "web": links["web"],
+                "internal": links["internal"],
+                "unresolved": len(links["unresolved"]),
+                "unplaced": len(links.get("unplaced", [])),
+                "audit": {"checked": la["checked"], "kinds": la["kinds"]},
+                "problems": lp[:20],
+            }
             if lp:
                 pdf_rep["problems"] = pdf_rep.get("problems", []) + [f"links: {x}" for x in lp[:5]]
                 pdf_rep["ok"] = False
     # Quality gate. Each problem is (key, text): the key names it the same way on every rebuild, so a
     # problem the operator has accepted for this book stays accepted (`bookcap accept` records the keys).
     from . import readercheck
+
     items: list[tuple[str, str]] = []
     info_only = ROUTE_INFO_ONLY.get(route, set())
     page_flags = [f for p in ana["pages"] for f in p["flags"]]
@@ -170,7 +227,7 @@ def evaluate(pl) -> dict:
     if route == "capture":
         try:
             rc = readercheck.check(b.root, idx["pages"], pdf_path)
-        except Exception as e:                  # the check is evidence; its failure is reported, never a pass
+        except Exception as e:  # the check is evidence; its failure is reported, never a pass
             rc = {"available": False, "error": f"{type(e).__name__}: {e}"}
     cleared = []
     for f in all_flags:
@@ -179,8 +236,12 @@ def evaluate(pl) -> dict:
             if why:
                 cleared.append({"kind": f["kind"], "page": f.get("page"), "why": why})
                 continue
-            items.append((f"{f['kind']}:{f.get('page') or ''}",
-                          f"{f['kind']}" + (f" (page {f.get('page')})" if f.get("page") else "") + f": {f['detail']}"))
+            items.append(
+                (
+                    f"{f['kind']}:{f.get('page') or ''}",
+                    f"{f['kind']}" + (f" (page {f.get('page')})" if f.get("page") else "") + f": {f['detail']}",
+                )
+            )
     lowp = [p["page"] for p in ana["pages"] if any(f["kind"] == "low_confidence_page" for f in p["flags"])]
     low_open = []
     for p in lowp:
@@ -190,17 +251,35 @@ def evaluate(pl) -> dict:
         else:
             low_open.append(p)
     if low_open and len(low_open) > max(1, LOW_CONF_PAGE_SHARE * len(ana["pages"])):
-        items.append(("low_confidence_pages:" + ",".join(map(str, low_open)),
-                      f"{len(low_open)} page(s) with low OCR confidence (first: {low_open[:5]})"))
+        items.append(
+            (
+                "low_confidence_pages:" + ",".join(map(str, low_open)),
+                f"{len(low_open)} page(s) with low OCR confidence (first: {low_open[:5]})",
+            )
+        )
     if rc.get("available") and not rc["ok"]:
         for p in rc["failed_pages"]:
             info = rc["pages"][p]
-            items.append((f"reader_text:{p}", f"text differs from Apple Books' own text (page {p}): "
-                          + (f"words missing from the PDF: '{info['lost'][0][:80]}'" if info["lost"]
-                             else f"letters {info['letters']:.0%}")))
+            items.append(
+                (
+                    f"reader_text:{p}",
+                    f"text differs from Apple Books' own text (page {p}): "
+                    + (
+                        f"words missing from the PDF: '{info['lost'][0][:80]}'"
+                        if info["lost"]
+                        else f"letters {info['letters']:.0%}"
+                    ),
+                )
+            )
         for k, v in readercheck.BOOK_MIN.items():
             if rc["rates"][k] < v:
-                items.insert(0, (f"reader_text_book:{k}", f"book {k} {rc['rates'][k]:.2%} against Apple Books' own text (bar {v:.0%})"))
+                items.insert(
+                    0,
+                    (
+                        f"reader_text_book:{k}",
+                        f"book {k} {rc['rates'][k]:.2%} against Apple Books' own text (bar {v:.0%})",
+                    ),
+                )
     if comp["status"] != "verified":
         t = f"completeness {comp['status']}: " + "; ".join(comp["problems"])
         items.insert(0, ("completeness:" + t, t))
@@ -217,19 +296,28 @@ def evaluate(pl) -> dict:
         else:
             blocking.append(t)
             keys.append(ek)
-            if k in accepted_keys:     # accepted under an old kind:page key, without its evidence
+            if k in accepted_keys:  # accepted under an old kind:page key, without its evidence
                 legacy.append(t)
     queue = build_review_queue(pl, ana)
     decision = "PDF_READY" if not blocking else "NEEDS_REVIEW"
     cover = b.m.get("cover") or {}
     if cover and (cover.get("title_matches_record") is False or cover.get("author_matches_record") is False):
         cover["note"] = "the cover's title or author differs from the record: check the book's details"
-    return {"decision": decision, "completeness": comp, "pdf": pdf_rep, "blocking": blocking, "blocking_keys": keys,
-            "accepted_earlier": accepted, "cleared_by_reader_text": cleared,
-            **({"reopened_legacy_acceptances": legacy} if legacy else {}),
-            "reader_text": {k: v for k, v in rc.items() if k != "pages"},
-            "review_queue": queue, "route": route, **({"cover": cover} if cover else {}),
-            "flag_counts": _counts(all_flags)}
+    return {
+        "decision": decision,
+        "completeness": comp,
+        "pdf": pdf_rep,
+        "blocking": blocking,
+        "blocking_keys": keys,
+        "accepted_earlier": accepted,
+        "cleared_by_reader_text": cleared,
+        **({"reopened_legacy_acceptances": legacy} if legacy else {}),
+        "reader_text": {k: v for k, v in rc.items() if k != "pages"},
+        "review_queue": queue,
+        "route": route,
+        **({"cover": cover} if cover else {}),
+        "flag_counts": _counts(all_flags),
+    }
 
 
 EVIDENCE_KEY_VERSION = "v2"
@@ -279,6 +367,7 @@ def verify_preserved_pdf(pl, pdf_path: Path, title: str, author: str) -> dict:
     from .routes import pdf_source
     from . import native
     from .util import run
+
     problems, checks = [], {}
     idx = pl.pages_index()
     info = pdf_source.inspect_pdf(pdf_path)
@@ -302,8 +391,11 @@ def verify_preserved_pdf(pl, pdf_path: Path, title: str, author: str) -> dict:
     # Two independent extractions agree per page
     a = pdfverify.pdftotext_pages(pdf_path)
     bpages = pdfverify.pypdf_pages(pdf_path)
-    content = [(i + 1, pdfverify.content_overlap(x, y), pdfverify.similarity(x, y))
-               for i, (x, y) in enumerate(zip(a, bpages)) if len(pdfverify.letters(x)) > 40]
+    content = [
+        (i + 1, pdfverify.content_overlap(x, y), pdfverify.similarity(x, y))
+        for i, (x, y) in enumerate(zip(a, bpages))
+        if len(pdfverify.letters(x)) > 40
+    ]
     checks["second_extraction"] = {
         "pages_compared": len(content),
         "content_min": round(min(c for _, c, _ in content), 4) if content else None,
@@ -314,6 +406,7 @@ def verify_preserved_pdf(pl, pdf_path: Path, title: str, author: str) -> dict:
     bad = [p for p, c, _ in content if c < 0.97]
     if bad:
         problems.append(f"pdftotext and pypdf extract different content on {len(bad)} page(s): {bad[:10]}")
+
     # Text exists on every inked page
     def ocr_letters(e):
         """Letters OCR found on the page, or None when the page wasn't OCR'd."""
@@ -354,8 +447,12 @@ def verify_preserved_pdf(pl, pdf_path: Path, title: str, author: str) -> dict:
         res = native.pdfcheck(pdf_path, [w for _, w in sample])
         found = {f["query"]: f["pages"] for f in res["finds"]}
         miss = [(p, w) for p, w in sample if p not in found.get(w, [])]
-        checks["pdfkit"] = {"page_count": res["page_count"], "title": res["title"], "author": res["author"],
-                            "search_missed": miss}
+        checks["pdfkit"] = {
+            "page_count": res["page_count"],
+            "title": res["title"],
+            "author": res["author"],
+            "search_missed": miss,
+        }
         if miss:
             problems.append(f"PDFKit search missed {len(miss)} sampled word(s)")
         if res["page_count"] != info["pages"]:
@@ -372,6 +469,7 @@ def evaluate_epub(pl, idx: dict) -> dict:
     """EPUB: complete = every spine file present and parsed, every contents entry resolves,
     and a second, independent extraction (textutil) agrees on each spine item's letters."""
     from .routes import epub_source
+
     b = pl.book
     data = read_json(b.root / "work" / "epub_text.json")
     problems, evidence = [], []
@@ -391,11 +489,20 @@ def evaluate_epub(pl, idx: dict) -> dict:
     else:
         evidence.append(f"all {idx.get('toc_entries', 0)} contents entries resolve to spine files")
     art = b.m["artifacts"].get("permanent_source", {})
-    if art and art.get("sha256") and art["sha256"] == __import__("bookcap.util", fromlist=["sha256_file"]).sha256_file(art["path"]):
+    if (
+        art
+        and art.get("sha256")
+        and art["sha256"] == __import__("bookcap.util", fromlist=["sha256_file"]).sha256_file(art["path"])
+    ):
         evidence.append("EPUB preserved; artifact hash recorded")
     comp = {"status": "verified" if not problems else "failed", "evidence": evidence, "problems": problems}
     blocking = [] if not problems else ["completeness failed: " + "; ".join(problems)]
-    return {"decision": "PDF_READY" if not blocking else "NEEDS_REVIEW", "completeness": comp,
-            "pdf": {"ok": not problems, "checks": {"second_extraction": per[:300]}, "problems": problems},
-            "blocking": blocking, "review_queue": {"items": 0, "est_tokens": 0, "within_budget": True, "by_kind": {}},
-            "route": "epub", "flag_counts": {}}
+    return {
+        "decision": "PDF_READY" if not blocking else "NEEDS_REVIEW",
+        "completeness": comp,
+        "pdf": {"ok": not problems, "checks": {"second_extraction": per[:300]}, "problems": problems},
+        "blocking": blocking,
+        "review_queue": {"items": 0, "est_tokens": 0, "within_budget": True, "by_kind": {}},
+        "route": "epub",
+        "flag_counts": {},
+    }

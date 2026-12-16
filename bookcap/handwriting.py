@@ -38,10 +38,14 @@ def _label(ink: np.ndarray):
         while st:
             cy, cx = st.pop()
             c += 1
-            if cy < y0: y0 = cy
-            if cy > y1: y1 = cy
-            if cx < x0: x0 = cx
-            if cx > x1: x1 = cx
+            if cy < y0:
+                y0 = cy
+            if cy > y1:
+                y1 = cy
+            if cx < x0:
+                x0 = cx
+            if cx > x1:
+                x1 = cx
             for ny in (cy - 1, cy, cy + 1):
                 if 0 <= ny < h:
                     for nx in (cx - 1, cx, cx + 1):
@@ -60,13 +64,16 @@ def pen_mask(gray: np.ndarray) -> tuple[np.ndarray, dict]:
     if not len(hs):
         return np.zeros(gray.shape, bool), {"pen_blobs": 0}
     xh = float(np.median(hs))
-    tall = [k for k, c in enumerate(comps) if c[4] >= 20 and c[1] - c[0] > 1.8 * xh
-            and (c[3] - c[2]) < 0.5 * gray.shape[1]]          # a rule across the page isn't a pen
+    tall = [
+        k for k, c in enumerate(comps) if c[4] >= 20 and c[1] - c[0] > 1.8 * xh and (c[3] - c[2]) < 0.5 * gray.shape[1]
+    ]  # a rule across the page isn't a pen
     # type set large: five or more blobs of about one height in a row, tops and bottoms aligned
     big = set()
     for k in tall:
         y0, y1 = comps[k][0], comps[k][1]
-        row = [j for j in tall if abs(comps[j][0] - y0) <= 0.12 * (y1 - y0) and abs(comps[j][1] - y1) <= 0.12 * (y1 - y0)]
+        row = [
+            j for j in tall if abs(comps[j][0] - y0) <= 0.12 * (y1 - y0) and abs(comps[j][1] - y1) <= 0.12 * (y1 - y0)
+        ]
         if len(row) >= 5:
             big.update(row)
     pen = [k for k in tall if k not in big]
@@ -103,8 +110,12 @@ def pen_mask(gray: np.ndarray) -> tuple[np.ndarray, dict]:
     # the stroke's soft edge too (grey pixels a reader would still see as a faint pen line)
     mask = np.asarray(Image.fromarray(mask.astype(np.uint8) * 255).filter(ImageFilter.MaxFilter(5))) > 0
     mask &= gray < 235
-    return mask, {"pen_blobs": len(pen), "pen_marks": len(boxes), "x_height_px": round(xh, 1),
-                  "marks": [[b[2], b[0], b[3] - b[2], b[1] - b[0]] for b in boxes]}
+    return mask, {
+        "pen_blobs": len(pen),
+        "pen_marks": len(boxes),
+        "x_height_px": round(xh, 1),
+        "marks": [[b[2], b[0], b[3] - b[2], b[1] - b[0]] for b in boxes],
+    }
 
 
 def erase_pen(src: Path, dst: Path) -> dict:
@@ -131,9 +142,10 @@ def drop_pen_words(ocr: dict, marks: list, xh: float, img_w: float | None = None
     number of words dropped."""
     import re
     from .ocrfix import known_word
+
     if not marks:
         return 0
-    k = float(ocr.get("width") or img_w) / float(img_w) if img_w else 1.0     # image px -> OCR units
+    k = float(ocr.get("width") or img_w) / float(img_w) if img_w else 1.0  # image px -> OCR units
     reach = 1.5 * xh * k
     mk = [[m[0] * k - reach, m[1] * k, m[2] * k + 2 * reach, m[3] * k] for m in marks]
 
@@ -151,11 +163,12 @@ def drop_pen_words(ocr: dict, marks: list, xh: float, img_w: float | None = None
 
     def wordlike(t: str, first: bool) -> bool:
         if first and re.fullmatch(r"\d{1,3}\.", t or ""):
-            return True                                   # the question's own number
+            return True  # the question's own number
         letters = re.sub(r"[^A-Za-z]", "", t or "")
         if letters in ("a", "A", "I") and len(t) <= 2:
-            return True                                   # the one-letter words
+            return True  # the one-letter words
         return len(letters) >= 2 and known_word(letters)
+
     dropped = 0
     keep_lines = []
     for ln in ocr.get("lines", []):
@@ -163,8 +176,11 @@ def drop_pen_words(ocr: dict, marks: list, xh: float, img_w: float | None = None
         out, prev = [], None
         for j, w in enumerate(words):
             b = w.get("box")
-            if b and not wordlike(w.get("text"), j == 0) and (
-                    inside(b) or (prev is not None and b[0] - (prev[0] + prev[2]) <= 1.5 * xh * k)):
+            if (
+                b
+                and not wordlike(w.get("text"), j == 0)
+                and (inside(b) or (prev is not None and b[0] - (prev[0] + prev[2]) <= 1.5 * xh * k))
+            ):
                 prev = b
                 dropped += 1
                 continue
@@ -175,7 +191,8 @@ def drop_pen_words(ocr: dict, marks: list, xh: float, img_w: float | None = None
                 continue
             ln["words"] = out
             ln["text"] = " ".join(w["text"] for w in out)
-            x0 = min(w["box"][0] for w in out); x1 = max(w["box"][0] + w["box"][2] for w in out)
+            x0 = min(w["box"][0] for w in out)
+            x1 = max(w["box"][0] + w["box"][2] for w in out)
             ln["box"] = [x0, ln["box"][1], x1 - x0, ln["box"][3]]
             ln.pop("quad", None)
         keep_lines.append(ln)

@@ -39,39 +39,42 @@ class SimCrash(BaseException):
 class Faults:
     # miss/double/triple/late/delay/jump are keyed by the count of "next" presses;
     # focus/quit/lock/resize/crash/freeze by the count of all presses.
-    miss_next: set[int] = field(default_factory=set)        # "next" presses that are dropped
-    double_next: set[int] = field(default_factory=set)      # press numbers whose "next" advances 2
+    miss_next: set[int] = field(default_factory=set)  # "next" presses that are dropped
+    double_next: set[int] = field(default_factory=set)  # press numbers whose "next" advances 2
     triple_next: set[int] = field(default_factory=set)
-    late_register: set[int] = field(default_factory=set)    # dropped now, applied with the following poll window
-    delay: dict[int, float] = field(default_factory=dict)   # press -> seconds before the new screen appears
-    blank_while_loading: bool = False                       # show a white placeholder during the delay
-    spinner_while_loading: bool = False                     # animated loading indicator during the delay
-    animation_s: float = 0.0                                # cross-fade duration of every turn
+    late_register: set[int] = field(default_factory=set)  # dropped now, applied with the following poll window
+    delay: dict[int, float] = field(default_factory=dict)  # press -> seconds before the new screen appears
+    blank_while_loading: bool = False  # show a white placeholder during the delay
+    spinner_while_loading: bool = False  # animated loading indicator during the delay
+    animation_s: float = 0.0  # cross-fade duration of every turn
     focus_loss: dict[int, bool] = field(default_factory=dict)  # press -> recoverable?
     resize_at: set[int] = field(default_factory=set)
     restore_allowed: bool = True
-    jump: dict[int, int] = field(default_factory=dict)      # press -> screen index to jump to
-    stale_location: set[int] = field(default_factory=set)   # after this press the reader still reports the old position
-    freeze_from: int | None = None                          # press number from which keys are ignored
-    freeze_until: int | None = None                         # ... until this press number (None = forever)
-    crash_at_press: set[int] = field(default_factory=set)   # raise SimCrash during this press
-    crash_at_capture: set[int] = field(default_factory=set) # raise SimCrash during this capture
-    quit_at: set[int] = field(default_factory=set)          # app quits on this press
+    jump: dict[int, int] = field(default_factory=dict)  # press -> screen index to jump to
+    stale_location: set[int] = field(default_factory=set)  # after this press the reader still reports the old position
+    freeze_from: int | None = None  # press number from which keys are ignored
+    freeze_until: int | None = None  # ... until this press number (None = forever)
+    crash_at_press: set[int] = field(default_factory=set)  # raise SimCrash during this press
+    crash_at_capture: set[int] = field(default_factory=set)  # raise SimCrash during this capture
+    quit_at: set[int] = field(default_factory=set)  # app quits on this press
     corrupt_capture: set[int] = field(default_factory=set)  # capture numbers written truncated
-    black: bool = False                                     # protected window: captures are black
-    sharing_none: bool = False                              # window opts out of capture
-    locked_at: set[int] = field(default_factory=set)        # screen locks on this press
-    finished_card_from: int | None = None                   # screen index from which a "You finished this book!"
-                                                            # card appears on every screen until closed
-    sticky_card: bool = False                               # closing the card does nothing (it stays up)
-    card_over_text: bool = False                            # the card sits over the body text, not the margin
-    rerender_drift: int = 0                                 # grey levels added to a fixed scattering of pixels:
-                                                            # a reopened book redrawn slightly differently
+    black: bool = False  # protected window: captures are black
+    sharing_none: bool = False  # window opts out of capture
+    locked_at: set[int] = field(default_factory=set)  # screen locks on this press
+    finished_card_from: int | None = None  # screen index from which a "You finished this book!"
+    # card appears on every screen until closed
+    sticky_card: bool = False  # closing the card does nothing (it stays up)
+    card_over_text: bool = False  # the card sits over the body text, not the margin
+    rerender_drift: int = 0  # grey levels added to a fixed scattering of pixels:
+    # a reopened book redrawn slightly differently
 
 
 def _font(size: int):
-    for p in ("/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Helvetica.ttc",
-              "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
+    for p in (
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ):
         try:
             return ImageFont.truetype(p, size)
         except OSError:
@@ -79,18 +82,27 @@ def _font(size: int):
     return ImageFont.load_default(size=size)
 
 
-WORDS = ("the of and to in that is for it with as was on be by this are not or from at which but have an "
-         "they one you all were her would there their will when who him been has more if out so said what up its "
-         "about into than them can only other new some could time these two may then do first any my now such like "
-         "our over man me even most made after also did many before must through back years where much your way "
-         "well down should because each just those people how too little state good very make world still own see "
-         "men work long get here between both life being under never day same another know while last might us great "
-         "old year off come since against go came right used take three evidence model cause effect emotion reason").split()
+WORDS = (
+    "the of and to in that is for it with as was on be by this are not or from at which but have an "
+    "they one you all were her would there their will when who him been has more if out so said what up its "
+    "about into than them can only other new some could time these two may then do first any my now such like "
+    "our over man me even most made after also did many before must through back years where much your way "
+    "well down should because each just those people how too little state good very make world still own see "
+    "men work long get here between both life being under never day same another know while last might us great "
+    "old year off come since against go came right used take three evidence model cause effect emotion reason"
+).split()
 
 
-def make_text_screens(n: int, size: tuple[int, int] = (480, 640), seed: int = 7, lines: int = 18,
-                      page_numbers: bool = True, blanks: set[int] | None = None,
-                      repeats: set[int] | None = None, uniform: bool = False) -> tuple[list[np.ndarray], list[str]]:
+def make_text_screens(
+    n: int,
+    size: tuple[int, int] = (480, 640),
+    seed: int = 7,
+    lines: int = 18,
+    page_numbers: bool = True,
+    blanks: set[int] | None = None,
+    repeats: set[int] | None = None,
+    uniform: bool = False,
+) -> tuple[list[np.ndarray], list[str]]:
     """Synthetic book screens with known text. `blanks`: indices rendered blank;
     `repeats`: indices that duplicate the previous screen exactly."""
     rng = np.random.default_rng(seed)
@@ -114,7 +126,9 @@ def make_text_screens(n: int, size: tuple[int, int] = (480, 640), seed: int = 7,
                     # Same layout on every page (fixed word lengths), different letters:
                     # distinct pages that look alike at thumbnail scale.
                     letters = "abcdefghijklmnopqrstuvwxyz"
-                    line = " ".join("".join(letters[int(c)] for c in rng.integers(0, 26, size=L)) for L in (4, 7, 3, 6, 5, 8, 4))
+                    line = " ".join(
+                        "".join(letters[int(c)] for c in rng.integers(0, 26, size=L)) for L in (4, 7, 3, 6, 5, 8, 4)
+                    )
                 else:
                     k = int(rng.integers(5, 10))
                     line = " ".join(WORDS[int(j)] for j in rng.integers(0, len(WORDS), size=k))
@@ -133,13 +147,20 @@ def make_text_screens(n: int, size: tuple[int, int] = (480, 640), seed: int = 7,
 class SimReader:
     name = "sim"
 
-    def __init__(self, screens: list[np.ndarray], faults: Faults | None = None, clock: VirtualClock | None = None,
-                 location_mode: str | None = None, start_index: int = 0, title: str = "Sim Book"):
+    def __init__(
+        self,
+        screens: list[np.ndarray],
+        faults: Faults | None = None,
+        clock: VirtualClock | None = None,
+        location_mode: str | None = None,
+        start_index: int = 0,
+        title: str = "Sim Book",
+    ):
         self.screens = screens
         self.faults = faults or Faults()
         self.clock = clock or VirtualClock()
         self.location_mode = location_mode
-        self.report_total = True          # Apple Books reports "Page 12" with no total: set False
+        self.report_total = True  # Apple Books reports "Page 12" with no total: set False
         self.title = title
         self.idx = start_index
         self.presses = 0
@@ -154,17 +175,24 @@ class SimReader:
         self._transition: tuple[int, int, float, float, float] | None = None  # from, to, start, delay, anim
         self._late: list[int] = []
         self._card = False
-        self.log: list[tuple[str, int, int]] = []   # (event, press_no, idx)
+        self.log: list[tuple[str, int, int]] = []  # (event, press_no, idx)
 
     # --- driver interface
     def preflight(self) -> Preflight:
         return Preflight(True, [], [], {"sim": True})
 
     def context(self) -> Context:
-        return Context(app_running=self.running, frontmost=self.frontmost, window_id=1 if self.running else None,
-                       window_title=self.title, bounds=self.bounds if self.running else None, displays="sim-display",
-                       screen_locked=self.locked, display_asleep=False,
-                       capture_allowed=not self.faults.sharing_none)
+        return Context(
+            app_running=self.running,
+            frontmost=self.frontmost,
+            window_id=1 if self.running else None,
+            window_title=self.title,
+            bounds=self.bounds if self.running else None,
+            displays="sim-display",
+            screen_locked=self.locked,
+            display_asleep=False,
+            capture_allowed=not self.faults.sharing_none,
+        )
 
     def ensure_focus(self) -> bool:
         if getattr(self, "_focus_recoverable", True):
@@ -281,7 +309,7 @@ class SimReader:
             arr = self.screens[self.idx].copy()
             h, w = arr.shape[:2]
             x0, y0, x1, y1 = self._card_box()
-            arr[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)] = 200    # the card
+            arr[int(y0 * h) : int(y1 * h), int(x0 * w) : int(x1 * w)] = 200  # the card
             return arr
         return self.screens[self.idx]
 
@@ -312,18 +340,19 @@ class SimReader:
         arr = self._render()
         if self.faults.rerender_drift:
             arr = arr.astype(np.int16)
-            pick = np.random.default_rng(11).random(arr.shape) < 0.005       # 0.5 % of pixels, same ones every time
+            pick = np.random.default_rng(11).random(arr.shape) < 0.005  # 0.5 % of pixels, same ones every time
             arr = np.clip(arr + np.where(pick, self.faults.rerender_drift, 0), 0, 255).astype(np.uint8)
         if getattr(self, "mask", None):
             arr = arr.copy()
             h, w = arr.shape[:2]
-            arr[int(self.mask[1] * h):, int(self.mask[0] * w):] = 250     # the page background
+            arr[int(self.mask[1] * h) :, int(self.mask[0] * w) :] = 250  # the page background
         if self.bounds[2] != self.base_bounds[2]:
             arr = arr[:, : int(self.bounds[2])]
         im = Image.fromarray(arr)
         path.parent.mkdir(parents=True, exist_ok=True)
         if c in self.faults.corrupt_capture:
             import io
+
             buf = io.BytesIO()
             im.save(buf, format="PNG")
             path.write_bytes(buf.getvalue()[: len(buf.getvalue()) // 3])

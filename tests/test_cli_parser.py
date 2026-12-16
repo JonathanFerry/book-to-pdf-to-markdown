@@ -8,10 +8,38 @@ import unittest
 
 from bookcap import cli
 
-ORDER = ["doctor", "add-pdf", "add-epub", "add-photos", "add-books", "run", "resume", "redo", "regress",
-         "books-queue", "rebuild-pages", "redo-page", "recapture", "strip-lines", "accept", "status", "show",
-         "batch", "review", "summary", "upload-plan", "meta", "structure", "produce", "approve", "upload", "index",
-         "qa", "scorecard", "check-pdf"]
+ORDER = [
+    "doctor",
+    "add-pdf",
+    "add-epub",
+    "add-photos",
+    "add-books",
+    "run",
+    "resume",
+    "redo",
+    "regress",
+    "books-queue",
+    "rebuild-pages",
+    "redo-page",
+    "recapture",
+    "strip-lines",
+    "accept",
+    "status",
+    "show",
+    "batch",
+    "review",
+    "summary",
+    "upload-plan",
+    "meta",
+    "structure",
+    "produce",
+    "approve",
+    "upload",
+    "index",
+    "qa",
+    "scorecard",
+    "check-pdf",
+]
 
 
 def subcommands(p):
@@ -41,6 +69,7 @@ class CliParser(unittest.TestCase):
                 return
             for name, child in sp[0].choices.items():
                 yield from leaves(child, prefix + [name])
+
         for path, leaf in leaves(self.p, []):
             self.assertTrue(callable(leaf.get_default("fn")), path)
 
@@ -62,7 +91,13 @@ class CliParser(unittest.TestCase):
                 self.assertEqual(getattr(a, k), v, (argv, k))
 
     def test_required_arguments_still_required(self):
-        for argv in (["accept", "b"], ["approve", "b"], ["redo", "b"], ["add-pdf", "x.pdf"],
-                     ["add-books", "--title", "t"], ["recapture", "b"]):
+        for argv in (
+            ["accept", "b"],
+            ["approve", "b"],
+            ["redo", "b"],
+            ["add-pdf", "x.pdf"],
+            ["add-books", "--title", "t"],
+            ["recapture", "b"],
+        ):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 self.p.parse_args(argv)

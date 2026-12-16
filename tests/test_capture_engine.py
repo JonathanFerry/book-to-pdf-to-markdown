@@ -146,7 +146,7 @@ class TestScenarios(EngineCase):
                     self.engine().run()
                 self.sim.faults.crash_at_press.clear()
                 self.sim.faults.crash_at_capture.clear()
-                self.engine().run()          # fresh engine = restarted process
+                self.engine().run()  # fresh engine = restarted process
                 self.assert_complete()
 
     def test_08b_crash_between_rename_and_journal(self):
@@ -187,9 +187,10 @@ class TestScenarios(EngineCase):
                         f.write(line[: len(line) // 2])
                     raise SimCrash("power loss mid-write")
                 return real(path, rec)
+
             return flaky
 
-        for n in (6, 4):                       # second crash comes 4 records into the resumed run
+        for n in (6, 4):  # second crash comes 4 records into the resumed run
             with mock.patch.object(engine_mod, "append_jsonl", torn_at(n)):
                 with self.assertRaises(SimCrash):
                     self.engine().run()
@@ -208,14 +209,14 @@ class TestScenarios(EngineCase):
         with self.assertRaises(SimCrash):
             self.engine().run()
         self.sim.faults.crash_at_press.clear()
-        self.sim.idx = min(self.sim.idx + 3, self.N - 1)   # someone paged ahead
+        self.sim.idx = min(self.sim.idx + 3, self.N - 1)  # someone paged ahead
         self.engine().run()
         self.assert_complete()
         self.make(Faults(crash_at_press={20}))
         with self.assertRaises(SimCrash):
             self.engine().run()
         self.sim.faults.crash_at_press.clear()
-        self.sim.idx = 1                                  # someone paged back
+        self.sim.idx = 1  # someone paged back
         self.engine().run()
         self.assert_complete()
 
@@ -266,6 +267,7 @@ class TestScenarios(EngineCase):
         run of plates that differ only in their caption) satisfy that rule; here every one is kept."""
         from PIL import Image, ImageDraw
         from bookcap.capture.sim import _font
+
         screens = []
         for i in range(12):
             im = Image.new("L", (900, 1200), 250)
@@ -431,7 +433,7 @@ class TestLocationVerify(EngineCase):
         with self.assertRaises(NeedsIntervention) as cm:
             self.engine().run()
         self.assertEqual(cm.exception.code, "false_end")
-        self.engine().run()                                   # resume: the rest of the book, no gaps
+        self.engine().run()  # resume: the rest of the book, no gaps
         self.assert_complete()
 
     def test_page_numbers_replace_backsteps(self):
@@ -440,7 +442,7 @@ class TestLocationVerify(EngineCase):
         self.assert_complete()
         recs = read_jsonl(self.book.captures_journal)
         self.assertEqual([r["verified"] for r in recs[1:]], ["location"] * (self.N - 1))
-        self.assertLess(self.sim.presses, 2 * self.N)       # every-mode costs ~3 presses per screen
+        self.assertLess(self.sim.presses, 2 * self.N)  # every-mode costs ~3 presses per screen
 
     def test_double_advance_is_caught_by_the_page_number(self):
         self.make(Faults(double_next={4}), location="page")
@@ -469,13 +471,13 @@ class TestLocationVerify(EngineCase):
         self.engine().run()
         self.assert_complete()
         self.assertTrue(self.book.m["capture"]["start"]["verified"])
-        self.assertEqual(self.book.m["capture"]["start"]["rewound"], 0)   # nothing left for the slow walk
+        self.assertEqual(self.book.m["capture"]["start"]["rewound"], 0)  # nothing left for the slow walk
 
     def test_blank_pages_need_no_backstep_with_page_numbers(self):
         """Blank pages whose page number advanced by one are accepted with no back-step."""
         self.make(Faults(), n=16, blanks={4, 5, 6}, location="page")
         self.engine().run()
-        self.assert_complete([0, 1, 2, 3, 4, 4, 4] + list(range(7, 16)))     # identical blanks share a hash
+        self.assert_complete([0, 1, 2, 3, 4, 4, 4] + list(range(7, 16)))  # identical blanks share a hash
         recs = read_jsonl(self.book.captures_journal)
         self.assertEqual({r["verified"] for r in recs[1:]}, {"location"})
         self.assertEqual(sum(("blank_page" in r["flags"]) or ("identical_to_previous" in r["flags"]) for r in recs), 3)
@@ -488,7 +490,7 @@ class TestLocationVerify(EngineCase):
         self.engine().run()
         self.assert_complete(list(range(11)) + [11] * 5)
         self.assertTrue(self.book.m["capture"]["end"]["verified"])
-        self.assertEqual(self.sim.location().current, 16)          # left on the last page
+        self.assertEqual(self.sim.location().current, 16)  # left on the last page
 
     def test_resume_on_trailing_blank_pages_ends_by_page_number(self):
         """Resumed: the capture stopped on the book's trailing blank pages. After the
@@ -526,7 +528,7 @@ class TestLocationVerify(EngineCase):
         except SimCrash:
             pass
         self.sim.faults.crash_at_press = set()
-        self.sim.idx = 2                        # the reader reopened near the start
+        self.sim.idx = 2  # the reader reopened near the start
         self.sim._transition = None
         self.engine().run()
         self.assert_complete()
@@ -562,7 +564,7 @@ class FinishedCard(EngineCase):
             pass
         self.sim.faults.crash_at_press = set()
         self.sim._transition = None
-        self.sim._card = True                   # the card is up when the book reopens
+        self.sim._card = True  # the card is up when the book reopens
         self.engine().run()
         self.assert_complete()
 
@@ -573,7 +575,7 @@ class FinishedCard(EngineCase):
         self.make(Faults(finished_card_from=11), n=12, location="page")
         self.engine().run()
         self.assert_complete()
-        self.sim.idx = 10                       # reopened one screen before the last
+        self.sim.idx = 10  # reopened one screen before the last
         self.sim._transition = None
         self.sim._card = False
         self.engine().run()
@@ -587,7 +589,7 @@ class FinishedCard(EngineCase):
         self.engine().run()
         self.assert_complete()
         self.sim.faults.rerender_drift = 24
-        for idx in (11, 10):                    # reopened on the last screen, and one before it
+        for idx in (11, 10):  # reopened on the last screen, and one before it
             self.sim.idx = idx
             self.sim._transition = None
             self.engine().run()
@@ -615,7 +617,7 @@ class FinishedCard(EngineCase):
         for a, b in zip(screens, screens[1:]):
             self.assertFalse(engine_mod.rerendered(fr(a), fr(b)))
         caption = screens[4].copy()
-        caption[1100:1110, 100:160] = 0                         # a short caption line differs
+        caption[1100:1110, 100:160] = 0  # a short caption line differs
         self.assertFalse(engine_mod.rerendered(fr(screens[4]), fr(caption)))
         white = np.full((1200, 900), 250, np.uint8)
         self.assertFalse(engine_mod.rerendered(fr(white), fr(np.full_like(white, 230))))

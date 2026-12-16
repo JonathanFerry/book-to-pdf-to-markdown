@@ -11,6 +11,7 @@ The same per-page results let validation tell a rough signal from a real problem
 whose text matches the reader's, a page with ink but no words in the reader's text either (a picture), a
 page the reader shows twice. See `clears`.
 """
+
 from __future__ import annotations
 
 import difflib
@@ -20,8 +21,8 @@ from pathlib import Path
 
 from . import scorecard as sc
 
-LOST_RUN = 5            # reader words in a row missing from the PDF (about half a printed line)
-NEAR = 2                # pages either side where a run may have gone (a screen running past its print page)
+LOST_RUN = 5  # reader words in a row missing from the PDF (about half a printed line)
+NEAR = 2  # pages either side where a run may have gone (a screen running past its print page)
 PAGE_LETTERS_MIN = 0.90
 BOOK_MIN = {"coverage": 0.99, "letters": 0.99}
 ALPHABET = "abcdefghijklmnopqrstuvwxyz"
@@ -45,17 +46,31 @@ def clean_keys(words: list[str]) -> list[str]:
     return out
 
 
-def lost_runs(reader_text: str, pdf_pages: list[str], i: int, skip: set = frozenset(),
-              alt_pages: list[str] | None = None) -> tuple[int, list[str]]:
+def lost_runs(
+    reader_text: str, pdf_pages: list[str], i: int, skip: set = frozenset(), alt_pages: list[str] | None = None
+) -> tuple[int, list[str]]:
     """(reader words, runs of `LOST_RUN`+ reader words found in neither this PDF page nor the `NEAR` pages
     around it). Words in `skip` (a picture's words) never count towards a run."""
     R = clean_keys(sc.words(reader_text))
     P = clean_keys(sc.words(pdf_pages[i]))
-    near = " " + " ".join(k for q in range(max(0, i - NEAR), min(len(pdf_pages), i + NEAR + 1))
-                          for k in clean_keys(sc.words(pdf_pages[q]))) + " "
-    if alt_pages:          # a second extractor's reading (PDFKit can splice a two-column table mid-word)
-        near += " ".join(k for q in range(max(0, i - NEAR), min(len(alt_pages), i + NEAR + 1))
-                         for k in clean_keys(sc.words(alt_pages[q]))) + " "
+    near = (
+        " "
+        + " ".join(
+            k
+            for q in range(max(0, i - NEAR), min(len(pdf_pages), i + NEAR + 1))
+            for k in clean_keys(sc.words(pdf_pages[q]))
+        )
+        + " "
+    )
+    if alt_pages:  # a second extractor's reading (PDFKit can splice a two-column table mid-word)
+        near += (
+            " ".join(
+                k
+                for q in range(max(0, i - NEAR), min(len(alt_pages), i + NEAR + 1))
+                for k in clean_keys(sc.words(alt_pages[q]))
+            )
+            + " "
+        )
     sm = difflib.SequenceMatcher(None, R, P, autojunk=False)
     miss = []
     for op, a0, a1, _, _ in sm.get_opcodes():
@@ -68,8 +83,14 @@ def lost_runs(reader_text: str, pdf_pages: list[str], i: int, skip: set = frozen
             continue
         if len(run) >= LOST_RUN:
             # a word is lost when no window of 4 reader words through it is found nearby
-            bad = [j for j in run if R[j] not in skip and not any(
-                (" " + " ".join(R[s:s + 4]) + " ") in near for s in range(max(0, j - 3), j + 1) if s + 4 <= len(R))]
+            bad = [
+                j
+                for j in run
+                if R[j] not in skip
+                and not any(
+                    (" " + " ".join(R[s : s + 4]) + " ") in near for s in range(max(0, j - 3), j + 1) if s + 4 <= len(R)
+                )
+            ]
             # a table's numbers (a scale's 1 2 3 4 5, a column of figures) are read from the page image
             if len(bad) >= LOST_RUN and sum(1 for j in bad if sum(ch.isalpha() for ch in R[j]) >= 2) >= LOST_RUN:
                 runs.append(" ".join(R[j] for j in bad)[:160])
@@ -121,8 +142,9 @@ def _ocr_text(book_dir: Path, page: int) -> str:
         o = json.loads((Path(book_dir) / "ocr" / f"page_{page:04d}.json").read_text())
     except Exception:
         return ""
-    t = "\n".join(l.get("text", "") for l in o.get("lines", [])
-                  if l.get("text") and not l.get("exclude_from_text_layer"))
+    t = "\n".join(
+        l.get("text", "") for l in o.get("lines", []) if l.get("text") and not l.get("exclude_from_text_layer")
+    )
     return re.sub(r"(\w)[-\u2010\u00ad]\n(?=[a-z])", r"\1", t)
 
 
@@ -142,6 +164,7 @@ def check(book_dir: Path, pages: list[dict], pdf_path: Path, figs: set | None = 
     pp = sc.pdf_pages(pdf_path)
     try:
         from . import pdfverify
+
         alt = [re.sub(r"(\w)[-\u2010\u00ad]\n(?=[a-z])", r"\1", t) for t in pdfverify.pdftotext_pages(Path(pdf_path))]
     except Exception:
         alt = None
@@ -150,6 +173,7 @@ def check(book_dir: Path, pages: list[dict], pdf_path: Path, figs: set | None = 
     if alt is not None:
         alt = [t + "\n" + _ocr_text(book_dir, q + 1) for q, t in enumerate(alt)]
     import collections
+
     tot = collections.Counter()
     per, failed, noted = {}, [], []
     for i, e in enumerate(pages):
@@ -157,7 +181,11 @@ def check(book_dir: Path, pages: list[dict], pdf_path: Path, figs: set | None = 
         if rt is None or i >= len(pp):
             continue
         skip = _skip_words(book_dir, i + 1)
-        near = " " + " ".join(sc.key(w) for q in (i - 1, i + 1) if 0 <= q < len(pp) for w in sc.words(pp[q]) if sc.key(w)) + " "
+        near = (
+            " "
+            + " ".join(sc.key(w) for q in (i - 1, i + 1) if 0 <= q < len(pp) for w in sc.words(pp[q]) if sc.key(w))
+            + " "
+        )
         c, _ = sc.score_page(_no_az_bar(rt), _no_az_bar(pp[i]), skip, near)
         tot.update(c)
         n, runs = lost_runs(rt, pp, i, skip, alt)
@@ -169,13 +197,24 @@ def check(book_dir: Path, pages: list[dict], pdf_path: Path, figs: set | None = 
         elif runs:
             noted.append(i + 1)
     rates = sc.rates(tot)
-    problems = [f"p. {p}: reader words missing from the PDF: '{per[p]['lost'][0][:80]}'" if per[p]["lost"]
-                else f"p. {p}: letters {per[p]['letters']:.0%} of the reader's" for p in failed]
+    problems = [
+        f"p. {p}: reader words missing from the PDF: '{per[p]['lost'][0][:80]}'"
+        if per[p]["lost"]
+        else f"p. {p}: letters {per[p]['letters']:.0%} of the reader's"
+        for p in failed
+    ]
     for k, v in BOOK_MIN.items():
         if rates[k] < v:
             problems.insert(0, f"book {k} {rates[k]:.2%} against the reader's text (bar {v:.0%})")
-    return {"available": True, "pages": per, "failed_pages": failed, "figure_pages_with_lost_words": noted, "rates": {k: rates[k] for k in ("coverage", "order", "letters")},
-            "ok": not problems, "problems": problems}
+    return {
+        "available": True,
+        "pages": per,
+        "failed_pages": failed,
+        "figure_pages_with_lost_words": noted,
+        "rates": {k: rates[k] for k in ("coverage", "order", "letters")},
+        "ok": not problems,
+        "problems": problems,
+    }
 
 
 def _same_text(a: str | None, b: str | None) -> bool:

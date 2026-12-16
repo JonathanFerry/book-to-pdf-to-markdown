@@ -35,6 +35,7 @@ from .util import BookcapError, atomic_write_json
 
 def _page_texts(pdf: Path) -> list[str]:
     from . import scorecard
+
     return scorecard.pdf_pages(pdf)
 
 
@@ -42,6 +43,7 @@ def _snapshot(b) -> dict:
     import hashlib
     import pikepdf
     from . import readercheck
+
     m = b.m
     lk = (m["stages"].get("pdf") or {}).get("links") or {}
     pdf = Path(m["pdf"]["path"])
@@ -65,6 +67,7 @@ def _snapshot(b) -> dict:
 
 def _reader_pages(b, pdf: Path) -> dict | None:
     from . import readercheck
+
     try:
         pages = json.loads((b.root / "pages.json").read_text())["pages"]
         rc = readercheck.check(b.root, pages, pdf)
@@ -86,9 +89,14 @@ def _source_from_pdf(tcfg, b) -> dict:
     Drive would. Compares its words with the capture's own source text."""
     from .fwtools import check_fulltext
     from .pipeline import Pipeline
+
     pdf = Path(b.m["pdf"]["path"])
-    src = {"type": "pdf", "path": str(pdf), "title": b.m["source"].get("title", "") + " (from PDF)",
-           "author": b.m["source"].get("author", "")}
+    src = {
+        "type": "pdf",
+        "path": str(pdf),
+        "title": b.m["source"].get("title", "") + " (from PDF)",
+        "author": b.m["source"].get("author", ""),
+    }
     b2, _ = library.register(tcfg, src, {}, None)
     state = Pipeline(tcfg, b2, log=lambda s: None).run(until="SUMMARY_PENDING")
     out = {"state": state}
@@ -97,6 +105,7 @@ def _source_from_pdf(tcfg, b) -> dict:
     if ft:
         j = Path(tcfg.home) / "ft.json"
         import contextlib, io
+
         with contextlib.redirect_stdout(io.StringIO()):
             check_fulltext.main(["check_fulltext", ft[0], "--json", str(j)])
         out["fulltext_fails"] = len(json.loads(j.read_text())["fails"])
@@ -109,12 +118,14 @@ def _source_from_pdf(tcfg, b) -> dict:
 
 def rebuild_copy(cfg, book_id: str, log=print) -> dict:
     from .pipeline import Pipeline
+
     with tempfile.TemporaryDirectory(prefix="bookcap-regress-") as td:
         home = Path(td)
         shutil.copy(cfg.home / "config.toml", home / "config.toml")
         (home / "books").mkdir()
-        shutil.copytree(cfg.books_dir / book_id, home / "books" / book_id,
-                        ignore=shutil.ignore_patterns("lock", "*.lock"))
+        shutil.copytree(
+            cfg.books_dir / book_id, home / "books" / book_id, ignore=shutil.ignore_patterns("lock", "*.lock")
+        )
         tcfg = load_config(home)
         b = library.resolve(tcfg, book_id)
         # paths inside the copied manifest still point at the workspace: re-root them
@@ -122,9 +133,9 @@ def rebuild_copy(cfg, book_id: str, log=print) -> dict:
             if b.m.get(k, {}).get("path"):
                 b.m[k]["path"] = str(Path(str(b.m[k]["path"]).replace(str(cfg.books_dir), str(tcfg.books_dir))))
         pl = Pipeline(tcfg, b, log=lambda s: None)
-        if b.captures_journal.exists():        # a captured book: pages again from its saved screens
+        if b.captures_journal.exists():  # a captured book: pages again from its saved screens
             pl.build_capture_pages(b.stage("acquire"), force=True)
-            b.save()                           # (a scanned or file source keeps the pages it has)
+            b.save()  # (a scanned or file source keeps the pages it has)
         b.reset_stage("ocr")
         b.transition("OCR", "regression rebuild", force=True)
         state = pl.run(until="SUMMARY_PENDING")
@@ -140,7 +151,8 @@ def workspace_snapshot(cfg, book_id: str) -> dict:
     snap = _snapshot(b)
     # a book past validation (passed, or accepted by the operator) counts as passing whatever stage it is at now
     passed = b.state not in ("NEEDS_REVIEW", "FAILED", "PAUSED") or any(
-        "operator accepted" in str(h.get("reason", "")) for h in (b.m.get("state_history") or [])[-3:])
+        "operator accepted" in str(h.get("reason", "")) for h in (b.m.get("state_history") or [])[-3:]
+    )
     snap["state"] = "SUMMARY_PENDING" if passed else b.state
     if passed:
         snap["decision"] = "PDF_READY"
@@ -177,8 +189,9 @@ def _pages_diff(exp: dict, got: dict) -> tuple[list[str], list[str]]:
         else:
             same.append(p)
     diffs = [f"pages worse against Apple Books' text: {worse[:15]}"] if worse else []
-    changes = ([f"pages better against Apple Books' text: {better[:15]}"] if better else []) + \
-              ([f"pages changed, no worse against Apple Books' text: {len(same)}"] if same else [])
+    changes = ([f"pages better against Apple Books' text: {better[:15]}"] if better else []) + (
+        [f"pages changed, no worse against Apple Books' text: {len(same)}"] if same else []
+    )
     return diffs, changes
 
 
@@ -212,21 +225,26 @@ def _rebuild(args):
     home, bid = args
     try:
         return bid, rebuild_copy(load_config(Path(home)), bid, log=lambda s: None), None
-    except Exception as e:                       # a crash is a difference, never a pass
+    except Exception as e:  # a crash is a difference, never a pass
         return bid, None, f"{type(e).__name__}: {e}"
 
 
 def run(cfg, update: bool = False, log=print, workers: int = 3) -> dict:
     from concurrent.futures import ProcessPoolExecutor
+
     reg = cfg.home / "regression"
     try:
         books = json.loads((reg / "books.json").read_text())["books"]
     except FileNotFoundError:
-        raise BookcapError("no regression set yet: choose its books with `bookcap regress --set <id> …`, then "
-                           "save their answer key with `bookcap regress --update` (see docs/OPERATOR_GUIDE.md)") from None
+        raise BookcapError(
+            "no regression set yet: choose its books with `bookcap regress --set <id> …`, then "
+            "save their answer key with `bookcap regress --update` (see docs/OPERATOR_GUIDE.md)"
+        ) from None
     if not books:
-        raise BookcapError("the regression set is empty, so nothing would be verified: choose books with "
-                           "`bookcap regress --set <id> …`")
+        raise BookcapError(
+            "the regression set is empty, so nothing would be verified: choose books with "
+            "`bookcap regress --set <id> …`"
+        )
     (reg / "expected").mkdir(parents=True, exist_ok=True)
     report = {}
     if update:
@@ -249,11 +267,20 @@ def run(cfg, update: bool = False, log=print, workers: int = 3) -> dict:
             exp = json.loads((reg / "expected" / f"{bid}.json").read_text())
             diffs = _diff(exp, got)
             # a book that now passes where it stopped before is a change, not a regression
-            better = [d for d in diffs if re.match(r"(decision|state): was NEEDS_REVIEW, now (PDF_READY|SUMMARY_PENDING)", d)]
+            better = [
+                d for d in diffs if re.match(r"(decision|state): was NEEDS_REVIEW, now (PDF_READY|SUMMARY_PENDING)", d)
+            ]
             diffs = [d for d in diffs if d not in better]
             pdiffs, changes = _pages_diff(exp, got)
             changes = better + changes
             report[bid] = {"differences": diffs + pdiffs, "changes": changes}
-            log(f"{bid}: " + ("no differences" if not diffs + pdiffs else "DIFFERENCES:\n    " + "\n    ".join((diffs + pdiffs)[:30]))
-                + ("".join("\n    (" + c + ")" for c in changes)))
+            log(
+                f"{bid}: "
+                + (
+                    "no differences"
+                    if not diffs + pdiffs
+                    else "DIFFERENCES:\n    " + "\n    ".join((diffs + pdiffs)[:30])
+                )
+                + ("".join("\n    (" + c + ")" for c in changes))
+            )
     return report

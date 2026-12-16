@@ -31,6 +31,7 @@ def _band(texts):
     def fake(band, td, tag):
         h, w = band.shape
         return [(texts[0] if tag.endswith("t") else texts[1], [0, 1, w, h - 2], [])]
+
     return fake
 
 
@@ -39,12 +40,17 @@ class SparseMergedLine(unittest.TestCase):
         return {"width": 1000, "height": 1000, "lines": [{"text": text, "box": [100, 410, 800, 60], "confidence": 0.5}]}
 
     def test_footnote_alone_on_a_page_is_split_when_it_reads_better(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(
-                ocrfix, "_read_band", _band(["This note reflects the power of the law", "and the time it took"])):
+        with (
+            tempfile.TemporaryDirectory() as d,
+            mock.patch.object(
+                ocrfix, "_read_band", _band(["This note reflects the power of the law", "and the time it took"])
+            ),
+        ):
             o = self.ocr("to day yet es thy a some rome unting ote lavo gight")
             self.assertEqual(ocrfix.split_merged_lines(o, _footnote_page(d, gap_rows=(452,)), book_h=34), 1)
-            self.assertEqual([l["text"] for l in o["lines"]],
-                             ["This note reflects the power of the law", "and the time it took"])
+            self.assertEqual(
+                [l["text"] for l in o["lines"]], ["This note reflects the power of the law", "and the time it took"]
+            )
 
     def test_without_the_books_height_a_sparse_page_is_left_alone(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", _band(["a b", "c d"])):
@@ -52,8 +58,10 @@ class SparseMergedLine(unittest.TestCase):
             self.assertEqual(ocrfix.split_merged_lines(o, _footnote_page(d)), 0)
 
     def test_a_reread_that_reads_worse_is_rejected(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(
-                ocrfix, "_read_band", _band(["CONEIDENTIAT INOEODN", "CONFIDE LOONALI"])):
+        with (
+            tempfile.TemporaryDirectory() as d,
+            mock.patch.object(ocrfix, "_read_band", _band(["CONEIDENTIAT INOEODN", "CONFIDE LOONALI"])),
+        ):
             o = self.ocr("CONFIDENTIAL NOFORN banner")
             self.assertEqual(ocrfix.split_merged_lines(o, _footnote_page(d), book_h=34), 0)
             self.assertEqual(o["lines"][0]["text"], "CONFIDENTIAL NOFORN banner")
@@ -70,20 +78,44 @@ class PhotoWithCaption(unittest.TestCase):
 
 
 def _page(*lines, links=()):
-    o = {"width": 850, "height": 1100,
-         "lines": [{"text": t, "box": [100, 100 + 40 * i, 300, 30]} for i, t in enumerate(lines)]}
-    return {"image": "/nonexistent.png", "dpi": 100, "ocr": o,
-            "links": [{"text": t, "url": "", "box": [100, 100 + 40 * lines.index(t), 300, 30]} for t in links]}
+    o = {
+        "width": 850,
+        "height": 1100,
+        "lines": [{"text": t, "box": [100, 100 + 40 * i, 300, 30]} for i, t in enumerate(lines)],
+    }
+    return {
+        "image": "/nonexistent.png",
+        "dpi": 100,
+        "ocr": o,
+        "links": [{"text": t, "url": "", "box": [100, 100 + 40 * lines.index(t), 300, 30]} for t in links],
+    }
 
 
 class UnnumberedContentsFrontMatter(unittest.TestCase):
     def test_dedication_before_unnumbered_chapters(self):
-        toc = ("Contents", "Title Page", "Copyright", "Dedication", "Creative Destruction", "Out on a Limb",
-               "Fools Rush In", "Rethinking Groupthink", "Acknowledgments")
+        toc = (
+            "Contents",
+            "Title Page",
+            "Copyright",
+            "Dedication",
+            "Creative Destruction",
+            "Out on a Limb",
+            "Fools Rush In",
+            "Rethinking Groupthink",
+            "Acknowledgments",
+        )
         body = lambda h: _page(h.upper(), *[f"body text line {i} of the chapter" for i in range(25)])
-        pages = [_page(*toc, links=toc[1:]), _page("Book 03", "A. Author"), _page("Copyright 2016"),
-                 _page("For Allison"), body("Creative Destruction"), body("Out on a Limb"), body("Fools Rush In"),
-                 body("Rethinking Groupthink"), _page("ACKNOWLEDGMENTS", "thanks")]
+        pages = [
+            _page(*toc, links=toc[1:]),
+            _page("Book 03", "A. Author"),
+            _page("Copyright 2016"),
+            _page("For Allison"),
+            body("Creative Destruction"),
+            body("Out on a Limb"),
+            body("Fools Rush In"),
+            body("Rethinking Groupthink"),
+            _page("ACKNOWLEDGMENTS", "thanks"),
+        ]
         placed = [{"page": 1, "text": t, "target": k + 2} for k, t in enumerate(toc[1:])]
         probs = audit(placed, pages)["problems"]
         self.assertFalse([p for p in probs if "Dedication" in p], probs)
@@ -97,11 +129,21 @@ class ReReadConfidence(unittest.TestCase):
     def test_split_halves_keep_ocrs_confidence(self):
         def fake(band, td, tag):
             h, w = band.shape
-            return [ocrfix._read("This note reflects the power" if tag.endswith("t") else "and the time it took",
-                                 [0, 1, w, h - 2], [], 1.0)]
+            return [
+                ocrfix._read(
+                    "This note reflects the power" if tag.endswith("t") else "and the time it took",
+                    [0, 1, w, h - 2],
+                    [],
+                    1.0,
+                )
+            ]
+
         with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", fake):
-            o = {"width": 1000, "height": 1000,
-                 "lines": [{"text": "to day yet es thy rome unting", "box": [100, 410, 800, 60], "confidence": 0.5}]}
+            o = {
+                "width": 1000,
+                "height": 1000,
+                "lines": [{"text": "to day yet es thy rome unting", "box": [100, 410, 800, 60], "confidence": 0.5}],
+            }
             self.assertEqual(ocrfix.split_merged_lines(o, _footnote_page(d), book_h=34), 1)
             self.assertEqual([l["confidence"] for l in o["lines"]], [1.0, 1.0])
             text, box, words = ocrfix._read("t", [0, 0, 1, 1], [], None)

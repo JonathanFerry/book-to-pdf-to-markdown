@@ -12,20 +12,24 @@ from bookcap import scorecard as sc
 
 class ScorePage(unittest.TestCase):
     def test_identical_page_clean(self):
-        c, _ = sc.score_page("The cat sat. It was “fine.”", "The cat sat. It was \"fine.\"", set())
+        c, _ = sc.score_page("The cat sat. It was “fine.”", 'The cat sat. It was "fine."', set())
         self.assertEqual(c["words"], 6)
         for k in ("missing", "moved", "letters", "spacing", "end_punct", "punct", "extra"):
             self.assertEqual(c[k], 0, k)
 
     def test_classes(self):
-        c, ex = sc.score_page("Old roads are a puzzle. With luck we drive home", "Old roads are a puzzle With lnck we drive", set())
+        c, ex = sc.score_page(
+            "Old roads are a puzzle. With luck we drive home", "Old roads are a puzzle With lnck we drive", set()
+        )
         self.assertEqual(c["end_punct"], 1)
         self.assertEqual(c["letters"], 1)
         self.assertEqual(c["missing"], 1)
         self.assertEqual(ex["missing"], ["home"])
 
     def test_spacing_and_moved(self):
-        c, _ = sc.score_page("none the less it rained on the hills today", "nonetheless it rained today on the hills", set())
+        c, _ = sc.score_page(
+            "none the less it rained on the hills today", "nonetheless it rained today on the hills", set()
+        )
         self.assertEqual(c["spacing"], 3)
         self.assertGreaterEqual(c["moved"], 1)
         self.assertEqual(c["missing"], 0)
@@ -37,14 +41,20 @@ class ScorePage(unittest.TestCase):
 
     def test_reader_repeat_not_missing(self):
         para = "I once spent nearly three months painting a shed by the river"
-        c, _ = sc.score_page("5. A woman read contracts. " + para + "\n" + para, "5. A woman read contracts. " + para, set())
+        c, _ = sc.score_page(
+            "5. A woman read contracts. " + para + "\n" + para, "5. A woman read contracts. " + para, set()
+        )
         self.assertEqual(c["missing"], 0)
         self.assertEqual(c["reader_dup"], 12)
 
     def test_screen_page_spill_not_missing(self):
         near = " second and this is vital keep notes "
-        c, _ = sc.score_page("the right tools on each bench. Second, and this is vital, keep notes",
-                             "the right tools on each bench.", set(), near)
+        c, _ = sc.score_page(
+            "the right tools on each bench. Second, and this is vital, keep notes",
+            "the right tools on each bench.",
+            set(),
+            near,
+        )
         self.assertEqual(c["missing"], 0)
         self.assertEqual(c["page_spill"], 7)
 

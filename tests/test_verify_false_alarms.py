@@ -6,10 +6,14 @@ import unittest
 
 from bookcap import pdfverify
 
-A = ("The quick brown fox jumps over the lazy dog while the patient heron waits beside the "
-     "quiet river for the evening tide to turn")
-B = ("Seven silver lanterns hung along the harbour wall and every one of them swayed as the "
-     "northern wind came in over the grey water")
+A = (
+    "The quick brown fox jumps over the lazy dog while the patient heron waits beside the "
+    "quiet river for the evening tide to turn"
+)
+B = (
+    "Seven silver lanterns hung along the harbour wall and every one of them swayed as the "
+    "northern wind came in over the grey water"
+)
 
 
 class ExtractorOnlyTest(unittest.TestCase):

@@ -12,18 +12,24 @@ from tests.test_links_brackets_and_openers import page, run
 def lined(*lines, x=136):
     p = page(*lines, x=x)
     for ln in p["ocr"]["lines"]:
-        ln["box"][2] = 300                     # short lines, as an index's are
+        ln["box"][2] = 300  # short lines, as an index's are
     return p
 
 
 class HeadingBackLinks(unittest.TestCase):
     def test_opener_with_number_and_split_title_links_back(self):
-        titles = [("Notes and Numbers", "How to Plant a Garden"), ("Paths That Cross the Paths", "Nothing Is Fixed"),
-                  ("Folding Maps", "Rain and Shelter"), ("Window Seats", "Being Patient Today"),
-                  ("The Edge of Town", "Ladders and Lanterns"), ("The Slow Path", "Collecting Pebbles")]
+        titles = [
+            ("Notes and Numbers", "How to Plant a Garden"),
+            ("Paths That Cross the Paths", "Nothing Is Fixed"),
+            ("Folding Maps", "Rain and Shelter"),
+            ("Window Seats", "Being Patient Today"),
+            ("The Edge of Town", "Ladders and Lanterns"),
+            ("The Slow Path", "Collecting Pebbles"),
+        ]
         toc = ("Contents", *[f"{a}: {b}" for a, b in titles])
-        pages = [page(*toc, links=toc[1:])] + [page(str(n + 1), a, b.upper(), "These neighbours have gardens")
-                                               for n, (a, b) in enumerate(titles)]
+        pages = [page(*toc, links=toc[1:])] + [
+            page(str(n + 1), a, b.upper(), "These neighbours have gardens") for n, (a, b) in enumerate(titles)
+        ]
         back = [e for e in run(pages)["placed"] if e["target"] == 1 and e["page"] > 1]
         self.assertEqual(len(back), len(titles))
         self.assertEqual(back[1]["text"], "Paths That Cross the Paths")
@@ -31,10 +37,28 @@ class HeadingBackLinks(unittest.TestCase):
 
 class IndexLetters(unittest.TestCase):
     def test_letter_pages(self):
-        pages = [lined("INDEX", "absence, 13", "active learning, 186", "Almanac, 218", "Ansel, Marta, 33", "Aster, 23", "Arlow, 40"),
-                 lined("B", "Bexley, Joan, 66", "bias, 24", "blind spots, 50", "Boston, 3", "brain, 9", "Brown, 12"),
-                 lined("ivy, 23", "Jarvis's resistance to, 29", "IQ scores, 24", "Jules, 151", "jokes, 33", "judges, 70", "Jarrow, 12")]
-        pages[2]["ocr"]["lines"][1]["box"][0] = 203              # a sub-entry, indented
+        pages = [
+            lined(
+                "INDEX",
+                "absence, 13",
+                "active learning, 186",
+                "Almanac, 218",
+                "Ansel, Marta, 33",
+                "Aster, 23",
+                "Arlow, 40",
+            ),
+            lined("B", "Bexley, Joan, 66", "bias, 24", "blind spots, 50", "Boston, 3", "brain, 9", "Brown, 12"),
+            lined(
+                "ivy, 23",
+                "Jarvis's resistance to, 29",
+                "IQ scores, 24",
+                "Jules, 151",
+                "jokes, 33",
+                "judges, 70",
+                "Jarrow, 12",
+            ),
+        ]
+        pages[2]["ocr"]["lines"][1]["box"][0] = 203  # a sub-entry, indented
         got = pdfbuild.index_letter_pages(pages, {0, 1, 2})
         self.assertEqual(got["A"], 0)
         self.assertEqual(got["B"], 1)
@@ -49,9 +73,11 @@ class IndexLetters(unittest.TestCase):
 class IndexRunOn(unittest.TestCase):
     def test_entry_on_the_screen_where_its_page_runs_on(self):
         index_page = lined("Hollis, Marena, 10")
-        index_page["ocr"]["lines"][0]["words"] = [{"text": "Hollis,", "box": [136, 100, 80, 30]},
-                                                 {"text": "Marena,", "box": [220, 100, 90, 30]},
-                                                 {"text": "10", "box": [315, 100, 30, 30]}]
+        index_page["ocr"]["lines"][0]["words"] = [
+            {"text": "Hollis,", "box": [136, 100, 80, 30]},
+            {"text": "Marena,", "box": [220, 100, 90, 30]},
+            {"text": "10", "box": [315, 100, 30, 30]},
+        ]
         words = [{"page"}, {"the", "start", "of", "page", "ten"}, {"marena", "hollis", "was", "found"}]
         links = pdfbuild.index_links(index_page, {10: 1, 11: 2}, words)
         self.assertEqual(links[0]["target"], 2)
@@ -69,18 +95,30 @@ class IndexRunOnAudit(unittest.TestCase):
 
     def test_index_link_to_the_screen_the_page_runs_on_to_passes(self):
         from bookcap import linkaudit
+
         pages = [lined("body text", "more body")] * 3 + [lined(*[f"term number {k}, 10" for k in range(8)])]
         labels = ["9", "10", "11", "idx"]
         ok = linkaudit.audit([{"page": 4, "text": "10", "target": 3}], pages, labels)["problems"]
-        self.assertEqual(ok, [])                       # page 10 begins on screen 2 and runs on to screen 3
+        self.assertEqual(ok, [])  # page 10 begins on screen 2 and runs on to screen 3
         far = linkaudit.audit([{"page": 4, "text": "10", "target": 1}], pages, labels)["problems"]
-        self.assertTrue(far)                           # a screen before the page begins is still wrong
+        self.assertTrue(far)  # a screen before the page begins is still wrong
 
     def test_letter_whose_section_starts_on_the_bar_page_gets_no_link(self):
-        bar = lined("INDEX", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "absence, 13", "active learning, 186", "Almanac, 218",
-                    "Ansel, 33", "Aster, 23", "Arlow, 40")
+        bar = lined(
+            "INDEX",
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+            "absence, 13",
+            "active learning, 186",
+            "Almanac, 218",
+            "Ansel, 33",
+            "Aster, 23",
+            "Arlow, 40",
+        )
         bar["ocr"]["lines"][1]["box"][2] = 600
-        bar["links"] = [{"text": "A", "url": "", "box": [136, 140, 20, 30]}, {"text": "B", "url": "", "box": [160, 140, 20, 30]}]
+        bar["links"] = [
+            {"text": "A", "url": "", "box": [136, 140, 20, 30]},
+            {"text": "B", "url": "", "box": [160, 140, 20, 30]},
+        ]
         bsec = lined("B", "Bexley, 66", "bias, 24", "blind spots, 50", "Boston, 3", "brain, 9", "Brown, 12")
         rep = run([page("body"), bar, bsec])
         got = {e["text"]: e["target"] for e in rep["placed"] if e["page"] == 2 and len(e["text"]) == 1}
@@ -95,10 +133,20 @@ class AlphabetBarTextLayer(unittest.TestCase):
     def test_bar_is_drawn_as_the_whole_alphabet(self):
         self.assertTrue(pdfbuild.alphabet_bar("ABCDEFGHIIKLMNOPQR STUVWXYZ"))
         self.assertFalse(pdfbuild.alphabet_bar("NATIONAL SECURITY AGENCY HQ"))
-        ocr = {"width": 1000, "height": 400,
-               "lines": [{"text": "ABCDEFGHIIKLMNOPQR STUVWXYZ", "box": [100, 100, 780, 30],
-                          "words": [{"text": "ABCDEFGHIIKLMNOPQR", "box": [100, 100, 540, 30]},
-                                    {"text": "STUVWXYZ", "box": [650, 100, 230, 30]}]}]}
+        ocr = {
+            "width": 1000,
+            "height": 400,
+            "lines": [
+                {
+                    "text": "ABCDEFGHIIKLMNOPQR STUVWXYZ",
+                    "box": [100, 100, 780, 30],
+                    "words": [
+                        {"text": "ABCDEFGHIIKLMNOPQR", "box": [100, 100, 540, 30]},
+                        {"text": "STUVWXYZ", "box": [650, 100, 230, 30]},
+                    ],
+                }
+            ],
+        }
         ops, n = pdfbuild.text_layer_ops(ocr, 612, 245)
         self.assertIn(pdfbuild._hex(pdfbuild.ALPHABET), ops)
 
@@ -106,6 +154,7 @@ class AlphabetBarTextLayer(unittest.TestCase):
 class HeadingBackToShorterEntry(unittest.TestCase):
     def test_heading_back_to_a_shorter_contents_entry_passes(self):
         from bookcap import linkaudit
+
         pages = [lined("Contents", "Introduction", "Thank You"), lined("THANK YOU FOR READING", "text")]
         probs = linkaudit.audit([{"page": 2, "text": "THANK YOU FOR READING", "target": 1}], pages)["problems"]
         self.assertEqual(probs, [])

@@ -1,12 +1,14 @@
 """Leak guard: reading-list titles are caught in any spelling a commit is likely to use.
 Invented titles only."""
+
 import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location(
-    "guard", Path(__file__).resolve().parent.parent / "tools" / "check_no_content.py")
+    "guard", Path(__file__).resolve().parent.parent / "tools" / "check_no_content.py"
+)
 guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
 

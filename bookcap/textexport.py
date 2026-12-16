@@ -18,7 +18,7 @@ from pathlib import Path
 from . import __version__
 from .util import atomic_write_json, atomic_write_text, read_json, read_jsonl
 
-TERMINAL = ('.', '!', '?', '"', '”', '’', ':', ';', ')', '…')
+TERMINAL = (".", "!", "?", '"', "”", "’", ":", ";", ")", "…")
 
 
 WORD = re.compile(r"[a-z0-9]+")
@@ -56,11 +56,15 @@ def _pkey(label: str) -> int:
 def _page_map_note(b, page_marks) -> str:
     pm = b.stage("acquire").get("print_page_map") or {}
     if page_marks:
-        note = (f"- Printed pages: from the publisher's print page map ({pm.get('source', 'page list')}), "
-                f"pages {'-'.join(map(str, pm.get('arabic') or []))}.")
+        note = (
+            f"- Printed pages: from the publisher's print page map ({pm.get('source', 'page list')}), "
+            f"pages {'-'.join(map(str, pm.get('arabic') or []))}."
+        )
         if pm.get("blank_pages"):
-            note += (f" Page(s) {', '.join(map(str, pm['blank_pages']))} are not in the map (blank pages in print); "
-                     "each is marked where the next page begins.")
+            note += (
+                f" Page(s) {', '.join(map(str, pm['blank_pages']))} are not in the map (blank pages in print); "
+                "each is marked where the next page begins."
+            )
         return note + "\n"
     if pm.get("present"):
         return f"- The EPUB has a print page map, but it is incomplete ({'; '.join(pm.get('problems', [])[:3])}); paragraph markers are used.\n"
@@ -72,16 +76,18 @@ def export_epub_text(pl, idx: dict) -> Path:
     title, author = pl.title_author()
     data = read_json(b.root / "work" / "epub_text.json")
     out = []
-    page_marks = data.get("page_marks")      # set only when the print page map is complete
+    page_marks = data.get("page_marks")  # set only when the print page map is complete
     for c, blocks in enumerate(data["blocks"], 1):
         n = 0
         by_block: dict[int, list] = {}
-        for bi, off, lab in (page_marks[c - 1] if page_marks else []):
+        for bi, off, lab in page_marks[c - 1] if page_marks else []:
             by_block.setdefault(bi, []).append((off, lab))
         if page_marks:
             # a page whose file has no text (an image-only title page, a blank last page) keeps its marker
             for bi in sorted(k for k in by_block if k >= len(blocks)):
-                out.append(" ".join(f"⟦p. {lab.lower()}⟧" for _, lab in sorted(by_block[bi], key=lambda x: _pkey(x[1]))))
+                out.append(
+                    " ".join(f"⟦p. {lab.lower()}⟧" for _, lab in sorted(by_block[bi], key=lambda x: _pkey(x[1])))
+                )
         for bi, (tag, text) in enumerate(blocks):
             if page_marks:
                 # printed-page scheme: ⟦p. n⟧ where the print page begins, snapped to a word start
@@ -106,21 +112,44 @@ def export_epub_text(pl, idx: dict) -> Path:
     fp = b.m["source"].get("fingerprint", "")
     meta = {k: v for k, v in b.m.get("meta", {}).items() if v not in ("", None)}
     permanent = b.m["artifacts"].get("permanent_source") or b.m["artifacts"].get("searchable_pdf") or {}
-    fm = "\n".join(["---", "doc_type: book_full_text", "derived: true", f'title: "{title}"', f'author: "{author}"',
-                    f'published: "{meta.get("published", "")}"', f'edition: "{meta.get("edition", "")}"',
-                    f'isbn: "{meta.get("isbn", "")}"', f'category: "{meta.get("category", "")}"', f'read: "{meta.get("read", "")}"',
-                    f'book_id: "{b.book_id}"', f'source_file: "{Path(permanent.get("path", "")).name}"',
-                    f'source_sha256: "{permanent.get("sha256", "")}"',
-                    f'source: "{Path(b.m["source"].get("path", "")).name} (epub), {fp[:30]}…"', "source_type: epub",
-                    f"location_scheme: {'printed_page' if page_marks else 'paragraph'}", f"extracted: {date.today().isoformat()}",
-                    f'method: "personal-book-capture {__version__}, epub spine via html.parser"',
-                    "extraction_status: unverified", "open_issues: 0", 'framework: "summary-framework 3.2"', "---"])
-    conv = ("`⟦p. n⟧` marks where printed page n of the print edition begins, from the publisher's page map "
-            "in the EPUB" if page_marks else
-            "`⟦¶ c.n⟧` starts paragraph n of spine item c of the preserved EPUB (the EPUB has no complete print page map)")
-    body = (f"# {title} by {author}\n\n*Conventions of this machine draft: {conv}; `##` lines are the book's own "
-            "h1–h3 headings.*\n\n" + "\n\n".join(out) +
-            f"\n\n## Transcription notes\n\n- Source: preserved EPUB, fingerprint {fp}.\n" + _page_map_note(b, page_marks))
+    fm = "\n".join(
+        [
+            "---",
+            "doc_type: book_full_text",
+            "derived: true",
+            f'title: "{title}"',
+            f'author: "{author}"',
+            f'published: "{meta.get("published", "")}"',
+            f'edition: "{meta.get("edition", "")}"',
+            f'isbn: "{meta.get("isbn", "")}"',
+            f'category: "{meta.get("category", "")}"',
+            f'read: "{meta.get("read", "")}"',
+            f'book_id: "{b.book_id}"',
+            f'source_file: "{Path(permanent.get("path", "")).name}"',
+            f'source_sha256: "{permanent.get("sha256", "")}"',
+            f'source: "{Path(b.m["source"].get("path", "")).name} (epub), {fp[:30]}…"',
+            "source_type: epub",
+            f"location_scheme: {'printed_page' if page_marks else 'paragraph'}",
+            f"extracted: {date.today().isoformat()}",
+            f'method: "personal-book-capture {__version__}, epub spine via html.parser"',
+            "extraction_status: unverified",
+            "open_issues: 0",
+            'framework: "summary-framework 3.2"',
+            "---",
+        ]
+    )
+    conv = (
+        "`⟦p. n⟧` marks where printed page n of the print edition begins, from the publisher's page map in the EPUB"
+        if page_marks
+        else "`⟦¶ c.n⟧` starts paragraph n of spine item c of the preserved EPUB (the EPUB has no complete print page map)"
+    )
+    body = (
+        f"# {title} by {author}\n\n*Conventions of this machine draft: {conv}; `##` lines are the book's own "
+        "h1–h3 headings.*\n\n"
+        + "\n\n".join(out)
+        + f"\n\n## Transcription notes\n\n- Source: preserved EPUB, fingerprint {fp}.\n"
+        + _page_map_note(b, page_marks)
+    )
     dst = b.output_dir / f"Full Text draft - {pl.artifact_name('.md')}"
     atomic_write_text(dst, fm + "\n\n" + body)
     return dst
@@ -154,10 +183,10 @@ def print_label_starts(labels: list[str | None]) -> list[list[str]]:
             a, b = int(a), int(b)
             lo = a if last is None else max(a, last + 1)
             if last is not None and a == last + 2:
-                lo = last + 1                       # the blank page between
+                lo = last + 1  # the blank page between
             out.append([str(x) for x in range(lo, b + 1)])
             last = max(b, last or 0)
-        else:                                       # roman front matter: one label per screen, no repeats
+        else:  # roman front matter: one label per screen, no repeats
             out.append([] if out and out[-1] == [a.lower()] else [a.lower()])
     # Screens the reader left unlabelled between two labelled ones (back matter, for example): the
     # print pages skipped between the labels are on them. Give each such screen the next missing page,
@@ -189,8 +218,11 @@ def export_full_text(pl) -> Path:
     low_line = pl.cfg.limits.low_confidence_line
     reviewed = {r["id"]: r for r in read_jsonl(b.review_dir / "results.jsonl") if r.get("accepted")}
     route = idx["route"]
-    source_type = {"pdf": "pdf_text_layer" if idx.get("mode") != "rebuild" else "ocr", "photos": "ocr",
-                   "capture": "capture"}[route]
+    source_type = {
+        "pdf": "pdf_text_layer" if idx.get("mode") != "rebuild" else "ocr",
+        "photos": "ocr",
+        "capture": "capture",
+    }[route]
     pages = ana["pages"]
     ocrs = [pl.ocr_for(e) or {"lines": [], "width": 1, "height": 1} for e in idx["pages"]]
     everything = [l["text"] for o in ocrs for l in o["lines"]]
@@ -199,7 +231,7 @@ def export_full_text(pl) -> Path:
     joins = {"dropped": 0, "kept": 0, "unverified": 0}
     out: list[str] = []
     gaps = {g["before_page"]: g for g in ana["book"]["printed_sequence"].get("gaps", [])} if route != "pdf" else {}
-    pending = ""     # hyphen-split word fragment carried across a page break
+    pending = ""  # hyphen-split word fragment carried across a page break
     struct = read_json(b.output_dir / "structure.json") if (b.output_dir / "structure.json").exists() else {}
     divs_at: dict[int, list[dict]] = {}
     for d in struct.get("divisions", []):
@@ -207,11 +239,15 @@ def export_full_text(pl) -> Path:
             divs_at.setdefault(int(d["pdf_page"]), []).append(d)
 
     from .structure import infer_printed
+
     printed_labels, n_inferred = infer_printed([p.get("printed") for p in pages])
-    starts_here = print_label_starts([e.get("print_label") for e in idx["pages"]]) \
-        if any("print_label" in e for e in idx["pages"]) else None
+    starts_here = (
+        print_label_starts([e.get("print_label") for e in idx["pages"]])
+        if any("print_label" in e for e in idx["pages"])
+        else None
+    )
     if starts_here is not None:
-        gaps = {}                      # the print edition's own labels replace footer folios
+        gaps = {}  # the print edition's own labels replace footer folios
     for k, (e, o, p, printed) in enumerate(zip(idx["pages"], ocrs, pages, printed_labels)):
         n = e["index"]
         if starts_here is not None:
@@ -251,8 +287,8 @@ def export_full_text(pl) -> Path:
         for d in starts:
             paras.append(f"## {d['title']}")
             title_words |= sig(d["title"]) | sig(d.get("contents_title", "")) | {"chapter", "part"}
-        dropping = bool(starts)      # leading display lines that repeat the division title are dropped
-        display: list[str] = []      # a run of other large-type lines (sub-headings, pull quotes)
+        dropping = bool(starts)  # leading display lines that repeat the division title are dropped
+        display: list[str] = []  # a run of other large-type lines (sub-headings, pull quotes)
         dropcap = ""
         for i in body:
             ln = lines[i]
@@ -271,7 +307,7 @@ def export_full_text(pl) -> Path:
             role = roles.get(i)
             if role == "heading":
                 if re.fullmatch(r"[A-Z]", text):
-                    dropcap = text           # a drop cap: it begins the next body line
+                    dropcap = text  # a drop cap: it begins the next body line
                     continue
                 if dropping and (not sig(text) or sig(text) <= title_words):
                     continue
@@ -331,13 +367,15 @@ def export_full_text(pl) -> Path:
             if cur:
                 paras.append(cur)
         # Review ids are p<page>-figure-<k>, in the page's figure order (k counts all tasks on the page).
-        fids = sorted((k for k in reviewed if k.startswith(f"p{n:04d}-figure-")), key=lambda k: int(k.rsplit("-", 1)[1]))
+        fids = sorted(
+            (k for k in reviewed if k.startswith(f"p{n:04d}-figure-")), key=lambda k: int(k.rsplit("-", 1)[1])
+        )
         for i, f in enumerate(p["figures"]):
             if n == 1 and b.m.get("cover"):
-                continue        # the cover: not reviewed (review.py); its title and author are checked from its OCR
+                continue  # the cover: not reviewed (review.py); its title and author are checked from its OCR
             r = reviewed[fids[i]] if i < len(fids) else {}
             if str(r.get("description", "")).lower().startswith("decorative"):
-                continue        # a logo, ornament, cover or author photo: nothing to summarize
+                continue  # a logo, ornament, cover or author photo: nothing to summarize
             if r.get("description"):
                 paras.append(f"{{Figure: {r['description']}}}")
             else:
@@ -352,33 +390,38 @@ def export_full_text(pl) -> Path:
         out.append(pending + "\n")
     fp = b.m["source"].get("fingerprint", "")
     src_desc = Path(b.m["source"].get("path", "")).name or b.m["source"].get("title", "")
-    meta = {**copyright_meta("\n".join(out[:40])), **{k: v for k, v in b.m.get("meta", {}).items() if v not in ("", None)}}
+    meta = {
+        **copyright_meta("\n".join(out[:40])),
+        **{k: v for k, v in b.m.get("meta", {}).items() if v not in ("", None)},
+    }
     permanent = b.m["artifacts"].get("searchable_pdf") or b.m["artifacts"].get("permanent_source") or {}
-    fm = "\n".join([
-        "---",
-        "doc_type: book_full_text",
-        "derived: true                     # regenerated from the permanent source file; local only",
-        f'title: "{title}"',
-        f'author: "{author}"',
-        f'published: "{meta.get("published", "")}"',
-        f'edition: "{meta.get("edition", "")}"',
-        f'isbn: "{meta.get("isbn", "")}"',
-        f'category: "{meta.get("category", "")}"                      # from the Book List; never invented',
-        f'read: "{meta.get("read", "")}"',
-        f'book_id: "{b.book_id}"',
-        f'source_file: "{Path(permanent.get("path", "")).name}"',
-        f'source_sha256: "{permanent.get("sha256", "")}"',
-        f'source: "{src_desc} ({route}), {fp[:30]}…"',
-        f"source_type: {source_type}",
-        "location_scheme: printed_page",
-        f'structure: "{struct.get("method", "none")}, {len(struct.get("divisions", []))} divisions, {struct.get("confirmed", 0)} confirmed"',
-        f"extracted: {date.today().isoformat()}",
-        f'method: "personal-book-capture {__version__}, {route}{"/" + idx.get("mode", "") if idx.get("mode") else ""}"',
-        "extraction_status: unverified      # set by the source gate (bookcap produce)",
-        f"open_issues: {len(issues)}",
-        'framework: "summary-framework 3.2"',
-        "---",
-    ])
+    fm = "\n".join(
+        [
+            "---",
+            "doc_type: book_full_text",
+            "derived: true                     # regenerated from the permanent source file; local only",
+            f'title: "{title}"',
+            f'author: "{author}"',
+            f'published: "{meta.get("published", "")}"',
+            f'edition: "{meta.get("edition", "")}"',
+            f'isbn: "{meta.get("isbn", "")}"',
+            f'category: "{meta.get("category", "")}"                      # from the Book List; never invented',
+            f'read: "{meta.get("read", "")}"',
+            f'book_id: "{b.book_id}"',
+            f'source_file: "{Path(permanent.get("path", "")).name}"',
+            f'source_sha256: "{permanent.get("sha256", "")}"',
+            f'source: "{src_desc} ({route}), {fp[:30]}…"',
+            f"source_type: {source_type}",
+            "location_scheme: printed_page",
+            f'structure: "{struct.get("method", "none")}, {len(struct.get("divisions", []))} divisions, {struct.get("confirmed", 0)} confirmed"',
+            f"extracted: {date.today().isoformat()}",
+            f'method: "personal-book-capture {__version__}, {route}{"/" + idx.get("mode", "") if idx.get("mode") else ""}"',
+            "extraction_status: unverified      # set by the source gate (bookcap produce)",
+            f"open_issues: {len(issues)}",
+            'framework: "summary-framework 3.2"',
+            "---",
+        ]
+    )
     conventions = (
         f"# {title} by {author}\n\n"
         "*Conventions of this machine draft (personal-book-capture; extraction checks still to do): "
@@ -390,15 +433,18 @@ def export_full_text(pl) -> Path:
         "repeated. `###` lines are other large type (sub-headings, display quotes), joined into one line. "
         "`⟦issue: …⟧` marks every place the machine could not read with confidence. Italics are not reproduced.*\n"
     )
-    notes = ["## Transcription notes", "",
-             f"- Source: {src_desc}; fingerprint {fp}.",
-             f"- Searchable PDF: {Path(b.m['pdf'].get('path', '')).name}, sha256 {b.m['pdf'].get('sha256', '')}.",
-             f"- Route {route}; OCR engine Apple Vision where the source had no text layer.",
-             f"- Hyphenation: {joins['dropped']} joins confirmed by the book's vocabulary, {joins['kept']} hyphens kept, "
-             f"{joins['unverified']} typesetter breaks joined without confirmation.",
-             f"- Printed page numbers: {n_inferred} inferred from the neighbouring folios (consistent numbering on both sides).",
-             f"- Open issues: {len(issues)}."]
-    notes += [f"  - {m.strip('⟦⟧')}" for m in issues[:500]]   # listed without brackets: the body markers are the count
+    notes = [
+        "## Transcription notes",
+        "",
+        f"- Source: {src_desc}; fingerprint {fp}.",
+        f"- Searchable PDF: {Path(b.m['pdf'].get('path', '')).name}, sha256 {b.m['pdf'].get('sha256', '')}.",
+        f"- Route {route}; OCR engine Apple Vision where the source had no text layer.",
+        f"- Hyphenation: {joins['dropped']} joins confirmed by the book's vocabulary, {joins['kept']} hyphens kept, "
+        f"{joins['unverified']} typesetter breaks joined without confirmation.",
+        f"- Printed page numbers: {n_inferred} inferred from the neighbouring folios (consistent numbering on both sides).",
+        f"- Open issues: {len(issues)}.",
+    ]
+    notes += [f"  - {m.strip('⟦⟧')}" for m in issues[:500]]  # listed without brackets: the body markers are the count
     text = fm + "\n\n" + conventions + "\n" + "\n".join(out) + "\n" + "\n".join(notes) + "\n"
     dst = b.output_dir / f"Full Text draft - {pl.artifact_name('.md')}"
     atomic_write_text(dst, text)

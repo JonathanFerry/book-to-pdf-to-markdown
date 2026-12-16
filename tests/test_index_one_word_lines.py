@@ -32,9 +32,19 @@ def page(d, rows):
 
 
 # an index column: headings at x=100, sub-entries at x=130; rows every STEP
-ENTRIES = [("Alder Vanta", 100, 160), ("ombril and", 130, 140), ("plinth", 130, 80), ("quaver", 130, 90),
-           ("Bramble Coss", 100, 170), ("tessil from", 130, 150), ("wombat", 130, 95), ("yarrow", 130, 85),
-           ("Corvid Lume", 100, 160), ("drennet of", 130, 140), ("Dunlin Moss", 100, 170)]
+ENTRIES = [
+    ("Alder Vanta", 100, 160),
+    ("ombril and", 130, 140),
+    ("plinth", 130, 80),
+    ("quaver", 130, 90),
+    ("Bramble Coss", 100, 170),
+    ("tessil from", 130, 150),
+    ("wombat", 130, 95),
+    ("yarrow", 130, 85),
+    ("Corvid Lume", 100, 160),
+    ("drennet of", 130, 140),
+    ("Dunlin Moss", 100, 170),
+]
 UNREAD = {"plinth", "quaver", "wombat"}
 READER = [t for t, _, _ in ENTRIES]
 
@@ -97,7 +107,7 @@ class IndexOneWordLines(unittest.TestCase):
             with Image.open(img) as im:
                 dr = ImageDraw.Draw(im)
                 y = 100 + STEP * 6
-                dr.rectangle([140, y + 12, 143, y + 14], fill=0)     # a speck where the row would be
+                dr.rectangle([140, y + 12, 143, y + 14], fill=0)  # a speck where the row would be
                 im.save(img)
             n = ocrfix.fill_gap_lines(ocr, READER, img)
         self.assertEqual(n, 0)
@@ -127,20 +137,27 @@ class IndexOneWordLines(unittest.TestCase):
     def test_a_drop_cap_under_a_title_still_goes_onto_its_line(self):
         # a chapter's first line with its drop cap "I" unread, a folio far above at the right and a title's
         # ink between: not a skipped line of its own, so the "I" still starts the line
-        lines = [line("Nine", 40, x=700, w=50), line("remember the zorbit quill vantage ombril", 300, w=600),
-                 line("tessil from yarrow plinth quaver drennet", 340, w=600)]
+        lines = [
+            line("Nine", 40, x=700, w=50),
+            line("remember the zorbit quill vantage ombril", 300, w=600),
+            line("tessil from yarrow plinth quaver drennet", 340, w=600),
+        ]
         ocr = {"width": 900, "height": 900, "lines": lines}
         reader = ["Nine", "I remember the zorbit quill vantage ombril tessil from yarrow plinth quaver drennet"]
         with tempfile.TemporaryDirectory() as d:
-            ocrfix.correct_from_reader_text(ocr, reader, page(d, [(40, 700, 50), (150, 200, 400), (300, 100, 600),
-                                                                  (340, 100, 600)]))
+            ocrfix.correct_from_reader_text(
+                ocr, reader, page(d, [(40, 700, 50), (150, 200, 400), (300, 100, 600), (340, 100, 600)])
+            )
         self.assertTrue(ocr["lines"][1]["text"].startswith("I remember"))
 
     def test_a_word_beside_a_drop_cap_still_goes_onto_its_line(self):
         # a paragraph's one-word second line beside a drop cap OCR read as a line of its own reaching into
         # the room: not a line fill_gap_lines can set, so the word stays beside its neighbour
-        lines = [line("Alder Vanta ombril quill", 100, w=600), line("tessil from yarrow plinth", 180, w=600),
-                 {"text": "Q", "box": [40, 100, 50, 100], "words": [{"text": "Q", "box": [40, 100, 50, 100]}]}]
+        lines = [
+            line("Alder Vanta ombril quill", 100, w=600),
+            line("tessil from yarrow plinth", 180, w=600),
+            {"text": "Q", "box": [40, 100, 50, 100], "words": [{"text": "Q", "box": [40, 100, 50, 100]}]},
+        ]
         ocr = {"width": 900, "height": 900, "lines": lines}
         reader = ["Alder Vanta ombril quill wombat tessil from yarrow plinth"]
         with tempfile.TemporaryDirectory() as d:

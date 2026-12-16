@@ -15,8 +15,7 @@ def L(t):
 
 class CompoundAtBreakReconcile(unittest.TestCase):
     def test_no_second_hyphen(self):
-        o = {"lines": [L("By March she was the most long-"),
-                       L("minded planner on the board apart from the treasurer")]}
+        o = {"lines": [L("By March she was the most long-"), L("minded planner on the board apart from the treasurer")]}
         reconcile_lines(o, ["By March she was the most long-minded planner on the board apart from the treasurer"])
         self.assertEqual(o["lines"][1]["text"].split()[0], "minded")
         self.assertEqual(o["lines"][1]["words"][0]["text"], "minded")
@@ -28,13 +27,19 @@ class CompoundAtBreakReconcile(unittest.TestCase):
 
 
 class AddressAfterSlash(unittest.TestCase):
-    TEXT = ["1. Read this notice www.example-news.com/id/40213377/site/dailypost/ [inactive], find the "
-            "phone/e-mail/web details for Dana Whitlow and Ross"]
+    TEXT = [
+        "1. Read this notice www.example-news.com/id/40213377/site/dailypost/ [inactive], find the "
+        "phone/e-mail/web details for Dana Whitlow and Ross"
+    ]
 
     def test_address_split_as_printed(self):
-        o = {"lines": [L("1. Read this notice www.example-news.com/id/40213377/site/"),
-                       L("dailypost/ inactivel, find the phone/e-mail/web details for Dana"),
-                       L("Whitlow and Ross")]}
+        o = {
+            "lines": [
+                L("1. Read this notice www.example-news.com/id/40213377/site/"),
+                L("dailypost/ inactivel, find the phone/e-mail/web details for Dana"),
+                L("Whitlow and Ross"),
+            ]
+        }
         reconcile_lines(o, self.TEXT)
         self.assertEqual(o["lines"][0]["words"][-1]["text"], "www.example-news.com/id/40213377/site/")
         self.assertEqual([w["text"] for w in o["lines"][1]["words"][:2]], ["dailypost/", "[inactive],"])
@@ -47,8 +52,12 @@ class Confusions(unittest.TestCase):
         return {w for w in words if w.lower() not in self.known}
 
     def test_rounded_type_misreads(self):
-        o = {"lines": [L("taced lumber we stacked up by the old shed"),
-                       L("If celebrotion does happen, please count me in")]}
+        o = {
+            "lines": [
+                L("taced lumber we stacked up by the old shed"),
+                L("If celebrotion does happen, please count me in"),
+            ]
+        }
         made = correct_confusions([o], {"faced": 3}, self.unknown)
         self.assertEqual(o["lines"][0]["words"][0]["text"], "faced")
         self.assertEqual(o["lines"][1]["text"].split()[1], "celebration")

@@ -11,26 +11,48 @@ import stat
 from pathlib import Path
 
 CH1 = [
-    ("1", "The garden study followed 48 volunteers for 12 weeks while each tended one small plot every morning. "
-          "Volunteers who kept a written log of their watering were far more likely to keep going than those who did not. "
-          "The author reads this as evidence that tiny visible records make a habit easier to sustain over time. "),
-    ("2", "A record works, the author argues, because it turns an invisible effort into something a person can see and count. "
-          "Seeing the count grow gives a small reward each day, and that reward pulls the person back the next morning. "
-          "The author warns that a record may become a chore if it asks for more than a minute of attention. "),
+    (
+        "1",
+        "The garden study followed 48 volunteers for 12 weeks while each tended one small plot every morning. "
+        "Volunteers who kept a written log of their watering were far more likely to keep going than those who did not. "
+        "The author reads this as evidence that tiny visible records make a habit easier to sustain over time. ",
+    ),
+    (
+        "2",
+        "A record works, the author argues, because it turns an invisible effort into something a person can see and count. "
+        "Seeing the count grow gives a small reward each day, and that reward pulls the person back the next morning. "
+        "The author warns that a record may become a chore if it asks for more than a minute of attention. ",
+    ),
 ]
 CH2 = [
-    ("3", "Large changes, the second chapter claims, rarely begin as large changes; they grow from small steps that were kept. "
-          "The author describes a bakery that added one new loaf each month until its menu had doubled in two years. "
-          "Not every leap can be broken into steps, the author concedes, and some decisions must be taken whole. "),
-    ("4", "The method the author offers has three parts: name the smallest useful step, attach it to an existing routine, "
-          "and record each day it happens. "
-          "The author ends by urging readers to start today with one step so small that skipping it would feel silly. "),
+    (
+        "3",
+        "Large changes, the second chapter claims, rarely begin as large changes; they grow from small steps that were kept. "
+        "The author describes a bakery that added one new loaf each month until its menu had doubled in two years. "
+        "Not every leap can be broken into steps, the author concedes, and some decisions must be taken whole. ",
+    ),
+    (
+        "4",
+        "The method the author offers has three parts: name the smallest useful step, attach it to an existing routine, "
+        "and record each day it happens. "
+        "The author ends by urging readers to start today with one step so small that skipping it would feel silly. ",
+    ),
 ]
 
 
 def source_text(pdf_sha: str) -> str:
-    body = ["# Test Book by Tess Author", "", "*Conventions of this test file.*", "",
-            "⟦PDF 1⟧", "", "## Front matter", "", "Test Book. Copyright 2020 by Tess Author.", ""]
+    body = [
+        "# Test Book by Tess Author",
+        "",
+        "*Conventions of this test file.*",
+        "",
+        "⟦PDF 1⟧",
+        "",
+        "## Front matter",
+        "",
+        "Test Book. Copyright 2020 by Tess Author.",
+        "",
+    ]
     pdf = 2
     for title, pages in (("Chapter 1: Small Steps", CH1), ("Chapter 2: Big Leaps", CH2)):
         for i, (printed, text) in enumerate(pages):
@@ -41,12 +63,32 @@ def source_text(pdf_sha: str) -> str:
             body += [text * 3, ""]
             pdf += 1
     body += ["## Transcription notes", "", "- Invented test text.", ""]
-    fm = ["---", "doc_type: book_full_text", "derived: true", 'title: "Test Book"', 'author: "Tess Author"',
-          'published: "2020"', 'edition: "Test Press, 2020"', 'isbn: ""', 'category: "Testing"', 'read: "2026-01-01"',
-          'book_id: "test-book"', 'source_file: "Test Book by Tess Author.pdf"', f'source_sha256: "{pdf_sha}"',
-          'source: "test"', "source_type: pdf_text_layer", "location_scheme: printed_page",
-          'structure: "contents_page, 3 divisions, 3 confirmed"', "extracted: 2026-11-23", 'method: "test"',
-          "extraction_status: unverified", "open_issues: 0", 'framework: "summary-framework 3.0"', "---", ""]
+    fm = [
+        "---",
+        "doc_type: book_full_text",
+        "derived: true",
+        'title: "Test Book"',
+        'author: "Tess Author"',
+        'published: "2020"',
+        'edition: "Test Press, 2020"',
+        'isbn: ""',
+        'category: "Testing"',
+        'read: "2026-01-01"',
+        'book_id: "test-book"',
+        'source_file: "Test Book by Tess Author.pdf"',
+        f'source_sha256: "{pdf_sha}"',
+        'source: "test"',
+        "source_type: pdf_text_layer",
+        "location_scheme: printed_page",
+        'structure: "contents_page, 3 divisions, 3 confirmed"',
+        "extracted: 2026-11-23",
+        'method: "test"',
+        "extraction_status: unverified",
+        "open_issues: 0",
+        'framework: "summary-framework 3.0"',
+        "---",
+        "",
+    ]
     return "\n".join(fm) + "\n".join(body)
 
 
@@ -135,12 +177,31 @@ Purpose: start a habit that lasts.
 
 
 def summary_text(source_sha: str = "", pdf_sha: str = "") -> str:
-    fm = ["---", "doc_type: book_summary", "format: three-level", 'title: "Test Book"', 'author: "Tess Author"',
-          'published: "2020"', 'edition: "Test Press, 2020"', 'category: "Testing"', "topics: [habits, change]",
-          'genre: "practical self-help"', 'read: "2026-01-01"', "processed: 2026-11-23", "book_id: test-book",
-          'source_file: "Test Book by Tess Author.pdf"', f'source_sha256: "{pdf_sha}"', f'source_text_sha256: "{source_sha}"',
-          "location_scheme: printed_page", 'summary_policy: "3.0"', "extraction_status: verified",
-          "validation_status: incomplete", "validation_rounds: 0", "accepted_issues: 0", "---"]
+    fm = [
+        "---",
+        "doc_type: book_summary",
+        "format: three-level",
+        'title: "Test Book"',
+        'author: "Tess Author"',
+        'published: "2020"',
+        'edition: "Test Press, 2020"',
+        'category: "Testing"',
+        "topics: [habits, change]",
+        'genre: "practical self-help"',
+        'read: "2026-01-01"',
+        "processed: 2026-11-23",
+        "book_id: test-book",
+        'source_file: "Test Book by Tess Author.pdf"',
+        f'source_sha256: "{pdf_sha}"',
+        f'source_text_sha256: "{source_sha}"',
+        "location_scheme: printed_page",
+        'summary_policy: "3.0"',
+        "extraction_status: verified",
+        "validation_status: incomplete",
+        "validation_rounds: 0",
+        "accepted_issues: 0",
+        "---",
+    ]
     return "\n".join(fm) + "\n" + SUMMARY_BODY
 
 
@@ -157,7 +218,7 @@ ANALYSIS = """# Analysis: Test Book
 | C2-01 | L | framework | Step method: 3 steps | 4 |
 """
 
-FAKE_CLI = r'''#!/usr/bin/env python3
+FAKE_CLI = r"""#!/usr/bin/env python3
 import json, os, re, sys
 from pathlib import Path
 argv = sys.argv[1:]
@@ -228,7 +289,7 @@ print(json.dumps({"type": "result", "is_error": False, "result": "done", "num_tu
                   "total_cost_usd": 2.25, "duration_ms": 1000,
                   "usage": {"input_tokens": 100, "output_tokens": 50, "cache_read_input_tokens": 1000,
                             "cache_creation_input_tokens": 200}}))
-'''
+"""
 
 
 def sha(p: Path) -> str:
@@ -238,17 +299,28 @@ def sha(p: Path) -> str:
 def make_book(cfg, tmp: Path):
     """A SUMMARY_PENDING book with a permanent 'PDF', a derived source text and a resolved structure."""
     from bookcap.manifest import Book
+
     root = cfg.books_dir / "test-book"
-    b = Book.create(root, "test-book", {"type": "pdf", "title": "Test Book", "author": "Tess Author",
-                                        "path": str(tmp / "orig.pdf"), "fingerprint": "f" * 64})
+    b = Book.create(
+        root,
+        "test-book",
+        {
+            "type": "pdf",
+            "title": "Test Book",
+            "author": "Tess Author",
+            "path": str(tmp / "orig.pdf"),
+            "fingerprint": "f" * 64,
+        },
+    )
     out = b.output_dir
     out.mkdir(parents=True, exist_ok=True)
     pdf = out / "Test Book by Tess Author.pdf"
     pdf.write_bytes(b"%PDF-1.4 invented test bytes\n")
     src = out / "Full Text draft - Test Book by Tess Author.md"
     src.write_text(source_text(sha(pdf)), encoding="utf-8")
-    (out / "structure.json").write_text(json.dumps({"method": "contents_page", "ok": True, "divisions": [{}, {}, {}],
-                                                    "problems": []}))
+    (out / "structure.json").write_text(
+        json.dumps({"method": "contents_page", "ok": True, "divisions": [{}, {}, {}], "problems": []})
+    )
     b.set_artifact("searchable_pdf", pdf, sha(pdf))
     b.set_artifact("full_text_draft", src, sha(src), derived=True)
     b.m["validation"] = {"status": "PDF_READY", "completeness": "verified"}

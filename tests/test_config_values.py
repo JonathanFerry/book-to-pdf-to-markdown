@@ -51,18 +51,25 @@ class ConfigValues(TempWorkspace):
         self.assertNotIn("zq-private-value-7", str(cm.exception))
 
     def test_limits_need_numbers_in_range(self):
-        cases = {'max_ocr_workers = "4"': "whole number", "max_ocr_workers = 0": "above zero",
-                 "max_ocr_workers = 2.5": "whole number", "tool_timeout_s = -1": "above zero",
-                 "low_confidence_page = 1.5": "between 0 and 1", "max_retries = true": "whole number",
-                 'verify_mode = "always"': "one of"}
+        cases = {
+            'max_ocr_workers = "4"': "whole number",
+            "max_ocr_workers = 0": "above zero",
+            "max_ocr_workers = 2.5": "whole number",
+            "tool_timeout_s = -1": "above zero",
+            "low_confidence_page = 1.5": "between 0 and 1",
+            "max_retries = true": "whole number",
+            'verify_mode = "always"': "one of",
+        }
         for line, expect in cases.items():
             with self.subTest(line=line):
                 self.write_config(f"[limits]\n{line}\n")
                 with self.assertRaises(config.ConfigError) as cm:
                     config.load_config(self.cfg.home)
                 self.assertIn(expect, str(cm.exception))
-        self.write_config("[limits]\nmax_ocr_workers = 4\ntool_timeout_s = 600\nmax_retries = 0\n"
-                          'verify_mode = "every"\nlow_confidence_page = 0.9\n')
+        self.write_config(
+            "[limits]\nmax_ocr_workers = 4\ntool_timeout_s = 600\nmax_retries = 0\n"
+            'verify_mode = "every"\nlow_confidence_page = 0.9\n'
+        )
         c = config.load_config(self.cfg.home)
         self.assertEqual((c.limits.max_ocr_workers, c.limits.tool_timeout_s, c.limits.verify_mode), (4, 600.0, "every"))
 
@@ -80,6 +87,7 @@ class UnenforcedLimits(TempWorkspace):
     def test_an_unenforced_limit_loads_with_a_note(self):
         import contextlib
         import io
+
         self.cfg.home.mkdir(parents=True, exist_ok=True)
         (self.cfg.home / "config.toml").write_text("[limits]\ntool_timeout_s = 60\nmax_agent_usd_per_batch = 5\n")
         err = io.StringIO()
@@ -91,6 +99,7 @@ class UnenforcedLimits(TempWorkspace):
 
     def test_every_unenforced_name_is_a_real_limit(self):
         from dataclasses import fields
+
         self.assertLessEqual(set(config.UNENFORCED), {f.name for f in fields(config.Limits)})
 
 
@@ -102,8 +111,11 @@ class BatchValues(TempWorkspace):
 
     def batch(self, header: str, job: str = "") -> Path:
         p = self.tmp / "batch.toml"
-        p.write_text(f'[batch]\nname = "demo"\n{header}\n[[book]]\nsource = "pdf"\ntitle = "Demo"\n'
-                     f'path = "{self.pdf.as_posix()}"\n{job}', encoding="utf-8")
+        p.write_text(
+            f'[batch]\nname = "demo"\n{header}\n[[book]]\nsource = "pdf"\ntitle = "Demo"\n'
+            f'path = "{self.pdf.as_posix()}"\n{job}',
+            encoding="utf-8",
+        )
         return p
 
     def test_quoted_approval_is_refused_before_anything_is_registered(self):
@@ -140,7 +152,9 @@ class BatchValues(TempWorkspace):
     def test_stored_approval_is_checked_when_the_batch_runs(self):
         from bookcap.util import atomic_write_json
         import argparse
-        atomic_write_json(self.cfg.queue_dir / "batches.json",
-                          {"batches": {"demo": {"books": [], "approved": "false"}}})
+
+        atomic_write_json(
+            self.cfg.queue_dir / "batches.json", {"batches": {"demo": {"books": [], "approved": "false"}}}
+        )
         with self.assertRaises(BookcapError):
             cli.cmd_batch_run(self.cfg, argparse.Namespace(name="demo", until="PDF_READY", approve=False))

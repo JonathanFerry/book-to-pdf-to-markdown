@@ -29,10 +29,15 @@ class AcceptanceEvidence(TempWorkspace):
         self.book, _ = library.register(self.cfg, {"title": "Demo", "type": "pdf", "path": str(pdf)})
         self.book.m["pdf"]["path"] = str(pdf)
         self.book.stage("acquire")["pdf_info"] = {"pages": 2}
-        self.pl = SimpleNamespace(book=self.book, title_author=lambda: ("Demo", ""),
-                                  pages_index=lambda: {"route": "pdf", "pages": [{"index": 1}, {"index": 2}]})
-        stubs = [mock.patch.object(validate, "verify_preserved_pdf", return_value={"ok": True}),
-                 mock.patch.object(validate, "build_review_queue", return_value={"items": []})]
+        self.pl = SimpleNamespace(
+            book=self.book,
+            title_author=lambda: ("Demo", ""),
+            pages_index=lambda: {"route": "pdf", "pages": [{"index": 1}, {"index": 2}]},
+        )
+        stubs = [
+            mock.patch.object(validate, "verify_preserved_pdf", return_value={"ok": True}),
+            mock.patch.object(validate, "build_review_queue", return_value={"items": []}),
+        ]
         for s in stubs:
             s.start()
             self.addCleanup(s.stop)
@@ -87,8 +92,12 @@ class AcceptanceEvidence(TempWorkspace):
         rep = self.evaluate(many, [])
         self.assertEqual(len(rep["blocking"]), 31)
         atomic_write_json(self.book.output_dir / "validation.json", rep)
-        self.book.m["validation"] = {"status": "NEEDS_REVIEW", "blocking": rep["blocking"][:30],
-                                     "blocking_count": 31, "blocking_keys": rep["blocking_keys"]}
+        self.book.m["validation"] = {
+            "status": "NEEDS_REVIEW",
+            "blocking": rep["blocking"][:30],
+            "blocking_count": 31,
+            "blocking_keys": rep["blocking_keys"],
+        }
         self.book.transition("NEEDS_REVIEW", "test", force=True)
         self.book.save()
         args = argparse.Namespace(book=self.book.book_id, note="all checked")

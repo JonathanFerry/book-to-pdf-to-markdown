@@ -36,10 +36,12 @@ from typing import Callable
 from .util import BookcapError, append_jsonl, atomic_write_json, atomic_write_text, now_iso, read_jsonl
 
 BRIEFS = Path(__file__).resolve().parent / "briefs"
-PRE = ("You are one isolated agent in a book-processing pipeline. Read the task file {task} and follow it exactly. "
-       "It names the only folders you may read and write; open nothing else on this computer, and use no web search, "
-       "web fetch, connector tools or subagents. Put any temporary or helper files only in {scratch} "
-       "(not in a shared scratchpad).")
+PRE = (
+    "You are one isolated agent in a book-processing pipeline. Read the task file {task} and follow it exactly. "
+    "It names the only folders you may read and write; open nothing else on this computer, and use no web search, "
+    "web fetch, connector tools or subagents. Put any temporary or helper files only in {scratch} "
+    "(not in a shared scratchpad)."
+)
 
 
 class AwaitingAgent(Exception):
@@ -64,13 +66,13 @@ class NeedsAudit(Exception):
 
 @dataclass
 class Task:
-    stage: str               # write | validate | correct-1 | recheck-1 | …
-    root: Path               # production/tasks/<stage>/
-    brief: str               # brief name in bookcap/briefs (write, validate, correct, recheck)
-    fields: dict             # placeholders for the brief
-    inputs: dict             # name in in/ -> source path (copied, read-only)
-    required: list[str]      # output files (relative to out/) that must exist when done
-    check: Callable[[Path], list[str]] | None = None   # extra output check -> problems
+    stage: str  # write | validate | correct-1 | recheck-1 | …
+    root: Path  # production/tasks/<stage>/
+    brief: str  # brief name in bookcap/briefs (write, validate, correct, recheck)
+    fields: dict  # placeholders for the brief
+    inputs: dict  # name in in/ -> source path (copied, read-only)
+    required: list[str]  # output files (relative to out/) that must exist when done
+    check: Callable[[Path], list[str]] | None = None  # extra output check -> problems
     timeout_s: float = 3 * 3600
     seed: dict | None = None  # name in out/ -> source path, copied in when absent (e.g. the corrector's working copy)
 
@@ -106,8 +108,11 @@ class Task:
                 dst.chmod(0o644)
             shutil.copyfile(src, dst)
             dst.chmod(0o444)
-        text = (BRIEFS / f"{self.brief}.md").read_text(encoding="utf-8").format(
-            in_dir=self.in_dir, out_dir=self.out_dir, **self.fields)
+        text = (
+            (BRIEFS / f"{self.brief}.md")
+            .read_text(encoding="utf-8")
+            .format(in_dir=self.in_dir, out_dir=self.out_dir, **self.fields)
+        )
         atomic_write_text(self.task_file, text)
         prompt = PRE.format(task=self.task_file, scratch=self.root / "scratch")
         atomic_write_text(self.prompt_file, prompt)
@@ -117,7 +122,7 @@ class Task:
         """Move this attempt's outputs aside (never deleted) so a retry can't adopt them."""
         dst = self.root / f"out.rejected-{int(time.time())}"
         n = 1
-        while dst.exists():                       # two rejections within a second keep both
+        while dst.exists():  # two rejections within a second keep both
             n += 1
             dst = self.root / f"out.rejected-{int(time.time())}-{n}"
         if self.out_dir.exists():
@@ -127,7 +132,9 @@ class Task:
         return dst
 
     def problems(self) -> list[str]:
-        missing = [r for r in self.required if not (self.out_dir / r).exists() or (self.out_dir / r).stat().st_size == 0]
+        missing = [
+            r for r in self.required if not (self.out_dir / r).exists() or (self.out_dir / r).stat().st_size == 0
+        ]
         if missing:
             return [f"missing output: {', '.join(missing)}"]
         return self.check(self.out_dir) if self.check else []
@@ -150,11 +157,34 @@ def task_commands(task_root: Path) -> list[str]:
 
 def claude_command(cfg, prompt: str, commands: list[str] = ()) -> list[str]:
     exe = os.environ.get("BOOKCAP_CLAUDE", cfg.agent_cli)
-    cmd = [exe, "-p", prompt, "--output-format", "json", "--model", cfg.agent_model,
-           "--allowedTools", "Read(./**)", "Write(./out/**)", "Edit(./out/**)", "MultiEdit(./out/**)", "Glob", "Grep",
-           *[f"Bash({c})" for c in commands], "Bash(ls:*)", "Bash(wc:*)", "Bash(mkdir -p ./out:*)",
-           "--disallowedTools", "WebFetch", "WebSearch", "Task", "Agent",
-           "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
+    cmd = [
+        exe,
+        "-p",
+        prompt,
+        "--output-format",
+        "json",
+        "--model",
+        cfg.agent_model,
+        "--allowedTools",
+        "Read(./**)",
+        "Write(./out/**)",
+        "Edit(./out/**)",
+        "MultiEdit(./out/**)",
+        "Glob",
+        "Grep",
+        *[f"Bash({c})" for c in commands],
+        "Bash(ls:*)",
+        "Bash(wc:*)",
+        "Bash(mkdir -p ./out:*)",
+        "--disallowedTools",
+        "WebFetch",
+        "WebSearch",
+        "Task",
+        "Agent",
+        "--strict-mcp-config",
+        "--mcp-config",
+        '{"mcpServers":{}}',
+    ]
     if cfg.agent_effort:
         cmd += ["--effort", cfg.agent_effort]
     return cmd
@@ -166,8 +196,13 @@ def run_cli(task: Task, cfg, log: Callable[[str], None]) -> dict:
     t0 = time.monotonic()
     logf = task.root / f"agent-{int(time.time())}.log"
     try:
-        r = subprocess.run(claude_command(cfg, prompt, task_commands(task.root)), cwd=task.root, capture_output=True, text=True,
-                           timeout=task.timeout_s)
+        r = subprocess.run(
+            claude_command(cfg, prompt, task_commands(task.root)),
+            cwd=task.root,
+            capture_output=True,
+            text=True,
+            timeout=task.timeout_s,
+        )
     except subprocess.TimeoutExpired:
         raise AgentFailed(f"agent timed out after {task.timeout_s / 60:.0f} min")
     except FileNotFoundError:
@@ -183,19 +218,30 @@ def run_cli(task: Task, cfg, log: Callable[[str], None]) -> dict:
     if res.get("is_error"):
         msg = str(res.get("result", ""))[:300]
         if "authenticate" in msg.lower() or "login" in msg.lower():
-            raise AgentFailed(f"the Claude CLI is not logged in ({msg}); run `claude` and /login once, or use --runner session")
+            raise AgentFailed(
+                f"the Claude CLI is not logged in ({msg}); run `claude` and /login once, or use --runner session"
+            )
         raise AgentFailed(f"agent error: {msg}")
     return res
 
 
 def cost_record(stage: str, res: dict, backend: str) -> dict:
     u = res.get("usage") or {}
-    return {"at": now_iso(), "stage": stage, "backend": backend, "model": ",".join((res.get("modelUsage") or {}).keys()) or res.get("model", ""),
-            "wall_s": res.get("wall_s") or round((res.get("duration_ms") or 0) / 1000, 1), "turns": res.get("num_turns"),
-            "input_tokens": u.get("input_tokens"), "cache_read_tokens": u.get("cache_read_input_tokens"),
-            "cache_write_tokens": u.get("cache_creation_input_tokens"), "output_tokens": u.get("output_tokens"),
-            "total_tokens": res.get("total_tokens"), "cost_usd_api_rate": res.get("total_cost_usd"),
-            "session_id": res.get("session_id")}
+    return {
+        "at": now_iso(),
+        "stage": stage,
+        "backend": backend,
+        "model": ",".join((res.get("modelUsage") or {}).keys()) or res.get("model", ""),
+        "wall_s": res.get("wall_s") or round((res.get("duration_ms") or 0) / 1000, 1),
+        "turns": res.get("num_turns"),
+        "input_tokens": u.get("input_tokens"),
+        "cache_read_tokens": u.get("cache_read_input_tokens"),
+        "cache_write_tokens": u.get("cache_creation_input_tokens"),
+        "output_tokens": u.get("output_tokens"),
+        "total_tokens": res.get("total_tokens"),
+        "cost_usd_api_rate": res.get("total_cost_usd"),
+        "session_id": res.get("session_id"),
+    }
 
 
 def projects_dir() -> Path:
@@ -206,15 +252,25 @@ def projects_dir() -> Path:
 def output_digests(out_dir: Path) -> dict[str, str]:
     """sha256 of every file in an output folder, by path relative to it: what an audit or a decision covers."""
     import hashlib
+
     out_dir = Path(out_dir)
-    return {str(f.relative_to(out_dir)): hashlib.sha256(f.read_bytes()).hexdigest()
-            for f in sorted(out_dir.rglob("*")) if f.is_file()} if out_dir.exists() else {}
+    return (
+        {
+            str(f.relative_to(out_dir)): hashlib.sha256(f.read_bytes()).hexdigest()
+            for f in sorted(out_dir.rglob("*"))
+            if f.is_file()
+        }
+        if out_dir.exists()
+        else {}
+    )
 
 
 def adoption_evidence(ledger: Path, task: "Task") -> tuple[bool, str]:
     """Whether the stage's current outputs may be adopted: the latest evidence for the stage must be a clean,
     complete audit or an operator decision, recorded for exactly these output files."""
-    recs = [r for r in read_jsonl(ledger) if r.get("stage") == task.stage and (r.get("audit") or r.get("operator_adopted"))]
+    recs = [
+        r for r in read_jsonl(ledger) if r.get("stage") == task.stage and (r.get("audit") or r.get("operator_adopted"))
+    ]
     if not recs:
         return False, "no transcript audit or operator decision is recorded for this stage"
     r = recs[-1]
@@ -239,8 +295,14 @@ def record_operator_adoption(ledger: Path, stage: str, task_root: Path, note: st
     out = Path(task_root) / "out"
     if not output_digests(out):
         raise BookcapError(f"no outputs to adopt in {out}")
-    rec = {"at": now_iso(), "stage": stage, "backend": "operator", "cost_usd_api_rate": None,
-           "operator_adopted": {"note": note.strip()}, "outputs": output_digests(out)}
+    rec = {
+        "at": now_iso(),
+        "stage": stage,
+        "backend": "operator",
+        "cost_usd_api_rate": None,
+        "operator_adopted": {"note": note.strip()},
+        "outputs": output_digests(out),
+    }
     append_jsonl(ledger, rec)
     return rec
 
@@ -290,11 +352,17 @@ def audit_transcript_file(path: Path, task_root: Path, allowed_extra: list[Path]
                 continue
             calls += 1
             name, inp = c.get("name"), c.get("input") or {}
-            if name in ("WebFetch", "WebSearch", "Task", "Agent") or str(name).startswith("mcp__") and "ccd_" not in str(name):
+            if (
+                name in ("WebFetch", "WebSearch", "Task", "Agent")
+                or str(name).startswith("mcp__")
+                and "ccd_" not in str(name)
+            ):
                 flags.append({"tool": name, "detail": "tool not allowed"})
                 continue
             if name == "Bash" and not _bash_ok(str(inp.get("command", "")), exact):
-                flags.append({"tool": name, "detail": "command not allowed", "command": str(inp.get("command", ""))[:200]})
+                flags.append(
+                    {"tool": name, "detail": "command not allowed", "command": str(inp.get("command", ""))[:200]}
+                )
                 continue
             text = json.dumps(inp)
             for p in re.findall(r"(?<![\w.])(/(?:Users|private|tmp|Volumes|var)/[^\s\"'\\]+)", text):
@@ -344,27 +412,51 @@ def run_task(book, task: Task, cfg, backend: str, ledger: Path, log: Callable[[s
     return {"status": "done", "cost": rec}
 
 
-def record_session_usage(ledger: Path, stage: str, tokens: int, duration_s: float, note: str = "",
-                         transcript: Path | None = None, task_root: Path | None = None) -> dict:
-    rec = {"at": now_iso(), "stage": stage, "backend": "session", "total_tokens": tokens, "wall_s": duration_s,
-           "note": note, "cost_usd_api_rate": None}
+def record_session_usage(
+    ledger: Path,
+    stage: str,
+    tokens: int,
+    duration_s: float,
+    note: str = "",
+    transcript: Path | None = None,
+    task_root: Path | None = None,
+) -> dict:
+    rec = {
+        "at": now_iso(),
+        "stage": stage,
+        "backend": "session",
+        "total_tokens": tokens,
+        "wall_s": duration_s,
+        "note": note,
+        "cost_usd_api_rate": None,
+    }
     if transcript and task_root:
         rec["audit"] = audit_transcript_file(Path(transcript), task_root)
         rec["outputs"] = output_digests(Path(task_root) / "out")
         c = transcript_cost(Path(transcript))
-        rec.update(requests=c["requests"], output_tokens=c["output"], cache_read_tokens=c["cache_read"],
-                   cost_usd_api_rate=c["usd"], cost_basis="transcript usage at API rates")
+        rec.update(
+            requests=c["requests"],
+            output_tokens=c["output"],
+            cache_read_tokens=c["cache_read"],
+            cost_usd_api_rate=c["usd"],
+            cost_basis="transcript usage at API rates",
+        )
     append_jsonl(ledger, rec)
     return rec
 
 
 # API-rate prices per token (USD) for the cost estimate of session-runner agents; the cli runner reports its own.
-PRICES = {"claude-opus-5-5": {"in": 4e-6, "out": 20e-6, "cache_read": 0.2e-6, "cache_write_5m": 5e-6, "cache_write_1h": 8e-6}}
+PRICES = {
+    "claude-opus-5-5": {"in": 4e-6, "out": 20e-6, "cache_read": 0.2e-6, "cache_write_5m": 5e-6, "cache_write_1h": 8e-6}
+}
 
 
 def transcript_cost(path: Path) -> dict:
     """Tokens and an API-rate estimate from an agent transcript's per-request usage (each request counted once)."""
-    seen, t = set(), {"requests": 0, "input": 0, "output": 0, "cache_read": 0, "cache_write_5m": 0, "cache_write_1h": 0, "usd": 0.0}
+    seen, t = (
+        set(),
+        {"requests": 0, "input": 0, "output": 0, "cache_read": 0, "cache_write_5m": 0, "cache_write_1h": 0, "usd": 0.0},
+    )
     for line in Path(path).read_text(encoding="utf-8", errors="ignore").splitlines():
         try:
             x = json.loads(line)
@@ -378,13 +470,23 @@ def transcript_cost(path: Path) -> dict:
         price = PRICES.get(m.get("model", ""), PRICES["claude-opus-5-5"])
         w1 = (u.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0
         w5 = (u.get("cache_creation_input_tokens") or 0) - w1
-        vals = {"input": u.get("input_tokens") or 0, "output": u.get("output_tokens") or 0,
-                "cache_read": u.get("cache_read_input_tokens") or 0, "cache_write_5m": w5, "cache_write_1h": w1}
+        vals = {
+            "input": u.get("input_tokens") or 0,
+            "output": u.get("output_tokens") or 0,
+            "cache_read": u.get("cache_read_input_tokens") or 0,
+            "cache_write_5m": w5,
+            "cache_write_1h": w1,
+        }
         t["requests"] += 1
         for k, v in vals.items():
             t[k] += v
-        t["usd"] += (vals["input"] * price["in"] + vals["output"] * price["out"] + vals["cache_read"] * price["cache_read"]
-                     + w5 * price["cache_write_5m"] + w1 * price["cache_write_1h"])
+        t["usd"] += (
+            vals["input"] * price["in"]
+            + vals["output"] * price["out"]
+            + vals["cache_read"] * price["cache_read"]
+            + w5 * price["cache_write_5m"]
+            + w1 * price["cache_write_1h"]
+        )
     t["usd"] = round(t["usd"], 2)
     return t
 

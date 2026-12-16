@@ -64,9 +64,21 @@ def known_word(w: str, vocab: set | None = None) -> bool:
         w = w[:-2]
     if w in vocab:
         return True
-    for suf, rep in (("ies", "y"), ("ied", "y"), ("es", ""), ("s", ""), ("ed", ""), ("ed", "e"), ("d", ""),
-                     ("ing", ""), ("ing", "e"), ("ly", ""), ("er", ""), ("est", "")):
-        if w.endswith(suf) and len(w) - len(suf) >= 2 and w[:-len(suf)] + rep in vocab:
+    for suf, rep in (
+        ("ies", "y"),
+        ("ied", "y"),
+        ("es", ""),
+        ("s", ""),
+        ("ed", ""),
+        ("ed", "e"),
+        ("d", ""),
+        ("ing", ""),
+        ("ing", "e"),
+        ("ly", ""),
+        ("er", ""),
+        ("est", ""),
+    ):
+        if w.endswith(suf) and len(w) - len(suf) >= 2 and w[: -len(suf)] + rep in vocab:
             return True
     return False
 
@@ -82,11 +94,16 @@ def strip_glued_i(text: str, vocab: dict[str, int], quote_open: bool) -> tuple[s
     d = dictionary()
     out, pos = [], 0
     for m in GLUED_I.finditer(text):
-        before = text[pos:m.start()]
+        before = text[pos : m.start()]
         quote_open ^= before.count('"') % 2 == 1
         base, whole = m.group(1), m.group(0)
-        if (quote_open and d and whole.lower() not in d and vocab.get(base.lower(), 0) >= 2
-                and vocab.get(whole.lower(), 0) <= 2):
+        if (
+            quote_open
+            and d
+            and whole.lower() not in d
+            and vocab.get(base.lower(), 0) >= 2
+            and vocab.get(whole.lower(), 0) <= 2
+        ):
             out += [before, base + '"']
             reps.append({"kind": "garbled_quote", "from": whole, "to": base + '"'})
             quote_open = False
@@ -101,7 +118,9 @@ def book_vocabulary(ocrs: list[dict]) -> dict[str, int]:
     vocab: dict[str, int] = {}
     for o in ocrs:
         for l in o.get("lines", []):
-            clean = re.sub(r"[A-Za-z]*(?:" + GARBAGE.pattern + r")[A-Za-z]*", " ", l.get("text", ""))   # skip garbled words
+            clean = re.sub(
+                r"[A-Za-z]*(?:" + GARBAGE.pattern + r")[A-Za-z]*", " ", l.get("text", "")
+            )  # skip garbled words
             for w in re.findall(r"[A-Za-z]+", clean):
                 vocab[w.lower()] = vocab.get(w.lower(), 0) + 1
     return vocab
@@ -111,7 +130,7 @@ def _fix_text(text: str, quote_open: bool, vocab: dict[str, int]) -> tuple[str, 
     """Repair one string; returns (new text, quote_open after it, repairs)."""
     out, pos, reps = [], 0, []
     for m in GARBAGE.finditer(text):
-        seg = text[pos:m.start()]
+        seg = text[pos : m.start()]
         quote_open ^= seg.count('"') % 2 == 1
         # An i/l glued before the garbage belongs to it when the book never writes the longer word.
         wm = WORD_BEFORE.search(seg)
@@ -130,7 +149,7 @@ def _fix_text(text: str, quote_open: bool, vocab: dict[str, int]) -> tuple[str, 
             end += 1
         else:
             cut_after = ""
-        nxt = text[end:end + 1]
+        nxt = text[end : end + 1]
         if nxt and nxt.isalnum():
             repl += " "
         reps.append({"kind": "garbled_quote", "from": cut + m.group(0) + cut_after, "to": repl})
@@ -213,6 +232,7 @@ _QP_TAIL = re.compile(r"^(.*?)([.,?!;:—]*)([\"'”’]*)$", re.S)
 def _ink_components(ink) -> list[list[int]]:
     """8-connected components of a small boolean array: [y0, y1, x0, x1, pixels] each (ends exclusive)."""
     import numpy as np
+
     h, w = ink.shape
     lab = np.zeros((h, w), np.int32)
     out, n = [], 0
@@ -241,6 +261,7 @@ def quote_tail_from_ink(gray, base: float, xh: float, tight: bool = False):
     crop whose baseline is at row `base` (x-height `xh` px). The mark is "." "," "!" "?" "—" or ""
     (a letter). None when there is no closing quote or the shapes don't settle it."""
     import numpy as np
+
     bg = int(np.median(gray))
     ink = gray < min(150, bg - 70)
     comps = [c for c in _ink_components(ink) if c[4] >= max(3, int(0.02 * xh * xh))]
@@ -253,8 +274,13 @@ def quote_tail_from_ink(gray, base: float, xh: float, tight: bool = False):
 
     def quote_like(k):
         hh, ww = k[1] - k[0], k[3] - k[2]
-        return (k[1] <= base - 0.45 * xh and k[0] <= base - 0.95 * xh and 0.25 * xh <= hh <= 0.85 * xh
-                and ww <= 0.7 * xh and hh >= 1.05 * ww)
+        return (
+            k[1] <= base - 0.45 * xh
+            and k[0] <= base - 0.95 * xh
+            and 0.25 * xh <= hh <= 0.85 * xh
+            and ww <= 0.7 * xh
+            and hh >= 1.05 * ww
+        )
 
     comps.sort(key=lambda k: k[3])
     popped = []
@@ -263,8 +289,10 @@ def quote_tail_from_ink(gray, base: float, xh: float, tight: bool = False):
     # a mark standing over a dot is the stroke of a slanted ! or ?, not a quote
     if popped and comps:
         q = popped[-1]
-        if any(k[1] - k[0] <= 0.5 * xh and k[0] > q[1] and min(q[3], k[3]) - max(q[2], k[2]) > 0.3 * (k[3] - k[2])
-               for k in comps):
+        if any(
+            k[1] - k[0] <= 0.5 * xh and k[0] > q[1] and min(q[3], k[3]) - max(q[2], k[2]) > 0.3 * (k[3] - k[2])
+            for k in comps
+        ):
             comps.append(popped.pop())
             comps.sort(key=lambda k: k[3])
     nq = len(popped)
@@ -274,7 +302,7 @@ def quote_tail_from_ink(gray, base: float, xh: float, tight: bool = False):
     # word ("Lincoln, “he"): there is no closing quote here
     if tight and min(k[2] for k in popped) - max(k[3] for k in comps) > 0.5 * xh:
         return None
-    groups: list[list] = []                       # glyphs: components stacked over each other (! ? i)
+    groups: list[list] = []  # glyphs: components stacked over each other (! ? i)
     for c in sorted(comps, key=lambda k: k[2]):
         for g in groups:
             gx0, gx1 = min(k[2] for k in g), max(k[3] for k in g)
@@ -305,7 +333,7 @@ def quote_tail_from_ink(gray, base: float, xh: float, tight: bool = False):
         if dot(lo) and up[0] <= base - 1.1 * xh and up[1] <= base - 0.2 * xh:
             return ("!" if (up[3] - up[2]) <= 0.38 * xh else "?"), nq
     if any(dot(k) for k in g):
-        return None                              # a mark joined to a letter (italic): can't tell
+        return None  # a mark joined to a letter (italic): can't tell
     return ("", nq) if max(k[1] - k[0] for k in g) >= 0.6 * xh else None
 
 
@@ -314,6 +342,7 @@ def restore_quote_punctuation(ocr: dict, image_path) -> int:
     on lines with a measured baseline. Records a `quote_punct` repair per change; returns how many."""
     import numpy as np
     from PIL import Image
+
     with Image.open(image_path) as im:
         g = np.asarray(im.convert("L"))
     sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
@@ -336,7 +365,7 @@ def restore_quote_punctuation(ocr: dict, image_path) -> int:
             t = w.get("text", "")
             core, op, oq = _QP_TAIL.match(t).groups()
             if not core or not core[-1].isalnum() or not w.get("box") or _QP_NOTE.search(core):
-                continue                         # (a footnote number after the quote: 'said."12')
+                continue  # (a footnote number after the quote: 'said."12')
             gw = garbled_line and (gmap[wi] if gmap else True)
             if not (op or oq or gw) or ".." in op or "…" in op or "—" in op:
                 continue
@@ -344,7 +373,7 @@ def restore_quote_punctuation(ocr: dict, image_path) -> int:
             nxt = ws[wi + 1]["box"][0] if wi + 1 < len(ws) and ws[wi + 1].get("box") else x + bw + 2.0 * xh
             x0, x1 = max(x, x + bw - 4 * xh), min(x + bw + (2.0 if gw else 0.8) * xh, nxt - 1)
             y0, y1 = base - 1.9 * xh, base + 0.8 * xh
-            crop = g[max(0, int(y0 * sy)):int(y1 * sy), max(0, int(x0 * sx)):int(x1 * sx)]
+            crop = g[max(0, int(y0 * sy)) : int(y1 * sy), max(0, int(x0 * sx)) : int(x1 * sx)]
             if crop.size == 0 or crop.shape[1] < 3:
                 continue
             # (no quote OCR read: the one in the ink must sit against the word, not open the next one)
@@ -353,18 +382,20 @@ def restore_quote_punctuation(ocr: dict, image_path) -> int:
                 continue
             p_, nq = r
             if (not p_ and op) or (op and op[-1] == p_):
-                continue                         # never delete punctuation OCR read; agreed: leave it
-            if op and not ((op[-1] in "?!," and p_ == ".")                       # "?'" / ",\"" for ".'"
-                           or (len(op) >= 2 and op[-1] in "?!" and op[-2] == p_)    # "that,?": the ? was the quote
-                           or (op in ("?", "!") and p_ in ("?", "!"))):             # "?!"
-                continue                         # never a "." made a "?", nor a "?" a "," ("You?," titles)
+                continue  # never delete punctuation OCR read; agreed: leave it
+            if op and not (
+                (op[-1] in "?!," and p_ == ".")  # "?'" / ",\"" for ".'"
+                or (len(op) >= 2 and op[-1] in "?!" and op[-2] == p_)  # "that,?": the ? was the quote
+                or (op in ("?", "!") and p_ in ("?", "!"))
+            ):  # "?!"
+                continue  # never a "." made a "?", nor a "?" a "," ("You?," titles)
             if not oq and not gw and not (set(op) & set("?!") and p_ != op[-1:]):
-                continue                         # a quote is added only where OCR's reading was garbled
+                continue  # a quote is added only where OCR's reading was garbled
             qs = oq or {1: "'", 2: '"', 3: "'\""}.get(nq)
             if not qs:
                 continue
             if op in ("?", "!") and p_ in ("?", "!") and p_ != op:
-                p_ = op + p_                     # "?!"
+                p_ = op + p_  # "?!"
             new = core + p_ + qs
             if new == t:
                 continue
@@ -375,7 +406,7 @@ def restore_quote_punctuation(ocr: dict, image_path) -> int:
             elif len(idx) == 1:
                 toks[idx[0]] = new
             else:
-                continue                         # can't place it in the line's text: leave both alone
+                continue  # can't place it in the line's text: leave both alone
             ln.setdefault("text_raw", ln.get("text", ""))
             ln["text"] = " ".join(toks)
             w["text"] = new
@@ -390,7 +421,7 @@ def _comma_like(ink, k) -> bool:
     y0, y1, x0, x1, _ = k
     sub = ink[y0:y1, x0:x1]
     h = y1 - y0
-    top, bot = sub[: h // 2].sum(), sub[h - h // 2:].sum()
+    top, bot = sub[: h // 2].sum(), sub[h - h // 2 :].sum()
     return top >= 1.3 * max(1, bot)
 
 
@@ -400,6 +431,7 @@ def closing_double_after_single(gray, base: float, xh: float):
     with nothing after it. `base` is the baseline row, `xh` the x-height in px. Returns the double
     quote's right edge in px, or None."""
     import numpy as np
+
     bg = int(np.median(gray))
     ink = gray < min(150, bg - 70)
     comps = [c for c in _ink_components(ink) if c[4] >= max(3, int(0.02 * xh * xh))]
@@ -410,29 +442,39 @@ def closing_double_after_single(gray, base: float, xh: float):
 
     def mark(k):
         hh, ww = k[1] - k[0], k[3] - k[2]
-        return (k[1] <= base - 0.45 * xh and k[0] <= base - 0.95 * xh and 0.25 * xh <= hh <= 0.85 * xh
-                and ww <= 0.7 * xh and hh >= 1.05 * ww and _comma_like(ink, k))
+        return (
+            k[1] <= base - 0.45 * xh
+            and k[0] <= base - 0.95 * xh
+            and 0.25 * xh <= hh <= 0.85 * xh
+            and ww <= 0.7 * xh
+            and hh >= 1.05 * ww
+            and _comma_like(ink, k)
+        )
 
     # (a descender of the line above reaching into the crop's top is not on this line)
     comps = sorted((k for k in comps if k[1] > base - 1.5 * xh), key=lambda k: (k[3], k[2]))
     if len(comps) < 4:
         return None
-    a, b = comps[-2], comps[-1]                  # the double quote's two marks
-    s = comps[-3]                                # the single quote
-    before = comps[-4]                           # the mark or letter before it
+    a, b = comps[-2], comps[-1]  # the double quote's two marks
+    s = comps[-3]  # the single quote
+    before = comps[-4]  # the mark or letter before it
     if not (mark(a) and mark(b) and mark(s)) or mark(before):
         return None
     ha, hb, hs_ = a[1] - a[0], b[1] - b[0], s[1] - s[0]
-    if not (b[2] - a[3] <= 0.45 * xh and b[2] >= a[3] - 0.05 * xh and abs(a[0] - b[0]) <= 0.2 * xh
-            and min(ha, hb) >= 0.75 * max(ha, hb)):
-        return None                              # not a pair: two marks of one size, side by side
+    if not (
+        b[2] - a[3] <= 0.45 * xh
+        and b[2] >= a[3] - 0.05 * xh
+        and abs(a[0] - b[0]) <= 0.2 * xh
+        and min(ha, hb) >= 0.75 * max(ha, hb)
+    ):
+        return None  # not a pair: two marks of one size, side by side
     if not (0.75 * max(ha, hb) <= hs_ <= 1.33 * min(ha, hb) and abs(s[0] - a[0]) <= 0.3 * xh):
-        return None                              # the single quote is the same glyph, as high
+        return None  # the single quote is the same glyph, as high
     gap = a[2] - s[3]
     if not (0.05 * xh <= gap <= 1.5 * xh):
-        return None                              # a space's width or less after the single
+        return None  # a space's width or less after the single
     if s[2] - before[3] > 0.6 * xh:
-        return None                              # the single closes the word: against its last mark
+        return None  # the single closes the word: against its last mark
     # nothing above or below the pair's span past the single (a stacked mark: not a quote)
     if any(k is not a and k is not b and k is not s and k[3] > s[2] and k[1] > base - 1.5 * xh for k in comps):
         return None
@@ -446,6 +488,7 @@ def outer_quote_from_ink(ocr: dict, page_text, image_path) -> int:
     (closing_double_after_single). Run after reconcile_lines, on reader-text pages. Returns lines changed."""
     import numpy as np
     from PIL import Image
+
     if not page_text:
         return 0
     texts = page_text if isinstance(page_text, list) else [page_text]
@@ -461,7 +504,7 @@ def outer_quote_from_ink(ocr: dict, page_text, image_path) -> int:
         st = _rt_style(t)
         occ = [i for i, b in enumerate(B) if _rt_style(b) == st or _rt_style(b).endswith(st) and len(_rt_core(st)) >= 3]
         # (the reader's text has the word, never with a double quote after it)
-        if not occ or any(i + 1 < len(B) and B[i + 1][:1] in "”\"" for i in occ):
+        if not occ or any(i + 1 < len(B) and B[i + 1][:1] in '”"' for i in occ):
             continue
         cand.append(ln)
     if not cand:
@@ -475,6 +518,7 @@ def outer_quote_from_ink(ocr: dict, page_text, image_path) -> int:
     if any(not all(meas[id(l)]) for l in cand):
         # (lines not measured yet: measured on a copy, the page's lines left as they are)
         import copy
+
         tmp = copy.deepcopy({"width": ocr.get("width"), "height": ocr.get("height"), "lines": lines})
         measure_baselines(tmp, image_path)
         meas = {id(l): (t.get("baseline"), t.get("x_height")) for l, t in zip(lines, tmp["lines"])}
@@ -490,12 +534,18 @@ def outer_quote_from_ink(ocr: dict, page_text, image_path) -> int:
             # most of its letters end)
             lx, ly, lw, lh = ln["box"]
             r0 = max(0, int((ly + 0.3 * lh) * sy))
-            reg = g[r0:min(g.shape[0], int((ly + 1.1 * lh) * sy)), max(0, int(lx * sx)):min(g.shape[1], int((lx + lw) * sx))]
+            reg = g[
+                r0 : min(g.shape[0], int((ly + 1.1 * lh) * sy)),
+                max(0, int(lx * sx)) : min(g.shape[1], int((lx + lw) * sx)),
+            ]
             if reg.size:
                 bg_ = int(np.median(reg))
                 xp = page_xh * sy
-                bots = [k[1] for k in _ink_components(reg < min(150, bg_ - 70))
-                        if 0.6 * xp <= k[1] - k[0] <= 1.6 * xp and k[4] >= 0.1 * xp * xp]
+                bots = [
+                    k[1]
+                    for k in _ink_components(reg < min(150, bg_ - 70))
+                    if 0.6 * xp <= k[1] - k[0] <= 1.6 * xp and k[4] >= 0.1 * xp * xp
+                ]
                 if len(bots) >= 2:
                     tol = max(1.0, 0.15 * xp)
                     bb = max(bots, key=lambda b_: (sum(abs(b2 - b_) <= tol for b2 in bots), -b_))
@@ -512,7 +562,7 @@ def outer_quote_from_ink(ocr: dict, page_text, image_path) -> int:
         x1 = right + 3 * xh
         y0, y1 = base - 1.9 * xh, base + 0.8 * xh
         c0, c1 = max(0, int(x0 * sx)), min(g.shape[1], int(x1 * sx))
-        crop = g[max(0, int(y0 * sy)):min(g.shape[0], int(y1 * sy)), c0:c1]
+        crop = g[max(0, int(y0 * sy)) : min(g.shape[0], int(y1 * sy)), c0:c1]
         if crop.size == 0 or crop.shape[1] < 3:
             continue
         end = closing_double_after_single(crop, (base - max(0.0, y0)) * sy, xh * sy)
@@ -529,7 +579,11 @@ def outer_quote_from_ink(ocr: dict, page_text, image_path) -> int:
 
 
 def _folio_token(tok: str) -> str | None:
-    if 1 <= len(tok) <= 4 and re.fullmatch(r"[0-9IliO|o]+", tok) and re.search(r"[0-9]", tok + ("1" if len(tok) >= 2 else "")):
+    if (
+        1 <= len(tok) <= 4
+        and re.fullmatch(r"[0-9IliO|o]+", tok)
+        and re.search(r"[0-9]", tok + ("1" if len(tok) >= 2 else ""))
+    ):
         return tok.translate(CONFUSABLE)
     return None
 
@@ -586,17 +640,26 @@ def recover_folio(ocr: dict, image: Path, expected: int, native_exe: Path, bands
                 continue
             res = json.loads(r.stdout.strip().split("\n")[-1])
             for l in res.get("lines", []):
-                for w in (l.get("words") or [{"text": l["text"], "box": l["box"]}]):
+                for w in l.get("words") or [{"text": l["text"], "box": l["box"]}]:
                     fixed = _folio_token(w["text"]) or (w["text"] if w["text"].isdigit() else None)
                     if fixed == str(expected):
                         bx = w["box"]
                         x = bx[0] / 3 / sx
                         y = (bx[1] / 3 + box[1]) / sy
-                        line = {"text": fixed, "confidence": round(float(l.get("confidence", 0)), 3),
-                                "box": [x, y, bx[2] / 3 / sx, bx[3] / 3 / sy],
-                                "words": [{"text": fixed, "box": [x, y, bx[2] / 3 / sx, bx[3] / 3 / sy]}],
-                                "repairs": [{"kind": "folio_recovered", "from": w["text"], "to": fixed,
-                                             "how": "magnified margin re-read matched the page sequence"}]}
+                        line = {
+                            "text": fixed,
+                            "confidence": round(float(l.get("confidence", 0)), 3),
+                            "box": [x, y, bx[2] / 3 / sx, bx[3] / 3 / sy],
+                            "words": [{"text": fixed, "box": [x, y, bx[2] / 3 / sx, bx[3] / 3 / sy]}],
+                            "repairs": [
+                                {
+                                    "kind": "folio_recovered",
+                                    "from": w["text"],
+                                    "to": fixed,
+                                    "how": "magnified margin re-read matched the page sequence",
+                                }
+                            ],
+                        }
                         # keep the line list in top-to-bottom order (Vision's own order)
                         k = next((j for j, ln in enumerate(ocr["lines"]) if ln["box"][1] > y), len(ocr["lines"]))
                         ocr["lines"].insert(k, line)
@@ -609,14 +672,33 @@ def recover_folio(ocr: dict, image: Path, expected: int, native_exe: Path, bands
 # "J" as "F". Both are repaired only where the result is certain: a token that already contains a digit, or a
 # capitalized word absent from the dictionary and the book whose J-form is present in either.
 DIGIT_TOKEN = re.compile(r"(?<![A-Za-z])(?=[0-9IlO]*[0-9])[0-9IlO]{2,}(?![A-Za-z])")
-DIGIT_SUFFIX = re.compile(r"(?<=[a-z])(?=[0-9IlO]*[0-9])[0-9IlO]{2,}\b")   # "pubI53" (a URL or code)
+DIGIT_SUFFIX = re.compile(r"(?<=[a-z])(?=[0-9IlO]*[0-9])[0-9IlO]{2,}\b")  # "pubI53" (a URL or code)
 J_AS_F = re.compile(r"\bF([a-z]{2,})\b")
 
 
 # letters OCR confuses in rounded or small type ("taced" / "faced", "reincarnotion" / "reincarnation")
-_CONFUSIONS = (("a", "o"), ("o", "a"), ("t", "f"), ("f", "t"), ("c", "e"), ("e", "c"), ("l", "i"), ("i", "l"),
-               ("rn", "m"), ("m", "rn"), ("cl", "d"), ("d", "cl"), ("h", "b"), ("b", "h"), ("u", "n"), ("n", "u"),
-               ("u", "v"), ("v", "u"), ("vv", "w"), ("ii", "u"))
+_CONFUSIONS = (
+    ("a", "o"),
+    ("o", "a"),
+    ("t", "f"),
+    ("f", "t"),
+    ("c", "e"),
+    ("e", "c"),
+    ("l", "i"),
+    ("i", "l"),
+    ("rn", "m"),
+    ("m", "rn"),
+    ("cl", "d"),
+    ("d", "cl"),
+    ("h", "b"),
+    ("b", "h"),
+    ("u", "n"),
+    ("n", "u"),
+    ("u", "v"),
+    ("v", "u"),
+    ("vv", "w"),
+    ("ii", "u"),
+)
 
 
 def book_bigrams(ocrs: list[dict]) -> dict[tuple, int]:
@@ -640,7 +722,7 @@ def correct_confusions(ocrs: list[dict], vocab: dict[str, int], unknown, bigrams
     the book's own word pairs settle which word it is ("out of" and "of it", not "out at"): the one fit
     used at least three times as often as any other, given `bigrams` (book_bigrams). Only the text layer's
     lines; returns the corrections made."""
-    found = []                            # (line, token index, word, prefix, suffix, candidate)
+    found = []  # (line, token index, word, prefix, suffix, candidate)
     for o in ocrs:
         lines = [l for l in o.get("lines", []) if l.get("text", "").strip()]
         for li, l in enumerate(lines):
@@ -654,7 +736,7 @@ def correct_confusions(ocrs: list[dict], vocab: dict[str, int], unknown, bigrams
                         cands = set()
                         for a, c in _CONFUSIONS:
                             for k in (x.start() for x in re.finditer(re.escape(a), w)):
-                                cw = w[:k] + c + w[k + len(a):]
+                                cw = w[:k] + c + w[k + len(a) :]
                                 if cw != w and known_word(cw) and vocab.get(cw, 0) >= 5:
                                     cands.add(cw)
                         prev_w = re.sub(r"[^a-z]", "", toks[ti - 1].lower()) if ti else ""
@@ -673,7 +755,7 @@ def correct_confusions(ocrs: list[dict], vocab: dict[str, int], unknown, bigrams
                 cands = set()
                 for a, c in _CONFUSIONS:
                     for k in (x.start() for x in re.finditer(re.escape(a), w)):
-                        cw = w[:k] + c + w[k + len(a):]
+                        cw = w[:k] + c + w[k + len(a) :]
                         if known_word(cw) and (vocab.get(cw.lower(), 0) >= 2 or len(cw) >= 7):
                             cands.add(cw)
                 if len(cands) == 1:
@@ -689,7 +771,7 @@ def correct_confusions(ocrs: list[dict], vocab: dict[str, int], unknown, bigrams
         new = pre + cw + suf
         if l.get("words"):
             if len(l["words"]) != len(toks) or l["words"][ti].get("text") != toks[ti]:
-                continue                  # (the text layer is drawn from the words: both or neither)
+                continue  # (the text layer is drawn from the words: both or neither)
             l["words"][ti]["text"] = new
         toks[ti] = new
         l["text"] = " ".join(toks)
@@ -708,7 +790,9 @@ def repair_glyphs(ocrs: list[dict]) -> int:
     def fix(t: str) -> str:
         t2 = DIGIT_TOKEN.sub(lambda m: m.group(0).translate(str.maketrans({"I": "1", "l": "1", "O": "0"})), t)
         t2 = DIGIT_SUFFIX.sub(lambda m: m.group(0).translate(str.maketrans({"I": "1", "l": "1", "O": "0"})), t2)
-        return J_AS_F.sub(lambda m: ("J" + m.group(1)) if not known("F" + m.group(1)) and known("J" + m.group(1)) else m.group(0), t2)
+        return J_AS_F.sub(
+            lambda m: ("J" + m.group(1)) if not known("F" + m.group(1)) and known("J" + m.group(1)) else m.group(0), t2
+        )
 
     for o in ocrs:
         for ln in o.get("lines", []):
@@ -779,6 +863,7 @@ def recover_standalone(ocr: dict, reader_text: list[str], image_path, native_bin
     from pathlib import Path
     from PIL import Image
     from . import native
+
     wanted = [t.strip() for t in (reader_text or []) if re.fullmatch(r"\d{1,3}|[IVXLC]{1,6}", t.strip())]
     have = {(ln.get("text") or "").strip() for ln in ocr.get("lines", [])}
     wanted = [t for t in dict.fromkeys(wanted) if t not in have]
@@ -791,14 +876,17 @@ def recover_standalone(ocr: dict, reader_text: list[str], image_path, native_bin
     ink = g < 140
     for ln in ocr.get("lines", []):
         x, y, w, h = ln["box"]
-        ink[max(0, int((y - 6) * sy)):int((y + h + 6) * sy), max(0, int((x - 6) * sx)):int((x + w + 6) * sx)] = False
+        ink[max(0, int((y - 6) * sy)) : int((y + h + 6) * sy), max(0, int((x - 6) * sx)) : int((x + w + 6) * sx)] = (
+            False
+        )
     rows = np.where(ink.sum(axis=1) > 2)[0]
     if not len(rows):
         return 0
     bands, start, prev = [], rows[0], rows[0]
     for r in rows[1:]:
         if r - prev > 8:
-            bands.append((start, prev + 1)); start = r
+            bands.append((start, prev + 1))
+            start = r
         prev = r
     bands.append((start, prev + 1))
     added = 0
@@ -810,12 +898,13 @@ def recover_standalone(ocr: dict, reader_text: list[str], image_path, native_bin
             segs, s0, pv = [], cols[0], cols[0]
             for c in cols[1:]:
                 if c - pv > 25:
-                    segs.append((s0, pv + 1)); s0 = c
+                    segs.append((s0, pv + 1))
+                    s0 = c
                 pv = c
             segs.append((s0, pv + 1))
             for x0, x1 in segs:
                 pad = 30
-                base = Image.fromarray(g[max(0, y0 - pad):y1 + pad, max(0, x0 - pad):x1 + pad])
+                base = Image.fromarray(g[max(0, y0 - pad) : y1 + pad, max(0, x0 - pad) : x1 + pad])
                 got = None
                 for scale in (2, 3):
                     f = Path(td) / f"c{y0}_{x0}_{scale}.png"
@@ -827,15 +916,24 @@ def recover_standalone(ocr: dict, reader_text: list[str], image_path, native_bin
                     # OCR may read a "3" as the Cyrillic look-alike "З": compare readings and alternatives as Latin
                     reads = {(ln.get("text") or "").strip().translate(_LOOKALIKE) for ln in lines}
                     for ln in lines:
-                        reads |= {(a.get("text") or "").strip().translate(_LOOKALIKE) for a in ln.get("alternatives", [])}
+                        reads |= {
+                            (a.get("text") or "").strip().translate(_LOOKALIKE) for a in ln.get("alternatives", [])
+                        }
                     hit = next((w for w in wanted if w in reads), None)
                     if hit:
                         got = hit
                         break
                 if got:
                     box = [x0 / sx, y0 / sy, (x1 - x0) / sx, (y1 - y0) / sy]
-                    ocr["lines"].append({"text": got, "box": box, "confidence": 1.0, "recovered_from_reader_text": True,
-                                         "words": [{"text": got, "box": box}]})
+                    ocr["lines"].append(
+                        {
+                            "text": got,
+                            "box": box,
+                            "confidence": 1.0,
+                            "recovered_from_reader_text": True,
+                            "words": [{"text": got, "box": box}],
+                        }
+                    )
                     wanted.remove(got)
                     added += 1
                     if not wanted:
@@ -848,6 +946,7 @@ def recover_standalone(ocr: dict, reader_text: list[str], image_path, native_bin
 
 class _Read(tuple):
     """(text, box, words) from a band re-read, with OCR's own confidence for the line as `.confidence`."""
+
     confidence = 0.5
 
 
@@ -865,6 +964,7 @@ def _read_band(band, td, tag):
     from pathlib import Path
     from PIL import Image
     from . import native
+
     m = 60
 
     def ocr(arr, scale, x_off):
@@ -880,9 +980,16 @@ def _read_band(band, td, tag):
         except Exception:
             return []
         back = lambda b: [x_off + (b[0] - m) / scale, (b[1] - m) / scale, b[2] / scale, b[3] / scale]
-        return [_read(l["text"], back(l["box"]), [{"text": w["text"], "box": back(w["box"])} for w in l.get("words", [])],
-                      l.get("confidence"))
-                for l in got if len((l.get("text") or "").strip()) >= 2 or (l.get("text") or "").strip().isdigit()]
+        return [
+            _read(
+                l["text"],
+                back(l["box"]),
+                [{"text": w["text"], "box": back(w["box"])} for w in l.get("words", [])],
+                l.get("confidence"),
+            )
+            for l in got
+            if len((l.get("text") or "").strip()) >= 2 or (l.get("text") or "").strip().isdigit()
+        ]
 
     for scale in (1, 2, 0.5, 0.75, 1.5):
         got = ocr(band, scale, 0)
@@ -915,14 +1022,24 @@ def _read_band(band, td, tag):
             parts.extend(got)
         if parts:
             text = " ".join(t for t, _, _ in parts)
-            x0 = min(b[0] for _, b, _ in parts); y0 = min(b[1] for _, b, _ in parts)
-            x1 = max(b[0] + b[2] for _, b, _ in parts); y1 = max(b[1] + b[3] for _, b, _ in parts)
-            return [_read(text, [x0, y0, x1 - x0, y1 - y0], [w for _, _, ws in parts for w in ws],
-                          min(getattr(p_, "confidence", 0.5) for p_ in parts))]
+            x0 = min(b[0] for _, b, _ in parts)
+            y0 = min(b[1] for _, b, _ in parts)
+            x1 = max(b[0] + b[2] for _, b, _ in parts)
+            y1 = max(b[1] + b[3] for _, b, _ in parts)
+            return [
+                _read(
+                    text,
+                    [x0, y0, x1 - x0, y1 - y0],
+                    [w for _, _, ws in parts for w in ws],
+                    min(getattr(p_, "confidence", 0.5) for p_ in parts),
+                )
+            ]
     return []
 
 
-_MARKER = re.compile(r"^(?:\d{1,3}[.)]|[a-zA-Z][.)]|[\u2022\u25aa\u25a0\u25a1\u25cf\u25cb\u2610\u2023\u25e6*\u2013-]|_{2,})$")
+_MARKER = re.compile(
+    r"^(?:\d{1,3}[.)]|[a-zA-Z][.)]|[\u2022\u25aa\u25a0\u25a1\u25cf\u25cb\u2610\u2023\u25e6*\u2013-]|_{2,})$"
+)
 
 
 def attach_line_starts(ocr: dict, image_path) -> int:
@@ -935,6 +1052,7 @@ def attach_line_starts(ocr: dict, image_path) -> int:
     import numpy as np
     import tempfile
     from PIL import Image
+
     lines = [l for l in ocr.get("lines", []) if l.get("box")]
     if len(lines) < 3:
         return 0
@@ -966,15 +1084,22 @@ def attach_line_starts(ocr: dict, image_path) -> int:
 
     # a marker read as its own line joins the text line beside it; a bare number too when it continues
     # the page's numbered list (OCR dropped the full stop of note "4." between "3." and "5.")
-    numbered = {int(mm.group(1)) for l in lines for mm in [re.match(r"^(\d{1,3})[.)]\s", (l.get("text") or "") + " ")] if mm}
+    numbered = {
+        int(mm.group(1)) for l in lines for mm in [re.match(r"^(\d{1,3})[.)]\s", (l.get("text") or "") + " ")] if mm
+    }
     bare = lambda t: re.fullmatch(r"\d{1,3}", t) and (int(t) - 1 in numbered or int(t) + 1 in numbered)
     for m in [l for l in lines if _MARKER.match((l.get("text") or "").strip()) or bare((l.get("text") or "").strip())]:
         if bare((m.get("text") or "").strip()):
             m["text"] = m["text"].strip() + "."
         mx, my, mw, mh = m["box"]
-        right = [l for l in lines if l is not m and l["box"][0] > mx + mw * 0.5
-                 and l["box"][0] - (mx + mw) < 4 * mh
-                 and min(my + mh, l["box"][1] + l["box"][3]) - max(my, l["box"][1]) > 0.5 * min(mh, l["box"][3])]
+        right = [
+            l
+            for l in lines
+            if l is not m
+            and l["box"][0] > mx + mw * 0.5
+            and l["box"][0] - (mx + mw) < 4 * mh
+            and min(my + mh, l["box"][1] + l["box"][3]) - max(my, l["box"][1]) > 0.5 * min(mh, l["box"][3])
+        ]
         if right:
             tgt = min(right, key=lambda l: l["box"][0])
             prepend(tgt, (m.get("text") or "").strip(), m["box"])
@@ -989,12 +1114,14 @@ def attach_line_starts(ocr: dict, image_path) -> int:
     for l in ocr.get("lines", []) + ocr.get("figure_lines", []):
         if l.get("box"):
             x, y, w, h = l["box"]
-            covered[max(0, int((y - 2) * sy)):int((y + h + 2) * sy), max(0, int((x - 3) * sx)):int((x + w + 3) * sx)] = True
+            covered[
+                max(0, int((y - 2) * sy)) : int((y + h + 2) * sy), max(0, int((x - 3) * sx)) : int((x + w + 3) * sx)
+            ] = True
     with tempfile.TemporaryDirectory() as td:
         for k, line in enumerate(lines):
             first = (line.get("text") or "").split(" ")[0]
             if _MARKER.match(first) and not first.startswith("_"):
-                continue                                         # already has its number or bullet
+                continue  # already has its number or bullet
             x, y, w, h = line["box"]
             y0, y1 = int(y * sy), int((y + h) * sy)
             xa, xb = max(0, int((x - 4.5 * h) * sx)), int((x - 2) * sx)
@@ -1010,8 +1137,8 @@ def attach_line_starts(ocr: dict, image_path) -> int:
                 if left - c > 0.5 * h * sx:
                     break
                 left = c
-            blob = ink[:, left:right + 1]
-            if (ink[:, :left].any() and left - np.where(ink[:, :left].any(axis=0))[0][-1] < 0.5 * h * sx):
+            blob = ink[:, left : right + 1]
+            if ink[:, :left].any() and left - np.where(ink[:, :left].any(axis=0))[0][-1] < 0.5 * h * sx:
                 continue
             rows = np.where(blob.any(axis=1))[0]
             top_px = y0
@@ -1020,58 +1147,79 @@ def attach_line_starts(ocr: dict, image_path) -> int:
                 # take it whole, from a band a third of a line taller each way
                 ext = int(0.35 * h * sy)
                 ya0, ya1 = max(0, y0 - ext), min(g.shape[0], y1 + ext)
-                full = (g[ya0:ya1, xa + left:xa + right + 1] < 140) & ~covered[ya0:ya1, xa + left:xa + right + 1]
+                full = (g[ya0:ya1, xa + left : xa + right + 1] < 140) & ~covered[ya0:ya1, xa + left : xa + right + 1]
                 fr = np.where(full.any(axis=1))[0]
                 if len(fr):
                     # only the run of rows connected to the line's own band
                     runs, st = [], fr[0]
                     for a_, b_ in zip(fr, fr[1:]):
                         if b_ - a_ > 1:
-                            runs.append((st, a_)); st = b_
+                            runs.append((st, a_))
+                            st = b_
                     runs.append((st, fr[-1]))
                     r0, r1 = next(((a_, b_) for a_, b_ in runs if a_ <= (y1 - ya0) and b_ >= (y0 - ya0)), (None, None))
                     if r0 is not None and (r1 - r0 + 1) <= 1.2 * (y1 - y0):
-                        blob = full[r0:r1 + 1]
+                        blob = full[r0 : r1 + 1]
                         rows = np.arange(blob.shape[0])
-                        top_px = ya0 + r0                # the mark's own top (used for its box below)
+                        top_px = ya0 + r0  # the mark's own top (used for its box below)
             bh, bw = rows[-1] - rows[0] + 1, right - left + 1
             if bw > 4 * h * sx:
                 continue
             box = [(xa + left) / sx, (top_px + rows[0]) / sy, bw / sx, bh / sy]
-            fill = blob[rows[0]:rows[-1] + 1].mean()
+            fill = blob[rows[0] : rows[-1] + 1].mean()
             text = None
             if bh <= 0.15 * (y1 - y0) and bw >= 1.2 * bh * 4 and rows[-1] >= 0.7 * (y1 - y0):
-                text = "_" * max(2, int(round(bw / (0.5 * (y1 - y0)))))          # a blank to fill in (on the baseline; a dash sits higher)
+                text = "_" * max(
+                    2, int(round(bw / (0.5 * (y1 - y0))))
+                )  # a blank to fill in (on the baseline; a dash sits higher)
             elif fill > 0.6 and 0.6 < bw / max(1, bh) < 1.7 and bh < 0.6 * (y1 - y0):
-                text = "\u2022"                                                  # a bullet
-            elif (0.7 < bw / max(1, bh) < 1.4 and bh < 1.15 * (y1 - y0) and bh >= max(6, 0.3 * (y1 - y0))
-                  and not blob[rows[0]:rows[-1] + 1][bh // 3:bh - bh // 3, bw // 3:bw - bw // 3].any()
-                  and blob[rows[0]:rows[-1] + 1][:, 0].mean() > 0.6 and blob[rows[0]:rows[-1] + 1][:, -1].mean() > 0.6):
-                text = "\u25a1"                                                  # a check box to tick
+                text = "\u2022"  # a bullet
+            elif (
+                0.7 < bw / max(1, bh) < 1.4
+                and bh < 1.15 * (y1 - y0)
+                and bh >= max(6, 0.3 * (y1 - y0))
+                and not blob[rows[0] : rows[-1] + 1][bh // 3 : bh - bh // 3, bw // 3 : bw - bw // 3].any()
+                and blob[rows[0] : rows[-1] + 1][:, 0].mean() > 0.6
+                and blob[rows[0] : rows[-1] + 1][:, -1].mean() > 0.6
+            ):
+                text = "\u25a1"  # a check box to tick
             else:
                 # the crop takes a margin above and below (an italic f reaches past the line's box) and
                 # only this mark's columns, with a little white either side
                 my = int(0.25 * (y1 - y0))
                 ya, yb = max(0, y0 - my), min(g.shape[0], y1 + my)
                 band = np.full((yb - ya, bw + 16), 255, dtype=g.dtype)
-                band[:, 8:8 + bw] = g[ya:yb, xa + left:xa + right + 1]
+                band[:, 8 : 8 + bw] = g[ya:yb, xa + left : xa + right + 1]
                 got = _read_band(band, td, f"m{k}")
                 t = got[0][0].strip() if got else ""
                 if re.fullmatch(r"\d{1,3}[.)]|[a-zA-Z][.)]", t):
                     text = t
-                elif (line.get("words") or [{}])[0].get("text", "").startswith("_") and \
-                        re.fullmatch(r"[A-Za-z][A-Za-z'\u2019-]{0,15}[.,;:!?]?", t):
-                    text = t                                     # "If ______ happens": the word before a blank
+                elif (line.get("words") or [{}])[0].get("text", "").startswith("_") and re.fullmatch(
+                    r"[A-Za-z][A-Za-z'\u2019-]{0,15}[.,;:!?]?", t
+                ):
+                    text = t  # "If ______ happens": the word before a blank
             if text:
                 prepend(line, text, box)
     # a bullet OCR did read is named by its shape too, so one list's markers all read the same
     for line in lines:
         w0 = (line.get("words") or [None])[0]
-        if not w0 or w0.get("text") not in ("\u2022", "\u25a0", "\u25aa", "\u25cf", "\u25a1", "\u25cb", "\u2610", "\u53e3"):
+        if not w0 or w0.get("text") not in (
+            "\u2022",
+            "\u25a0",
+            "\u25aa",
+            "\u25cf",
+            "\u25a1",
+            "\u25cb",
+            "\u2610",
+            "\u53e3",
+        ):
             continue
         x, y, w, h = w0["box"]
-        m = 0.3 * h                                     # OCR's box can clip the marker's sides
-        reg = g[max(0, int((y - m) * sy)):int((y + h + m) * sy), max(0, int((x - m) * sx)):int((x + w + m) * sx)] < 140
+        m = 0.3 * h  # OCR's box can clip the marker's sides
+        reg = (
+            g[max(0, int((y - m) * sy)) : int((y + h + m) * sy), max(0, int((x - m) * sx)) : int((x + w + m) * sx)]
+            < 140
+        )
         if not reg.any():
             continue
         # the shape at the marker's own place (not a sliver of the next letter): flood fill from the
@@ -1092,19 +1240,19 @@ def attach_line_starts(ocr: dict, image_path) -> int:
                     if 0 <= na < reg.shape[0] and 0 <= nc < reg.shape[1] and reg[na, nc] and not part[na, nc]:
                         stack.append((na, nc))
         rr, cc = np.where(part.any(axis=1))[0], np.where(part.any(axis=0))[0]
-        b = part[rr[0]:rr[-1] + 1, cc[0]:cc[-1] + 1]
+        b = part[rr[0] : rr[-1] + 1, cc[0] : cc[-1] + 1]
         bh, bw = b.shape
         if not 0.7 < bw / max(1, bh) < 1.4 or bh < 6:
             continue
-        if bh < 0.3 * line["box"][3] * sy:              # a small dot is a solid bullet whatever OCR saw
+        if bh < 0.3 * line["box"][3] * sy:  # a small dot is a solid bullet whatever OCR saw
             hollow = False
         else:
             hollow = None
         if hollow is None:
-            hollow = not b[bh // 3:bh - bh // 3, bw // 3:bw - bw // 3].any()
+            hollow = not b[bh // 3 : bh - bh // 3, bw // 3 : bw - bw // 3].any()
         new = ("\u25a1" if b[:, 0].mean() > 0.6 and b[:, -1].mean() > 0.6 else "\u25cb") if hollow else "\u2022"
         if new != w0["text"]:
-            line["text"] = new + (line.get("text") or "")[len(w0["text"]):]
+            line["text"] = new + (line.get("text") or "")[len(w0["text"]) :]
             w0["text"] = new
             changed += 1
     return changed
@@ -1119,6 +1267,7 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
     import numpy as np
     import tempfile
     from PIL import Image
+
     lines = [l for l in ocr.get("lines", []) if l.get("box")]
     if not lines or (len(lines) < 5 and not book_h):
         return 0
@@ -1140,7 +1289,7 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
     for i, l in enumerate(by_y):
         if l in tall:
             continue
-        near = [o["box"][3] for o in by_y[max(0, i - 3):i] + by_y[i + 1:i + 4] if o["box"][2] >= 0.3 * widest]
+        near = [o["box"][3] for o in by_y[max(0, i - 3) : i] + by_y[i + 1 : i + 4] if o["box"][2] >= 0.3 * widest]
         if len(near) >= 3:
             loc = sorted(near)[len(near) // 2]
             if loc < 0.85 * med and 1.6 * loc <= l["box"][3] <= 2.6 * loc:
@@ -1165,7 +1314,7 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
                 col = [l["box"][0] for l in lines if l["box"][2] >= 0.6 * widest and l is not line]
                 if col:
                     left = int(sorted(col)[len(col) // 4] * sx)
-                    gap = g[r0:r1, max(0, left - 2):c0]
+                    gap = g[r0:r1, max(0, left - 2) : c0]
                     if left < c0 and gap.size and not ((gap < 150).sum(axis=0) > 0.6 * (r1 - r0)).any():
                         c0 = max(0, left - 4)
             reg = g[r0:r1, c0:c1]
@@ -1175,8 +1324,12 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
             if not sparse and ((cnt[:3] >= 0.45 * cnt.max()).any() or (cnt[-3:] >= 0.45 * cnt.max()).any()):
                 # the box starts or ends inside a row of letters (OCR cut a line short): take in the rest of it
                 # (unless that row is a line OCR read on its own, overlapping this box: then leave it out)
-                others = [o["box"] for o in lines if o is not line and
-                          min(o["box"][0] + o["box"][2], x + w) - max(o["box"][0], x) > 0.5 * min(w, o["box"][2])]
+                others = [
+                    o["box"]
+                    for o in lines
+                    if o is not line
+                    and min(o["box"][0] + o["box"][2], x + w) - max(o["box"][0], x) > 0.5 * min(w, o["box"][2])
+                ]
                 if (cnt[:3] >= 0.45 * cnt.max()).any():
                     above = [o for o in others if o[1] < y < o[1] + o[3] < y + h]
                     r0 = int(max(o[1] + o[3] for o in above) * sy) if above else max(0, r0 - int(0.4 * m_ * sy))
@@ -1185,7 +1338,7 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
                     r1 = int(min(o[1] for o in below) * sy) if below else min(g.shape[0], r1 + int(0.4 * m_ * sy))
                 reg = g[r0:r1, c0:c1]
                 if reg.shape[0] < 4 or reg.shape[1] < 4:
-                    continue                    # (nothing left once a neighbour's line is left out)
+                    continue  # (nothing left once a neighbour's line is left out)
                 cnt = (reg < 150).sum(axis=1)
 
             def rows(level):
@@ -1195,10 +1348,12 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
                     if v and st is None:
                         st = i
                     elif not v and st is not None:
-                        out.append((st, i)); st = None
+                        out.append((st, i))
+                        st = None
                 if st is not None:
                     out.append((st, len(hot)))
                 return out
+
             def sparse_body(level):
                 # (smaller type than the book's text, often in a light face: a row of letters can show a
                 # one- to three-pixel break; it is still one row, and its size is judged against the other)
@@ -1213,6 +1368,7 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
                         joined.append(r)
                 big = max(r[1] - r[0] for r in joined)
                 return [r for r in joined if (r[1] - r[0]) >= 0.5 * big]
+
             if sparse:
                 # (a short second line, a footnote's "ter on, she led the ...", has half the ink of a full one and only shows at a lower level)
                 body = sparse_body(0.45)
@@ -1227,24 +1383,37 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
                 # bodies of small letters a line's spacing apart, of about one size
                 if not 2 <= len(bd) <= 3:
                     return False
-                return all(0.6 * m_ * sy <= q[1] - p[1] <= 1.6 * m_ * sy and
-                           abs((p[1] - p[0]) - (q[1] - q[0])) <= 0.35 * max(p[1] - p[0], q[1] - q[0])
-                           for p, q in zip(bd, bd[1:]))
+                return all(
+                    0.6 * m_ * sy <= q[1] - p[1] <= 1.6 * m_ * sy
+                    and abs((p[1] - p[0]) - (q[1] - q[0])) <= 0.35 * max(p[1] - p[0], q[1] - q[0])
+                    for p, q in zip(bd, bd[1:])
+                )
+
             # the usual case: two lines, read as before
-            plain = len(body) == 2 and (sparse or line["box"][3] <= 2.6 * m_) and \
-                0.6 * m_ * sy <= body[1][1] - body[0][1] <= 1.6 * m_ * sy and \
-                abs((body[0][1] - body[0][0]) - (body[1][1] - body[1][0])) <= 0.35 * (body[1][1] - body[1][0])
+            plain = (
+                len(body) == 2
+                and (sparse or line["box"][3] <= 2.6 * m_)
+                and 0.6 * m_ * sy <= body[1][1] - body[0][1] <= 1.6 * m_ * sy
+                and abs((body[0][1] - body[0][0]) - (body[1][1] - body[1][0])) <= 0.35 * (body[1][1] - body[1][0])
+            )
             if not plain:
                 if sparse:
                     continue
                 # three lines, or a short line whose letters hardly reach the threshold: look again lower
                 # (the level that finds the most lines: a paragraph's short last line, "right.", only shows lower)
-                found = [b for b in ([r for r in rows(level) if (r[1] - r[0]) >= 0.25 * m_ * sy]
-                                     for level in (0.45, 0.3, 0.2, 0.1)) if rows_ok(b)]
+                found = [
+                    b
+                    for b in (
+                        [r for r in rows(level) if (r[1] - r[0]) >= 0.25 * m_ * sy] for level in (0.45, 0.3, 0.2, 0.1)
+                    )
+                    if rows_ok(b)
+                ]
                 if not found:
                     continue
                 body = max(found, key=len)
-            cuts = [0] + [(p[1] + q[0]) // 2 + int(0.15 * (q[1] - q[0])) for p, q in zip(body, body[1:])] + [reg.shape[0]]
+            cuts = (
+                [0] + [(p[1] + q[0]) // 2 + int(0.15 * (q[1] - q[0])) for p, q in zip(body, body[1:])] + [reg.shape[0]]
+            )
             halves = []
             names = ("t", "b") if len(cuts) == 3 else tuple(str(t) for t in range(len(cuts) - 1))
             for ti, (tag, (h0, h1)) in enumerate((names[t], (cuts[t], cuts[t + 1])) for t in range(len(cuts) - 1)):
@@ -1258,8 +1427,15 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
                 to_page = lambda b, h0=h0: [(c0 + b[0]) / sx, (r0 + h0 + b[1]) / sy, b[2] / sx, b[3] / sy]
                 # (OCR's own confidence in the re-read half; 0.5 where it gave none)
                 conf = getattr(got[0], "confidence", 0.5)
-                halves.append({"text": text, "box": to_page(box), "confidence": conf, "split_from_merged_line": True,
-                               "words": [{"text": wd["text"], "box": to_page(wd["box"])} for wd in words]})
+                halves.append(
+                    {
+                        "text": text,
+                        "box": to_page(box),
+                        "confidence": conf,
+                        "split_from_merged_line": True,
+                        "words": [{"text": wd["text"], "box": to_page(wd["box"])} for wd in words],
+                    }
+                )
             if halves and not plain and not sparse:
                 # (the wider search must read better than the line it replaces: a garbled merged line is
                 # often made of short real words, "cue be cold at would not with", so it is judged by how
@@ -1279,7 +1455,8 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
                 # document's classification banner is left as OCR read it)
                 vocab = dictionary()
                 share = lambda t: (lambda w: sum(1 for x in w if x.lower() in vocab) / max(1, len(w)))(
-                    re.findall(r"[A-Za-z]{2,}", t or ""))
+                    re.findall(r"[A-Za-z]{2,}", t or "")
+                )
                 if share(" ".join(hf["text"] for hf in halves)) <= share(line.get("text")):
                     halves = []
             if len(halves) >= 2:
@@ -1289,7 +1466,7 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
                 others = [o for o in ocr["lines"] if o is not line and o.get("box")]
                 halves = [hf for hf in halves if not any(_same_line(hf, o) for o in others)]
                 i = ocr["lines"].index(line)
-                ocr["lines"][i:i + 1] = halves
+                ocr["lines"][i : i + 1] = halves
                 n += 1
     return n
 
@@ -1302,6 +1479,7 @@ def reread_marked_lines(ocr: dict, image_path) -> int:
     import numpy as np
     import tempfile
     from PIL import Image
+
     marked = [l for l in ocr.get("lines", []) if l.get("box") and "\u00bf" in (l.get("text") or "")]
     if not marked:
         return 0
@@ -1321,7 +1499,7 @@ def reread_marked_lines(ocr: dict, image_path) -> int:
                 c0, c1 = max(0, int((x - 0.5 * h) * sx)), min(g.shape[1], int((x + w + 0.5 * h) * sx))
                 got = _read_band(g[r0:r1, c0:c1], td, f"m{k}{pad}")
                 if len(got) != 1:
-                    continue                     # one line in, one line out: else not this line's reading
+                    continue  # one line in, one line out: else not this line's reading
                 text, box, words = got[0]
                 if best is None or (text.count("\u00bf"), -real(text)) < (best[0].count("\u00bf"), -real(best[0])):
                     to_page = lambda b, r0=r0, c0=c0: [(c0 + b[0]) / sx, (r0 + b[1]) / sy, b[2] / sx, b[3] / sy]
@@ -1353,8 +1531,9 @@ def _dot_before_digits(g, box, sx: float, sy: float) -> bool:
     first blob of ink from the left is small (under a third of the digits' height and width), sits on
     their baseline and stands apart from them. On paper only."""
     import numpy as np
+
     x, y, w, h = box
-    reg = g[max(0, int(y * sy)):int((y + h) * sy), max(0, int((x - 0.1 * h) * sx)):int((x + w) * sx)]
+    reg = g[max(0, int(y * sy)) : int((y + h) * sy), max(0, int((x - 0.1 * h) * sx)) : int((x + w) * sx)]
     if reg.size == 0 or float(np.median(reg)) < 200:
         return False
     ink = reg < 140
@@ -1369,17 +1548,18 @@ def _dot_before_digits(g, box, sx: float, sy: float) -> bool:
     c1 = c0
     while c1 + 1 < ink.shape[1] and ink[:, c1 + 1].any():
         c1 += 1
-    blob = ink[:, c0:c1 + 1]
+    blob = ink[:, c0 : c1 + 1]
     br = np.where(blob.any(axis=1))[0]
     bw, bh = c1 - c0 + 1, br[-1] - br[0] + 1
     rest = cols[cols > c1]
     if not len(rest) or rest[0] - c1 < 2:
-        return False                                    # nothing after it, or touching the next glyph
+        return False  # nothing after it, or touching the next glyph
     return bh <= dh / 3.0 and bw <= dh / 3.0 and bot - br[-1] <= 0.15 * dh and bh >= 2
 
 
-def reread_suspects(ocr: dict, image_path, unknown: set, extra: set = frozenset(), known=None,
-                    vocab: set = frozenset()) -> list[dict]:
+def reread_suspects(
+    ocr: dict, image_path, unknown: set, extra: set = frozenset(), known=None, vocab: set = frozenset()
+) -> list[dict]:
     """Words OCR most likely misread, read again from the ink with their neighbours at three sizes: a word
     the spell checker doesn't know ("moder", "ner"), a two- or three-digit number before a capitalised word
     or "caliber" (a caliber whose leading dot was lost: "45 ACP"; a point seen in the ink counts as a
@@ -1393,6 +1573,7 @@ def reread_suspects(ocr: dict, image_path, unknown: set, extra: set = frozenset(
     from pathlib import Path
     from PIL import Image
     from . import native
+
     known = known or (lambda w: known_word(w))
     core = lambda t: re.sub(r"^[^\w&]+|[^\w&]+$", "", t or "")
     todo = []
@@ -1403,9 +1584,17 @@ def reread_suspects(ocr: dict, image_path, unknown: set, extra: set = frozenset(
             if not c or not w.get("box"):
                 continue
             nxt = ws[k + 1]["text"] if k + 1 < len(ws) else ""
-            if (c in unknown or c in extra or _SW.match(c) and c != "S&W" and c[0] == "S" and c[-1] == "W"
-                    or re.fullmatch(r"\d{2,3}", c) and not w["text"].startswith(".")
-                    and (re.match(r"[A-Z]", nxt) or nxt.lower().startswith("caliber"))):
+            if (
+                c in unknown
+                or c in extra
+                or _SW.match(c)
+                and c != "S&W"
+                and c[0] == "S"
+                and c[-1] == "W"
+                or re.fullmatch(r"\d{2,3}", c)
+                and not w["text"].startswith(".")
+                and (re.match(r"[A-Z]", nxt) or nxt.lower().startswith("caliber"))
+            ):
                 todo.append((l, k))
     if not todo:
         return []
@@ -1421,7 +1610,7 @@ def reread_suspects(ocr: dict, image_path, unknown: set, extra: set = frozenset(
             x0 = ws[a]["box"][0] - 20
             x1 = ws[b - 1]["box"][0] + ws[b - 1]["box"][2] + 20
             y0, y1 = l["box"][1] - 8, l["box"][1] + l["box"][3] + 8
-            crop = g[max(0, int(y0 * sy)):int(y1 * sy), max(0, int(x0 * sx)):int(x1 * sx)]
+            crop = g[max(0, int(y0 * sy)) : int(y1 * sy), max(0, int(x0 * sx)) : int(x1 * sx)]
             if crop.size == 0:
                 continue
             old = ws[k]["text"]
@@ -1458,9 +1647,12 @@ def reread_suspects(ocr: dict, image_path, unknown: set, extra: set = frozenset(
                 if tok is not None:
                     votes.append(tok)
             c_old = core(old)
-            if re.fullmatch(r"\d{2,3}", c_old) and not any(t.startswith("." + c_old) for t in votes) and \
-                    _dot_before_digits(g, ws[k]["box"], sx, sy):
-                votes.append("." + c_old)                   # the point is there in the ink
+            if (
+                re.fullmatch(r"\d{2,3}", c_old)
+                and not any(t.startswith("." + c_old) for t in votes)
+                and _dot_before_digits(g, ws[k]["box"], sx, sy)
+            ):
+                votes.append("." + c_old)  # the point is there in the ink
             if not votes:
                 continue
 
@@ -1470,9 +1662,13 @@ def reread_suspects(ocr: dict, image_path, unknown: set, extra: set = frozenset(
                     return tok.startswith("." + c_old) and c_new == c_old
                 if _SW.match(c_old):
                     return bool(re.fullmatch(r"[A-Z]&[A-Z]", c_new)) and c_new[0] == c_old[0] and c_new[-1] == c_old[-1]
-                return (c_new.lower() != c_old.lower() and bool(re.fullmatch(r"[A-Za-z][A-Za-z'-]*", c_new))
-                        and _edits(c_new.lower(), c_old.lower()) <= 2
-                        and all(known(p) or p.lower() in vocab for p in c_new.split("-") if p))
+                return (
+                    c_new.lower() != c_old.lower()
+                    and bool(re.fullmatch(r"[A-Za-z][A-Za-z'-]*", c_new))
+                    and _edits(c_new.lower(), c_old.lower()) <= 2
+                    and all(known(p) or p.lower() in vocab for p in c_new.split("-") if p)
+                )
+
             cands = [t for t in votes if fits(t)]
             if not cands:
                 continue
@@ -1535,7 +1731,7 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
             for l in list(ocr.get("lines", [])):
                 if (l.get("text") or "").strip() == c["drop"].strip() and _middle_in(l.get("box"), c.get("at")):
                     ocr["lines"].remove(l)
-                    l["dropped"] = True                 # still marks out the page's layout (see pdfbuild)
+                    l["dropped"] = True  # still marks out the page's layout (see pdfbuild)
                     ocr.setdefault("figure_lines", []).append(l)
                     done.append({"page": page, "old": c["drop"], "new": ""})
                     break
@@ -1546,7 +1742,7 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
                 if (l.get("text") or "").strip() == c["keep"].strip() and _middle_in(l.get("box"), c.get("at")):
                     ocr["figure_lines"].remove(l)
                     l.pop("in_figure", None)
-                    l["kept"] = True                    # reader_text_lines: later picture-text steps leave it
+                    l["kept"] = True  # reader_text_lines: later picture-text steps leave it
                     ocr.setdefault("lines", []).append(l)
                     ocr["lines"].sort(key=lambda l: (l["box"][1], l["box"][0]))
                     done.append({"page": page, "old": "", "new": c["keep"], "keep": True})
@@ -1570,10 +1766,10 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
             f = c["find"].split()
             for l in list(ocr.get("lines", [])):
                 ws = l.get("words") or []
-                k = next((k for k in range(len(ws) - len(f) + 1) if [w["text"] for w in ws[k:k + len(f)]] == f), None)
+                k = next((k for k in range(len(ws) - len(f) + 1) if [w["text"] for w in ws[k : k + len(f)]] == f), None)
                 if k is None or not f:
                     continue
-                del ws[k:k + len(f)]
+                del ws[k : k + len(f)]
                 if ws:
                     l["text"] = " ".join(w["text"] for w in ws)
                     x0 = min(w["box"][0] for w in ws)
@@ -1596,8 +1792,8 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
             for l in ocr.get("lines", []):
                 ws = l.get("words") or []
                 for k in range(len(ws) - len(f) + 1):
-                    if [w["text"] for w in ws[k:k + len(f)]] == f:
-                        for w, t in zip(ws[k:k + len(f)], r):
+                    if [w["text"] for w in ws[k : k + len(f)]] == f:
+                        for w, t in zip(ws[k : k + len(f)], r):
                             w["text"] = t
                         l["text"] = " ".join(w["text"] for w in ws)
                         done.append({"page": page, "old": c["find"], "new": c["replace"]})
@@ -1606,6 +1802,7 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
             import tempfile
             import numpy as np
             from PIL import Image
+
             base = next((l for l in ocr.get("lines", []) if (l.get("text") or "").strip() == c["below"].strip()), None)
             if not base or any((l.get("text") or "").strip() == c["text"] for l in ocr.get("lines", [])):
                 continue
@@ -1642,11 +1839,11 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
             if not runs:
                 continue
             a, b = runs[0]
-            strip = band[max(0, a - 4):b + 5]
+            strip = band[max(0, a - 4) : b + 5]
             cols = np.where((strip < 140).any(axis=0))[0]
             if not len(cols):
                 continue
-            cut = strip[:, max(0, cols[0] - 8):cols[-1] + 9]
+            cut = strip[:, max(0, cols[0] - 8) : cols[-1] + 9]
             with tempfile.TemporaryDirectory() as td:
                 got = _read_band(cut, td, "corr")
             # the reading's first line must be the expected text (an i read as l, the usual confusion, allowed)
@@ -1656,8 +1853,15 @@ def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> li
                 continue
             text = c["text"]
             bx = [(c0 + cols[0]) / sx, (r0 + a) / sy, (cols[-1] - cols[0] + 1) / sx, (b - a + 1) / sy]
-            ocr["lines"].append({"text": text, "box": bx, "words": [{"text": text, "box": list(bx)}],
-                                 "confidence": 1.0, "corrected": True})
+            ocr["lines"].append(
+                {
+                    "text": text,
+                    "box": bx,
+                    "words": [{"text": text, "box": list(bx)}],
+                    "confidence": 1.0,
+                    "corrected": True,
+                }
+            )
             ocr["lines"].sort(key=lambda l: (l["box"][1], l["box"][0]))
             done.append({"page": page, "old": "", "new": text})
     return done
@@ -1677,11 +1881,13 @@ def _inner_ink(cut, thr):
     """Ink of a crop with every stroke that touches the crop's edge left out (the ring round a step's number,
     a rule running through): a mask of the rest."""
     import numpy as np
+
     ink = cut < thr
     h, w = ink.shape
     seen = np.zeros_like(ink)
-    stack = [(y, x) for y in range(h) for x in (0, w - 1) if ink[y, x]] + \
-            [(y, x) for x in range(w) for y in (0, h - 1) if ink[y, x]]
+    stack = [(y, x) for y in range(h) for x in (0, w - 1) if ink[y, x]] + [
+        (y, x) for x in range(w) for y in (0, h - 1) if ink[y, x]
+    ]
     for y, x in stack:
         seen[y, x] = True
     while stack:
@@ -1698,6 +1904,7 @@ def _inner_ink(cut, thr):
 def _word_at(ocr: dict, image_path, c: dict):
     """The word `c["text"]` set at `c["at"]` (see apply_corrections): {"old", "new", "box", "read"} or None."""
     import numpy as np
+
     text = str(c["text"]).strip()
     if not text:
         return None
@@ -1721,7 +1928,7 @@ def _word_at(ocr: dict, image_path, c: dict):
         return None
     (a, b), (a1, b1) = pts.min(0), pts.max(0)
     # read the word alone on white: its own ink, the rest of the crop blanked
-    word = np.where(mask, cut, 255).astype(np.uint8)[max(0, a - 6):a1 + 7, max(0, b - 6):b1 + 7]
+    word = np.where(mask, cut, 255).astype(np.uint8)[max(0, a - 6) : a1 + 7, max(0, b - 6) : b1 + 7]
     with tempfile.TemporaryDirectory() as td:
         got = _read_band(word, td, "at")
     read = " ".join(r[0] for r in got).strip()
@@ -1731,19 +1938,40 @@ def _word_at(ocr: dict, image_path, c: dict):
     bx = [(c0 + b) / sx, (r0 + a) / sy, (b1 - b + 1) / sx, (a1 - a + 1) / sy]
     lines = ocr.setdefault("lines", [])
     # a short word already read there: set to the word, boxed on its ink (not the ring round it)
-    old = next((l for l in lines if len((l.get("text") or "").strip()) <= max(2, len(text))
-                and _middle_in(l.get("box"), c["at"])), None)
+    old = next(
+        (
+            l
+            for l in lines
+            if len((l.get("text") or "").strip()) <= max(2, len(text)) and _middle_in(l.get("box"), c["at"])
+        ),
+        None,
+    )
     if old is not None:
         before = (old.get("text") or "").strip()
         if before == text and old.get("fixed_box") and old.get("box") == bx:
             return None
-        old.update({"text": text, "box": list(bx), "words": [{"text": text, "box": list(bx)}],
-                    "fixed_box": True, "corrected": True})
+        old.update(
+            {
+                "text": text,
+                "box": list(bx),
+                "words": [{"text": text, "box": list(bx)}],
+                "fixed_box": True,
+                "corrected": True,
+            }
+        )
         old.pop("quad", None)
         old.pop("label", None)
         return {"old": before, "new": text, "box": [round(v, 1) for v in bx], "read": read}
-    lines.append({"text": text, "box": list(bx), "words": [{"text": text, "box": list(bx)}],
-                  "confidence": 1.0, "corrected": True, "fixed_box": True})
+    lines.append(
+        {
+            "text": text,
+            "box": list(bx),
+            "words": [{"text": text, "box": list(bx)}],
+            "confidence": 1.0,
+            "corrected": True,
+            "fixed_box": True,
+        }
+    )
     lines.sort(key=lambda l: (l["box"][1], l["box"][0]))
     return {"old": "", "new": text, "box": [round(v, 1) for v in bx], "read": read}
 
@@ -1769,14 +1997,16 @@ def mark_labels(ocr: dict) -> int:
     H = float(ocr.get("height") or 0)
     n = 0
     import math
+
     name = re.compile(r"[A-Z][A-Za-z'’-]+(?: \(?[A-Za-z'’-]+\)?){0,2}")
 
     def near(l, o, above=True, below=True) -> bool:
         x, y, w, h = l["box"]
         if not (o["box"][0] < x + w + 0.5 * lh and o["box"][0] + o["box"][2] > x - 0.5 * lh):
             return False
-        return (below and -0.5 * lh <= o["box"][1] - (y + h) <= 1.5 * lh) or \
-            (above and -0.5 * lh <= y - (o["box"][1] + o["box"][3]) <= 1.5 * lh)
+        return (below and -0.5 * lh <= o["box"][1] - (y + h) <= 1.5 * lh) or (
+            above and -0.5 * lh <= y - (o["box"][1] + o["box"][3]) <= 1.5 * lh
+        )
 
     # a drawing's labels set on a slant ("Lead round nose" over each bullet)
     for l in lines:
@@ -1796,35 +2026,64 @@ def mark_labels(ocr: dict) -> int:
         if len(t.split()) > 3 or w >= 4 * lh or not name.fullmatch(t) or (H and not 0.1 * H < y < 0.9 * H):
             continue
         # (a line of text: not a letter set huge as a picture)
-        row = [o for o in lines if o is not l and min(y + h, o["box"][1] + o["box"][3]) - max(y, o["box"][1]) >= 0.5 * min(h, o["box"][3])
-               and (o["box"][0] - (x + w) >= 1.5 * lh or x - (o["box"][0] + o["box"][2]) >= 1.5 * lh)
-               and o["box"][2] >= 4 * lh and o["box"][3] <= 1.5 * lh]
+        row = [
+            o
+            for o in lines
+            if o is not l
+            and min(y + h, o["box"][1] + o["box"][3]) - max(y, o["box"][1]) >= 0.5 * min(h, o["box"][3])
+            and (o["box"][0] - (x + w) >= 1.5 * lh or x - (o["box"][0] + o["box"][2]) >= 1.5 * lh)
+            and o["box"][2] >= 4 * lh
+            and o["box"][3] <= 1.5 * lh
+        ]
         stacked = [o for o in lines if o is not l and near(l, o)]
         if row and not stacked:
             l["label"] = True
             n += 1
     # a row of names over the photos: each a name, two or more level and well apart, nothing just under them
     free = [l for l in lines if not l.get("label")]
-    cand = [l for l in free if len((l.get("text") or "").split()) <= 3 and name.fullmatch((l.get("text") or "").strip())
-            and l["box"][3] <= 1.3 * lh and (not H or 0.1 * H < l["box"][1] < 0.9 * H)
-            and not any(near(l, o, above=False) for o in lines if o is not l)]
+    cand = [
+        l
+        for l in free
+        if len((l.get("text") or "").split()) <= 3
+        and name.fullmatch((l.get("text") or "").strip())
+        and l["box"][3] <= 1.3 * lh
+        and (not H or 0.1 * H < l["box"][1] < 0.9 * H)
+        and not any(near(l, o, above=False) for o in lines if o is not l)
+    ]
     for l in cand:
         x, y, w, h = l["box"]
-        mates = [o for o in cand if o is not l and abs((o["box"][1] + o["box"][3] / 2) - (y + h / 2)) <= 0.5 * lh
-                 and (o["box"][0] - (x + w) >= 1.5 * lh or x - (o["box"][0] + o["box"][2]) >= 1.5 * lh)]
+        mates = [
+            o
+            for o in cand
+            if o is not l
+            and abs((o["box"][1] + o["box"][3] / 2) - (y + h / 2)) <= 0.5 * lh
+            and (o["box"][0] - (x + w) >= 1.5 * lh or x - (o["box"][0] + o["box"][2]) >= 1.5 * lh)
+        ]
         if mates:
             l["label"] = True
             n += 1
     # the words and numbers round a diagram
     # (two of them stacked, a number over its word, still stand alone: only a line of text near counts)
     free = [l for l in lines if not l.get("label")]
-    words = [l for l in free if (re.fullmatch(r"[1-9]", (l.get("text") or "").strip())
-                                 or (len((l.get("text") or "").split()) == 1 and name.fullmatch((l.get("text") or "").strip().rstrip(","))
-                                     and not (l.get("text") or "").strip().isupper()))
-             and l["box"][3] <= 1.3 * lh
-             and (not H or 0.1 * H < l["box"][1] < 0.9 * H)]
-    lone = [l for l in words if not any(near(l, o) for o in lines
-                                        if o is not l and not o.get("label") and not any(o is m for m in words))]
+    words = [
+        l
+        for l in free
+        if (
+            re.fullmatch(r"[1-9]", (l.get("text") or "").strip())
+            or (
+                len((l.get("text") or "").split()) == 1
+                and name.fullmatch((l.get("text") or "").strip().rstrip(","))
+                and not (l.get("text") or "").strip().isupper()
+            )
+        )
+        and l["box"][3] <= 1.3 * lh
+        and (not H or 0.1 * H < l["box"][1] < 0.9 * H)
+    ]
+    lone = [
+        l
+        for l in words
+        if not any(near(l, o) for o in lines if o is not l and not o.get("label") and not any(o is m for m in words))
+    ]
     if len(lone) >= 3:
         for l in lone:
             l["label"] = True
@@ -1840,9 +2099,16 @@ def drop_rule_dots(ocr: dict, image_path) -> int:
     above or below it) leave the text. Returns how many."""
     import numpy as np
     from PIL import Image
+
     dot = re.compile(r"^[\u2022\u00b7\u2219\u25cf.]$")
-    lines = [l for l in ocr.get("lines", []) if l.get("box") and len(l.get("words") or []) >= 2
-             and dot.match((l["words"][0].get("text") or "").strip()) and l["words"][0].get("box")]
+    lines = [
+        l
+        for l in ocr.get("lines", [])
+        if l.get("box")
+        and len(l.get("words") or []) >= 2
+        and dot.match((l["words"][0].get("text") or "").strip())
+        and l["words"][0].get("box")
+    ]
     if len(lines) < 2:
         return 0
     hs = sorted(l["box"][3] for l in ocr.get("lines", []) if l.get("box"))
@@ -1858,8 +2124,9 @@ def drop_rule_dots(ocr: dict, image_path) -> int:
     for l in sorted(lines, key=cx):
         if id(l) in done:
             continue
-        col = sorted([m for m in lines if abs(cx(m) - cx(l)) <= 0.3 * med and id(m) not in done],
-                     key=lambda m: m["box"][1])
+        col = sorted(
+            [m for m in lines if abs(cx(m) - cx(l)) <= 0.3 * med and id(m) not in done], key=lambda m: m["box"][1]
+        )
         for m in col:
             done.add(id(m))
         # a rule broken off (two sidebars one above the other) is two rules: split where marks are far apart
@@ -1877,17 +2144,18 @@ def drop_rule_dots(ocr: dict, image_path) -> int:
         a, b = max(0, int((x - 0.15 * med) * sx)), min(g.shape[1], int((x + 0.15 * med) * sx) + 1)
 
         def dotted(t0, t1) -> bool:
-            win = g[max(0, int(t0 * sy)):int(t1 * sy), a:b]
+            win = g[max(0, int(t0 * sy)) : int(t1 * sy), a:b]
             if not win.size or float(np.median(win)) < 200:
-                return False                            # not on paper (a slide, a photograph)
+                return False  # not on paper (a slide, a photograph)
             band = (win < 160).any(axis=1)
             if band.mean() > 0.75:
-                return False                            # a solid line or a letter's stroke, not dots
+                return False  # a solid line or a letter's stroke, not dots
             run = longest = 0
             for v in band:
                 run = 0 if v else run + 1
                 longest = max(longest, run)
-            return bool(band.any()) and longest / sy < 0.5 * med   # blank paper between: a list's bullets
+            return bool(band.any()) and longest / sy < 0.5 * med  # blank paper between: a list's bullets
+
         # one mark alone: the rule must run on above or below it for a line and a half
         spans = [(y0, y1)] if len(grp) >= 2 else [(y0 - 1.5 * med, y1), (y0, y1 + 1.5 * med)]
         if not any(dotted(t0, t1) for t0, t1 in spans):
@@ -1897,7 +2165,8 @@ def drop_rule_dots(ocr: dict, image_path) -> int:
         for m in grp:
             m["words"] = m["words"][1:]
             m["text"] = " ".join(w["text"] for w in m["words"])
-            x0 = min(w["box"][0] for w in m["words"]); x1 = max(w["box"][0] + w["box"][2] for w in m["words"])
+            x0 = min(w["box"][0] for w in m["words"])
+            x1 = max(w["box"][0] + w["box"][2] for w in m["words"])
             m["box"] = [x0, m["box"][1], x1 - x0, m["box"][3]]
             m["rule_dot_dropped"] = True
             n += 1
@@ -1915,6 +2184,7 @@ def reread_clipped_starts(ocr: dict, image_path) -> int:
     import numpy as np
     import tempfile
     from PIL import Image
+
     lines = [l for l in ocr.get("lines", []) if l.get("box") and l.get("words") and l["box"][3] > 0]
     if len(lines) < 3:
         return 0
@@ -1937,7 +2207,7 @@ def reread_clipped_starts(ocr: dict, image_path) -> int:
     with tempfile.TemporaryDirectory() as td:
         for k, l in enumerate(cand):
             x, y, w, h = l["box"]
-            hm = min(h, med)                                # a coarse box is taller than its letters
+            hm = min(h, med)  # a coarse box is taller than its letters
             first = l["words"][0]
             fx = first["box"][0]
             # the letters' middle rows (x-height), where neighbouring lines' ascenders and descenders aren't
@@ -1946,9 +2216,15 @@ def reread_clipped_starts(ocr: dict, image_path) -> int:
             c0, c1 = max(0, int((fx - 2.5 * hm) * sx)), int(fx * sx)
             if r1 - r0 < 3 or c1 - c0 < 4:
                 continue
-            others = [o for o in ocr.get("lines", []) + ocr.get("figure_lines", []) if o is not l and o.get("box")
-                      and o["box"][0] < fx and o["box"][0] + o["box"][2] > fx - 2.5 * hm
-                      and o["box"][1] < cy < o["box"][1] + o["box"][3]]
+            others = [
+                o
+                for o in ocr.get("lines", []) + ocr.get("figure_lines", [])
+                if o is not l
+                and o.get("box")
+                and o["box"][0] < fx
+                and o["box"][0] + o["box"][2] > fx - 2.5 * hm
+                and o["box"][1] < cy < o["box"][1] + o["box"][3]
+            ]
             ink = (g[r0:r1, c0:c1] < 140).any(axis=0)
             for o in others:
                 a = max(0, int(o["box"][0] * sx) - c0)
@@ -1976,7 +2252,11 @@ def reread_clipped_starts(ocr: dict, image_path) -> int:
             # on paper: a word half under a picture, or a picture's own lettering, is not a clipped line
             pa, pb = max(0, int((ix - 0.6 * hm) * sx)), max(0, int(ix * sx) - 1)
             ra, rb = max(0, int((cy - 0.5 * hm) * sy)), min(g.shape[0], int((cy + 0.5 * hm) * sy))
-            if pb - pa < 3 or float(np.median(g[ra:rb, pa:pb])) < 200 or float(np.percentile(g[ra:rb, pa:pb], 10)) < 170:
+            if (
+                pb - pa < 3
+                or float(np.median(g[ra:rb, pa:pb])) < 200
+                or float(np.percentile(g[ra:rb, pa:pb], 10)) < 170
+            ):
                 continue
             # with the next words too: a word alone is read worse than in its line
             ws3 = l["words"][:3]
@@ -1998,10 +2278,17 @@ def reread_clipped_starts(ocr: dict, image_path) -> int:
                 # the first letter half outside the box and misread ("lake" for "Take", "lou" for "You"):
                 # the reading has the same word but for its first letter, and that word is a real one
                 t0 = core(tok[0]) if tok else ""
-                if (old and len(t0) == len(old) >= 2 and t0[1:].lower() == old[1:].lower() and t0[0] != old[0]
-                        and t0.isalpha() and known(t0) and first["text"].startswith(old[0])
-                        and not old.isupper()                # an acronym or a logo's letters: leave them
-                        and (not known_word(old) or (old[0].islower() and t0[0].isupper()))):
+                if (
+                    old
+                    and len(t0) == len(old) >= 2
+                    and t0[1:].lower() == old[1:].lower()
+                    and t0[0] != old[0]
+                    and t0.isalpha()
+                    and known(t0)
+                    and first["text"].startswith(old[0])
+                    and not old.isupper()  # an acronym or a logo's letters: leave them
+                    and (not known_word(old) or (old[0].islower() and t0[0].isupper()))
+                ):
                     fb = first["box"]
                     first["text"] = t0[0] + first["text"][1:]
                     first["box"] = [min(ix, fb[0]), fb[1], fb[0] + fb[2] - min(ix, fb[0]), fb[3]]
@@ -2011,7 +2298,7 @@ def reread_clipped_starts(ocr: dict, image_path) -> int:
                     n += 1
                 continue
             new = core(tok[j])
-            prefix = new[:len(new) - len(old)]
+            prefix = new[: len(new) - len(old)]
             # words the reading has before it (a whole word left off: "as" of "as the trigger")
             before = [core(t) for t in tok[:j]]
             if any(not b or not b.isalpha() or b.isupper() or not known_word(b) for b in before):
@@ -2023,7 +2310,7 @@ def reread_clipped_starts(ocr: dict, image_path) -> int:
             lost = " ".join(before)
             # keep the old word's own casing and marks; only the lost letters (and words) are added
             if re.match(r"^[^A-Za-z]+", first["text"]):
-                continue                                    # a mark before the letters: not a clipped start
+                continue  # a mark before the letters: not a clipped start
             fb = first["box"]
             if lost:
                 # the lost words take the ink before the word's own (split at the reading's proportions)
@@ -2057,6 +2344,7 @@ def drop_reread_duplicates(ocr: dict) -> int:
     Different lines that merely overlap (a tall re-read reaching into the next line) are left alone.
     Returns the number dropped."""
     from difflib import SequenceMatcher
+
     vocab = dictionary()
 
     def words_ok(t):
@@ -2096,6 +2384,7 @@ def _same_line(a: dict, b: dict) -> bool:
     nearly the same. (A b that holds only the end of the printed line, OCR having read its start as part
     of a merged line, doesn't count: a holds words b lacks.)"""
     from difflib import SequenceMatcher
+
     ax, ay, aw, ah = a["box"]
     bx, by, bw, bh = b["box"]
     v = min(ay + ah, by + bh) - max(ay, by)
@@ -2112,7 +2401,7 @@ def _same_line(a: dict, b: dict) -> bool:
     s, e = max(0.0, (ax - bx) / bw), min(1.0, (ax + aw - bx) / bw)
     i0, i1 = int(s * len(tb)), int(round(e * len(tb)))
     slack = max(3, len(ta) // 8)
-    seg = tb[max(0, i0 - slack):i1 + slack]
+    seg = tb[max(0, i0 - slack) : i1 + slack]
     m = SequenceMatcher(None, ta, seg)
     return sum(blk.size for blk in m.get_matching_blocks()) >= 0.8 * len(ta)
 
@@ -2123,11 +2412,12 @@ _SYMBOLS = set("=\u2260+\u2212-\u00d7\u00f7<>\u2264\u2265\u2192\u2190\u2194/:")
 def _symbol_shape(crop) -> str:
     """'=' or '\u2260' from the mark's shape (Vision reads \u2260 as \u2021), else ''."""
     import numpy as np
+
     m = crop < 140
     if not m.any():
         return ""
     rr, cc = np.where(m.any(axis=1))[0], np.where(m.any(axis=0))[0]
-    m = m[rr[0]:rr[-1] + 1, cc[0]:cc[-1] + 1]
+    m = m[rr[0] : rr[-1] + 1, cc[0] : cc[-1] + 1]
     h, w = m.shape
     long_rows = m.sum(axis=1) >= 0.6 * w
     bars, st = [], None
@@ -2135,15 +2425,16 @@ def _symbol_shape(crop) -> str:
         if v and st is None:
             st = i
         elif not v and st is not None:
-            bars.append((st, i)); st = None
+            bars.append((st, i))
+            st = None
     if st is not None:
         bars.append((st, h))
     if len(bars) != 2:
         return ""
-    between = m[bars[0][1]:bars[1][0]]
-    above, below = m[:bars[0][0]], m[bars[1][1]:]
+    between = m[bars[0][1] : bars[1][0]]
+    above, below = m[: bars[0][0]], m[bars[1][1] :]
     if between.size and between.any(axis=1).all() and (above.any() or below.any()):
-        return "\u2260"                                          # a slash through both strokes
+        return "\u2260"  # a slash through both strokes
     if not above.any() and not below.any() and (not between.size or not between.any()):
         return "="
     return ""
@@ -2155,6 +2446,7 @@ def _read_symbol(crop, td, tag) -> str:
     from pathlib import Path
     from PIL import Image
     from . import native
+
     sh = _symbol_shape(crop)
     if sh:
         return sh
@@ -2176,6 +2468,7 @@ def _bars(mask, min_len: int, max_thick: int) -> list[tuple[int, int, int, int]]
     """Thin horizontal bars in a boolean mask: (x0, x1, y0, y1) of each run of columns whose ink is a
     stroke no thicker than max_thick and that runs at least min_len columns."""
     import numpy as np
+
     if not mask.any():
         return []
     rows_any = mask.any(axis=0).copy()
@@ -2199,7 +2492,7 @@ def _bars(mask, min_len: int, max_thick: int) -> list[tuple[int, int, int, int]]
         rr = np.where(seg.sum(axis=1) >= 0.5 * (x - x0))[0]
         cols = seg.sum(axis=0)
         thick = np.median(cols[cols > 0]) if (cols > 0).any() else 0
-        flat = len(rr) > 0 and (rr[-1] - rr[0] + 1) <= 2 * max_thick   # a level stroke, not a diagonal line
+        flat = len(rr) > 0 and (rr[-1] - rr[0] + 1) <= 2 * max_thick  # a level stroke, not a diagonal line
         if x - x0 >= min_len and thick <= max_thick and flat:
             out.append((x0, x, int(rr[0]), int(rr[-1]) + 1))
     return out
@@ -2224,6 +2517,7 @@ def attach_blanks(ocr: dict, image_path) -> int:
     and an underline under words are left alone. Returns the number of blanks added."""
     import numpy as np
     from PIL import Image
+
     if ocr.get("picture_page"):
         return 0
     lines = [l for l in ocr.get("lines", []) if l.get("box")]
@@ -2246,9 +2540,15 @@ def attach_blanks(ocr: dict, image_path) -> int:
         ws = sorted(line["words"], key=lambda w: w["box"][0])
         line["words"] = ws
         line["text"] = " ".join(w["text"] for w in ws)
-        x0 = min(w["box"][0] for w in ws); y0 = min(w["box"][1] for w in ws + [line])  if False else line["box"][1]
+        x0 = min(w["box"][0] for w in ws)
+        y0 = min(w["box"][1] for w in ws + [line]) if False else line["box"][1]
         x1 = max(w["box"][0] + w["box"][2] for w in ws)
-        line["box"] = [min(line["box"][0], x0), line["box"][1], max(line["box"][0] + line["box"][2], x1) - min(line["box"][0], x0), line["box"][3]]
+        line["box"] = [
+            min(line["box"][0], x0),
+            line["box"][1],
+            max(line["box"][0] + line["box"][2], x1) - min(line["box"][0], x0),
+            line["box"][3],
+        ]
 
     # rows of text: lines that share a baseline
     rows = []
@@ -2264,17 +2564,19 @@ def attach_blanks(ocr: dict, image_path) -> int:
     for l in ocr.get("lines", []) + ocr.get("figure_lines", []):
         if not l.get("box"):
             continue
-        for w in (l.get("words") or [{"text": l.get("text", ""), "box": l["box"]}]):
+        for w in l.get("words") or [{"text": l.get("text", ""), "box": l["box"]}]:
             if lettered(w.get("text")):
                 x, y, ww, hh = w["box"]
-                covered[max(0, int(y * sy)):int((y + hh) * sy), max(0, int((x - 2) * sx)):int((x + ww + 2) * sx)] = True
+                covered[
+                    max(0, int(y * sy)) : int((y + hh) * sy), max(0, int((x - 2) * sx)) : int((x + ww + 2) * sx)
+                ] = True
     for row in rows:
         if not all(l.get("words") for l in row):
             continue
         top = min(l["box"][1] for l in row)
         h = max(l["box"][1] + l["box"][3] for l in row) - top
         if h > 1.6 * med or sorted(l["box"][3] for l in row)[len(row) // 2] > 1.3 * med:
-            continue                                             # a display heading (a chapter opener's rule)
+            continue  # a display heading (a chapter opener's rule)
         base = [l.get("baseline") for l in row if l.get("baseline") is not None]
         bl = (sum(base) / len(base)) if base else top + 0.75 * h
         # from a dash's height down to a write-in line drawn a little under the baseline
@@ -2283,37 +2585,56 @@ def attach_blanks(ocr: dict, image_path) -> int:
         pieces = _bars(m, int(0.9 * med * sx), max(2, int(0.18 * med * sy)))
         for x0, x1, y0, y1 in pieces:
             if (z0 + (y0 + y1) / 2) / sy < bl - 0.1 * med:
-                continue                                         # above the baseline: a dash, not a blank
+                continue  # above the baseline: a dash, not a blank
             # a blank is drawn on the paper; an edge of a shaded panel or tab is not a blank
             ya, yb = z0 + y0, z0 + y1
             pad = max(2, int(0.25 * med * sy))
-            around = np.concatenate([g[max(0, ya - pad):ya - 1, c0 + x0:c0 + x1].ravel(),
-                                     g[yb + 1:yb + pad, c0 + x0:c0 + x1].ravel()])
+            around = np.concatenate(
+                [
+                    g[max(0, ya - pad) : ya - 1, c0 + x0 : c0 + x1].ravel(),
+                    g[yb + 1 : yb + pad, c0 + x0 : c0 + x1].ravel(),
+                ]
+            )
             if around.size and (around > 200).mean() < 0.85:
                 continue
             px0, px1 = (c0 + x0) / sx, (c0 + x1) / sx
             # in running text only: a row of at least three words, one of them right beside the blank
             # (a diagram's arrow next to a one- or two-word label is not a blank)
             rw = [w for l in row for w in l["words"] if lettered(w.get("text"))]
-            if len(rw) < 3 or not any(-0.3 * med <= px0 - (w["box"][0] + w["box"][2]) <= 1.0 * med
-                                      or -0.3 * med <= w["box"][0] - px1 <= 1.0 * med for w in rw):
+            if len(rw) < 3 or not any(
+                -0.3 * med <= px0 - (w["box"][0] + w["box"][2]) <= 1.0 * med
+                or -0.3 * med <= w["box"][0] - px1 <= 1.0 * med
+                for w in rw
+            ):
                 continue
-            if any(re.fullmatch(r"[^\w_]+", w.get("text") or "") and
-                   (abs(px0 - (w["box"][0] + w["box"][2])) <= 0.15 * med or abs(w["box"][0] - px1) <= 0.15 * med)
-                   for l in row for w in l["words"]):
-                continue                                         # part of a symbol drawn with a dash ("—|")
+            if any(
+                re.fullmatch(r"[^\w_]+", w.get("text") or "")
+                and (abs(px0 - (w["box"][0] + w["box"][2])) <= 0.15 * med or abs(w["box"][0] - px1) <= 0.15 * med)
+                for l in row
+                for w in l["words"]
+            ):
+                continue  # part of a symbol drawn with a dash ("—|")
             k = max(2, int(round((px1 - px0) / (0.5 * med))))
             box = [px0, bl - 0.75 * med, px1 - px0, 0.95 * med]
             words = [(l, w) for l in row for w in l["words"]]
-            over = [(l, w) for l, w in words if min(px1, w["box"][0] + w["box"][2]) - max(px0, w["box"][0]) > 0.3 * min(w["box"][2], px1 - px0)]
+            over = [
+                (l, w)
+                for l, w in words
+                if min(px1, w["box"][0] + w["box"][2]) - max(px0, w["box"][0]) > 0.3 * min(w["box"][2], px1 - px0)
+            ]
             if over and not all("_" in w["text"] for _, w in over if not lettered(w["text"])):
-                continue                                         # a dash or symbol OCR read as such ("—|")
+                continue  # a dash or symbol OCR read as such ("—|")
             if over and all(not lettered(w["text"]) for _, w in over):
                 # a blank OCR read short ("_"): the first such word becomes the whole blank
                 l, w = over[0]
                 tail = re.sub(r"^[_\s]+", "", w["text"])
                 w["text"] = "_" * k + tail
-                w["box"] = [min(px0, w["box"][0]), w["box"][1], max(px1, w["box"][0] + w["box"][2]) - min(px0, w["box"][0]), w["box"][3]]
+                w["box"] = [
+                    min(px0, w["box"][0]),
+                    w["box"][1],
+                    max(px1, w["box"][0] + w["box"][2]) - min(px0, w["box"][0]),
+                    w["box"][3],
+                ]
                 for l2, w2 in over[1:]:
                     l2["words"].remove(w2)
                 rebuild(l)
@@ -2334,8 +2655,14 @@ def attach_blanks(ocr: dict, image_path) -> int:
                     added += 1
                     continue
             # otherwise a new word in the line it sits in (or beside)
-            l = min(row, key=lambda l: 0 if l["box"][0] <= px0 <= l["box"][0] + l["box"][2] else
-                    min(abs(px0 - (l["box"][0] + l["box"][2])), abs(l["box"][0] - px1)))
+            l = min(
+                row,
+                key=lambda l: (
+                    0
+                    if l["box"][0] <= px0 <= l["box"][0] + l["box"][2]
+                    else min(abs(px0 - (l["box"][0] + l["box"][2])), abs(l["box"][0] - px1))
+                ),
+            )
             l["words"].append({"text": "_" * k, "box": box})
             rebuild(l)
             _trim_left_fragment(words, px0, med, rebuild)
@@ -2344,7 +2671,9 @@ def attach_blanks(ocr: dict, image_path) -> int:
     occupied = np.zeros(g.shape[0], dtype=bool)
     for l in ocr.get("lines", []) + ocr.get("figure_lines", []):
         if l.get("box"):
-            occupied[max(0, int((l["box"][1] - 0.2 * med) * sy)):int((l["box"][1] + l["box"][3] + 0.2 * med) * sy)] = True
+            occupied[
+                max(0, int((l["box"][1] - 0.2 * med) * sy)) : int((l["box"][1] + l["box"][3] + 0.2 * med) * sy)
+            ] = True
     free = ink[:, c0:c1] & ~occupied[:, None]
     rr = np.where(free.any(axis=1))[0]
     bands, st, pv = [], None, None
@@ -2352,7 +2681,8 @@ def attach_blanks(ocr: dict, image_path) -> int:
         if st is None:
             st = pv = r
         elif r - pv > 2:
-            bands.append((st, pv + 1)); st = r
+            bands.append((st, pv + 1))
+            st = r
         pv = r
     if st is not None:
         bands.append((st, pv + 1))
@@ -2371,12 +2701,13 @@ def attach_blanks(ocr: dict, image_path) -> int:
             # two or three blanks with a symbol between them ("____ \u2260 ____"): read each symbol; an
             # ornament (no symbol between, or letters) is left alone
             import tempfile
+
             seps = []
             with tempfile.TemporaryDirectory() as td:
                 for i in range(len(bars) - 1):
                     ga, gb = c0 + bars[i][1] + 2, c0 + bars[i + 1][0] - 2
-                    ya = max(0, b0 - int(1.0 * med * sy))           # a symbol stands higher than the blanks
-                    crop = g[ya:b1 + 2, ga:gb]
+                    ya = max(0, b0 - int(1.0 * med * sy))  # a symbol stands higher than the blanks
+                    crop = g[ya : b1 + 2, ga:gb]
                     if crop.size == 0 or not (crop < 140).any():
                         seps = None
                         break
@@ -2388,23 +2719,41 @@ def attach_blanks(ocr: dict, image_path) -> int:
             if not seps:
                 continue
         # among running text (a scale in a paragraph's flow), not inside a diagram
-        if not any(len(re.findall(r"[A-Za-z]{2,}", l.get("text") or "")) >= 5 and
-                   abs((l["box"][1] + l["box"][3] / 2) - (b1 / sy)) <= 4 * med for l in lines):
+        if not any(
+            len(re.findall(r"[A-Za-z]{2,}", l.get("text") or "")) >= 5
+            and abs((l["box"][1] + l["box"][3] / 2) - (b1 / sy)) <= 4 * med
+            for l in lines
+        ):
             continue
         words = []
         for i, (x0, x1, _, _) in enumerate(bars):
             t = "_" * max(2, int(round((x1 - x0) / sx / (0.5 * med))))
             last = i == len(bars) - 1
-            words.append({"text": t + ("" if last or seps else "/"),
-                          "box": [(c0 + x0) / sx, b1 / sy - 0.8 * med, (x1 - x0) / sx, 0.95 * med]})
+            words.append(
+                {
+                    "text": t + ("" if last or seps else "/"),
+                    "box": [(c0 + x0) / sx, b1 / sy - 0.8 * med, (x1 - x0) / sx, 0.95 * med],
+                }
+            )
             if seps and not last:
-                words.append({"text": f" {seps[i]} ", "box": [(c0 + x1) / sx, b1 / sy - 0.8 * med,
-                                                               (bars[i + 1][0] - x1) / sx, 0.95 * med]})
+                words.append(
+                    {
+                        "text": f" {seps[i]} ",
+                        "box": [(c0 + x1) / sx, b1 / sy - 0.8 * med, (bars[i + 1][0] - x1) / sx, 0.95 * med],
+                    }
+                )
         text = "".join(w["text"] for w in words)
-        x0 = words[0]["box"][0]; x1 = words[-1]["box"][0] + words[-1]["box"][2]
-        ocr["lines"].append({"text": text, "box": [x0, b1 / sy - 0.8 * med, x1 - x0, 0.95 * med],
-                             "words": [{"text": text, "box": [x0, b1 / sy - 0.8 * med, x1 - x0, 0.95 * med]}],
-                             "confidence": 0.5, "blank_scale": True})
+        x0 = words[0]["box"][0]
+        x1 = words[-1]["box"][0] + words[-1]["box"][2]
+        ocr["lines"].append(
+            {
+                "text": text,
+                "box": [x0, b1 / sy - 0.8 * med, x1 - x0, 0.95 * med],
+                "words": [{"text": text, "box": [x0, b1 / sy - 0.8 * med, x1 - x0, 0.95 * med]}],
+                "confidence": 0.5,
+                "blank_scale": True,
+            }
+        )
         added += 1
     if added:
         ocr["lines"].sort(key=lambda l: ((l.get("box") or [0, 0])[1], (l.get("box") or [0])[0]))
@@ -2415,6 +2764,7 @@ def book_labels(ocrs: list[dict]) -> set[str]:
     """One-word lines a book repeats (speaker labels "Kay:", "la:" in its dialogues): letters only,
     lower case, seen as a line of their own on at least three lines across the book."""
     from collections import Counter
+
     c = Counter()
     for o in ocrs:
         for ln in o.get("lines", []):
@@ -2433,6 +2783,7 @@ def read_arrow_formula(band, td, tag):
     a letter glued to trailing punctuation is cut at its narrowest column. Returns what _read_band returns,
     or [] when the band isn't such a chain."""
     import numpy as np
+
     ink = band < 140
     rows = np.where(ink.any(axis=1))[0]
     if len(rows) < 4:
@@ -2473,7 +2824,8 @@ def read_arrow_formula(band, td, tag):
             clean[:, s0:s1] = 255
         elif i == len(info) - 1 and (s1 - s0 > 1.4 * mw or b - a > 1.15 * letter_h):
             prof = ink[:, s0:s1].sum(axis=0)
-            lo = int(0.45 * (s1 - s0)); hi = int(0.85 * (s1 - s0))
+            lo = int(0.45 * (s1 - s0))
+            hi = int(0.85 * (s1 - s0))
             cut = s0 + lo + int(np.argmin(prof[lo:hi]))
             clean[:, cut:] = 255
             tail = "?" if ink[:, cut:s1].any() else None
@@ -2494,8 +2846,12 @@ def read_arrow_formula(band, td, tag):
     return [(" ".join(text), [x0, float(rows[0]), x1 - x0, float(rows[-1] + 1 - rows[0])], words)]
 
 
-_CAP_FONTS = ("/System/Library/Fonts/Supplemental/Times New Roman.ttf", "/System/Library/Fonts/Supplemental/Georgia.ttf",
-              "/System/Library/Fonts/Supplemental/Times New Roman Bold.ttf", "/System/Library/Fonts/Supplemental/Georgia Bold.ttf")
+_CAP_FONTS = (
+    "/System/Library/Fonts/Supplemental/Times New Roman.ttf",
+    "/System/Library/Fonts/Supplemental/Georgia.ttf",
+    "/System/Library/Fonts/Supplemental/Times New Roman Bold.ttf",
+    "/System/Library/Fonts/Supplemental/Georgia Bold.ttf",
+)
 
 
 def cap_by_shape(crop, letters: list[str]) -> str | None:
@@ -2503,11 +2859,12 @@ def cap_by_shape(crop, letters: list[str]) -> str | None:
     cap's size and laid over its ink; the closest wins, and only by a clear margin (else None)."""
     import numpy as np
     from PIL import Image, ImageDraw, ImageFont
+
     ink = np.asarray(crop) < 140
     rr, cc = np.where(ink.any(axis=1))[0], np.where(ink.any(axis=0))[0]
     if not len(rr) or not len(cc) or not letters:
         return None
-    m = ink[rr[0]:rr[-1] + 1, cc[0]:cc[-1] + 1]
+    m = ink[rr[0] : rr[-1] + 1, cc[0] : cc[-1] + 1]
     H, W = 64, max(8, int(64 * m.shape[1] / m.shape[0]))
     a = np.asarray(Image.fromarray(m.astype("uint8") * 255).resize((W, H))) > 127
     scores = {}
@@ -2522,9 +2879,9 @@ def cap_by_shape(crop, letters: list[str]) -> str | None:
             ImageDraw.Draw(im).text((40, 20), L, font=font, fill=255)
             t = np.asarray(im) > 127
             r2, c2 = np.where(t.any(axis=1))[0], np.where(t.any(axis=0))[0]
-            t = t[r2[0]:r2[-1] + 1, c2[0]:c2[-1] + 1]
+            t = t[r2[0] : r2[-1] + 1, c2[0] : c2[-1] + 1]
             if abs(t.shape[1] / t.shape[0] - W / H) > 0.35 * max(W / H, 0.2):
-                continue                    # a letter of quite another width ("I" is not "S")
+                continue  # a letter of quite another width ("I" is not "S")
             b = np.asarray(Image.fromarray(t.astype("uint8") * 255).resize((W, H))) > 127
             best = max(best, (a & b).sum() / max(1, (a | b).sum()))
         scores[L] = best
@@ -2539,7 +2896,9 @@ def _attach_drop_cap(ocr: dict, crop, td, tag, box, got) -> bool:
     top it shares: "O" + "NCE UPON" -> "ONCE UPON". True when attached."""
     import numpy as np
     from PIL import Image
+
     x, y, w, h = box
+
     # (the line's first word: OCR's box for the line can take in the cap's place without its letter)
     def beside(l):
         wx = l["words"][0]["box"][0]
@@ -2547,16 +2906,25 @@ def _attach_drop_cap(ocr: dict, crop, td, tag, box, got) -> bool:
             return True
         # or over the cap's place, its first word a lower-case fragment ("deas" where "I" stands)
         return x - 0.3 * h <= wx < x + w and bool(re.match(r"^[a-z]{2,}", l["words"][0].get("text") or ""))
-    right = [l for l in ocr.get("lines", []) if l.get("box") and l.get("words")
-             and beside(l) and abs(l["box"][1] - y) <= 0.35 * h]
+
+    right = [
+        l
+        for l in ocr.get("lines", [])
+        if l.get("box") and l.get("words") and beside(l) and abs(l["box"][1] - y) <= 0.35 * h
+    ]
     if not right:
         return False
     line = min(right, key=lambda l: l["box"][1])
     lh = line["box"][3]
-    if any(o is not line and o.get("box") and 0 < line["box"][1] - o["box"][1] <= 1.3 * lh
-           and o["box"][0] < line["box"][0] + line["box"][2] and line["box"][0] < o["box"][0] + o["box"][2]
-           for o in ocr.get("lines", [])):
-        return False            # not a paragraph's first line: the lower half of a drop cap already read
+    if any(
+        o is not line
+        and o.get("box")
+        and 0 < line["box"][1] - o["box"][1] <= 1.3 * lh
+        and o["box"][0] < line["box"][0] + line["box"][2]
+        and line["box"][0] < o["box"][0] + o["box"][2]
+        for o in ocr.get("lines", [])
+    ):
+        return False  # not a paragraph's first line: the lower half of a drop cap already read
     reads = [t for t, _, _ in got]
     for sc in (0.5, 0.35):
         im = Image.fromarray(crop)
@@ -2576,21 +2944,33 @@ def _attach_drop_cap(ocr: dict, crop, td, tag, box, got) -> bool:
         ink = crop < 140
         rr, cc = np.where(ink.any(axis=1))[0], np.where(ink.any(axis=0))[0]
         if len(rr) and len(cc):
-            m = ink[rr[0]:rr[-1] + 1, cc[0]:cc[-1] + 1]
+            m = ink[rr[0] : rr[-1] + 1, cc[0] : cc[-1] + 1]
             hh, ww = m.shape
             if hh >= 3 * ww and m.mean() > 0.6:
                 letter = "I"
-            elif 0.8 <= hh / max(1, ww) <= 1.25 and not m[hh // 3:hh - hh // 3, ww // 3:ww - ww // 3].any() \
-                    and m[hh // 2].sum() >= 2 and m[:, ww // 2].sum() >= 2 and m[0].any() and m[-1].any() \
-                    and m[hh // 2, :max(1, ww // 4)].any() and m[hh // 2, -max(1, ww // 4):].any() \
-                    and m[:max(1, hh // 4), ww // 2].any() and m[-max(1, hh // 4):, ww // 2].any():
+            elif (
+                0.8 <= hh / max(1, ww) <= 1.25
+                and not m[hh // 3 : hh - hh // 3, ww // 3 : ww - ww // 3].any()
+                and m[hh // 2].sum() >= 2
+                and m[:, ww // 2].sum() >= 2
+                and m[0].any()
+                and m[-1].any()
+                and m[hh // 2, : max(1, ww // 4)].any()
+                and m[hh // 2, -max(1, ww // 4) :].any()
+                and m[: max(1, hh // 4), ww // 2].any()
+                and m[-max(1, hh // 4) :, ww // 2].any()
+            ):
                 letter = "O"
     first = line["words"][0]
     ft = first.get("text") or ""
     lower = re.match(r"^([a-z]+)", ft) or re.match(r"^([A-Z]{2,})(?![a-z])", ft)
-    if letter and lower and not known_word(letter + lower.group(1).lower()) and \
-            any(known_word(c + lower.group(1).lower()) for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"):
-        letter = None               # a reading that makes no word where another letter would: decide below
+    if (
+        letter
+        and lower
+        and not known_word(letter + lower.group(1).lower())
+        and any(known_word(c + lower.group(1).lower()) for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+    ):
+        letter = None  # a reading that makes no word where another letter would: decide below
     if not letter and lower and not known_word(lower.group(1)):
         # OCR can't read one large letter on its own: the letters that make the line's first word a word
         # ("deas": I; "ong": L, S, G, T ...), told apart by shape. The cap ends where the line's text begins.
@@ -2606,8 +2986,10 @@ def _attach_drop_cap(ocr: dict, crop, td, tag, box, got) -> bool:
             letter = cap_by_shape(crop[:, :cut] if clear and 4 < cut < crop.shape[1] else crop, fits)
     # the rest of the word in capitals ("O" + "NCE UPON"), or in lower case when the two make a word
     # ("I" + "deas", "S" + "ix", "L" + "ong"; a word on its own already, "he" for "The", is not enough)
-    if not letter or not (re.match(r"^[A-Z]", ft) or (lower and known_word(letter + lower.group(1).lower()) and
-                                                       not known_word(lower.group(1)))):
+    if not letter or not (
+        re.match(r"^[A-Z]", ft)
+        or (lower and known_word(letter + lower.group(1).lower()) and not known_word(lower.group(1)))
+    ):
         return False
     first["text"] = letter + first["text"]
     fx = min(first["box"][0], x)
@@ -2619,8 +3001,9 @@ def _attach_drop_cap(ocr: dict, crop, td, tag, box, got) -> bool:
     return True
 
 
-def recover_missed_lines(ocr: dict, image_path, labels: set | None = None,
-                         book_line: tuple | None = None) -> tuple[int, int]:
+def recover_missed_lines(
+    ocr: dict, image_path, labels: set | None = None, book_line: tuple | None = None
+) -> tuple[int, int]:
     """A whole line of text that OCR skipped (Vision occasionally drops a line of a paragraph, e.g. one
     full of curly quotes): find bands of ink at text-line height that no OCR line covers, read just that
     band (the lines around it whited out) and add what it reads, words placed in the band.
@@ -2631,6 +3014,7 @@ def recover_missed_lines(ocr: dict, image_path, labels: set | None = None,
     import numpy as np
     import tempfile
     from PIL import Image
+
     lines = [l for l in ocr.get("lines", []) if l.get("box")]
     sparse = len(lines) < 3
     if sparse and not book_line:
@@ -2647,6 +3031,7 @@ def recover_missed_lines(ocr: dict, image_path, labels: set | None = None,
     sy = g.shape[0] / float(ocr.get("height") or g.shape[0])
     # one-word lines that occur at least twice on the page (labels, not stray marks read as letters)
     from collections import Counter
+
     _cnt = Counter(re.sub(r"\W", "", (ln.get("text") or "").lower()) for ln in lines)
     page_words = {t for t, c in _cnt.items() if c >= 2 and " " not in t and len(t) >= 3} | set(labels or ())
     # a list page (an index, a word list): most lines are a few words, so a short skipped entry is a real
@@ -2656,7 +3041,9 @@ def recover_missed_lines(ocr: dict, image_path, labels: set | None = None,
     covered = np.zeros(g.shape, dtype=bool)
     for ln in lines:
         x, y, w, h = ln["box"]
-        covered[max(0, int((y - 3) * sy)):int((y + h + 3) * sy), max(0, int((x - 6) * sx)):int((x + w + 6) * sx)] = True
+        covered[
+            max(0, int((y - 3) * sy)) : int((y + h + 3) * sy), max(0, int((x - 6) * sx)) : int((x + w + 6) * sx)
+        ] = True
     ink = (g < 140) & ~covered
     rows = np.where(ink.sum(axis=1) > 2)[0]
     if not len(rows):
@@ -2664,7 +3051,8 @@ def recover_missed_lines(ocr: dict, image_path, labels: set | None = None,
     bands, start, prev = [], rows[0], rows[0]
     for r in rows[1:]:
         if r - prev > 4:
-            bands.append((start, prev + 1)); start = r
+            bands.append((start, prev + 1))
+            start = r
         prev = r
     bands.append((start, prev + 1))
     clean = g.copy()
@@ -2673,25 +3061,26 @@ def recover_missed_lines(ocr: dict, image_path, labels: set | None = None,
     with tempfile.TemporaryDirectory() as td:
         for y0, y1 in bands:
             if (y1 - y0) < (0.3 if sparse else 0.5) * med_h * sy:
-                continue                                 # specks, underlines, a stray descender
+                continue  # specks, underlines, a stray descender
             cols = np.where(ink[y0:y1].any(axis=0))[0]
             x0, x1 = int(cols[0]), int(cols[-1]) + 1
-            if sparse and ((y1 - y0) > 5 * med_h * sy or (x1 - x0) < 0.5 * med_w * sx
-                           or ink[y0:y1, x0:x1].mean() > 0.3):
-                continue        # a picture, a display title or a stray mark, not a few lines of small type
+            if sparse and (
+                (y1 - y0) > 5 * med_h * sy or (x1 - x0) < 0.5 * med_w * sx or ink[y0:y1, x0:x1].mean() > 0.3
+            ):
+                continue  # a picture, a display title or a stray mark, not a few lines of small type
             # short items are recover_standalone's job, except a word the page already shows (a repeated
             # speaker label "Kay:" in a dialogue column)
             short = (x1 - x0) < 0.25 * med_w * sx
             pad = 6
             cy0, cx0 = max(0, y0 - pad), max(0, x0 - pad)
-            got = _read_band(clean[cy0:y1 + pad, cx0:x1 + pad], td, f"l{y0}")
+            got = _read_band(clean[cy0 : y1 + pad, cx0 : x1 + pad], td, f"l{y0}")
             cap_y0, cap_y1, cap_x1, cap_src = y0, y1, x1, clean
             if short and (x1 - x0) <= 3.2 * med_h * sx:
                 # part of a drop cap whose rest the lines' boxes cover: how far its ink runs up and down in
                 # the page itself, and how far right (an L's foot under the next line's box) short of the
                 # text beside it
                 reach = int(4 * med_h * sy)
-                col = (g[max(0, y0 - reach):min(g.shape[0], y1 + reach), x0:x1] < 140).any(axis=1)
+                col = (g[max(0, y0 - reach) : min(g.shape[0], y1 + reach), x0:x1] < 140).any(axis=1)
                 base = y0 - max(0, y0 - reach)
                 top, bot = base, base + (y1 - y0)
                 while top > 0 and col[top - 1]:
@@ -2702,45 +3091,73 @@ def recover_missed_lines(ocr: dict, image_path, labels: set | None = None,
                 if ty1 - ty0 >= 1.8 * med_h * sy:
                     # (a gap of a few pixels inside the letter, a serif's, is bridged)
                     xr, lim = x1, min(g.shape[1], x1 + int(1.5 * med_h * sx))
-                    while xr < lim and (g[ty0:ty1, xr:min(lim, xr + 4)] < 140).any():
+                    while xr < lim and (g[ty0:ty1, xr : min(lim, xr + 4)] < 140).any():
                         xr += 1
-                    if (ty0, ty1, xr) != (y0, y1, x1):          # (a cap already whole is read as before)
+                    if (ty0, ty1, xr) != (y0, y1, x1):  # (a cap already whole is read as before)
                         cap_y0, cap_y1, cap_x1, cap_src = ty0, ty1, xr, g
             if short and (cap_y1 - cap_y0) >= 1.8 * med_h * sy and (cap_x1 - x0) <= 3.2 * med_h * sx:
                 # a drop cap: one large letter beside the first lines of a paragraph ("O" + "NCE UPON")
                 dy0 = max(0, cap_y0 - pad)
-                if _attach_drop_cap(ocr, cap_src[dy0:cap_y1 + pad, cx0:cap_x1 + pad], td, f"d{y0}",
-                                    [x0 / sx, cap_y0 / sy, (cap_x1 - x0) / sx, (cap_y1 - cap_y0) / sy],
-                                    got if cap_src is clean else []):
+                if _attach_drop_cap(
+                    ocr,
+                    cap_src[dy0 : cap_y1 + pad, cx0 : cap_x1 + pad],
+                    td,
+                    f"d{y0}",
+                    [x0 / sx, cap_y0 / sy, (cap_x1 - x0) / sx, (cap_y1 - cap_y0) / sy],
+                    got if cap_src is clean else [],
+                ):
                     added += 1
                     continue
             if not got:
                 unread += 1
                 continue
             # a stray mark beside a short item ("- 3"): the item is what counts
-            got = [(re.sub(r"^[\-\u2013\u2014\u2022\u00b7.,'\s]+", "", t_) or t_, b_, w_) for t_, b_, w_ in got] if short else got
+            got = (
+                [(re.sub(r"^[\-\u2013\u2014\u2022\u00b7.,'\s]+", "", t_) or t_, b_, w_) for t_, b_, w_ in got]
+                if short
+                else got
+            )
             to_page = lambda b: [(cx0 + b[0]) / sx, (cy0 + b[1]) / sy, b[2] / sx, b[3] / sy]
             # a line of text, not a logo or ornament read as characters ("0002")
             # a short item is kept when the page or book repeats it (a speaker label) or it is a number on
             # its own: a chapter's display numeral, the "9)." that wrapped onto its own line
             num = lambda t: re.fullmatch(r"\(?\d{1,4}[a-z]?\)?[.,;:)]{0,2}", t.strip()) is not None
-            entry = lambda t: listy and re.fullmatch(r"[A-Z][A-Za-z'\u2019.-]+(?: [A-Za-z0-9'\u2019.,-]+){0,3}", t.strip())
+            entry = lambda t: (
+                listy and re.fullmatch(r"[A-Z][A-Za-z'\u2019.-]+(?: [A-Za-z0-9'\u2019.,-]+){0,3}", t.strip())
+            )
             # the short last line of a paragraph ("do.\u201d", "upon.") under a full line, at its left edge: a
             # word or two of real words
             tail = short and _paragraph_end(lines, x0 / sx, y0 / sy, med_h, med_w)
             if tail:
                 # an italic word read in Cyrillic look-alikes ("ироп." for "upon."): kept only if it then
                 # reads as real words
-                got = [(t_.translate(_ITALIC_LOOKALIKE), b_, [{**w, "text": w["text"].translate(_ITALIC_LOOKALIKE)}
-                                                              for w in w_])
-                       if re.search(r"[\u0400-\u04FF]", t_) and _real_words(t_.translate(_ITALIC_LOOKALIKE)) else (t_, b_, w_)
-                       for t_, b_, w_ in got]
-            got = [g for g in got if ((re.sub(r"\W", "", g[0].lower()) in page_words or num(g[0]) or entry(g[0])
-                                       or (tail and _real_words(g[0]))) if short
-                                      else len(re.findall(r"[A-Za-z]{2,}", g[0])) >= 2 or entry(g[0]))]
+                got = [
+                    (
+                        t_.translate(_ITALIC_LOOKALIKE),
+                        b_,
+                        [{**w, "text": w["text"].translate(_ITALIC_LOOKALIKE)} for w in w_],
+                    )
+                    if re.search(r"[\u0400-\u04FF]", t_) and _real_words(t_.translate(_ITALIC_LOOKALIKE))
+                    else (t_, b_, w_)
+                    for t_, b_, w_ in got
+                ]
+            got = [
+                g
+                for g in got
+                if (
+                    (
+                        re.sub(r"\W", "", g[0].lower()) in page_words
+                        or num(g[0])
+                        or entry(g[0])
+                        or (tail and _real_words(g[0]))
+                    )
+                    if short
+                    else len(re.findall(r"[A-Za-z]{2,}", g[0])) >= 2 or entry(g[0])
+                )
+            ]
             if not got and not short:
                 # a displayed formula: single letters joined by arrows
-                got = read_arrow_formula(clean[cy0:y1 + pad, cx0:x1 + pad], td, f"f{y0}")
+                got = read_arrow_formula(clean[cy0 : y1 + pad, cx0 : x1 + pad], td, f"f{y0}")
             if not got:
                 unread += 1
                 continue
@@ -2749,8 +3166,15 @@ def recover_missed_lines(ocr: dict, image_path, labels: set | None = None,
                 fixq = lambda t: re.sub(r'("[^"\'\s][^"\']{0,40})\'(?=[\s,.;:!?]|$)', r'\1"', t)
                 text = fixq(text)
                 words = [{**w, "text": fixq(w["text"])} for w in words]
-                ocr["lines"].append({"text": text, "box": to_page(box), "confidence": 0.5, "recovered_missed_line": True,
-                                     "words": [{"text": w["text"], "box": to_page(w["box"])} for w in words]})
+                ocr["lines"].append(
+                    {
+                        "text": text,
+                        "box": to_page(box),
+                        "confidence": 0.5,
+                        "recovered_missed_line": True,
+                        "words": [{"text": w["text"], "box": to_page(w["box"])} for w in words],
+                    }
+                )
                 added += 1
     if added:
         ocr["lines"].sort(key=lambda l: (l["box"][1], l["box"][0]))
@@ -2788,8 +3212,9 @@ def edge_softness(gray, box, sx: float = 1.0, sy: float = 1.0):
     title-page image, a logo, an advertisement) are blurred (1.4 and up). None when the box has no
     contrast."""
     import numpy as np
+
     x, y, w, h = box
-    r = gray[max(0, int(y * sy)):int((y + h) * sy), max(0, int(x * sx)):int((x + w) * sx)].astype(np.int32)
+    r = gray[max(0, int(y * sy)) : int((y + h) * sy), max(0, int(x * sx)) : int((x + w) * sx)].astype(np.int32)
     if r.size == 0:
         return None
     lo, hi = int(r.min()), int(r.max())
@@ -2816,18 +3241,19 @@ def ink_softness(rgb, box, sx: float = 1.0, sy: float = 1.0):
     letters taken out, the coloured letters alone) and the crisper one counts, when it is a real share of
     the line's ink. A line in one ink measures as edge_softness does. `rgb` is an H x W x 3 int array."""
     import numpy as np
+
     x, y, w, h = box
-    r = rgb[max(0, int(y * sy)):int((y + h) * sy), max(0, int(x * sx)):int((x + w) * sx)].astype(np.int32)
+    r = rgb[max(0, int(y * sy)) : int((y + h) * sy), max(0, int(x * sx)) : int((x + w) * sx)].astype(np.int32)
     if r.size == 0:
         return None
-    gray = (r[..., 0] * 19595 + r[..., 1] * 38470 + r[..., 2] * 7471 + 0x8000) >> 16    # as PIL's "L"
+    gray = (r[..., 0] * 19595 + r[..., 1] * 38470 + r[..., 2] * 7471 + 0x8000) >> 16  # as PIL's "L"
     chroma = r.max(axis=2) - r.min(axis=2)
     whole = edge_softness(gray, [0, 0, gray.shape[1], gray.shape[0]])
     tinted = chroma > 12
     ink = gray < int(np.percentile(gray, 95)) - 60
     n_ink = int(ink.sum())
     if not n_ink or (ink & tinted & (chroma > 40)).sum() < 0.1 * n_ink:
-        return whole                                    # one ink: as before
+        return whole  # one ink: as before
     paper = int(np.percentile(gray, 95))
     vals = []
     for part in (~tinted, tinted):
@@ -2840,7 +3266,9 @@ def ink_softness(rgb, box, sx: float = 1.0, sy: float = 1.0):
     return min(vals) if vals else whole
 
 
-_COMMON = set("a an and are as at be but by for from has have he her his i in is it its me my no not of on or our she so that the their them they this to us was we were what when which who will with you your".split())
+_COMMON = set(
+    "a an and are as at be but by for from has have he her his i in is it its me my no not of on or our she so that the their them they this to us was we were what when which who will with you your".split()
+)
 
 
 def drop_ghost_lines(ocr: dict, reader_text) -> int:
@@ -2869,9 +3297,15 @@ def drop_ghost_lines(ocr: dict, reader_text) -> int:
         toks = [flat(t) for t in _rt_tokens(l.get("text", "")) if len(flat(t)) >= 2]
         if len(toks) < 3 or sum(t in rt for t in toks) / len(toks) >= 0.7:
             continue
-        under = [m for m in lines if m is not l and m.get("box") and sure(m)
-                 and min(x + w, m["box"][0] + m["box"][2]) > max(x, m["box"][0])
-                 and min(y + h, m["box"][1] + m["box"][3]) > max(y, m["box"][1])]
+        under = [
+            m
+            for m in lines
+            if m is not l
+            and m.get("box")
+            and sure(m)
+            and min(x + w, m["box"][0] + m["box"][2]) > max(x, m["box"][0])
+            and min(y + h, m["box"][1] + m["box"][3]) > max(y, m["box"][1])
+        ]
         if len(under) >= 2:
             drop.append(l)
     if drop:
@@ -2887,6 +3321,7 @@ def reader_typography(ocr: dict, page_text) -> int:
     apostrophes stay straight: Preview's search matches what a keyboard types ("I've"), and a curly
     "I\u2019ve" in the text layer is not found. Words and the line's text both. Returns the words changed."""
     import difflib
+
     if not page_text:
         return 0
     texts = page_text if isinstance(page_text, list) else [page_text]
@@ -2895,7 +3330,11 @@ def reader_typography(ocr: dict, page_text) -> int:
     for line in ocr.get("lines", []):
         words = line.get("words") or []
         toks = _rt_tokens(line.get("text", ""))
-        if words and len(words) == len(toks) and all(_rt_style(w.get("text", "")) == _rt_style(t) for w, t in zip(words, toks)):
+        if (
+            words
+            and len(words) == len(toks)
+            and all(_rt_style(w.get("text", "")) == _rt_style(t) for w, t in zip(words, toks))
+        ):
             for k, w in enumerate(words):
                 slots.append((line, k))
                 A.append(w.get("text", ""))
@@ -2965,8 +3404,11 @@ def reader_text_lines(lines: list, reader_text, short: bool = True) -> set:
         return keep | kept
     anchors = [a for a in lines if id(a) in keep and a.get("box")]
     # a cell "found" for the grid test: all its words are in the reader's text (a number "2.67" too)
-    seen = {id(a) for a in lines if (ts := [flat(t) for t in _rt_tokens(a.get("text", "")) if flat(t)])
-            and all(t in where for t in ts)}
+    seen = {
+        id(a)
+        for a in lines
+        if (ts := [flat(t) for t in _rt_tokens(a.get("text", "")) if flat(t)]) and all(t in where for t in ts)
+    }
     grid = _table_cells(lines, keep | seen)
     for l in lines:
         if id(l) in keep or not l.get("box") or not anchors:
@@ -2978,28 +3420,34 @@ def reader_text_lines(lines: list, reader_text, short: bool = True) -> set:
         cy = y + h / 2.0
 
         def at(t, hyph=False):
-            return where.get(t) or ([k_ for k_, r in enumerate(rtoks) if hyph and len(t) >= 3
-                                     and len(r) > len(t) and r.endswith(t)])
+            return where.get(t) or (
+                [k_ for k_, r in enumerate(rtoks) if hyph and len(t) >= 3 and len(r) > len(t) and r.endswith(t)]
+            )
 
         def last(a):
             ts = [flat(t) for t in _rt_tokens(a.get("text", "")) if flat(t)]
             return ts[-1] if ts else ""
+
         ok = False
-        for a in anchors:                        # the wrapped last line of a cell
+        for a in anchors:  # the wrapped last line of a cell
             ax, ay, aw, ah = a["box"]
             m = max(h, ah)
             if abs(x - ax) <= m and -0.5 * m <= y - (ay + ah) <= 0.8 * m:
                 hyph = bool(re.search(r"[-\u00ad\u2010]\s*$", a.get("text") or ""))
                 end = last(a)
-                ends = where.get(end) or ([k_ for k_, r in enumerate(rtoks) if hyph and r.startswith(end) and len(end) >= 2])
+                ends = where.get(end) or (
+                    [k_ for k_, r in enumerate(rtoks) if hyph and r.startswith(end) and len(end) >= 2]
+                )
                 starts = at(toks[0], hyph)
                 if any(0 <= s_ - e_ <= 1 for e_ in ends for s_ in starts):
                     ok = True
                     break
-        if not ok and id(l) in grid:             # a cell of a table
+        if not ok and id(l) in grid:  # a cell of a table
             near = [a for a in grid[id(l)] if id(a) != id(l)]
             pos = [k_ for a in near for t in _rt_tokens(a.get("text", "")) if flat(t) in where for k_ in where[flat(t)]]
-            ok = all(at(t) for t in toks) and any(all(any(abs(k_ - q) <= 15 for k_ in at(t)) for t in toks) for q in pos)
+            ok = all(at(t) for t in toks) and any(
+                all(any(abs(k_ - q) <= 15 for k_ in at(t)) for t in toks) for q in pos
+            )
         if ok:
             keep.add(id(l))
     return keep | kept
@@ -3027,13 +3475,13 @@ def _table_cells(lines: list, found: set = frozenset()) -> dict:
     out: dict = {}
     i = 0
     while i < len(rows):
-        j = i                                    # a run of rows of 2+ cells, each close below the last
+        j = i  # a run of rows of 2+ cells, each close below the last
         while j < len(rows) and len(rows[j][1]) >= 2 and (j == i or rows[j][0] - rows[j - 1][0] <= 4 * mh):
             j += 1
         block = rows[i:j]
         if len(block) >= 3:
             xs = [sorted(l["box"][0] for l in r[1]) for r in block]
-            cols = []                            # left edges shared by half the rows or more
+            cols = []  # left edges shared by half the rows or more
             for x in sorted({x for r in xs for x in r}):
                 if any(abs(x - c) <= mh for c in cols):
                     continue
@@ -3046,11 +3494,16 @@ def _table_cells(lines: list, found: set = frozenset()) -> dict:
                         above = [a for a in (block[k - 1][1] if k else []) if abs(a["box"][0] - l["box"][0]) <= mh]
                         out[id(l)] = [a for a in r[1] if a is not l] + above
                 top, bot = block[0][0] - 2 * mh, block[-1][0] + 3 * mh
-                for l in ls:                     # wrapped lines between and under the rows
+                for l in ls:  # wrapped lines between and under the rows
                     cy = l["box"][1] + l["box"][3] / 2.0
                     if id(l) in out or not top <= cy <= bot:
                         continue
-                    up = [c for c in cells if abs(c["box"][0] - l["box"][0]) <= mh and 0 < cy - (c["box"][1] + c["box"][3] / 2.0) <= 3.5 * mh]
+                    up = [
+                        c
+                        for c in cells
+                        if abs(c["box"][0] - l["box"][0]) <= mh
+                        and 0 < cy - (c["box"][1] + c["box"][3] / 2.0) <= 3.5 * mh
+                    ]
                     if up:
                         out[id(l)] = up
         i = max(j, i + 1)
@@ -3069,6 +3522,7 @@ def separate_figure_text(ocr: dict, reader_text: list[str] | None, image_path) -
     number moved."""
     import numpy as np
     from PIL import Image
+
     lines = ocr.get("lines", [])
     with Image.open(image_path) as im:
         gray = np.asarray(im.convert("L")).astype(np.int32)
@@ -3086,12 +3540,17 @@ def separate_figure_text(ocr: dict, reader_text: list[str] | None, image_path) -
 
     def off_paper(l) -> bool:
         x, y, w, h = l["box"]
-        r = gray[max(0, int(y * sy)):int((y + h) * sy), max(0, int(x * sx)):int((x + w) * sx)]
+        r = gray[max(0, int(y * sy)) : int((y + h) * sy), max(0, int(x * sx)) : int((x + w) * sx)]
         return r.size > 0 and float(np.percentile(r, 90)) < paper - 25
-    moved = [l for l in lines if l.get("box") and (
-        (soft.get(id(l)) or 0) >= SOFT_EDGES or (picture_page and (soft.get(id(l)) is None or off_paper(l))))]
+
+    moved = [
+        l
+        for l in lines
+        if l.get("box")
+        and ((soft.get(id(l)) or 0) >= SOFT_EDGES or (picture_page and (soft.get(id(l)) is None or off_paper(l))))
+    ]
     if moved and reader_text:
-        mids = {id(l) for l in moved}           # the whole page, so a short line can lean on its neighbours
+        mids = {id(l) for l in moved}  # the whole page, so a short line can lean on its neighbours
         keep = reader_text_lines([l for l in lines if l.get("box")], reader_text) & mids
         moved = [l for l in moved if id(l) not in keep]
         if picture_page and len(keep) > len(moved):
@@ -3115,10 +3574,13 @@ def _body_lines(lines: list, body_w: float) -> set:
         if _CAPTION.match(l.get("text") or ""):
             continue
         if w >= 0.75 * body_w and len(re.findall(r"[A-Za-z]{2,}", l.get("text") or "")) >= 6:
-            body.add(id(l))             # (a display title set wide, "FIELD GUIDE TO BIRDS", is not)
+            body.add(id(l))  # (a display title set wide, "FIELD GUIDE TO BIRDS", is not)
             continue
-        above = [a for a in lines if id(a) in body and -0.5 * h <= y - (a["box"][1] + a["box"][3]) <= 0.8 * h
-                 and a["box"][1] < y - 0.5 * h]
+        above = [
+            a
+            for a in lines
+            if id(a) in body and -0.5 * h <= y - (a["box"][1] + a["box"][3]) <= 0.8 * h and a["box"][1] < y - 0.5 * h
+        ]
         if any(a["box"][0] - 3 * h <= x <= a["box"][0] + 0.6 * h for a in above):
             body.add(id(l))
     return body
@@ -3159,13 +3621,14 @@ def figure_text_out(ocr: dict, figures: list, image_path, body_w: float = 0.0, r
     book's text (a sidebar box, a table set as text). Returns the number moved."""
     import numpy as np
     from PIL import Image
+
     lines = ocr.get("lines", [])
     if not lines:
         return 0
     widest = max((l["box"][2] for l in lines if l.get("box")), default=0)
     body_w = body_w or widest
     rkeep = reader_text_lines(lines, reader_text)
-    rkeep_long = reader_text_lines(lines, reader_text, short=False)    # in a captioned figure's area
+    rkeep_long = reader_text_lines(lines, reader_text, short=False)  # in a captioned figure's area
     regions = [r for r in caption_regions(ocr, body_w) if r[0] == "figure"]
     if not figures and not regions and len(ocr.get("figure_lines", [])) < 3:
         return 0
@@ -3177,9 +3640,17 @@ def figure_text_out(ocr: dict, figures: list, image_path, body_w: float = 0.0, r
     running = [l for l in lines if id(l) in body]
     hs_ = sorted(l["box"][3] for l in lines if l.get("box"))
     med_h = hs_[len(hs_) // 2] if hs_ else 0
-    giant = [l for l in lines if id(l) not in rkeep and l.get("box") and med_h and l["box"][3] > 4 * med_h and len((l.get("text") or "").split()) <= 2]
+    giant = [
+        l
+        for l in lines
+        if id(l) not in rkeep
+        and l.get("box")
+        and med_h
+        and l["box"][3] > 4 * med_h
+        and len((l.get("text") or "").split()) <= 2
+    ]
     if giant and not running:
-        ids_ = {id(l) for l in giant}       # a logo's huge letters ("XY") over a title page: picture
+        ids_ = {id(l) for l in giant}  # a logo's huge letters ("XY") over a title page: picture
         ocr["lines"] = [l for l in lines if id(l) not in ids_]
         ocr.setdefault("figure_lines", []).extend(giant)
         lines = ocr["lines"]
@@ -3199,29 +3670,31 @@ def figure_text_out(ocr: dict, figures: list, image_path, body_w: float = 0.0, r
         x, y, w, h = l["box"]
         cy = y + h / 2.0
         if any(top - 1 <= cy <= bot + 1 for _, top, bot in regions):
-            moved.append(l)                      # a captioned figure: a table-like short line goes too
+            moved.append(l)  # a captioned figure: a table-like short line goes too
             continue
         if id(l) in rkeep:
             continue
         if not figures and not ocr.get("figure_lines"):
             continue
-        if re.fullmatch(r"[•·]?\s*[A-Za-z]{1,2}\d?", (l.get("text") or "").strip()) and \
-                not any(abs((r["box"][1] + r["box"][3] / 2) - cy) <= 0.6 * h for r in running):
-            moved.append(l)                                      # a lone node letter of a diagram
+        if re.fullmatch(r"[•·]?\s*[A-Za-z]{1,2}\d?", (l.get("text") or "").strip()) and not any(
+            abs((r["box"][1] + r["box"][3] / 2) - cy) <= 0.6 * h for r in running
+        ):
+            moved.append(l)  # a lone node letter of a diagram
             continue
         inside = 0.0
         for fx, fy, fw, fh in figures:
-            ix = min(x + w, fx + fw) - max(x, fx); iy = min(y + h, fy + fh) - max(y, fy)
+            ix = min(x + w, fx + fw) - max(x, fx)
+            iy = min(y + h, fy + fh) - max(y, fy)
             if ix > 0 and iy > 0:
                 inside = max(inside, ix * iy / max(1.0, w * h))
         if inside < 0.6:
             continue
-        reg = g[max(0, int(y * sy)):int((y + h) * sy), max(0, int(x * sx)):int((x + w) * sx)]
+        reg = g[max(0, int(y * sy)) : int((y + h) * sy), max(0, int(x * sx)) : int((x + w) * sx)]
         if reg.size:
             bg = float(np.median(reg))
             rest = reg[np.abs(reg - bg) <= 30]
             if 40 <= bg <= 225 and rest.size and np.percentile(rest, 90) - np.percentile(rest, 10) <= 20:
-                continue                                         # type on a flat grey panel (a black node isn't one)
+                continue  # type on a flat grey panel (a black node isn't one)
         moved.append(l)
     if moved:
         ids = {id(l) for l in moved}
@@ -3236,6 +3709,7 @@ def mark_running_heads(ocrs) -> list[int]:
     footer they stay on the page but leave the text layer (they would break into sentences when copied).
     Returns the indexes of pages changed."""
     from collections import Counter
+
     tops = {}
     for i, o in enumerate(ocrs):
         ls = [l for l in o.get("lines", []) if l.get("box")]
@@ -3244,15 +3718,16 @@ def mark_running_heads(ocrs) -> list[int]:
         H = float(o.get("height") or 0) or max(l["box"][1] + l["box"][3] for l in ls)
         t = min(ls, key=lambda l: l["box"][1])
         c = t["box"][1] + t["box"][3] / 2.0
-        row = sorted([l for l in ls if abs(l["box"][1] + l["box"][3] / 2.0 - c) <= 0.5 * t["box"][3]],
-                     key=lambda l: l["box"][0])            # the number and the title can be read apart
+        row = sorted(
+            [l for l in ls if abs(l["box"][1] + l["box"][3] / 2.0 - c) <= 0.5 * t["box"][3]], key=lambda l: l["box"][0]
+        )  # the number and the title can be read apart
         txt = " ".join((l.get("text") or "").strip() for l in row)
         if t["box"][1] > 0.1 * H or len(txt.split()) > 8 or not re.search(r"(^\d{1,4}\b|\b\d{1,4}$)", txt):
             continue
         rest = sorted((l for l in ls if l not in row), key=lambda l: l["box"][1])
         bottom = max(l["box"][1] + l["box"][3] for l in row)
         if rest and rest[0]["box"][1] - bottom < 0.8 * t["box"][3]:
-            continue                        # the first line of the text, not a head set apart above it
+            continue  # the first line of the text, not a head set apart above it
         tops[i] = (row, re.sub(r"[^a-z ]", "", txt.lower()).strip())
     seen = Counter(k for _, k in tops.values() if k)
     # a running head recurs on pages close together (a chapter's run of pages); a chapter opener's
@@ -3264,7 +3739,13 @@ def mark_running_heads(ocrs) -> list[int]:
     generic = re.compile(r"^(chapter|part|section|book|lesson|step|day|week)( [a-z]+)?$")
     out = []
     for i, (row, k) in tops.items():
-        if k and seen[k] >= 3 and k in near and not generic.match(k) and not any(l.get("exclude_from_text_layer") for l in row):
+        if (
+            k
+            and seen[k] >= 3
+            and k in near
+            and not generic.match(k)
+            and not any(l.get("exclude_from_text_layer") for l in row)
+        ):
             for l in row:
                 l["exclude_from_text_layer"] = True
                 l["running_head"] = True
@@ -3274,8 +3755,11 @@ def mark_running_heads(ocrs) -> list[int]:
 
 def body_width(ocrs) -> float:
     """The width of a full line of running text in this book: the median of each text page's widest line."""
-    ws = sorted(max(l["box"][2] for l in o["lines"] if l.get("box"))
-                for o in ocrs if sum(1 for l in o.get("lines", []) if l.get("box")) >= 8)
+    ws = sorted(
+        max(l["box"][2] for l in o["lines"] if l.get("box"))
+        for o in ocrs
+        if sum(1 for l in o.get("lines", []) if l.get("box")) >= 8
+    )
     return ws[len(ws) // 2] if ws else 0.0
 
 
@@ -3293,7 +3777,7 @@ def facing_figure_out(ocr: dict, next_ocr: dict | None, body_w: float, reader_te
         return 0
     if not any(_CAPTION.match(l.get("text") or "") for l in nxt):
         return 0
-    rkeep = reader_text_lines(lines, reader_text)       # the book's own text stays (reader_text_lines)
+    rkeep = reader_text_lines(lines, reader_text)  # the book's own text stays (reader_text_lines)
     lines = [l for l in lines if id(l) not in rkeep]
     ocr["lines"] = [l for l in ocr.get("lines", []) if not l.get("box") or id(l) in rkeep]
     ocr.setdefault("figure_lines", []).extend(lines)
@@ -3306,6 +3790,7 @@ def separate_figure_regions(ocr: dict, image_path) -> int:
     "in_figure". Returns the number moved."""
     from PIL import Image
     from . import figures
+
     with Image.open(image_path) as im:
         moved = figures.figure_lines_to_move(ocr, im)
     if moved:
@@ -3323,8 +3808,9 @@ def cover_meta(ocr: dict, known_title: str = "", known_author: str = "") -> dict
     the author is the line that matches the known author. With nothing on record it lists the cover's
     lines, largest type first. Also says whether the cover agrees with the title and author on record."""
     from difflib import SequenceMatcher
+
     norm = lambda t: " ".join(re.findall(r"[a-z0-9]+", (t or "").replace("&", " and ").translate(_LOOKALIKE).lower()))
-    title = re.sub(r"\s*\([^)]*\)\s*$", "", known_title or "")        # "(links v3)": a workspace label
+    title = re.sub(r"\s*\([^)]*\)\s*$", "", known_title or "")  # "(links v3)": a workspace label
     lines = sorted([l for l in ocr.get("lines", []) if (l.get("text") or "").strip()], key=lambda l: l["box"][1])
     if not lines:
         return {}
@@ -3352,14 +3838,17 @@ def cover_meta(ocr: dict, known_title: str = "", known_author: str = "") -> dict
     if title:
         out["title_matches_record"] = bool(t_lines) and set(norm(out.get("title", "")).split()) >= tw
     if known_author:
-        out["author_matches_record"] = author_line is not None and \
-            SequenceMatcher(None, norm(out.get("author", "")), norm(known_author)).ratio() >= 0.8
+        out["author_matches_record"] = (
+            author_line is not None
+            and SequenceMatcher(None, norm(out.get("author", "")), norm(known_author)).ratio() >= 0.8
+        )
     return out
 
 
 def _is_check_mark(ink) -> bool:
     """A tick, not a slash: the lowest ink sits inside the mark (a V), and both arms rise from it."""
     import numpy as np
+
     cols = [np.where(ink[:, c])[0] for c in range(ink.shape[1])]
     low = [int(c[-1]) if len(c) else -1 for c in cols]
     xs = [i for i, v in enumerate(low) if v >= 0]
@@ -3368,7 +3857,11 @@ def _is_check_mark(ink) -> bool:
     i_min = max(xs, key=lambda i: low[i])
     span = xs[-1] - xs[0]
     pos = (i_min - xs[0]) / max(1, span)
-    return 0.12 <= pos <= 0.6 and low[xs[0]] <= low[i_min] - max(3, 0.1 * ink.shape[0]) and low[xs[-1]] < low[i_min] - 0.4 * ink.shape[0]
+    return (
+        0.12 <= pos <= 0.6
+        and low[xs[0]] <= low[i_min] - max(3, 0.1 * ink.shape[0])
+        and low[xs[-1]] < low[i_min] - 0.4 * ink.shape[0]
+    )
 
 
 def fix_line_edges(ocr: dict, image_path) -> int:
@@ -3379,6 +3872,7 @@ def fix_line_edges(ocr: dict, image_path) -> int:
     - a stray one-pixel bullet. Returns the number of lines changed."""
     import numpy as np
     from PIL import Image
+
     with Image.open(image_path) as im:
         g = np.asarray(im.convert("L")).astype(np.int16)
     sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
@@ -3387,11 +3881,18 @@ def fix_line_edges(ocr: dict, image_path) -> int:
     n = 0
 
     def crop(x0, y0, x1, y1):
-        return g[max(0, int(y0 * sy)):max(0, int(y1 * sy)), max(0, int(x0 * sx)):max(0, int(x1 * sx))]
+        return g[max(0, int(y0 * sy)) : max(0, int(y1 * sy)), max(0, int(x0 * sx)) : max(0, int(x1 * sx))]
 
     def free(x0, y0, x1, y1, me):
-        return not any(o is not me and o["box"][0] < x1 and o["box"][0] + o["box"][2] > x0 and
-                       o["box"][1] < y1 and o["box"][1] + o["box"][3] > y0 for o in lines)
+        return not any(
+            o is not me
+            and o["box"][0] < x1
+            and o["box"][0] + o["box"][2] > x0
+            and o["box"][1] < y1
+            and o["box"][1] + o["box"][3] > y0
+            for o in lines
+        )
+
     for l in lines:
         changed = False
         words = l["words"]
@@ -3414,8 +3915,12 @@ def fix_line_edges(ocr: dict, image_path) -> int:
         if re.match(r"^-\s*[A-Z]", " ".join(w_["text"] for w_ in words)) and len(words) <= 7:
             if first["text"] == "-" and len(words) > 1:
                 nxt = words[1]
-                nxt["box"] = [first["box"][0], min(first["box"][1], nxt["box"][1]),
-                              nxt["box"][0] + nxt["box"][2] - first["box"][0], max(first["box"][3], nxt["box"][3])]
+                nxt["box"] = [
+                    first["box"][0],
+                    min(first["box"][1], nxt["box"][1]),
+                    nxt["box"][0] + nxt["box"][2] - first["box"][0],
+                    max(first["box"][3], nxt["box"][3]),
+                ]
                 nxt["text"] = "\u2014" + nxt["text"]
                 words.pop(0)
             else:
@@ -3430,12 +3935,17 @@ def fix_line_edges(ocr: dict, image_path) -> int:
                 reg = crop(lx0, y, x - 1, y + h)
                 if reg.size:
                     ink = reg < 140
-                    rr = np.where(ink.any(axis=1))[0]; cc = np.where(ink.any(axis=0))[0]
+                    rr = np.where(ink.any(axis=1))[0]
+                    cc = np.where(ink.any(axis=0))[0]
                     if len(rr) and len(cc):
                         bh, bw = (rr[-1] + 1 - rr[0]) / sy, (cc[-1] + 1 - cc[0]) / sx
                         mid = y + (rr[0] + rr[-1] + 1) / 2.0 / sy
-                        if bh <= 0.3 * xh and bw >= 1.2 * xh and abs(mid - (base - 0.45 * xh)) <= 0.4 * xh and \
-                                ink[rr[0]:rr[-1] + 1].mean() > 0.5:
+                        if (
+                            bh <= 0.3 * xh
+                            and bw >= 1.2 * xh
+                            and abs(mid - (base - 0.45 * xh)) <= 0.4 * xh
+                            and ink[rr[0] : rr[-1] + 1].mean() > 0.5
+                        ):
                             bx0 = lx0 + cc[0] / sx
                             words.insert(0, {"text": "\u2014", "box": [bx0, y, x - bx0, h]})
                             words[0]["text"] = "\u2014" + words[1]["text"]
@@ -3453,7 +3963,7 @@ def fix_line_edges(ocr: dict, image_path) -> int:
                     cc = np.where(ink.any(axis=0))[0]
                     # the mark is separate from the last letter: blank columns first
                     if len(cc) and cc[0] >= 1:
-                        sub = ink[:, cc[0]:]
+                        sub = ink[:, cc[0] :]
                         rr = np.where(sub.any(axis=1))[0]
                         cc2 = np.where(sub.any(axis=0))[0]
                         top, bot = y + rr[0] / sy, y + (rr[-1] + 1) / sy
@@ -3465,7 +3975,8 @@ def fix_line_edges(ocr: dict, image_path) -> int:
                             changed = True
         if changed:
             l["text"] = " ".join(w_["text"] for w_ in words)
-            x0 = min(w_["box"][0] for w_ in words); x1 = max(w_["box"][0] + w_["box"][2] for w_ in words)
+            x0 = min(w_["box"][0] for w_ in words)
+            x1 = max(w_["box"][0] + w_["box"][2] for w_ in words)
             l["box"] = [x0, y, x1 - x0, h]
             n += 1
     return n
@@ -3479,6 +3990,7 @@ def measure_baselines(ocr: dict, image_path) -> int:
     Stores line["baseline"] and line["x_height"] (page units). Returns the number of lines measured."""
     import numpy as np
     from PIL import Image
+
     with Image.open(image_path) as im:
         g = np.asarray(im.convert("L"))
     sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
@@ -3512,7 +4024,8 @@ def measure_baselines(ocr: dict, image_path) -> int:
             if v and st is None:
                 st = i
             elif not v and st is not None:
-                runs.append((st, i)); st = None
+                runs.append((st, i))
+                st = None
         if st is not None:
             runs.append((st, len(hot)))
         # the body nearest where this line's baseline should be: a box that takes in a drop cap spans two
@@ -3525,7 +4038,7 @@ def measure_baselines(ocr: dict, image_path) -> int:
             a, b = min((r for r in runs if r[1] - r[0] >= 0.7 * top), key=lambda r: abs(r[1] - expect))
         xh = (b - a) / sy
         if xh < 0.2 * h or xh > 0.8 * h:
-            continue                                    # no clear body of small letters (a rule, digits only)
+            continue  # no clear body of small letters (a rule, digits only)
         ln["baseline"] = (r0 + b) / sy
         ln["x_height"] = xh
         n += 1
@@ -3539,6 +4052,7 @@ def trim_to_ink(ocr: dict, image_path) -> int:
     Returns the number of lines trimmed."""
     import numpy as np
     from PIL import Image
+
     with Image.open(image_path) as im:
         g = np.asarray(im.convert("L")).astype(np.int16)
     sx = g.shape[1] / float(ocr.get("width") or g.shape[1])
@@ -3550,7 +4064,7 @@ def trim_to_ink(ocr: dict, image_path) -> int:
             continue
         x, y, w, h = ln["box"]
         x0, x1 = max(0, int(x * sx)), min(g.shape[1], int((x + w) * sx))
-        band = g[max(0, int(y * sy)):int((y + h) * sy), x0:x1]
+        band = g[max(0, int(y * sy)) : int((y + h) * sy), x0:x1]
         if band.size == 0:
             continue
         lo, hi = int(band.min()), int(band.max())
@@ -3561,7 +4075,7 @@ def trim_to_ink(ocr: dict, image_path) -> int:
             continue
         left, right = (x0 + cols[0]) / sx, (x0 + cols[-1] + 1) / sx
         if right - left < 0.6 * w:
-            continue        # most of the box is "empty": a thin glyph (a "1") or faint ink, not padding
+            continue  # most of the box is "empty": a thin glyph (a "1") or faint ink, not padding
         changed = False
         fw = words[0]["box"]
         if left - fw[0] > 2 and left < fw[0] + fw[2]:
@@ -3586,12 +4100,20 @@ _RT_QUOTES = set("\"'“”‘’—–")
 
 def _rt_tokens(s: str) -> list[str]:
     import unicodedata
+
     return re.findall(r"\S+", unicodedata.normalize("NFKC", (s or "").translate(_RT_CLEAN)))
 
 
 def _rt_style(t: str) -> str:
-    return (t.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
-            .replace("—", "-").replace("–", "-").replace("′", "'"))
+    return (
+        t.replace("’", "'")
+        .replace("‘", "'")
+        .replace("“", '"')
+        .replace("”", '"')
+        .replace("—", "-")
+        .replace("–", "-")
+        .replace("′", "'")
+    )
 
 
 def _rt_core(s: str) -> str:
@@ -3619,7 +4141,7 @@ def reader_word(ocr_word: str, reader: str, anchored: bool = False) -> str | Non
     if x == y:
         return None
     if re.search(r"[-\u00ad]$", x) and not re.search(r"[-\u2014\u2013]$", y):
-        return None                       # half a word broken at the line's end ("shad-" / "shadow.")
+        return None  # half a word broken at the line's end ("shad-" / "shadow.")
     sx, sy = _rt_style(x), _rt_style(y)
     if sx == sy:
         return y if "-" in x and ("—" in y or "–" in y) else None
@@ -3630,31 +4152,41 @@ def reader_word(ocr_word: str, reader: str, anchored: bool = False) -> str | Non
         extra, lost = set(y) - set(x), set(x) - set(y)
         return y if extra and extra <= _RT_QUOTES and not (lost - _RT_QUOTES - {";", ":"}) else None
     words_x = bool(re.search(r"[^\W\d_]", cx))
-    if words_x and ((cx in cy and re.fullmatch(r"\d+", cy.replace(cx, "", 1))) or (cy in cx and re.fullmatch(r"\d+", cx.replace(cy, "", 1)))):
+    if words_x and (
+        (cx in cy and re.fullmatch(r"\d+", cy.replace(cx, "", 1)))
+        or (cy in cx and re.fullmatch(r"\d+", cx.replace(cy, "", 1)))
+    ):
         return None
     if words_x and re.sub(r"\d+$", "", cx) == re.sub(r"\d+$", "", cy):
         return None
     tail = lambda t: re.sub(r"[\W\d_]+$", "", t)
     if tail(cx) == tail(cy) and re.search(r"\d\W*$", cy) and not re.search(r"\d\W*$", cx):
         return None
-    if (cy.startswith(cx) and re.match(r"[\W_]+[^\W_]", cy[len(cx):])) or (cy.endswith(cx) and re.search(r"[^\W_][\W_]+$", cy[:-len(cx)])):
-        return None                       # the next word joined on ("1." / "1.I", "losers" / "losers\u2014a"), not "(ames" / "(James"
+    if (cy.startswith(cx) and re.match(r"[\W_]+[^\W_]", cy[len(cx) :])) or (
+        cy.endswith(cx) and re.search(r"[^\W_][\W_]+$", cy[: -len(cx)])
+    ):
+        return None  # the next word joined on ("1." / "1.I", "losers" / "losers\u2014a"), not "(ames" / "(James"
     if (cx.isdigit() and not re.search(r"\d", cy) or cy.isdigit() and not re.search(r"\d", cx)) and len(cx) != len(cy):
-        return None                       # a number for a word ("3" / "To")
-    if cx.startswith(cy) and len(cx) > len(cy) and re.search(r"[^\W_]", cx[len(cy):]) and not (
-            cx[len(cy):] in ("i", "I", "l") and set(y) & set("\u201d\u2019\"')]")):
+        return None  # a number for a word ("3" / "To")
+    if (
+        cx.startswith(cy)
+        and len(cx) > len(cy)
+        and re.search(r"[^\W_]", cx[len(cy) :])
+        and not (cx[len(cy) :] in ("i", "I", "l") and set(y) & set("\u201d\u2019\"')]"))
+    ):
         # (OCR has more than the reader there: "1x2" / "1"; but its "i" for a closing quote, "talki" / "talk.\u201d",
         # or its "l" for a closing bracket, "inactivel," / "[inactive],", is a misread)
-        return None                       # (OCR has more than the reader there: "1x2" / "1")
+        return None  # (OCR has more than the reader there: "1x2" / "1")
     # (compared letter for letter, apostrophes aside: "Tve" / "I've")
     lx, ly = re.sub(r"['\u2019]", "", cx), re.sub(r"['\u2019]", "", cy)
     if _rt_lev(lx, ly) > 2:
         return None
     import difflib
+
     if len(ly) >= 4 and difflib.SequenceMatcher(None, lx, ly).ratio() < 0.6:
         return None
     if len(cx) == 1 and len(cy) == 1 and cx.isalpha() == cy.isalpha() and not anchored:
-        return None                       # one letter for another: only with the text either side matching
+        return None  # one letter for another: only with the text either side matching
     return y
 
 
@@ -3666,6 +4198,7 @@ def correct_from_reader_text(ocr: dict, page_text, image_path=None) -> list[dict
     of ink of their own between them: fill_gap_lines sets them there. Returns the corrections made
     ({"from", "to"})."""
     import difflib
+
     if not page_text:
         return []
     texts = page_text if isinstance(page_text, list) else [page_text]
@@ -3677,12 +4210,14 @@ def correct_from_reader_text(ocr: dict, page_text, image_path=None) -> list[dict
         if line.get("words") and len(line["words"]) == len(toks):
             # (small edits only, word by word: a text that says something else altogether is a slip of an
             # earlier step, and the words, which sit where the page prints them, are kept)
-            if all(w.get("text", "") == t or _rt_lev(_rt_style(w.get("text", "")), _rt_style(t)) <= 2
-                   for w, t in zip(line["words"], toks)):
+            if all(
+                w.get("text", "") == t or _rt_lev(_rt_style(w.get("text", "")), _rt_style(t)) <= 2
+                for w, t in zip(line["words"], toks)
+            ):
                 for w, t in zip(line["words"], toks):
                     w["text"] = t
     start_words = {id(l): [w.get("text", "") for w in l.get("words") or []] for l in ocr.get("lines", [])}
-    slots = []                            # (line, word index or None, token index in the line's text)
+    slots = []  # (line, word index or None, token index in the line's text)
     A = []
     for line in ocr.get("lines", []):
         words = line.get("words") or []
@@ -3704,7 +4239,13 @@ def correct_from_reader_text(ocr: dict, page_text, image_path=None) -> list[dict
     inserts = []
     figs = re.sub(r"[\W_]", "", " ".join(l.get("text", "") for l in ocr.get("figure_lines", []))).lower()
     for k, (op, a0, a1, b0, b1) in enumerate(ops):
-        if op == "insert" and b1 - b0 <= 3 and 0 < k < len(ops) - 1 and ops[k - 1][0] == "equal" and ops[k + 1][0] == "equal":
+        if (
+            op == "insert"
+            and b1 - b0 <= 3
+            and 0 < k < len(ops) - 1
+            and ops[k - 1][0] == "equal"
+            and ops[k + 1][0] == "equal"
+        ):
             # words OCR skipped with the text either side read ("the shape of" / "the of"): the reader's
             # words go in beside their neighbour, unless they are a picture's words, kept out by design
             t = " ".join(B[b0:b1])
@@ -3723,29 +4264,40 @@ def correct_from_reader_text(ocr: dict, page_text, image_path=None) -> list[dict
                 # a word broken at the line's end with a misread in it ("mutu-" "ally" "belpful." / "mutually"
                 # "helpful."): compare the word whole, then put the reader's spelling back across the break
                 h = hy[0]
-                joined = A[:h] + [A[h][:-1] + A[h + 1]] + A[h + 2:]
+                joined = A[:h] + [A[h][:-1] + A[h + 1]] + A[h + 2 :]
                 for d in range(b1 - b0):
                     ai = a0 + d if a0 + d < h else a0 + d + 1
                     x, y = (joined[a0 + d], B[b0 + d])
                     if a0 + d == h:
                         fx = reader_word(x, y, True)
                         cut = len(A[h]) - 1
-                        if fx and len(fx) > cut and _rt_core(_rt_style(fx))[:2].lower() == _rt_core(_rt_style(x))[:2].lower():
+                        if (
+                            fx
+                            and len(fx) > cut
+                            and _rt_core(_rt_style(fx))[:2].lower() == _rt_core(_rt_style(x))[:2].lower()
+                        ):
                             # a compound's own hyphen at the break ("all-" "nighter" / "all-nighter") stays
                             # with the first half only, not "all-" "-nighter"
-                            rest = fx[cut + 1:] if fx[cut] in "-\u2010\u2011" else fx[cut:]
+                            rest = fx[cut + 1 :] if fx[cut] in "-\u2010\u2011" else fx[cut:]
                             if rest:
                                 hyfix.append((h, fx[:cut] + "-", rest))
                     else:
                         pairs.append((ai, y))
                 continue
-            same_line = slots[a0][0] is slots[a1 - 1][0]      # (never joined across a line break)
-            if after and same_line and letters(A[a0:a1]) != letters(B[b0:b1]) and not any(re.search(r"[-\u00ad]$", t) for t in A[a0:a1]) \
-                    and (difflib.SequenceMatcher(None, _rt_style(ja), _rt_style(jb.replace(" ", ""))).ratio() >= 0.75
-                         or _rt_lev(letters(A[a0:a1]), letters(B[b0:b1])) <= 2):   # ("Hater" / "I later")
-                blocks.append((a0, a1, B[b0:b1]))   # OCR split or joined words wrongly ("okayiDe" / "okay.\u201d De")
+            same_line = slots[a0][0] is slots[a1 - 1][0]  # (never joined across a line break)
+            if (
+                after
+                and same_line
+                and letters(A[a0:a1]) != letters(B[b0:b1])
+                and not any(re.search(r"[-\u00ad]$", t) for t in A[a0:a1])
+                and (
+                    difflib.SequenceMatcher(None, _rt_style(ja), _rt_style(jb.replace(" ", ""))).ratio() >= 0.75
+                    or _rt_lev(letters(A[a0:a1]), letters(B[b0:b1])) <= 2
+                )
+            ):  # ("Hater" / "I later")
+                blocks.append((a0, a1, B[b0:b1]))  # OCR split or joined words wrongly ("okayiDe" / "okay.\u201d De")
             else:
-                pairs.append((a0, B[b0]))           # ("Mark, L ABCDEF..." / "Mark, 8"): the first word only
+                pairs.append((a0, B[b0]))  # ("Mark, L ABCDEF..." / "Mark, 8"): the first word only
             continue
         if not (k + 1 >= len(ops) or ops[k + 1][0] in ("equal", "delete", "insert")):
             continue
@@ -3768,8 +4320,11 @@ def correct_from_reader_text(ocr: dict, page_text, image_path=None) -> list[dict
         made.append({"from": A[ai], "to": new})
     # inserted words must fit on their line: a table's row is one line of the reader's text but separate
     # cells to OCR, and "Company A 5.67 10.54" was put into the 64 px cell that holds "0.69"
-    per = sorted(l["box"][2] / len(l.get("text", "")) for l in ocr.get("lines", [])
-                 if l.get("box") and len(l.get("text", "")) >= 10)
+    per = sorted(
+        l["box"][2] / len(l.get("text", ""))
+        for l in ocr.get("lines", [])
+        if l.get("box") and len(l.get("text", "")) >= 10
+    )
     per_char = per[len(per) // 2] if per else 0.0
 
     def fits(line, t) -> bool:
@@ -3782,6 +4337,7 @@ def correct_from_reader_text(ocr: dict, page_text, image_path=None) -> list[dict
     if image_path is not None and inserts:
         try:
             import numpy as np
+
             with Image.open(image_path) as im:
                 gray = np.asarray(im.convert("L"))
         except Exception:
@@ -3798,9 +4354,9 @@ def correct_from_reader_text(ocr: dict, page_text, image_path=None) -> list[dict
         lh_ = min(ax_[3], bx_[3])
         y0_, y1_ = int((ax_[1] + ax_[3]) * sy_), int(bx_[1] * sy_)
         if y1_ - y0_ < 0.6 * lh_ * sy_ or y1_ - y0_ > 4 * lh_ * sy_:
-            return False                  # (no room, or a heading's or a picture's space, not a skipped line)
+            return False  # (no room, or a heading's or a picture's space, not a skipped line)
         if min(ax_[0] + ax_[2], bx_[0] + bx_[2]) - max(ax_[0], bx_[0]) < 0.5 * min(ax_[2], bx_[2]):
-            return False                  # (not one column: a folio above a chapter's first line)
+            return False  # (not one column: a folio above a chapter's first line)
         x0_, x1_ = int(min(ax_[0], bx_[0]) * sx_), int(max(ax_[0] + ax_[2], bx_[0] + bx_[2]) * sx_)
         if x1_ - x0_ < 2:
             return False
@@ -3808,9 +4364,13 @@ def correct_from_reader_text(ocr: dict, page_text, image_path=None) -> list[dict
             ob = o_.get("box")
             if o_ is a or o_ is b or not ob:
                 continue
-            if ob[1] < bx_[1] and ob[1] + ob[3] > ax_[1] + ax_[3] \
-                    and ob[0] < max(ax_[0] + ax_[2], bx_[0] + bx_[2]) and ob[0] + ob[2] > min(ax_[0], bx_[0]) - lh_:
-                return False              # (another line reaches into the room: a drop cap beside the two)
+            if (
+                ob[1] < bx_[1]
+                and ob[1] + ob[3] > ax_[1] + ax_[3]
+                and ob[0] < max(ax_[0] + ax_[2], bx_[0] + bx_[2])
+                and ob[0] + ob[2] > min(ax_[0], bx_[0]) - lh_
+            ):
+                return False  # (another line reaches into the room: a drop cap beside the two)
         inked_ = ((gray[y0_:y1_, x0_:x1_] < 140).sum(axis=1) > 0.02 * (x1_ - x0_)).sum()
         return inked_ >= 0.4 * lh_ * sy_
 
@@ -3819,12 +4379,21 @@ def correct_from_reader_text(ocr: dict, page_text, image_path=None) -> list[dict
         # cap), before the word that follows
         prev_line = slots[a0 - 1][0] if a0 > 0 else None
         nxt = slots[a0] if a0 < len(slots) else None
-        host = nxt[0] if nxt is not None and (prev_line is None or prev_line is not nxt[0]) else (slots[a0 - 1][0] if a0 > 0 else None)
+        host = (
+            nxt[0]
+            if nxt is not None and (prev_line is None or prev_line is not nxt[0])
+            else (slots[a0 - 1][0] if a0 > 0 else None)
+        )
         if host is None or not fits(host, t):
             continue
         # (only words fill_gap_lines can set: a page range alone, "117-29.", stays beside its neighbour)
-        if prev_line is not None and nxt is not None and prev_line is not nxt[0] and re.search(r"[A-Za-z]", t) \
-                and own_line_between(prev_line, nxt[0]):
+        if (
+            prev_line is not None
+            and nxt is not None
+            and prev_line is not nxt[0]
+            and re.search(r"[A-Za-z]", t)
+            and own_line_between(prev_line, nxt[0])
+        ):
             continue
         if nxt is not None and (prev_line is None or prev_line is not nxt[0]):
             line, wi, ti = nxt
@@ -3862,7 +4431,7 @@ def correct_from_reader_text(ocr: dict, page_text, image_path=None) -> list[dict
     for a0, a1, bb in blocks:
         # the reader's words over OCR's: one each, the rest with the last; OCR's leftover words emptied
         n = a1 - a0
-        new = bb[:n - 1] + [" ".join(bb[n - 1:])] if len(bb) >= n else bb + [""] * (n - len(bb))
+        new = bb[: n - 1] + [" ".join(bb[n - 1 :])] if len(bb) >= n else bb + [""] * (n - len(bb))
         for d, t in enumerate(new):
             line, wi, ti = slots[a0 + d]
             if wi is not None:
@@ -3886,7 +4455,7 @@ def correct_from_reader_text(ocr: dict, page_text, image_path=None) -> list[dict
             was, now = start_words.get(id(line), []), [w.get("text", "") for w in line["words"]]
             changed_n = sum(1 for a_, b_ in zip(was, now) if a_ != b_)
             if id(line) in touched and (len(was) != len(now) or (changed_n >= 2 and changed_n > 0.3 * len(now))):
-                relay_words(line)         # mostly other words now: OCR's boxes were sized for those
+                relay_words(line)  # mostly other words now: OCR's boxes were sized for those
             joined = " ".join(w.get("text", "") for w in line["words"])
             if joined != line.get("text"):
                 line["text"] = joined
@@ -3933,13 +4502,14 @@ def _rt_punctuated(x: str, y: str) -> str:
     if not m_x or not m_y or m_x.group(2).lower() != m_y.group(2).lower():
         return x
     import collections
+
     for g in (1, 3):
         have = collections.Counter(m_x.group(g).translate(_RT_QSTYLE))
         want = collections.Counter(m_y.group(g).translate(_RT_QSTYLE).replace("-", ""))
         if have - want:
-            return x                    # OCR has a mark the reader's word lacks: the page's, kept as read
+            return x  # OCR has a mark the reader's word lacks: the page's, kept as read
     if re.search(r"[()\[\]]", m_y.group(1) + m_y.group(3)) and not re.search(r"[()\[\]]", m_x.group(1) + m_x.group(3)):
-        return x                        # a bracket OCR did not see: the reader's word is another one (a label)
+        return x  # a bracket OCR did not see: the reader's word is another one (a label)
     lead = m_y.group(1) if len(m_y.group(1).translate(_RT_QSTYLE)) > len(m_x.group(1)) else m_x.group(1)
     trail = m_y.group(3) if len(m_y.group(3).translate(_RT_QSTYLE)) > len(m_x.group(3)) else m_x.group(3)
     if "-" in m_y.group(3) or "­" in m_y.group(3):
@@ -3955,12 +4525,15 @@ def _rt_punctuated(x: str, y: str) -> str:
 def _rt_other_number(x: str, y: str) -> bool:
     """OCR read a number and the reader's word in its place is a different number: a table's rows met out
     of step (rank "29" given to the row above), not a misread, for print's digits read true. OCR's stays."""
-    if x[-1:] in ".,;:" and y.startswith(x) and y[len(x):].isdigit() and len(y) - len(x) <= 3:
-        return False                    # the same number with its note number, which OCR missed ("1931." / "1931.8")
+    if x[-1:] in ".,;:" and y.startswith(x) and y[len(x) :].isdigit() and len(y) - len(x) <= 3:
+        return False  # the same number with its note number, which OCR missed ("1931." / "1931.8")
     cx, cy = re.sub(r"[^\w.,]", "", x).strip(".,"), re.sub(r"[^\w.,]", "", y).strip(".,")
     # (the same count of digits: "1975-" / "19752" is the year and its note number, which the reader has)
-    return bool(re.fullmatch(r"[\d.,]+", cx) and re.fullmatch(r"[\d.,]+", cy)) and cx != cy \
+    return (
+        bool(re.fullmatch(r"[\d.,]+", cx) and re.fullmatch(r"[\d.,]+", cy))
+        and cx != cy
         and len(re.sub(r"\D", "", cx)) == len(re.sub(r"\D", "", cy))
+    )
 
 
 def _rt_glued_note(x: str, y: str) -> str | None:
@@ -3979,7 +4552,7 @@ def _rt_benign(x: str, y: str) -> bool:
         return True
     m = re.fullmatch(r"(.*?\w[.,;:!?)\]”’\"']+)(\d{1,3})", x)
     if m and _rt_core(_rt_style(m.group(1))).lower() == cy.lower():
-        return True                     # OCR's note number after the stop, which the reader's text leaves out
+        return True  # OCR's note number after the stop, which the reader's text leaves out
     strip = lambda t: re.sub(r"(?:\d+|[IVXivx]+)$", "", re.sub(r"[\W_]+$", "", t))
     if cx and strip(cy) and (strip(cy) == cx or strip(cy) == strip(cx)) and cy != cx:
         return bool(re.search(r"(\d+|[IVXivx]+)$", cy)) and len(cy) > len(cx)
@@ -4001,7 +4574,9 @@ def split_spaced_words(line: dict) -> int:
         at = x
         for k, p_ in enumerate(parts):
             width = bw * len(p_) / max(1, total)
-            out.append({**{kk: vv for kk, vv in w.items() if kk not in ("text", "box")}, "text": p_, "box": [at, y, width, bh]})
+            out.append(
+                {**{kk: vv for kk, vv in w.items() if kk not in ("text", "box")}, "text": p_, "box": [at, y, width, bh]}
+            )
             at += width + bw / max(1, total)
         n += 1
     if n:
@@ -4040,19 +4615,31 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
     number, small capitals and quote style stay as the page prints them; picture placeholders are
     skipped. Boxes are kept: the reader's words go into OCR's words in order. Returns the lines changed."""
     import difflib
+
     if not page_text:
         return []
     texts = page_text if isinstance(page_text, list) else [page_text]
     B = [w for s in texts for w in _rt_tokens(str(s)) if w not in ("Image", "￼")]
-    lines = [l for l in ocr.get("lines", []) if l.get("words") and len(l["words"]) == len(_rt_tokens(l.get("text", "")))]
+    lines = [
+        l for l in ocr.get("lines", []) if l.get("words") and len(l["words"]) == len(_rt_tokens(l.get("text", "")))
+    ]
     if not lines or not B:
         return []
     lines = _rows_left_to_right(lines)
     # notes' numbers OCR read apart, in the margin, as lines of their own ("45" beside "Wikiquote, …")
-    margin_nums = [(_rt_core(l["text"]), l["box"][1] + l["box"][3] / 2, l["box"][3]) for l in lines
-                   if l.get("box") and re.fullmatch(r"\d{1,3}", _rt_core(l.get("text", "")))]
-    beside = lambda num, l: num is not None and bool(l.get("box")) and any(
-        n_ == num and abs(m_ - (l["box"][1] + l["box"][3] / 2)) <= max(h_, l["box"][3]) for n_, m_, h_ in margin_nums)
+    margin_nums = [
+        (_rt_core(l["text"]), l["box"][1] + l["box"][3] / 2, l["box"][3])
+        for l in lines
+        if l.get("box") and re.fullmatch(r"\d{1,3}", _rt_core(l.get("text", "")))
+    ]
+    beside = lambda num, l: (
+        num is not None
+        and bool(l.get("box"))
+        and any(
+            n_ == num and abs(m_ - (l["box"][1] + l["box"][3] / 2)) <= max(h_, l["box"][3])
+            for n_, m_, h_ in margin_nums
+        )
+    )
     A, owner = [], []
     for li, l in enumerate(lines):
         for w in l["words"]:
@@ -4060,7 +4647,7 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
             owner.append(li)
     sm = difflib.SequenceMatcher(None, [_rt_style(a) for a in A], [_rt_style(b) for b in B], autojunk=False)
     amap = [None] * len(A)
-    only_ocr = [False] * len(A)           # words on the page the reader's text doesn't have (a running head)
+    only_ocr = [False] * len(A)  # words on the page the reader's text doesn't have (a running head)
     for op, a0, a1, b0, b1 in sm.get_opcodes():
         if op == "equal":
             for d in range(a1 - a0):
@@ -4076,8 +4663,14 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
         starts.append(k)
         k += len(l["words"])
     starts.append(len(A))
-    first = [next((amap[j] for j in range(starts[li], starts[li + 1]) if amap[j] is not None), None) for li in range(len(lines))]
-    last = [next((amap[j] for j in range(starts[li + 1] - 1, starts[li] - 1, -1) if amap[j] is not None), None) for li in range(len(lines))]
+    first = [
+        next((amap[j] for j in range(starts[li], starts[li + 1]) if amap[j] is not None), None)
+        for li in range(len(lines))
+    ]
+    last = [
+        next((amap[j] for j in range(starts[li + 1] - 1, starts[li] - 1, -1) if amap[j] is not None), None)
+        for li in range(len(lines))
+    ]
     changed = []
     for li, l in enumerate(lines):
         n = len(l["words"])
@@ -4087,7 +4680,9 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
         # (with nothing matched before the line, its share reaches back as many words as it has before its
         # first match: "Tpainted the whole ..." / "I painted the whole ..."; likewise after its last)
         lead = next((j - starts[li] for j in range(starts[li], starts[li + 1]) if amap[j] is not None), 0)
-        trail = next((starts[li + 1] - 1 - j for j in range(starts[li + 1] - 1, starts[li] - 1, -1) if amap[j] is not None), 0)
+        trail = next(
+            (starts[li + 1] - 1 - j for j in range(starts[li + 1] - 1, starts[li] - 1, -1) if amap[j] is not None), 0
+        )
         letters_of = lambda ts: re.sub(r"[^\w]", "", "".join(ts)).lower()
 
         def reach(fixed, ocr_part, back):
@@ -4099,21 +4694,43 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
             best = None
             for extra in range(0, 3):
                 k_ = len(ocr_part) + extra
-                cand = B[max(0, fixed - k_):fixed] if back else B[fixed:fixed + k_]
-                cost = (_rt_lev(want, letters_of(cand)) if abs(len(want) - len(letters_of(cand))) <= 2 else 9,
-                        abs(len(want) - len(letters_of(cand))))
+                cand = B[max(0, fixed - k_) : fixed] if back else B[fixed : fixed + k_]
+                cost = (
+                    _rt_lev(want, letters_of(cand)) if abs(len(want) - len(letters_of(cand))) <= 2 else 9,
+                    abs(len(want) - len(letters_of(cand))),
+                )
                 if best is None or cost < best[0]:
                     best = (cost, k_)
             k_ = best[1] if best[0][0] <= 2 else len(ocr_part)
             return max(0, fixed - k_) if back else min(len(B), fixed + k_)
-        lo = (prev + 1) if prev is not None else (
-            reach(first[li], [A[j] for j in range(starts[li], starts[li] + lead)], True) if first[li] is not None else None)
-        hi = nxt if nxt is not None else (
-            reach(last[li] + 1, [A[j] for j in range(starts[li + 1] - trail, starts[li + 1])], False) if last[li] is not None else None)
+
+        lo = (
+            (prev + 1)
+            if prev is not None
+            else (
+                reach(first[li], [A[j] for j in range(starts[li], starts[li] + lead)], True)
+                if first[li] is not None
+                else None
+            )
+        )
+        hi = (
+            nxt
+            if nxt is not None
+            else (
+                reach(last[li] + 1, [A[j] for j in range(starts[li + 1] - trail, starts[li + 1])], False)
+                if last[li] is not None
+                else None
+            )
+        )
         if lo is None or hi is None or hi <= lo:
             continue
-        if nxt is None and last[li] is not None and trail == 0 and hi < len(B) and \
-                all(re.fullmatch(r"[’”]+", t) for t in B[hi:]):
+        if (
+            nxt is None
+            and last[li] is not None
+            and trail == 0
+            and hi < len(B)
+            and all(re.fullmatch(r"[’”]+", t) for t in B[hi:])
+        ):
             # the page's last line ending on a matched word, the reader's text ending with closing quotes
             # after it (a nested close, 'end.’ ”'): they are this line's
             hi = len(B)
@@ -4125,11 +4742,16 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
         words = [w.get("text", "") for w in l["words"]]
         # a word broken at the end of the line before, or of this line, keeps OCR's part of it
         head_fix = None
-        if li > 0 and re.search(r"[-­]$", lines[li - 1]["words"][-1].get("text", "")) and span and amap[starts[li]] is None:
+        if (
+            li > 0
+            and re.search(r"[-­]$", lines[li - 1]["words"][-1].get("text", ""))
+            and span
+            and amap[starts[li]] is None
+        ):
             # the rest of a word broken at the line before ("quently" of "frequently"): its spelling from
             # the reader's word, after the part on the line before
             whole, part = span[0], lines[li - 1]["words"][-1].get("text", "")[:-1]
-            rest = whole[len(part):] if len(whole) > len(part) else ""
+            rest = whole[len(part) :] if len(whole) > len(part) else ""
             # (a compound broken at its own hyphen, "second-lowest-" / "paid": the hyphen is the line
             # before's already, not the start of this line's part)
             if rest[:1] in ("-", "‐", "‑"):
@@ -4163,9 +4785,16 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
                 l["words"][-1]["text"] = tail_fix
             l["text"] = " ".join(w.get("text", "") for w in l["words"])
             changed.append({"from": before, "to": l["text"]})
-        if not body and span and n == 1 and words_from == 1 and head_ok and \
-                not re.search(r"[-­]$", words[-1]) and re.fullmatch(r"[’”]+(?: [’”]+)*", " ".join(span)) \
-                and not (li + 1 < len(lines) and lines[li + 1]["words"][0].get("text", "")[:1] in "’”"):
+        if (
+            not body
+            and span
+            and n == 1
+            and words_from == 1
+            and head_ok
+            and not re.search(r"[-­]$", words[-1])
+            and re.fullmatch(r"[’”]+(?: [’”]+)*", " ".join(span))
+            and not (li + 1 < len(lines) and lines[li + 1]["words"][0].get("text", "")[:1] in "’”")
+        ):
             # a line holding only the rest of a broken word ("resched-" / "ule.’") and the outer quote of
             # a nested close after it: the quote closes this line
             before = l.get("text", "")
@@ -4182,8 +4811,13 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
             nxt_first = _rt_core(lines[li + 1]["words"][0].get("text", "")).lower()
             last_b, last_a = _rt_core(span[-1]).lower(), _rt_core(body[-1]).lower()
             # (a web address broken after a slash: "…/site/" then "newsweek/")
-            if last_a and nxt_first and last_b.startswith(last_a) and len(last_a) < len(last_b) and \
-                    last_b[len(last_a):].lstrip("/.-_").startswith(nxt_first[:3]):
+            if (
+                last_a
+                and nxt_first
+                and last_b.startswith(last_a)
+                and len(last_a) < len(last_b)
+                and last_b[len(last_a) :].lstrip("/.-_").startswith(nxt_first[:3])
+            ):
                 span = span[:-1]
                 body = body[:-1]
                 words_to -= 1
@@ -4210,16 +4844,25 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
                 # neighbouring line's, and dots spaced out (". . .") are OCR's "..." already
                 t = " ".join(span[b0:b1])
                 op_m = re.fullmatch(r"([’”]+(?: [’”]+)*)(?: [“‘]+)+", t)
-                if a0 == len(body) and op_m and li + 1 < len(lines) and amap[starts[li + 1]] is None and \
-                        not re.search(r"[^\W_]", lines[li + 1]["words"][0].get("text", "")):
+                if (
+                    a0 == len(body)
+                    and op_m
+                    and li + 1 < len(lines)
+                    and amap[starts[li + 1]] is None
+                    and not re.search(r"[^\W_]", lines[li + 1]["words"][0].get("text", ""))
+                ):
                     # the next paragraph's opening quote after it ("’ ” “"), which OCR read as a mark of its
                     # own at the next line's start ("«"): that one is the next line's
                     t = op_m.group(1)
                 if 0 < a0 < len(body) and re.search(r"[^\W_]", t):
                     new[a0 - 1] = new[a0 - 1] + " " + t
                     did = True
-                elif a0 == len(body) and words_to == n and re.fullmatch(r"[’”]+(?: [’”]+)*", t) \
-                        and not (li + 1 < len(lines) and lines[li + 1]["words"][0].get("text", "")[:1] in "’”"):
+                elif (
+                    a0 == len(body)
+                    and words_to == n
+                    and re.fullmatch(r"[’”]+(?: [’”]+)*", t)
+                    and not (li + 1 < len(lines) and lines[li + 1]["words"][0].get("text", "")[:1] in "’”")
+                ):
                     # the outer quote of a nested close ('end.’ ”', a no-break space between): a token of
                     # its own in the reader's text, it closes this line, never opens the next (a straight quote OCR
                     # read at the next line's start is that line's opening quote)
@@ -4230,17 +4873,23 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
             # (at the line's ends, no more words than OCR read there, unless the line on that side ends or
             # starts on a matched word, so the words between can only be this line's: "Thiked" / "I hiked")
             open_start = a0 == 0 and words_from == 0 and not (li == 0 or amap[starts[li] - 1] is not None)
-            open_end = a1 == len(body) and words_to == n and not (li + 1 >= len(lines) or amap[starts[li + 1]] is not None)
+            open_end = (
+                a1 == len(body) and words_to == n and not (li + 1 >= len(lines) or amap[starts[li + 1]] is not None)
+            )
             if (open_start or open_end) and len(seg_b) > len(seg_a):
                 if len(seg_a) == 0:
                     continue
-                seg_b = seg_b[-len(seg_a):] if open_start and not open_end else seg_b[:len(seg_a)]
+                seg_b = seg_b[-len(seg_a) :] if open_start and not open_end else seg_b[: len(seg_a)]
             if not re.search(r"[^\W_]", " ".join(seg_b)):
                 continue
             if "\ufffc" in " ".join(seg_b):
-                continue                # the reader's mark for a blank the page prints ("nothing to\ufffc; he")
-            if len(seg_a) != len(seg_b) and seg_a and re.search(r"\d", " ".join(seg_b)) and \
-                    all(re.fullmatch(r"[\d.,]+", _rt_core(x) or "x") for x in seg_a):
+                continue  # the reader's mark for a blank the page prints ("nothing to\ufffc; he")
+            if (
+                len(seg_a) != len(seg_b)
+                and seg_a
+                and re.search(r"\d", " ".join(seg_b))
+                and all(re.fullmatch(r"[\d.,]+", _rt_core(x) or "x") for x in seg_a)
+            ):
                 # a table's numbers met out of step with the reader's: OCR's stay (numbers both sides; not
                 # an ellipsis OCR ran into a word, "...1" for ". . . I")
                 continue
@@ -4262,26 +4911,50 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
                     # punctuation alone)
                     for d, (x, y) in enumerate(zip(seg_a, seg_b)):
                         ax, ay = re.sub(r"[\W_]", "", x), re.sub(r"[\W_]", "", y)
-                        same_len = len(ax) == len(ay) or (len(ax) == len(ay) + 1 >= 5 and ax.isalpha() and ay.isalpha()
-                                                          and ax.lower().startswith(ay.lower()))
-                        if ax and ay and ax != ay and same_len and _rt_lev(ax.lower(), ay.lower()) <= 2 and not _rt_benign(x, y) \
-                                and not _rt_other_number(x, y):
+                        same_len = len(ax) == len(ay) or (
+                            len(ax) == len(ay) + 1 >= 5
+                            and ax.isalpha()
+                            and ay.isalpha()
+                            and ax.lower().startswith(ay.lower())
+                        )
+                        if (
+                            ax
+                            and ay
+                            and ax != ay
+                            and same_len
+                            and _rt_lev(ax.lower(), ay.lower()) <= 2
+                            and not _rt_benign(x, y)
+                            and not _rt_other_number(x, y)
+                        ):
                             new[a0 + d] = y
                             did = True
                 continue
             if len(seg_a) == len(seg_b):
-                repl = [x if _rt_other_number(x, y) or beside(_rt_glued_note(x, y), l)
-                        else y if not _rt_benign(x, y) else _rt_punctuated(x, y) for x, y in zip(seg_a, seg_b)]
+                repl = [
+                    x
+                    if _rt_other_number(x, y) or beside(_rt_glued_note(x, y), l)
+                    else y
+                    if not _rt_benign(x, y)
+                    else _rt_punctuated(x, y)
+                    for x, y in zip(seg_a, seg_b)
+                ]
             else:
                 m = len(seg_a)
-                repl = seg_b[:m - 1] + [" ".join(seg_b[m - 1:])] if len(seg_b) >= m else seg_b + [""] * (m - len(seg_b))
+                repl = (
+                    seg_b[: m - 1] + [" ".join(seg_b[m - 1 :])] if len(seg_b) >= m else seg_b + [""] * (m - len(seg_b))
+                )
             if a1 == len(body) and words_to == n and li + 1 < len(lines) and repl:
                 # the line's last word is not given the next line's start: a web address broken after a
                 # slash ("…/site/" then "newsweek/") keeps its first part here, or the next line repeats it
                 nxt_first = _rt_core(lines[li + 1]["words"][0].get("text", "")).lower()
                 x_, y_ = _rt_core(seg_a[-1]).lower(), _rt_core(repl[-1]).lower()
-                if nxt_first and x_ and len(x_) < len(y_) and y_.startswith(x_) and \
-                        y_[len(x_):].lstrip("/.-_ ").startswith(nxt_first):
+                if (
+                    nxt_first
+                    and x_
+                    and len(x_) < len(y_)
+                    and y_.startswith(x_)
+                    and y_[len(x_) :].lstrip("/.-_ ").startswith(nxt_first)
+                ):
                     repl[-1] = seg_a[-1]
             new[a0:a1] = repl
             did = True
@@ -4296,7 +4969,7 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
         now = [w.get("text", "") for w in l["words"]]
         changed_n = sum(1 for a_, b_ in zip(old_words, now) if a_ != b_)
         if len(now) != len(old_words) or (changed_n >= 2 and changed_n > 0.3 * len(now)):
-            relay_words(l)                # mostly other words now: OCR's boxes were sized for those
+            relay_words(l)  # mostly other words now: OCR's boxes were sized for those
         l["text"] = " ".join(w.get("text", "") for w in l["words"])
         if l["text"] != before:
             l.setdefault("repairs", []).append({"kind": "reader_line"})
@@ -4313,6 +4986,7 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
     import difflib
     import numpy as np
     from PIL import Image
+
     if not page_text:
         return 0
     texts = page_text if isinstance(page_text, list) else [page_text]
@@ -4335,8 +5009,9 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
     for j, li in enumerate(owner):
         first_w.setdefault(li, j)
         last_w[li] = j
-    steps = [b["box"][1] - a["box"][1] for a, b in zip(lines, lines[1:])
-             if 0 < b["box"][1] - a["box"][1] < 3 * a["box"][3]]
+    steps = [
+        b["box"][1] - a["box"][1] for a, b in zip(lines, lines[1:]) if 0 < b["box"][1] - a["box"][1] < 3 * a["box"][3]
+    ]
     if len(steps) < 3:
         return 0
     step = sorted(steps)[len(steps) // 2]
@@ -4355,7 +5030,7 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
         # height and starting at the column's edge (an entry or a sub-entry's indent, not an ornament centred
         # under a heading); None for a speck, an empty gap, or anything else
         sx0, sx1 = max(0, x0 - int(0.5 * lh * sx)), min(g.shape[1], x1 + int(wmax * sx))
-        region = g[max(0, y0):y1, sx0:sx1] < 140
+        region = g[max(0, y0) : y1, sx0:sx1] < 140
         on = np.where(region.sum(axis=1) > 0)[0]
         bands_ = []
         for r_ in on:
@@ -4368,7 +5043,7 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
             return None
         out = []
         for r0_, r1_ in bands_:
-            cols = np.where(region[r0_:r1_ + 1].sum(axis=0) > 0)[0]
+            cols = np.where(region[r0_ : r1_ + 1].sum(axis=0) > 0)[0]
             mid = (max(0, y0) + (r0_ + r1_ + 1) / 2) / sy
             out.append((float((sx0 + cols[0]) / sx), float(mid - lh / 2), float((sx0 + cols[-1] + 1) / sx)))
         if any(sp[0] > left + 2 * lh for sp in out):
@@ -4378,23 +5053,32 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
     # lines OCR read whose words matched none of the reader's: a line read out of the reader's order (a
     # table's first heading, level with the others but sorted after them) is not missing
     matched = {owner[j] for j in amap}
-    unmatched = {flat(" ".join(w.get("text", "") for w in l["words"])) for li, l in enumerate(lines) if li not in matched}
+    unmatched = {
+        flat(" ".join(w.get("text", "") for w in l["words"])) for li, l in enumerate(lines) if li not in matched
+    }
     unmatched.discard("")
     read_elsewhere = lambda words: flat(" ".join(words)) in unmatched
 
     def place(missing, spans):
         # one or two words over the rows found: one row each, the rest with the last
         n = len(spans)
-        chunks = [[t] for t in missing[:n - 1]] + [missing[n - 1:]]
+        chunks = [[t] for t in missing[: n - 1]] + [missing[n - 1 :]]
         for (x0_, y_, x1_), ch in zip(spans, chunks):
-            ln = {"text": " ".join(ch), "box": [x0_, y_, x1_ - x0_, lh], "from_reader_text": True,
-                  "words": [{"text": t, "box": [x0_, y_, 1, lh]} for t in ch]}
+            ln = {
+                "text": " ".join(ch),
+                "box": [x0_, y_, x1_ - x0_, lh],
+                "from_reader_text": True,
+                "words": [{"text": t, "box": [x0_, y_, 1, lh]} for t in ch],
+            }
             relay_words(ln)
             added.append(ln)
 
     def edge_words(words):
-        return (1 <= len(words) <= 2 and re.search(r"[A-Za-z]", " ".join(words))
-                and not any(re.sub(r"[\W_]", "", t).lower() in figs for t in words))
+        return (
+            1 <= len(words) <= 2
+            and re.search(r"[A-Za-z]", " ".join(words))
+            and not any(re.sub(r"[\W_]", "", t).lower() in figs for t in words)
+        )
 
     added = []
     # an index's first or last entry OCR skipped, above the first line read or below the last: the reader's
@@ -4410,14 +5094,19 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
         if spans:
             place(B[:k], spans)
     k = amap.get(last_w[len(lines) - 1])
-    if k is not None and flat(A[last_w[len(lines) - 1]]) == flat(B[k]) and edge_words(B[k + 1:]) \
-            and not read_elsewhere(B[k + 1:]):
+    if (
+        k is not None
+        and flat(A[last_w[len(lines) - 1]]) == flat(B[k])
+        and edge_words(B[k + 1 :])
+        and not read_elsewhere(B[k + 1 :])
+    ):
         y0 = int((ll["box"][1] + ll["box"][3]) * sy)
         n_ = len(B) - k - 1
-        spans = ink_rows(y0, min(g.shape[0], int(y0 + (n_ + 0.5) * step * sy)), int(cx0 * sx), int(cx1 * sx),
-                         wmax, cx0, n_)
+        spans = ink_rows(
+            y0, min(g.shape[0], int(y0 + (n_ + 0.5) * step * sy)), int(cx0 * sx), int(cx1 * sx), wmax, cx0, n_
+        )
         if spans:
-            place(B[k + 1:], spans)
+            place(B[k + 1 :], spans)
     for li in range(len(lines) - 1):
         a, b = lines[li], lines[li + 1]
         gap = b["box"][1] - a["box"][1]
@@ -4425,9 +5114,11 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
         if rows < 1 or gap > 6 * step:
             continue
         ax, bx = a["box"], b["box"]
-        if min(ax[0] + ax[2], bx[0] + bx[2]) - max(ax[0], bx[0]) < 0.5 * min(ax[2], bx[2]) \
-                and abs(ax[0] - bx[0]) > 2 * lh:
-            continue                      # (not one column; an index's short heading over an indented entry is)
+        if (
+            min(ax[0] + ax[2], bx[0] + bx[2]) - max(ax[0], bx[0]) < 0.5 * min(ax[2], bx[2])
+            and abs(ax[0] - bx[0]) > 2 * lh
+        ):
+            continue  # (not one column; an index's short heading over an indented entry is)
         i_end, j_start = amap.get(last_w[li]), amap.get(first_w[li + 1])
         head = None
         if i_end is None:
@@ -4438,9 +5129,14 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
                     i_end = amap[j] + (last_w[li] - j)
                     break
             stem = A[last_w[li]].rstrip("-\u00ad")
-            if i_end is not None and A[last_w[li]].endswith(("-", "\u00ad")) and i_end < len(B) \
-                    and _rt_style(B[i_end]).lower().startswith(_rt_style(stem).lower()) and len(B[i_end]) > len(stem):
-                head = B[i_end][len(stem):]
+            if (
+                i_end is not None
+                and A[last_w[li]].endswith(("-", "\u00ad"))
+                and i_end < len(B)
+                and _rt_style(B[i_end]).lower().startswith(_rt_style(stem).lower())
+                and len(B[i_end]) > len(stem)
+            ):
+                head = B[i_end][len(stem) :]
         if j_start is None:
             for j in range(first_w[li + 1] + 1, min(last_w[li + 1], first_w[li + 1] + 2) + 1):
                 if j in amap:
@@ -4459,21 +5155,24 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
         if i_end is None or j_start is None or j_start - i_end - 1 < 1:
             continue
         # both anchors the very words the two lines end and start with (a comma OCR added aside)
-        exact = (j_start < len(B) and flat(A[last_w[li]]) == flat(B[i_end])
-                 and flat(A[first_w[li + 1]]) == flat(B[j_start]) != "")
+        exact = (
+            j_start < len(B)
+            and flat(A[last_w[li]]) == flat(B[i_end])
+            and flat(A[first_w[li + 1]]) == flat(B[j_start]) != ""
+        )
         # a word or two (an index's one-word entries "problem", "sickest" under a heading) only between two
         # lines both read exactly, and no more rows than words: one or two words loosely anchored could be a
         # misread word of a neighbouring line
         short = j_start - i_end - 1 < 3
         if short and (not exact or head):
             continue
-        missing = ([head] if head else []) + B[i_end + 1:j_start]
+        missing = ([head] if head else []) + B[i_end + 1 : j_start]
         if not re.search(r"[A-Za-z]", " ".join(missing)):
             continue
         if read_elsewhere(missing):
             continue
         if sum(1 for t in missing if re.sub(r"[\W_]", "", t).lower() in figs) > 0.5 * len(missing):
-            continue                      # a picture's words, kept out by design
+            continue  # a picture's words, kept out by design
         # the gap has ink where the missing lines would be
         x0, x1 = int(min(ax[0], bx[0]) * sx), int(max(ax[0] + ax[2], bx[0] + bx[2]) * sx)
         y0, y1 = int((ax[1] + ax[3]) * sy), int(bx[1] * sy)
@@ -4513,8 +5212,12 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
             if spans and r < len(spans):
                 y = spans[r][1]
                 box = [spans[r][0], y, spans[r][2] - spans[r][0], lh]
-            ln = {"text": " ".join(ch), "box": box, "from_reader_text": True,
-                  "words": [{"text": t, "box": [box[0], y, 1, lh]} for t in ch]}
+            ln = {
+                "text": " ".join(ch),
+                "box": box,
+                "from_reader_text": True,
+                "words": [{"text": t, "box": [box[0], y, 1, lh]} for t in ch],
+            }
             relay_words(ln)
             added.append(ln)
     if added:
@@ -4559,12 +5262,15 @@ def fill_lost_runs(ocr: dict, page_text, image_path, min_run: int = 4) -> int:
     import difflib
     import numpy as np
     from PIL import Image
+
     if not page_text:
         return 0
     texts = page_text if isinstance(page_text, list) else [page_text]
     B = [w for s in texts for w in _rt_tokens(str(s)) if w not in ("Image", "\ufffc")]
-    lines = sorted((l for l in ocr.get("lines", []) if l.get("words") and l.get("box")
-                    and not l.get("exclude_from_text_layer")), key=lambda l: l["box"][1])
+    lines = sorted(
+        (l for l in ocr.get("lines", []) if l.get("words") and l.get("box") and not l.get("exclude_from_text_layer")),
+        key=lambda l: l["box"][1],
+    )
     if len(lines) < 2 or len(B) < min_run:
         return 0
     flat = lambda t: re.sub(r"[\W_]", "", _rt_style(t)).lower()
@@ -4579,12 +5285,16 @@ def fill_lost_runs(ocr: dict, page_text, image_path, min_run: int = 4) -> int:
         if op == "equal":
             for d in range(a1 - a0):
                 bmap[b0 + d] = a0 + d
-    page_flat = flat(" ".join(A + [l.get("text", "") for l in ocr.get("lines", []) if l.get("exclude_from_text_layer")]))
+    page_flat = flat(
+        " ".join(A + [l.get("text", "") for l in ocr.get("lines", []) if l.get("exclude_from_text_layer")])
+    )
     figs = {flat(t) for l in ocr.get("figure_lines", []) for t in _rt_tokens(l.get("text", ""))}
     fig_flat = flat(" ".join(l.get("text", "") for l in ocr.get("figure_lines", [])))
     hs = sorted(l["box"][3] for l in lines)
     lh = hs[len(hs) // 2]
-    steps = [b["box"][1] - a["box"][1] for a, b in zip(lines, lines[1:]) if 0.8 * lh < b["box"][1] - a["box"][1] < 2.5 * lh]
+    steps = [
+        b["box"][1] - a["box"][1] for a, b in zip(lines, lines[1:]) if 0.8 * lh < b["box"][1] - a["box"][1] < 2.5 * lh
+    ]
     step = sorted(steps)[len(steps) // 2] if steps else 1.4 * lh
     per_line = sorted(len(l.get("text", "")) for l in lines)[int(0.75 * (len(lines) - 1))] or 60
     try:
@@ -4615,10 +5325,11 @@ def fill_lost_runs(ocr: dict, page_text, image_path, min_run: int = 4) -> int:
                 continue
             top, bot = (y0 + r0) / sy, (y0 + r1 + 1) / sy
             mid = (top + bot) / 2
-            if any(l["box"][1] <= mid <= l["box"][1] + l["box"][3] for l in ocr.get("lines", []) + added
-                   if l.get("box")):
-                continue                      # a line OCR read (or one just set) already covers it
-            cols = np.where(reg[r0:r1 + 1].any(axis=0))[0]
+            if any(
+                l["box"][1] <= mid <= l["box"][1] + l["box"][3] for l in ocr.get("lines", []) + added if l.get("box")
+            ):
+                continue  # a line OCR read (or one just set) already covers it
+            cols = np.where(reg[r0 : r1 + 1].any(axis=0))[0]
             out.append((x0 / sx + cols[0] / sx, max(top, mid - lh / 2), x0 / sx + (cols[-1] + 1) / sx))
         return out
 
@@ -4636,7 +5347,7 @@ def fill_lost_runs(ocr: dict, page_text, image_path, min_run: int = 4) -> int:
             continue
         rf = flat(" ".join(run))
         if len(rf) < 12 or rf in page_flat or rf in fig_flat:
-            continue                          # read elsewhere on the page, or a picture's words
+            continue  # read elsewhere on the page, or a picture's words
         if sum(1 for t in run if flat(t) in figs) > 0.5 * len(run):
             continue
         k0 = j - len(run) - 1
@@ -4654,7 +5365,7 @@ def fill_lost_runs(ocr: dict, page_text, image_path, min_run: int = 4) -> int:
         if prev is not None and nxt is not None:
             y0, y1 = prev["box"][1] + prev["box"][3], nxt["box"][1]
             if y1 - y0 > (rows + 5) * step:
-                continue                      # (a heading's space above a chapter's first line is allowed)
+                continue  # (a heading's space above a chapter's first line is allowed)
         elif nxt is not None:
             y0, y1 = nxt["box"][1] - (rows + 0.6) * step, nxt["box"][1]
         else:
@@ -4673,8 +5384,13 @@ def fill_lost_runs(ocr: dict, page_text, image_path, min_run: int = 4) -> int:
             acc += len(t) + 1
         chunks.append(cur)
         for (sx0, y, sx1), ch in zip(spans, chunks):
-            ln = {"text": " ".join(ch), "box": [sx0, y, sx1 - sx0, lh], "from_reader_text": True, "lost_run": True,
-                  "words": [{"text": t, "box": [sx0, y, 1, lh]} for t in ch]}
+            ln = {
+                "text": " ".join(ch),
+                "box": [sx0, y, sx1 - sx0, lh],
+                "from_reader_text": True,
+                "lost_run": True,
+                "words": [{"text": t, "box": [sx0, y, 1, lh]} for t in ch],
+            }
             relay_words(ln)
             added.append(ln)
     if added:
@@ -4684,7 +5400,7 @@ def fill_lost_runs(ocr: dict, page_text, image_path, min_run: int = 4) -> int:
 
 def _ink_columns(gray, y0: int, y1: int, x0: int, x1: int, thr: float):
     """Which columns of the band [y0, y1) x [x0, x1) hold ink (darker than thr)."""
-    band = gray[max(0, y0):max(max(0, y0) + 1, y1), max(0, x0):max(max(0, x0) + 1, x1)]
+    band = gray[max(0, y0) : max(max(0, y0) + 1, y1), max(0, x0) : max(max(0, x0) + 1, x1)]
     return (band < thr).any(axis=0)
 
 
@@ -4699,9 +5415,16 @@ def fit_word_boxes(ocr: dict, image_path) -> int:
     count far off, a word squeezed or stretched past half or twice its width) keeps its boxes. Returns how
     many lines moved."""
     import numpy as np
-    lines = [l for l in ocr.get("lines", []) if l.get("words") and l.get("box")
-             and all(w.get("box") for w in l["words"]) and not l.get("exclude_from_text_layer")
-             and not l.get("fixed_box")]          # a word boxed by hand on its own ink (see _word_at)
+
+    lines = [
+        l
+        for l in ocr.get("lines", [])
+        if l.get("words")
+        and l.get("box")
+        and all(w.get("box") for w in l["words"])
+        and not l.get("exclude_from_text_layer")
+        and not l.get("fixed_box")
+    ]  # a word boxed by hand on its own ink (see _word_at)
     if not lines:
         return 0
     try:
@@ -4716,7 +5439,7 @@ def fit_word_boxes(ocr: dict, image_path) -> int:
     for ln in lines:
         q = ln.get("quad")
         if q and len(q) == 8 and abs(q[5] - q[7]) > 0.03 * max(1.0, abs(q[4] - q[6])):
-            continue                                  # a tilted line: its boxes aren't level runs of ink
+            continue  # a tilted line: its boxes aren't level runs of ink
         words = ln["words"]
         lx, ly, lw, lh = ln["box"]
         if lh <= 4 or lw <= 4:
@@ -4724,7 +5447,8 @@ def fit_word_boxes(ocr: dict, image_path) -> int:
         # the band: the line's middle (x-height and caps), clear of the lines above and below
         y0, y1 = int((ly + 0.2 * lh) * ky), int((ly + 0.8 * lh) * ky)
         pad = 1.2 * lh
-        X0 = int(max(0, (lx - pad) * kx)); X1 = int(min(g.shape[1], (lx + lw + pad) * kx))
+        X0 = int(max(0, (lx - pad) * kx))
+        X1 = int(min(g.shape[1], (lx + lw + pad) * kx))
         cols = _ink_columns(g, y0, y1, X0, X1, thr)
         if not cols.any():
             continue
@@ -4752,8 +5476,13 @@ def fit_word_boxes(ocr: dict, image_path) -> int:
             prev = -1
             for k in range(len(words) - 1):
                 b = (ends[k] + starts[k + 1]) / 2
-                cand = [gp for gp in gaps if gp[1] - gp[0] >= 0.08 * hpx and (gp[0] + gp[1]) / 2 > prev
-                        and abs((gp[0] + gp[1]) / 2 - b) <= 0.9 * hpx]
+                cand = [
+                    gp
+                    for gp in gaps
+                    if gp[1] - gp[0] >= 0.08 * hpx
+                    and (gp[0] + gp[1]) / 2 > prev
+                    and abs((gp[0] + gp[1]) / 2 - b) <= 0.9 * hpx
+                ]
                 if not cand:
                     breaks = []
                     break
@@ -4767,6 +5496,7 @@ def fit_word_boxes(ocr: dict, image_path) -> int:
         # each word's span of columns: from the break before it to the break after it
         lefts = [None] + [gp[1] for gp in breaks]
         rights = [gp[0] for gp in breaks] + [None]
+
         # the line's ends: ink touching the first word's box (gaps under a space wide), within reach
         def reach(c, step, limit, gap=0.13):
             last, blank = c, 0
@@ -4778,7 +5508,8 @@ def fit_word_boxes(ocr: dict, image_path) -> int:
                     blank += 1
                 c += step
             return last
-        ink_in = lambda a, b: np.nonzero(cols[max(0, int(a)):max(0, int(b))])[0]
+
+        ink_in = lambda a, b: np.nonzero(cols[max(0, int(a)) : max(0, int(b))])[0]
         first = ink_in(starts[0] - 0.15 * hpx, ends[0] if len(words) == 1 else lefts[1] if lefts[1] else ends[0])
         last = ink_in(starts[-1] if len(words) == 1 else rights[-2], ends[-1] + 0.15 * hpx)
         if not len(first) or not len(last):
@@ -4792,7 +5523,7 @@ def fit_word_boxes(ocr: dict, image_path) -> int:
             # a column of ink taller than one and a half lines, unbroken: a drop cap, not the line above
             probe = int(max(0, f0 - 0.6 * hpx))
             ya, yb = int(max(0, (ly - 1.5 * lh) * ky)), int(min(g.shape[0], (ly + lh) * ky))
-            blk = g[ya:yb, X0 + probe:X0 + f0] < thr
+            blk = g[ya:yb, X0 + probe : X0 + f0] < thr
             tall = []
             for cc in range(blk.shape[1]):
                 col, best, run = blk[:, cc], 0, 0

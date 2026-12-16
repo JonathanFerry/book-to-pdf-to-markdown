@@ -33,10 +33,13 @@ class FictionChecker(unittest.TestCase):
         return json.loads(out.read_text())
 
     def fictional(self, text):
-        return (text.replace("validation_status:", "form: fiction\nvalidation_status:", 1)
-                    .replace("### Closing argument", "### The ending")
-                    .replace("**Argument.**", "**Events.**")
-                    .replace("**Thesis.**", "**Premise.**").replace("takeaways", "Themes"))
+        return (
+            text.replace("validation_status:", "form: fiction\nvalidation_status:", 1)
+            .replace("### Closing argument", "### The ending")
+            .replace("**Argument.**", "**Events.**")
+            .replace("**Thesis.**", "**Premise.**")
+            .replace("takeaways", "Themes")
+        )
 
     def test_fiction_layout_passes_and_is_reported(self):
         r = self.check(self.fictional(self.good))

@@ -29,11 +29,11 @@ VARIANTS: dict[str, tuple[float, str]] = {
     "x15": (1.5, ""),
 }
 DEFAULT_PASSES = len(VARIANTS)
-KNOWN_BONUS = 1.5            # a spelled-correctly reading's vote weight against a garbled one's
-MARGIN = 2.0                 # how far a reading must lead the base's own to replace it
+KNOWN_BONUS = 1.5  # a spelled-correctly reading's vote weight against a garbled one's
+MARGIN = 2.0  # how far a reading must lead the base's own to replace it
 
 _EDGE = "\"'“”‘’()[]{}.,;:!?*—–-"
-_ODD = re.compile(r"[^\x20-\x7e“”‘’—–é]")      # characters this kind of book does not print
+_ODD = re.compile(r"[^\x20-\x7e“”‘’—–é]")  # characters this kind of book does not print
 _INNER_ODD = re.compile(r"[<>|\\^~_#@{}%$&+=]")  # stray glyphs inside a word ("example<6", "bottom!%!")
 
 
@@ -42,12 +42,13 @@ def variant_names(n) -> list[str]:
     names = list(VARIANTS)
     if n is True or not isinstance(n, int):
         return names
-    return names[:max(0, min(n, len(names)))]
+    return names[: max(0, min(n, len(names)))]
 
 
 def make_variant(img, name: str):
     """The page image for one pass (PIL image in, PIL image out)."""
     from PIL import Image, ImageFilter
+
     scale, filt = VARIANTS[name]
     im = img.convert("L")
     if scale != 1.0:
@@ -61,22 +62,26 @@ def make_variant(img, name: str):
 
 def scaled(data: dict, scale: float) -> dict:
     """An OCR result read from an image `scale` times the page's size, in the page's own pixels."""
+
     def sb(b):
         return [v / scale for v in b] if b else b
+
     lines = []
     for ln in data.get("lines", []):
-        lines.append({**ln, "box": sb(ln.get("box")),
-                      "words": [{**w, "box": sb(w.get("box"))} for w in ln.get("words") or []]})
+        lines.append(
+            {**ln, "box": sb(ln.get("box")), "words": [{**w, "box": sb(w.get("box"))} for w in ln.get("words") or []]}
+        )
     return {**data, "lines": lines}
 
 
 # ------------------------------------------------------------------ voting
 
+
 def core_word(tok: str) -> str | None:
     """The word to spell-check in a token ('example26' -> 'example', '(fifth' -> 'fifth'); None for
     numbers and marks."""
     t = tok.strip(_EDGE)
-    t = re.sub(r"(?<=[A-Za-z])\d{1,3}$", "", t)       # a footnote mark after a word
+    t = re.sub(r"(?<=[A-Za-z])\d{1,3}$", "", t)  # a footnote mark after a word
     t = t.strip(_EDGE)
     if not t or not re.search(r"[A-Za-z]", t):
         return None
@@ -89,7 +94,7 @@ def plausible(tok: str, unknown: set[str]) -> bool:
         return False
     inner = tok.strip(_EDGE)
     if "%" in tok and not re.search(r"\d%[^%]*$", tok):
-        return False                       # a per cent sign follows a number ("bell!%!" is a misread)
+        return False  # a per cent sign follows a number ("bell!%!" is a misread)
     if _INNER_ODD.search(inner.rstrip("%")):
         return False
     w = core_word(tok)
@@ -135,10 +140,11 @@ def slots(passes: list[dict]) -> list[list[dict]]:
             parent[i] = parent[parent[i]]
             i = parent[i]
         return i
+
     order = sorted(range(len(toks)), key=lambda i: toks[i]["box"][1])
     for a_i, i in enumerate(order):
         bi = toks[i]["box"]
-        for j in order[a_i + 1:]:
+        for j in order[a_i + 1 :]:
             bj = toks[j]["box"]
             if bj[1] > bi[1] + bi[3]:
                 break
@@ -186,24 +192,29 @@ def vote_page(passes: list[dict], unknown: set[str]) -> dict:
     if n < 3:
         return stats
     lines = base.get("lines", [])
-    edits: dict[int, list] = {}            # base line -> [(word indexes, new words)]
-    adds = []                              # (new words) to place
+    edits: dict[int, list] = {}  # base line -> [(word indexes, new words)]
+    adds = []  # (new words) to place
     for sl in slots(passes):
         rs = [reading(sl, p) for p in range(n)]
         best, sc, base_sc = choose(rs, unknown)
         if best is None or best == rs[0] or sc - base_sc < MARGIN:
             continue
         if rs[0] is not None and _all_plausible(rs[0], unknown) and not _all_plausible(best, unknown):
-            continue                       # a word the spell checker knows is never voted into a garbled one
-        if rs[0] is not None and len(best.split()) != len(rs[0].split()) and \
-                abs(len(best.replace(" ", "")) - len(rs[0].replace(" ", ""))) > 1:
-            continue                       # a slot chained across words another pass read out of line: the
+            continue  # a word the spell checker knows is never voted into a garbled one
+        if (
+            rs[0] is not None
+            and len(best.split()) != len(rs[0].split())
+            and abs(len(best.replace(" ", "")) - len(rs[0].replace(" ", ""))) > 1
+        ):
+            continue  # a slot chained across words another pass read out of line: the
             #                                same characters split differently ("1942(21") is all it may change
         if rs[0] is not None and _dashes(rs[0]) == _dashes(best):
-            continue                       # "--" and "-" differ only in how a dash's halves joined up
+            continue  # "--" and "-" differ only in how a dash's halves joined up
         donor = next(p for p in range(1, n) if rs[p] == best)
-        new = [{"text": t["text"], "box": [round(v, 3) for v in t["box"]]}
-               for t in sorted((t for t in sl if t["p"] == donor), key=lambda t: t["box"][0])]
+        new = [
+            {"text": t["text"], "box": [round(v, 3) for v in t["box"]]}
+            for t in sorted((t for t in sl if t["p"] == donor), key=lambda t: t["box"][0])
+        ]
         if rs[0] is None:
             # a word most passes read and the base missed: only on a clear majority of all passes
             if sum(1 for r in rs if r == best) * 2 <= n:
@@ -212,7 +223,7 @@ def vote_page(passes: list[dict], unknown: set[str]) -> dict:
             continue
         mine = [t for t in sl if t["p"] == 0]
         if len({t["line"] for t in mine}) != 1:
-            continue                       # one pass's word spans two of the base's lines: leave it
+            continue  # one pass's word spans two of the base's lines: leave it
         li = mine[0]["line"]
         edits.setdefault(li, []).append(({t["word"] for t in mine}, new))
         stats["replaced"] += 1
@@ -246,8 +257,9 @@ def vote_page(passes: list[dict], unknown: set[str]) -> dict:
         else:
             ln = {"text": "", "confidence": 0.5, "words": [], "voted": True}
             _set_words(ln, new)
-            at = next((k for k, l2 in enumerate(lines) if l2.get("box") and l2["box"][1] + l2["box"][3] / 2 > cy),
-                      len(lines))
+            at = next(
+                (k for k, l2 in enumerate(lines) if l2.get("box") and l2["box"][1] + l2["box"][3] / 2 > cy), len(lines)
+            )
             lines.insert(at, ln)
         stats["added"] += 1
         if len(stats["samples"]) < 40:
@@ -296,6 +308,7 @@ def run_passes(images: list[Path], work: Path, names: list[str], ocr) -> list[li
     are made, read and deleted (the OCR cache is keyed by the image's content, so a rerun makes the same
     image and reads nothing). Returns per page [(scale, data), ...] in `names` order."""
     from PIL import Image
+
     out: list[list[tuple[float, dict]]] = [[] for _ in images]
     for name in names:
         d = work / name

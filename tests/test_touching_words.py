@@ -17,9 +17,22 @@ class TouchingWordsStaySeparate(unittest.TestCase):
             d = Path(d)
             img = d / "p.png"
             Image.new("L", (1000, 300), 255).save(img)
-            ocr = {"width": 1000, "height": 300, "lines": [{"text": "If we can go", "box": [100, 100, 520, 40], "words": [
-                {"text": "If", "box": [100, 100, 40, 40]}, {"text": "we", "box": [140, 100, 60, 40]},
-                {"text": "can", "box": [212, 100, 90, 40]}, {"text": "go", "box": [314, 100, 120, 40]}]}]}
+            ocr = {
+                "width": 1000,
+                "height": 300,
+                "lines": [
+                    {
+                        "text": "If we can go",
+                        "box": [100, 100, 520, 40],
+                        "words": [
+                            {"text": "If", "box": [100, 100, 40, 40]},
+                            {"text": "we", "box": [140, 100, 60, 40]},
+                            {"text": "can", "box": [212, 100, 90, 40]},
+                            {"text": "go", "box": [314, 100, 120, 40]},
+                        ],
+                    }
+                ],
+            }
             out = d / "o.pdf"
             build_searchable_pdf(out, [{"image": str(img), "dpi": 144, "ocr": ocr}], "t", "a")
             txt = subprocess.run(["pdftotext", str(out), "-"], capture_output=True, text=True).stdout

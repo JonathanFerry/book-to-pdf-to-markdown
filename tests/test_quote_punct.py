@@ -12,7 +12,10 @@ from bookcap import ocrfix
 
 
 def _font(size):
-    for p in ("/System/Library/Fonts/Supplemental/Georgia.ttf", "/System/Library/Fonts/Supplemental/Times New Roman.ttf"):
+    for p in (
+        "/System/Library/Fonts/Supplemental/Georgia.ttf",
+        "/System/Library/Fonts/Supplemental/Times New Roman.ttf",
+    ):
         try:
             return ImageFont.truetype(p, size)
         except OSError:
@@ -37,7 +40,7 @@ def _tail(printed: str):
     g, box, base, xh = _render(printed)
     x, y, w, h = box
     y0 = int(base - 1.9 * xh)
-    crop = g[y0:int(base + 0.8 * xh), int(x + w - 4 * xh):int(x + w + 0.8 * xh)]
+    crop = g[y0 : int(base + 0.8 * xh), int(x + w - 4 * xh) : int(x + w + 0.8 * xh)]
     return ocrfix.quote_tail_from_ink(crop, base - y0, xh)
 
 
@@ -45,8 +48,7 @@ def _page(d, printed: str, ocr_word: str, raw: str | None = None, repairs=None):
     g, box, base, xh = _render(printed)
     f = Path(d, "p.png")
     Image.fromarray(g).save(f)
-    line = {"text": ocr_word, "words": [{"text": ocr_word, "box": box}], "baseline": base, "x_height": xh,
-            "box": box}
+    line = {"text": ocr_word, "words": [{"text": ocr_word, "box": box}], "baseline": base, "x_height": xh, "box": box}
     if raw is not None:
         line["text_raw"] = raw
     if repairs:
@@ -70,8 +72,9 @@ class QuoteTailTest(unittest.TestCase):
 class RestoreTest(unittest.TestCase):
     def test_period_lost_in_a_garbled_run_comes_back(self):
         with tempfile.TemporaryDirectory() as d:
-            ocr, f = _page(d, "cancel.”", "cancel", raw="cancelẠạ",
-                           repairs=[{"kind": "garbled_quote", "from": "Ạạ", "to": ""}])
+            ocr, f = _page(
+                d, "cancel.”", "cancel", raw="cancelẠạ", repairs=[{"kind": "garbled_quote", "from": "Ạạ", "to": ""}]
+            )
             self.assertEqual(ocrfix.restore_quote_punctuation(ocr, f), 1)
             self.assertEqual(ocr["lines"][0]["text"], 'cancel."')
             self.assertEqual(ocr["lines"][0]["words"][0]["text"], 'cancel."')
@@ -95,7 +98,7 @@ class RestoreTest(unittest.TestCase):
 
     def test_no_quote_added_without_a_garbled_reading(self):
         with tempfile.TemporaryDirectory() as d:
-            ocr, f = _page(d, "cancel.”", "cancel")       # OCR's reading had no garbage: not ours to add
+            ocr, f = _page(d, "cancel.”", "cancel")  # OCR's reading had no garbage: not ours to add
             self.assertEqual(ocrfix.restore_quote_punctuation(ocr, f), 0)
 
     def test_punctuation_ocr_read_is_never_deleted(self):
@@ -109,7 +112,7 @@ class RestoreTest(unittest.TestCase):
             ocr, f = _page(d, "apostle.\u2019", "apostle?'")
             line = ocr["lines"][0]
             good = line["x_height"]
-            line["x_height"] = good * 0.55                      # mismeasured on a lone word
+            line["x_height"] = good * 0.55  # mismeasured on a lone word
             others = [{"text": "a b c", "words": [{"text": "a"}, {"text": "b"}, {"text": "c"}], "x_height": good}] * 3
             ocr["lines"] = others + [line]
             self.assertEqual(ocrfix.restore_quote_punctuation(ocr, f), 1)
@@ -119,14 +122,24 @@ class RestoreTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             ocr, f = _page(d, "Rover!,\u201d", 'Rover!,"')
             self.assertEqual(ocrfix.restore_quote_punctuation(ocr, f), 0)
-            ocr, f = _page(d, "hollow,", "hollow,", raw="hollow,\u1ea0",
-                           repairs=[{"kind": "garbled_quote", "from": "\u1ea0", "to": ""}])
+            ocr, f = _page(
+                d,
+                "hollow,",
+                "hollow,",
+                raw="hollow,\u1ea0",
+                repairs=[{"kind": "garbled_quote", "from": "\u1ea0", "to": ""}],
+            )
             self.assertEqual(ocrfix.restore_quote_punctuation(ocr, f), 0)
 
     def test_footnote_number_after_the_quote_is_left_alone(self):
         with tempfile.TemporaryDirectory() as d:
-            ocr, f = _page(d, "harbour.\u201d1", 'harbour."1', raw='harbour."1',
-                           repairs=[{"kind": "garbled_quote", "from": "\u1ea0", "to": '"'}])
+            ocr, f = _page(
+                d,
+                "harbour.\u201d1",
+                'harbour."1',
+                raw='harbour."1',
+                repairs=[{"kind": "garbled_quote", "from": "\u1ea0", "to": '"'}],
+            )
             self.assertEqual(ocrfix.restore_quote_punctuation(ocr, f), 0)
 
 
@@ -140,15 +153,23 @@ class PrecisionTest(unittest.TestCase):
             g, _, base, xh = _render(printed)
             font = _font(SIZE)
             w1 = font.getbbox("Lincoln", anchor="ls")
-            w2x = X + font.getlength("Lincoln, \u201c")       # OCR's next word starts after the quote
+            w2x = X + font.getlength("Lincoln, \u201c")  # OCR's next word starts after the quote
             w2 = font.getbbox("he", anchor="ls")
             f = Path(d, "p.png")
             Image.fromarray(g).save(f)
-            words = [{"text": "Lincoln", "box": [X + w1[0], BASE + w1[1], w1[2] - w1[0], w1[3] - w1[1]]},
-                     {"text": "he", "box": [w2x + w2[0], BASE + w2[1], w2[2] - w2[0], w2[3] - w2[1]]}]
-            line = {"text": "Lincoln he", "text_raw": "Lincoln\u1ea0\u1ea1 he", "words": words, "baseline": base,
-                    "x_height": xh, "box": words[0]["box"],
-                    "repairs": [{"kind": "garbled_quote", "from": "\u1ea0\u1ea1", "to": ""}]}
+            words = [
+                {"text": "Lincoln", "box": [X + w1[0], BASE + w1[1], w1[2] - w1[0], w1[3] - w1[1]]},
+                {"text": "he", "box": [w2x + w2[0], BASE + w2[1], w2[2] - w2[0], w2[3] - w2[1]]},
+            ]
+            line = {
+                "text": "Lincoln he",
+                "text_raw": "Lincoln\u1ea0\u1ea1 he",
+                "words": words,
+                "baseline": base,
+                "x_height": xh,
+                "box": words[0]["box"],
+                "repairs": [{"kind": "garbled_quote", "from": "\u1ea0\u1ea1", "to": ""}],
+            }
             ocr = {"width": g.shape[1], "height": g.shape[0], "lines": [line]}
             self.assertEqual(ocrfix.restore_quote_punctuation(ocr, f), 0)
             self.assertEqual(ocr["lines"][0]["text"], "Lincoln he")

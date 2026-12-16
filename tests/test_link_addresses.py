@@ -48,17 +48,18 @@ class AddressRuns(unittest.TestCase):
         self.assertEqual(pdfbuild.bare_address("(www.focusmeter.-"), "www.focusmeter.-")
 
 
-
 class RealAddressesOnly(unittest.TestCase):
     def test_half_addresses_are_not_linked(self):
         for t in ("www.the", "www.pond.", "https://www.campusledger.", "www.adtrade.The", "www.rankmeter.com—Toolbar"):
             self.assertIsNone(pdfbuild.link_target(t, "", 0, []), t)
 
     def test_real_addresses_are(self):
-        for t, u in (("www.ndn.co.uk/news", "http://www.ndn.co.uk/news"), ("qrkt.io/abc12.", "http://qrkt.io/abc12"),
-                     ("7GardenTools.com/Premium", "http://7GardenTools.com/Premium")):
+        for t, u in (
+            ("www.ndn.co.uk/news", "http://www.ndn.co.uk/news"),
+            ("qrkt.io/abc12.", "http://qrkt.io/abc12"),
+            ("7GardenTools.com/Premium", "http://7GardenTools.com/Premium"),
+        ):
             self.assertEqual(pdfbuild.link_target(t, "", 0, []), ("uri", u))
-
 
 
 class ContentsTargets(unittest.TestCase):

@@ -16,6 +16,7 @@ page image. A page is flagged when:
 Each flagged page gets an overlay (selections in blue, problems in red) in one HTML review file, with a
 random sample of clean pages so the checks themselves can be checked. Nothing here changes the book.
 """
+
 from __future__ import annotations
 
 import base64
@@ -33,16 +34,18 @@ from . import native
 from .util import BookcapError, atomic_write_json
 from .imaging import BOOKS_HIGHLIGHTS
 
-FOOTER_FRAC = 0.075          # the drawn page number lives in the bottom 7.5% of the page
-CELL = 6                     # px: grid for grouping missed ink
-OFF_CENTRE = 0.10            # a selection more than a tenth of its height off its letters' centre (measured
-                             # 2026-11-29: typical lines are 1.5% off, 99 in 100 within 4-9%)
-KEPT_OFF_CENTRE = 0.25       # the same for a text layer kept from the source PDF, against its usual offset:
-                             # a publisher's boxes follow font metrics, so only a clear misplacement counts
-_FOREIGN = set("et est sed non quod ad cum ut atque enim vel nec etiam qui quae sunt esse "
-               "und der die das ist nicht kann du ich wir mit von zu "
-               "che il la le lo gli non per si sono "
-               "de des du les une est pas que qui".split())
+FOOTER_FRAC = 0.075  # the drawn page number lives in the bottom 7.5% of the page
+CELL = 6  # px: grid for grouping missed ink
+OFF_CENTRE = 0.10  # a selection more than a tenth of its height off its letters' centre (measured
+# 2026-11-29: typical lines are 1.5% off, 99 in 100 within 4-9%)
+KEPT_OFF_CENTRE = 0.25  # the same for a text layer kept from the source PDF, against its usual offset:
+# a publisher's boxes follow font metrics, so only a clear misplacement counts
+_FOREIGN = set(
+    "et est sed non quod ad cum ut atque enim vel nec etiam qui quae sunt esse "
+    "und der die das ist nicht kann du ich wir mit von zu "
+    "che il la le lo gli non per si sono "
+    "de des du les une est pas que qui".split()
+)
 
 
 def _groups(mask: np.ndarray, cell: int = CELL) -> list[tuple[int, int, int, int]]:
@@ -68,7 +71,8 @@ def _groups(mask: np.ndarray, cell: int = CELL) -> list[tuple[int, int, int, int
                     if 0 <= na < gh and 0 <= nb < gw and grid[na, nb] and not seen[na, nb]:
                         seen[na, nb] = True
                         stack.append((na, nb))
-        ys = [c[0] for c in cells]; xs = [c[1] for c in cells]
+        ys = [c[0] for c in cells]
+        xs = [c[1] for c in cells]
         out.append((min(xs) * cell, min(ys) * cell, (max(xs) + 1) * cell, (max(ys) + 1) * cell))
     return out
 
@@ -100,7 +104,8 @@ def _two_bodies(ink: np.ndarray) -> bool:
         if v and st is None:
             st = i
         elif not v and st is not None:
-            runs.append((st, i)); st = None
+            runs.append((st, i))
+            st = None
     if st is not None:
         runs.append((st, len(hot)))
     runs = [r for r in runs if r[1] - r[0] >= 0.12 * len(hot)]
@@ -109,8 +114,8 @@ def _two_bodies(ink: np.ndarray) -> bool:
 
 def _paper_both_sides(g, x0, y0, x1, y1) -> bool:
     pad = 6
-    a = g[max(0, y0 - pad):max(0, y0 - 1), x0:x1]
-    b = g[y1 + 1:y1 + pad, x0:x1]
+    a = g[max(0, y0 - pad) : max(0, y0 - 1), x0:x1]
+    b = g[y1 + 1 : y1 + pad, x0:x1]
     return a.size > 0 and b.size > 0 and (a > 200).mean() > 0.85 and (b > 200).mean() > 0.85
 
 
@@ -118,8 +123,9 @@ def _ink(g: np.ndarray) -> np.ndarray:
     return g < 150
 
 
-def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figures: list, unknown: set,
-               kept_layer: bool = False) -> dict:
+def check_page(
+    img: Image.Image, sel: list[dict], scale: float, ocr: dict, figures: list, unknown: set, kept_layer: bool = False
+) -> dict:
     """Problems on one page. `sel`: PDFKit lines in points; `scale`: image px per point. `kept_layer`: the
     page's text layer is the source PDF's own, whose selection boxes follow the font's ascent and descent
     rather than the letters: a line is off-centre there only when it differs from the page's usual offset."""
@@ -127,7 +133,7 @@ def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figur
     rgb = np.asarray(img.convert("RGB")).astype(np.int16)
     H, W = g.shape
     ow = float(ocr.get("width") or W)
-    k = W / ow                                                   # image px per OCR unit
+    k = W / ow  # image px per OCR unit
     rects = [[l["x"] * scale, l["y"] * scale, l["w"] * scale, l["h"] * scale, l.get("text", "")] for l in sel]
     figs = [[f[0] * k, f[1] * k, f[2] * k, f[3] * k] for f in figures]
     picture = bool(ocr.get("picture_page"))
@@ -142,21 +148,22 @@ def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figur
     for x, y, w, h, t in rects:
         if picture:
             # a picture page keeps the captions and text printed on its paper; words on the picture go
-            reg = g[int(max(0, y)):int(min(H, y + h)), int(max(0, x)):int(min(W, x + w))]
+            reg = g[int(max(0, y)) : int(min(H, y + h)), int(max(0, x)) : int(min(W, x + w))]
             if reg.size and np.percentile(reg, 90) < 200:
                 add("text in picture", (x, y, w, h), f'"{t[:40]}" is selectable on the picture')
             continue
         for fx, fy, fw, fh in figs:
-            ix = min(x + w, fx + fw) - max(x, fx); iy = min(y + h, fy + fh) - max(y, fy)
+            ix = min(x + w, fx + fw) - max(x, fx)
+            iy = min(y + h, fy + fh) - max(y, fy)
             if ix > 0 and iy > 0 and ix * iy > 0.5 * w * h:
                 # type set on a flat panel (a chapter opener's tab) is text; words on a photo or diagram are not
-                reg = g[int(max(0, y)):int(min(H, y + h)), int(max(0, x)):int(min(W, x + w))]
+                reg = g[int(max(0, y)) : int(min(H, y + h)), int(max(0, x)) : int(min(W, x + w))]
                 if reg.size and not _flat_background(reg):
                     add("text in picture", (x, y, w, h), f'"{t[:40]}" is selectable inside a figure')
                 break
 
     # off-centre, empty and merged selections
-    offsets = []                                  # (offset, box, text) of lines that can be judged
+    offsets = []  # (offset, box, text) of lines that can be judged
     for x, y, w, h, t in rects:
         if h < 6:
             continue
@@ -181,7 +188,8 @@ def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figur
             if v and st is None:
                 st = i_
             elif not v and st is not None:
-                runs.append((st, i_)); st = None
+                runs.append((st, i_))
+                st = None
         if st is not None:
             runs.append((st, len(hot)))
         a_, b_ = max(runs, key=lambda r: r[1] - r[0])
@@ -192,6 +200,7 @@ def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figur
         words = len(re.findall(r"[A-Za-z]{2,}", t))
         if h > 1.7 * med and words >= 8 and _two_bodies(ink):
             add("merged line", (x, y, w, h), f'"{t[:40]}" is {h / med:.1f}x the usual line height')
+
     # our own layer is fitted to the letters, so any offset is a fault. A kept layer's boxes come from its
     # fonts, whose ascent and descent differ by size and face (body text, a boxed quote, small print): each
     # line is judged against the usual offset of the page's lines of about its height (three or more), or
@@ -204,42 +213,57 @@ def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figur
             return same[len(same) // 2]
         allo = sorted(o for o, _, _ in offsets)
         return allo[len(allo) // 2] if len(allo) >= 5 else 0.0
+
     for off, box, t in offsets:
         if kept_layer and box[3] > 1.7 * med:
-            continue                  # a selection over several lines (a boxed quote): no single centre to judge
+            continue  # a selection over several lines (a boxed quote): no single centre to judge
         base = base_for(box[3])
         if abs(off - base) > (KEPT_OFF_CENTRE if kept_layer else OFF_CENTRE):
             rel = " than the page's other lines" if base else ""
-            add("off-centre", box, f'"{t[:40]}" selection is {abs(off - base) * 100:.0f}% of its height '
-                                   f'{"above" if off - base > 0 else "below"} the letters{rel}')
+            add(
+                "off-centre",
+                box,
+                f'"{t[:40]}" selection is {abs(off - base) * 100:.0f}% of its height '
+                f"{'above' if off - base > 0 else 'below'} the letters{rel}",
+            )
 
     # garbled text (a reference list is names, titles and other languages: the spell check can't judge it)
     biblio = sum(1 for r in rects if re.search(r"\((1[5-9]|20)\d\d[a-z]?\)|\b(1[5-9]|20)\d\d[a-z]?\)?\.\s", r[4])) >= 3
-    for x, y, w, h, t in ([] if biblio else rects):
+    for x, y, w, h, t in [] if biblio else rects:
         if re.search(r"https?://|www\.|@", t):
             continue
         # half-words at a line break ("sta-" / "tisticians") are not unknown words
         t = re.sub(r"[A-Za-z]+-$", "", t.strip())
-        above = [r for r in rects if r[1] + r[3] <= y + 0.3 * h and y - (r[1] + r[3]) <= 1.2 * h
-                 and min(x + w, r[0] + r[2]) - max(x, r[0]) > 0]
+        above = [
+            r
+            for r in rects
+            if r[1] + r[3] <= y + 0.3 * h
+            and y - (r[1] + r[3]) <= 1.2 * h
+            and min(x + w, r[0] + r[2]) - max(x, r[0]) > 0
+        ]
         if above and max(above, key=lambda r: r[1])[4].rstrip().endswith("-"):
             t = re.sub(r"^\W*[A-Za-z]+", "", t)
-        ws = [x_ for x_ in re.findall(r"\b[a-z][a-z']+\b", t) if len(x_) >= 3]   # names don't count
+        ws = [x_ for x_ in re.findall(r"\b[a-z][a-z']+\b", t) if len(x_) >= 3]  # names don't count
         unk = [x_ for x_ in re.findall(r"\b[a-z][a-z']*\b", t.lower()) if x_ in unknown or x_ in _FOREIGN]
-        if sum(1 for x_ in unk if x_ in _FOREIGN) >= 2 or (len(unk) >= 3 and all(
-                0.25 <= sum(c in "aeiou" for c in x_) / len(x_) <= 0.75 for x_ in unk if len(x_) >= 4)
-                and re.search(r"[\"\u201c\u2018']", t)):
-            continue                        # a quotation in another language, read correctly
+        if sum(1 for x_ in unk if x_ in _FOREIGN) >= 2 or (
+            len(unk) >= 3
+            and all(0.25 <= sum(c in "aeiou" for c in x_) / len(x_) <= 0.75 for x_ in unk if len(x_) >= 4)
+            and re.search(r"[\"\u201c\u2018']", t)
+        ):
+            continue  # a quotation in another language, read correctly
         if len(ws) >= 5 and sum(1 for x_ in ws if x_ in unknown) >= 0.4 * len(ws):
             add("garbled text", (x, y, w, h), f'"{t[:50]}" reads as mostly unknown words')
 
     # highlight left on the page (not on a page that is a picture: a cover's artwork can share the colour)
     for name, c in ({} if picture else BOOKS_HIGHLIGHTS).items():
-        near = (np.abs(rgb - np.array(c)).max(axis=-1) <= 14)
+        near = np.abs(rgb - np.array(c)).max(axis=-1) <= 14
         if near.sum() > 1500:
             ys, xs = np.nonzero(near)
-            add("highlight left", (xs.min(), ys.min(), xs.max() - xs.min(), ys.max() - ys.min()),
-                f"{int(near.sum())} px of {name} highlight")
+            add(
+                "highlight left",
+                (xs.min(), ys.min(), xs.max() - xs.min(), ys.max() - ys.min()),
+                f"{int(near.sum())} px of {name} highlight",
+            )
 
     # missed ink: marks on the paper that no selection covers (not on a page that is all picture: no
     # selectable text, and most of the page in tone or every word OCR read kept out as a picture's)
@@ -248,16 +272,16 @@ def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figur
         cov = np.zeros((H, W), dtype=bool)
         for x, y, w, h, _ in rects:
             m = 0.15 * h
-            cov[max(0, int(y - m)):int(y + h + m), max(0, int(x - m)):int(x + w + m)] = True
+            cov[max(0, int(y - m)) : int(y + h + m), max(0, int(x - m)) : int(x + w + m)] = True
         for fx, fy, fw, fh in figs:
-            cov[max(0, int(fy)):int(fy + fh), max(0, int(fx)):int(fx + fw)] = True
+            cov[max(0, int(fy)) : int(fy + fh), max(0, int(fx)) : int(fx + fw)] = True
         for fl in ocr.get("figure_lines", []) + [l for l in ocr.get("lines", []) if l.get("exclude_from_text_layer")]:
             # picture words and running heads, kept out on purpose
             if fl.get("box"):
                 fx, fy, fw, fh = (v * k for v in fl["box"])
-                m = max(4.0, 0.3 * fh)                               # a logo's letters reach past OCR's box
-                cov[max(0, int(fy - m)):int(fy + fh + m), max(0, int(fx - m)):int(fx + fw + m)] = True
-        cov[int(H * (1 - FOOTER_FRAC)):, :] = True
+                m = max(4.0, 0.3 * fh)  # a logo's letters reach past OCR's box
+                cov[max(0, int(fy - m)) : int(fy + fh + m), max(0, int(fx - m)) : int(fx + fw + m)] = True
+        cov[int(H * (1 - FOOTER_FRAC)) :, :] = True
         left = _ink(g) & ~cov
         col = [r for r in rects if len(r[4].split()) >= 4]
         cw = (max(r[0] + r[2] for r in col) - min(r[0] for r in col)) if col else W * 0.75
@@ -269,10 +293,14 @@ def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figur
                 groups.append((bx0 + cc[0], by0 + rr[0], bx0 + cc[-1] + 1, by0 + rr[-1] + 1))
         # section-break ornaments: marks on a row of their own (no selection beside them), together
         # narrow and centred in the column (a flourish, "* * *", three squares): decoration, not text
-        col_x0 = min((r[0] for r in col), default=0); col_x1 = max((r[0] + r[2] for r in col), default=W)
+        col_x0 = min((r[0] for r in col), default=0)
+        col_x1 = max((r[0] + r[2] for r in col), default=W)
         col_mid = (col_x0 + col_x1) / 2.0
-        free = [b for b in groups if not any(r[1] < b[3] and b[1] < r[1] + r[3] for r in rects)
-                and (b[3] - b[1]) <= 1.5 * med]
+        free = [
+            b
+            for b in groups
+            if not any(r[1] < b[3] and b[1] < r[1] + r[3] for r in rects) and (b[3] - b[1]) <= 1.5 * med
+        ]
         ornament = set()
         for b in free:
             row = [c for c in free if c[1] < b[3] and b[1] < c[3]]
@@ -281,8 +309,12 @@ def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figur
                 ornament.update(row)
         groups = [b for b in groups if b not in ornament]
         # line art: big, sparse groups (arrows, connectors, curves)
-        art = [b for b in groups if max(b[2] - b[0], b[3] - b[1]) > 1.3 * med
-               and left[b[1]:b[3], b[0]:b[2]].sum() < 0.15 * (b[2] - b[0]) * (b[3] - b[1])]
+        art = [
+            b
+            for b in groups
+            if max(b[2] - b[0], b[3] - b[1]) > 1.3 * med
+            and left[b[1] : b[3], b[0] : b[2]].sum() < 0.15 * (b[2] - b[0]) * (b[3] - b[1])
+        ]
         for bx0, by0, bx1, by1 in groups:
             sub = left[by0:by1, bx0:bx1]
             rr, cc = np.where(sub.any(axis=1))[0], np.where(sub.any(axis=0))[0]
@@ -293,32 +325,40 @@ def check_page(img: Image.Image, sel: list[dict], scale: float, ocr: dict, figur
             bw, bh = bx1 - bx0, by1 - by0
             n = int(left[by0:by1, bx0:bx1].sum())
             if n < 25:
-                continue                                         # specks
+                continue  # specks
             if bh < 0.25 * med and bw > 0.6 * cw:
-                continue                                         # a rule across the column (a table border)
+                continue  # a rule across the column (a table border)
             if bw > 0.6 * cw and n < 0.15 * bw * bh:
-                continue                                         # an outline: a rule with a tab's edge
+                continue  # an outline: a rule with a tab's edge
             if bw <= 3 or (bw <= 0.16 * med and bh >= med):
-                continue                                         # the edge of a panel or tab
+                continue  # the edge of a panel or tab
             if bh <= 4 and not _paper_both_sides(g, bx0, by0, bx1, by1):
-                continue                                         # a panel's top or bottom edge
+                continue  # a panel's top or bottom edge
             if bh > 2.5 * med and bw > 2.5 * med:
-                continue                                         # a drawing, not a word
+                continue  # a drawing, not a word
             if bh < 0.2 * med and bw < 0.2 * med:
                 continue
             if by1 < H and cov[min(H - 1, by1 + 1), bx0:bx1].any() and cov[min(H - 1, by1 + 1), bx0:bx1].mean() > 0.5:
-                continue                                         # the top of a drop cap above its selected line
+                continue  # the top of a drop cap above its selected line
             if max(bw, bh) > 1.3 * med and n < 0.15 * bw * bh:
-                continue                                         # line art (an arrow, a connector), not letters
-            if bh <= 0.25 * med and any(r[1] - 0.05 * med <= by0 - (r[1] + r[3]) <= 0.5 * med and
-                                        min(bx1, r[0] + r[2]) - max(bx0, r[0]) >= 0.6 * bw for r in rects):
-                continue                                         # an underline beneath selected words
-            near_art = any(a[0] - 2 * med <= bx1 and bx0 <= a[2] + 2 * med and a[1] - 2 * med <= by1 and by0 <= a[3] + 2 * med
-                           for a in art)
-            near_sel = any(abs((r[1] + r[3] / 2) - (by0 + by1) / 2) <= med and
-                           (r[0] - 1.5 * med <= bx1 and bx0 <= r[0] + r[2] + 1.5 * med) for r in rects)
+                continue  # line art (an arrow, a connector), not letters
+            if bh <= 0.25 * med and any(
+                r[1] - 0.05 * med <= by0 - (r[1] + r[3]) <= 0.5 * med
+                and min(bx1, r[0] + r[2]) - max(bx0, r[0]) >= 0.6 * bw
+                for r in rects
+            ):
+                continue  # an underline beneath selected words
+            near_art = any(
+                a[0] - 2 * med <= bx1 and bx0 <= a[2] + 2 * med and a[1] - 2 * med <= by1 and by0 <= a[3] + 2 * med
+                for a in art
+            )
+            near_sel = any(
+                abs((r[1] + r[3] / 2) - (by0 + by1) / 2) <= med
+                and (r[0] - 1.5 * med <= bx1 and bx0 <= r[0] + r[2] + 1.5 * med)
+                for r in rects
+            )
             if near_art and not near_sel and bw <= 3 * med and bh <= 1.3 * med:
-                continue                                         # a diagram's label (diagrams aren't text)
+                continue  # a diagram's label (diagrams aren't text)
             add("missed ink", (bx0, by0, bw, bh), f"{bw}x{bh} px of ink not covered by any selection")
     return {"problems": problems, "lines": len(rects), "picture": picture}
 
@@ -351,8 +391,10 @@ def _is_accepted(accepted: list[dict], page: int, q: dict) -> bool:
     for a in accepted:
         if a["page"] != page or a["kind"] != q["kind"]:
             continue
-        ax, ay, aw, ah = a["box"]; bx, by, bw, bh = q["box"]
-        ix = min(ax + aw, bx + bw) - max(ax, bx); iy = min(ay + ah, by + bh) - max(ay, by)
+        ax, ay, aw, ah = a["box"]
+        bx, by, bw, bh = q["box"]
+        ix = min(ax + aw, bx + bw) - max(ax, bx)
+        iy = min(ay + ah, by + bh) - max(ay, by)
         if ix > 0 and iy > 0 and ix * iy >= 0.5 * min(aw * ah, bw * bh):
             return True
     return False
@@ -381,12 +423,16 @@ def page_image(root: Path, e: dict) -> Path:
     the render made for analysis. Shared by the checks and the HTML overlay."""
     rel = e.get("image") or e.get("analysis_image")
     if not rel:
-        raise BookcapError(f"page {e.get('index')}: no page image recorded in pages.json; "
-                           f"rebuild the book (bookcap redo <book> --stage acquire) to make one")
+        raise BookcapError(
+            f"page {e.get('index')}: no page image recorded in pages.json; "
+            f"rebuild the book (bookcap redo <book> --stage acquire) to make one"
+        )
     path = root / rel
     if not path.is_file():
-        raise BookcapError(f"page {e.get('index')}: page image {rel} is missing; "
-                           f"rebuild the book (bookcap redo <book> --stage acquire) to make it again")
+        raise BookcapError(
+            f"page {e.get('index')}: page image {rel} is missing; "
+            f"rebuild the book (bookcap redo <book> --stage acquire) to make it again"
+        )
     return path
 
 
@@ -405,8 +451,10 @@ def run(book, pdf_path: Path, out_html: Path | None = None, sample: int = 8, see
     root = book.root
     index = json.loads((root / "pages.json").read_text())
     if index.get("route") == "epub":
-        raise BookcapError("this book keeps its EPUB, so there is no built PDF for QA to check; "
-                           "see output/validation.json for the EPUB's checks")
+        raise BookcapError(
+            "this book keeps its EPUB, so there is no built PDF for QA to check; "
+            "see output/validation.json for the EPUB's checks"
+        )
     pdf_path = Path(pdf_path)
     if not pdf_path.is_file():
         raise BookcapError(f"no built PDF at {pdf_path}")
@@ -414,7 +462,7 @@ def run(book, pdf_path: Path, out_html: Path | None = None, sample: int = 8, see
     qa_dir = root / "qa"
     qa_dir.mkdir(exist_ok=True)
     prev = qa_dir / "report.json"
-    if prev.exists():                         # an earlier result must not look current if this run fails
+    if prev.exists():  # an earlier result must not look current if this run fails
         prev.replace(qa_dir / "report.previous.json")
     order = [e["index"] for e in idx]
     if order != sorted(order) or len(set(order)) != len(order):
@@ -423,8 +471,10 @@ def run(book, pdf_path: Path, out_html: Path | None = None, sample: int = 8, see
     native.call("pdflines", str(pdf_path), str(lines_json), timeout=900)
     pdfl = json.loads(lines_json.read_text())["pages"]
     if len(pdfl) != len(idx):
-        raise BookcapError(f"the PDF has {len(pdfl)} page(s) but the book has {len(idx)}: "
-                           f"rebuild the PDF (bookcap redo <book> --stage pdf) before QA")
+        raise BookcapError(
+            f"the PDF has {len(pdfl)} page(s) but the book has {len(idx)}: "
+            f"rebuild the PDF (bookcap redo <book> --stage pdf) before QA"
+        )
     try:
         analysis = json.loads((root / "output" / "analysis.json").read_text())["pages"]
     except Exception:
@@ -438,8 +488,11 @@ def run(book, pdf_path: Path, out_html: Path | None = None, sample: int = 8, see
     unknown = set()
     if words:
         import subprocess
+
         exe = native.ensure_built()
-        res = subprocess.run([str(exe), "spell"], input="\n".join(sorted(words)), capture_output=True, text=True, timeout=600)
+        res = subprocess.run(
+            [str(exe), "spell"], input="\n".join(sorted(words)), capture_output=True, text=True, timeout=600
+        )
         try:
             unknown = {w.lower() for w in json.loads(res.stdout.strip().split("\n")[-1]).get("unknown", [])}
         except Exception:
@@ -452,8 +505,15 @@ def run(book, pdf_path: Path, out_html: Path | None = None, sample: int = 8, see
         with Image.open(page_image(root, e)) as im:
             im.load()
             scale = im.width / pl["w"] if pl["w"] else 1.0
-            res = check_page(im, pl["lines"], scale, ocr, figs_by_page.get(n, []), unknown,
-                             kept_layer=e.get("ocr_kind") == "text_layer")
+            res = check_page(
+                im,
+                pl["lines"],
+                scale,
+                ocr,
+                figs_by_page.get(n, []),
+                unknown,
+                kept_layer=e.get("ocr_kind") == "text_layer",
+            )
         res["problems"] = [q for q in res["problems"] if not _is_accepted(accepted, i + 1, q)]
         pages.append({"page": i + 1, "label": e.get("print_label"), **res})
     flagged = [p for p in pages if p["problems"]]
@@ -464,8 +524,15 @@ def run(book, pdf_path: Path, out_html: Path | None = None, sample: int = 8, see
     for p in flagged:
         for q in p["problems"]:
             kinds[q["kind"]] = kinds.get(q["kind"], 0) + 1
-    report = {"book": book.book_id, "pdf": str(pdf_path), "pages": len(pages), "flagged": len(flagged),
-              "kinds": kinds, "flagged_pages": flagged, "sample": [p["page"] for p in spot]}
+    report = {
+        "book": book.book_id,
+        "pdf": str(pdf_path),
+        "pages": len(pages),
+        "flagged": len(flagged),
+        "kinds": kinds,
+        "flagged_pages": flagged,
+        "sample": [p["page"] for p in spot],
+    }
     atomic_write_json(qa_dir / "report.json", report)
     if out_html:
         _write_html(book, idx, pdfl, flagged, spot, report, out_html)
@@ -482,12 +549,18 @@ def _write_html(book, idx, pdfl, flagged, spot, report, out: Path) -> None:
                 im.load()
                 scale = im.width / pl["w"] if pl["w"] else 1.0
                 b64 = _overlay(im, pl["lines"], scale, p["problems"])
-            reasons = "".join(f"<li><b>{html.escape(q['kind'])}</b>: {html.escape(q['detail'])}</li>"
-                              for q in p["problems"]) or "<li>No problems found: a random clean page, to check the checks.</li>"
-            lab = f" (printed {html.escape(str(p['label']))})" if p.get("label") and str(p["label"]) != str(p["page"]) else ""
-            cards.append(f'''<section class="card {group}" data-page="{p['page']}">
-<h2>PDF page {p['page']}{lab}{' · sample' if group == 'sample' else ''}</h2><ul>{reasons}</ul>
-<img src="data:image/jpeg;base64,{b64}" alt="page {p['page']}">
+            reasons = (
+                "".join(f"<li><b>{html.escape(q['kind'])}</b>: {html.escape(q['detail'])}</li>" for q in p["problems"])
+                or "<li>No problems found: a random clean page, to check the checks.</li>"
+            )
+            lab = (
+                f" (printed {html.escape(str(p['label']))})"
+                if p.get("label") and str(p["label"]) != str(p["page"])
+                else ""
+            )
+            cards.append(f'''<section class="card {group}" data-page="{p["page"]}">
+<h2>PDF page {p["page"]}{lab}{" · sample" if group == "sample" else ""}</h2><ul>{reasons}</ul>
+<img src="data:image/jpeg;base64,{b64}" alt="page {p["page"]}">
 <div class="act"><button data-v="pass">Pass</button><button data-v="fix">Fix</button>
 <input placeholder="note (optional)"></div></section>''')
     kinds = ", ".join(f"{k}: {v}" for k, v in sorted(report["kinds"].items())) or "none"
@@ -496,10 +569,14 @@ def _write_html(book, idx, pdfl, flagged, spot, report, out: Path) -> None:
         notes = json.loads((book.root / "qa" / "notes.json").read_text())
     except Exception:
         notes = []
-    qs = "".join(f'<li>{html.escape(n["q"])}' + (f' <span class="mut">(PDF pages {", ".join(map(str, n["pages"]))})</span>'
-                                                 if n.get("pages") else "") + "</li>" for n in notes)
+    qs = "".join(
+        f"<li>{html.escape(n['q'])}"
+        + (f' <span class="mut">(PDF pages {", ".join(map(str, n["pages"]))})</span>' if n.get("pages") else "")
+        + "</li>"
+        for n in notes
+    )
     questions = f'<section class="card q"><h2>Questions for you</h2><ol>{qs}</ol></section>' if qs else ""
-    doc = f'''<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+    doc = f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>QA – {html.escape(title)}</title><style>
 :root{{--bg:#fff;--fg:#1d1d1f;--mut:#6e6e73;--card:#f5f5f7;--pass:#1a7f37;--fix:#c62828}}
 @media (prefers-color-scheme:dark){{:root{{--bg:#1c1c1e;--fg:#f2f2f7;--mut:#a1a1a6;--card:#2c2c2e}}}}
@@ -514,11 +591,11 @@ button{{padding:6px 14px;border-radius:6px;border:1px solid var(--mut);backgroun
 #bar{{position:sticky;top:0;background:var(--bg);padding:8px 0;display:flex;gap:12px;align-items:center;border-bottom:1px solid var(--card)}}
 </style></head><body>
 <h1>{html.escape(title)}</h1>
-<p>{report['pages']} pages checked · {report['flagged']} flagged ({html.escape(kinds)}) · {len(spot)} random clean pages to check the checks.<br>
+<p>{report["pages"]} pages checked · {report["flagged"]} flagged ({html.escape(kinds)}) · {len(spot)} random clean pages to check the checks.<br>
 Blue: what Preview selects. Red: the problem. Mark each card, then copy the results back into the chat.</p>
 <div id="bar"><button id="copy">Copy results</button><span id="count"></span></div>
 {questions}
-{''.join(cards)}
+{"".join(cards)}
 <script>
 const KEY='qa-{html.escape(book.book_id)}';let st={{}};try{{st=JSON.parse(localStorage.getItem(KEY)||'{{}}')}}catch(e){{}}
 const save=()=>{{try{{localStorage.setItem(KEY,JSON.stringify(st))}}catch(e){{}}}};
@@ -533,6 +610,6 @@ document.getElementById('copy').onclick=()=>{{const rows=[...document.querySelec
 return 'p'+c.dataset.page+': '+(s.v||'unmarked')+(s.note?' – '+s.note:'')}});
 navigator.clipboard.writeText('QA {html.escape(book.book_id)}\\n'+rows.join('\\n')).then(()=>{{document.getElementById('copy').textContent='Copied'}})}};
 paint();
-</script></body></html>'''
+</script></body></html>"""
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(doc)

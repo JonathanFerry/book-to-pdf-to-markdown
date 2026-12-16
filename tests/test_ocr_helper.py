@@ -37,7 +37,7 @@ class OcrHelper(unittest.TestCase):
             imgs = [_image(d, t) for t in ("The quick brown fox", "jumps over the lazy dog", "Pack my box")]
             with mock.patch.object(native, "run", wraps=native.run) as spawned:
                 got = [native.call("ocr", i, timeout=60) for i in imgs]
-                self.assertEqual(spawned.call_count, 0)          # no process per image
+                self.assertEqual(spawned.call_count, 0)  # no process per image
             self.assertEqual(len({h.p.pid for h in native._helpers.values()}), 1)
             with mock.patch.dict(os.environ, {"BOOKCAP_OCR_SPAWN": "1"}):
                 want = [native.call("ocr", i, timeout=60) for i in imgs]
@@ -53,7 +53,7 @@ class OcrHelper(unittest.TestCase):
             h.p.kill()
             h.p.wait()
             self.assertIn("Resilient", " ".join(l["text"] for l in native.call("ocr", img, timeout=60)["lines"]))
-            self.assertNotEqual(h.p.pid, first)       # a fresh helper took over
+            self.assertNotEqual(h.p.pid, first)  # a fresh helper took over
 
     def test_bad_image_raises_and_helper_survives(self):
         with tempfile.TemporaryDirectory() as d:

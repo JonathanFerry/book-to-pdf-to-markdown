@@ -21,8 +21,11 @@ class TableTextByWords(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d, "p.png")
             Image.new("RGB", (1000, 600), "white").save(f)
-            ocr = {"width": 1000, "height": 600,
-                   "lines": [line("Weary Hopeful Restless", 100), line("Zebra Quantum Lantern", 200)]}
+            ocr = {
+                "width": 1000,
+                "height": 600,
+                "lines": [line("Weary Hopeful Restless", 100), line("Zebra Quantum Lantern", 200)],
+            }
             reader = ["No Plan Plan Weary Restless Hopeful Resting Drifting Waiting and more text here"]
             with mock.patch.object(ocrfix, "ink_softness", lambda *a: 99):
                 moved = ocrfix.separate_figure_text(ocr, reader, f)
@@ -41,15 +44,21 @@ class GapLines(unittest.TestCase):
         return f
 
     def _ocr(self):
-        texts = ["one two three four five six", "seven eight nine ten eleven twelve",
-                 "thirteen fourteen fifteen sixteen seventeen", "twenty twentyone twentytwo twentythree",
-                 "twentyfour twentyfive twentysix"]
-        ys = [100, 150, 200, 300, 350]       # the line at 250 was never read
+        texts = [
+            "one two three four five six",
+            "seven eight nine ten eleven twelve",
+            "thirteen fourteen fifteen sixteen seventeen",
+            "twenty twentyone twentytwo twentythree",
+            "twentyfour twentyfive twentysix",
+        ]
+        ys = [100, 150, 200, 300, 350]  # the line at 250 was never read
         return {"width": 1000, "height": 800, "lines": [line(t, y) for t, y in zip(texts, ys)]}
 
-    READER = ["one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
-              "sixteen seventeen eighteen nineteen and a missing line twenty twentyone twentytwo twentythree "
-              "twentyfour twentyfive twentysix"]
+    READER = [
+        "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+        "sixteen seventeen eighteen nineteen and a missing line twenty twentyone twentytwo twentythree "
+        "twentyfour twentyfive twentysix"
+    ]
 
     def test_missing_line_is_set_in_its_gap(self):
         with tempfile.TemporaryDirectory() as d:
@@ -73,17 +82,25 @@ class GapLines(unittest.TestCase):
 
     def test_line_above_ends_in_a_broken_word(self):
         # the line above ends "star-" (the reader's "staring"); the missing line starts "ing at me"
-        texts = ["one two three four five six", "seven eight nine ten eleven twelve",
-                 "thirteen fourteen fifteen sixteen star-", "twenty twentyone twentytwo twentythree",
-                 "twentyfour twentyfive twentysix"]
+        texts = [
+            "one two three four five six",
+            "seven eight nine ten eleven twelve",
+            "thirteen fourteen fifteen sixteen star-",
+            "twenty twentyone twentytwo twentythree",
+            "twentyfour twentyfive twentysix",
+        ]
         ocr = {"width": 1000, "height": 800, "lines": [line(t, y) for t, y in zip(texts, [100, 150, 200, 300, 350])]}
-        reader = ["one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
-                  "sixteen staring at me and a missing line twenty twentyone twentytwo twentythree "
-                  "twentyfour twentyfive twentysix"]
+        reader = [
+            "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+            "sixteen staring at me and a missing line twenty twentyone twentytwo twentythree "
+            "twentyfour twentyfive twentysix"
+        ]
         with tempfile.TemporaryDirectory() as d:
             n = ocrfix.fill_gap_lines(ocr, reader, self._page(d, [100, 150, 200, 250, 300, 350]))
         self.assertEqual(n, 1)
-        self.assertEqual([l for l in ocr["lines"] if l.get("from_reader_text")][0]["text"], "ing at me and a missing line")
+        self.assertEqual(
+            [l for l in ocr["lines"] if l.get("from_reader_text")][0]["text"], "ing at me and a missing line"
+        )
 
 
 if __name__ == "__main__":

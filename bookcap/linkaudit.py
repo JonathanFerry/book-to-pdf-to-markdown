@@ -27,8 +27,9 @@ _WEB_OK = re.compile(r"^(https?://[^\s]+\.[A-Za-z]{2,}[^\s]*|mailto:[^\s@]+@[^\s
 
 def _notes_page(lines: list[str]) -> bool:
     """A page of notes: lines that start with a note number or mark ("1 This method of travel ...")."""
-    return sum(1 for l in lines if re.match(r"^(\d{1,3}|[*\u2020\u2021])\s+\w", l)) >= 1 and \
-        any(re.match(r"^(\d{1,3}|[*\u2020\u2021])\s+\w", l) for l in lines[:3])
+    return sum(1 for l in lines if re.match(r"^(\d{1,3}|[*\u2020\u2021])\s+\w", l)) >= 1 and any(
+        re.match(r"^(\d{1,3}|[*\u2020\u2021])\s+\w", l) for l in lines[:3]
+    )
 
 
 _FRONT = {"dedication", "title page", "epigraph", "half title", "title"}
@@ -38,10 +39,14 @@ def _heading_run(key: str, top: str) -> bool:
     """The entry is the page's heading read as one run from the top ("chapter 10 i the bureaucracy" is
     "chapter 10 the harbour" with the bar misread)."""
     import difflib
+
     if len(key.split()) < 2 or not top:
         return False
-    return (top.startswith(key) or difflib.SequenceMatcher(None, key, top[:len(key) + 2]).ratio() >= 0.9
-            or (len(key.split()) >= 3 and key in top))   # under a chapter label: "HABIT 7 / ... / PRINCIPLES OF ..."
+    return (
+        top.startswith(key)
+        or difflib.SequenceMatcher(None, key, top[: len(key) + 2]).ratio() >= 0.9
+        or (len(key.split()) >= 3 and key in top)
+    )  # under a chapter label: "HABIT 7 / ... / PRINCIPLES OF ..."
 
 
 def _label_has(label: str, n: int) -> bool:
@@ -54,8 +59,17 @@ def _label_has(label: str, n: int) -> bool:
 def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None) -> dict:
     """placed: [{"page": 1-based, "text", "target": 1-based page or URL}] from the PDF build;
     pages: the build's page dicts (with "ocr"); labels: PDF page labels by page."""
-    lines = [[_norm_words(l.get("text", "")) for l in sorted((p.get("ocr") or {}).get("lines", []) + (p.get("ocr") or {}).get("figure_lines", []),
-                                                             key=lambda l: (l.get("box") or [0, 0])[1])] for p in pages]
+    lines = [
+        [
+            _norm_words(l.get("text", ""))
+            for l in sorted(
+                (p.get("ocr") or {}).get("lines", []) + (p.get("ocr") or {}).get("figure_lines", []),
+                key=lambda l: (l.get("box") or [0, 0])[1],
+            )
+        ]
+        for p in pages
+    ]
+
     def joined(p):
         """The page's lines top to bottom, plus each hyphen-broken heading read whole ("CHAP-" / "TER 2")."""
         o = p.get("ocr") or {}
@@ -65,8 +79,14 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
             ta = (a.get("text") or "").strip()
             if ta.endswith("-") and len(ta) > 1 and ta[-2].isalpha() and a.get("box"):
                 ax, ay, aw, ah = a["box"]
-                below = [b for b in ls if b.get("box") and ay + ah * 0.5 < b["box"][1] < ay + ah * 2.5
-                         and b["box"][0] < ax + aw and ax < b["box"][0] + b["box"][2]]
+                below = [
+                    b
+                    for b in ls
+                    if b.get("box")
+                    and ay + ah * 0.5 < b["box"][1] < ay + ah * 2.5
+                    and b["box"][0] < ax + aw
+                    and ax < b["box"][0] + b["box"][2]
+                ]
                 if below:
                     out.append(_norm_words(ta[:-1] + (min(below, key=lambda l: l["box"][1]).get("text") or "")))
         return out
@@ -89,6 +109,7 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
     hubs = {pg for pg, n in per_page.items() if n >= 5 and pg not in notes_pages and pg not in idx}
     # a note's number links back to where it is referenced: (note page, reference page)
     back_pairs = {(e["page"], e["target"]) for e in internal if numeric(e.get("text"))}
+
     # each page's top as one run ("PART 6" / "THE LONG ROAD" reads "part 6 the long road"), and its whole text
     # with words broken across lines joined ("Profitabil-" / "ity"): a heading set over several lines
     def _text(p, n=None):
@@ -96,20 +117,38 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
         ls = sorted(o.get("lines", []) + o.get("figure_lines", []), key=lambda l: (l.get("box") or [0, 0])[1])
         raw = "\n".join((l.get("text") or "").strip() for l in (ls[:n] if n else ls))
         return _norm_words(re.sub(r"(?<=[A-Za-z])-\n(?=[a-z])", "", raw))
+
     tops = [_text(p, 8) for p in pages]
     whole = [_text(p) for p in pages]
     # the first chapter a contents page opens: front matter ("Dedication", "Title Page") comes before it
-    first_chapter = min((e["target"] for e in placed if e["page"] in hubs and isinstance(e["target"], int)
-                         and re.match(r"\s*(chapter\b|part\b|\d{1,3}[.\s])", e.get("text") or "", re.I)),
-                        default=0)
+    first_chapter = min(
+        (
+            e["target"]
+            for e in placed
+            if e["page"] in hubs
+            and isinstance(e["target"], int)
+            and re.match(r"\s*(chapter\b|part\b|\d{1,3}[.\s])", e.get("text") or "", re.I)
+        ),
+        default=0,
+    )
     if not first_chapter:
         # a contents page with unnumbered chapters ("Creative Destruction"): the first entry that isn't
         # front matter ("A Title", "Also by ...", "Copyright", "Dedication")
-        _front_like = re.compile(r"(praise|also by|title page|half title|copyright|dedication|epigraph|"
-                                 r"contents|table of contents|cover|map|about the author)\b")
-        first_chapter = min((e["target"] for e in placed if e["page"] in hubs and isinstance(e["target"], int)
-                             and e["target"] > e["page"] and not _front_like.match(_norm_words(e.get("text") or ""))),
-                            default=0)
+        _front_like = re.compile(
+            r"(praise|also by|title page|half title|copyright|dedication|epigraph|"
+            r"contents|table of contents|cover|map|about the author)\b"
+        )
+        first_chapter = min(
+            (
+                e["target"]
+                for e in placed
+                if e["page"] in hubs
+                and isinstance(e["target"], int)
+                and e["target"] > e["page"]
+                and not _front_like.match(_norm_words(e.get("text") or ""))
+            ),
+            default=0,
+        )
     problems, kinds = [], {}
     # where the contents page says each chapter starts ("CHAPTER 7 Low Tide" -> its page): a
     # chapter reference opening that page is right even when the opener's numeral isn't in the text
@@ -121,6 +160,7 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
 
     # numbered worksheets, figures and tables: the caption each one opens ("Worksheet 1.1", "FIGURE 2.4. ...")
     from .pdfbuild import caption_pages, _LABEL
+
     cap_at: dict[int, set] = {}
     for (kind, num), (pi, _box) in caption_pages(pages).items():
         cap_at.setdefault(pi + 1, set()).update({(kind, num), (None, num)})
@@ -176,19 +216,21 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
         elif src in hubs:
             kinds["contents"] = kinds.get("contents", 0) + 1
             mm = re.match(r"\s*chapters?\s+(\d{1,3})\b", t, re.I)
-            ok = ((mm and len(key.split()) <= 3 and toc_chapter.get(int(mm.group(1))) == tgt)
-                  or (mm and any(l == f"chapter {mm.group(1)}" for l in tl))
-                  or any(key and (key == l or key in l or (l and l in key and len(l) > 3) or _close(key, l)) for l in tl)
-                  or _matter_score(key, lines[tgt - 1], lines[0] if lines else []) > 0
-                  or (key == "cover" and tgt == 1)
-                  or _heading_run(key, tops[tgt - 1])
-                  or (len(key.split()) >= 7 and key in whole[tgt - 1])
-                  # a name of four words or more the page prints without its article ("The National Society
-                  # of Garden Design" / "...by the National Society of Garden Design,")
-                  or (len(key.split()) >= 4 and re.sub(r"^(?:the|a|an) ", "", key) in whole[tgt - 1])
-                  or (key in _FRONT and tgt < first_chapter and len(lines[tgt - 1]) <= 20)
-                  # a section heading set mid-page ("FEARS/WORRIES" under the previous section's text)
-                  or any(l and len(l.split()) <= 4 and (l == key or _close(key, l)) for l in lines[tgt - 1]))
+            ok = (
+                (mm and len(key.split()) <= 3 and toc_chapter.get(int(mm.group(1))) == tgt)
+                or (mm and any(l == f"chapter {mm.group(1)}" for l in tl))
+                or any(key and (key == l or key in l or (l and l in key and len(l) > 3) or _close(key, l)) for l in tl)
+                or _matter_score(key, lines[tgt - 1], lines[0] if lines else []) > 0
+                or (key == "cover" and tgt == 1)
+                or _heading_run(key, tops[tgt - 1])
+                or (len(key.split()) >= 7 and key in whole[tgt - 1])
+                # a name of four words or more the page prints without its article ("The National Society
+                # of Garden Design" / "...by the National Society of Garden Design,")
+                or (len(key.split()) >= 4 and re.sub(r"^(?:the|a|an) ", "", key) in whole[tgt - 1])
+                or (key in _FRONT and tgt < first_chapter and len(lines[tgt - 1]) <= 20)
+                # a section heading set mid-page ("FEARS/WORRIES" under the previous section's text)
+                or any(l and len(l.split()) <= 4 and (l == key or _close(key, l)) for l in lines[tgt - 1])
+            )
             if not ok:
                 bad(e, f"opens p. {tgt}, which doesn't show that title")
         elif tgt in hubs:
@@ -199,21 +241,30 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
             n = int(mm.group(1)) if mm else _chapter_number(t)
             if n is not None and toc_chapter.get(n) == tgt:
                 pass
-            elif n is not None and not any(l in (f"chapter {n}", str(n)) or l.startswith(f"chapter {n} ")
-                                           # an opener that spells its number ("two quiet rooms")
-                                           or (l.split() and len(l.split()) <= 6 and _NUMBER_WORDS.get(l.split()[0]) == n)
-                                           for l in tl):
+            elif n is not None and not any(
+                l in (f"chapter {n}", str(n))
+                or l.startswith(f"chapter {n} ")
+                # an opener that spells its number ("two quiet rooms")
+                or (l.split() and len(l.split()) <= 6 and _NUMBER_WORDS.get(l.split()[0]) == n)
+                for l in tl
+            ):
                 bad(e, f"opens p. {tgt}, which doesn't start chapter {n}")
         elif len(key.split()) <= 2 and _notes_page(lines[tgt - 1]):
-            kinds["note"] = kinds.get("note", 0) + 1      # a word carrying a note mark opens its note
+            kinds["note"] = kinds.get("note", 0) + 1  # a word carrying a note mark opens its note
             if tgt == src:
                 bad(e, "points at its own page")
         elif (tgt, src) in back_pairs:
-            kinds["note"] = kinds.get("note", 0) + 1      # a note reference and its note, which links back
+            kinds["note"] = kinds.get("note", 0) + 1  # a note reference and its note, which links back
         else:
             kinds["other"] = kinds.get("other", 0) + 1
             # (or a heading linking back to its shorter contents entry: "THANK YOU FOR READING" / "Thank You")
-            if key and not any(key in l or _close(key, l) or (len(l.split()) >= 2 and key.startswith(l + " "))
-                               for l in lines[tgt - 1]) and not _heading_run(key, tops[tgt - 1]):
+            if (
+                key
+                and not any(
+                    key in l or _close(key, l) or (len(l.split()) >= 2 and key.startswith(l + " "))
+                    for l in lines[tgt - 1]
+                )
+                and not _heading_run(key, tops[tgt - 1])
+            ):
                 bad(e, f"opens p. {tgt}, which doesn't contain that text")
     return {"checked": len(placed), "kinds": kinds, "problems": problems}

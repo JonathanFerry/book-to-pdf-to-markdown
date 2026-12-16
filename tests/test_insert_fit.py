@@ -17,9 +17,18 @@ class InsertFit(unittest.TestCase):
         self.assertIn("destiny", " ".join(w["text"] for w in ocr["lines"][0]["words"]))
 
     def test_table_row_is_not_pushed_into_a_cell(self):
-        ocr = {"lines": [L(BODY, 100, 50, 1800), L("Lindqvist", 100, 100, 160), L("0.69", 900, 140, 64),
-                         L("0.16", 900, 180, 64), L(BODY, 100, 240, 1800)]}
-        ocrfix.correct_from_reader_text(ocr, [BODY, "Lindqvist", "Fenwick 4.38 11.27 0.69", "Oberly 7.15 5.82 0.16", BODY])
+        ocr = {
+            "lines": [
+                L(BODY, 100, 50, 1800),
+                L("Lindqvist", 100, 100, 160),
+                L("0.69", 900, 140, 64),
+                L("0.16", 900, 180, 64),
+                L(BODY, 100, 240, 1800),
+            ]
+        }
+        ocrfix.correct_from_reader_text(
+            ocr, [BODY, "Lindqvist", "Fenwick 4.38 11.27 0.69", "Oberly 7.15 5.82 0.16", BODY]
+        )
         self.assertEqual([w["text"] for w in ocr["lines"][2]["words"]], ["0.69"])
 
 

@@ -18,8 +18,12 @@ from PIL import Image, ImageDraw
 from bookcap import analysis, ocrfix
 
 LH = 36.0
-PROSE = ["torvel anquish meldrop sarvin oblique trenna", "wovel prandish cormant elvy saddow plenth",
-         "quimber of the tallow rosk and fennick ovar", "dask morrow."]
+PROSE = [
+    "torvel anquish meldrop sarvin oblique trenna",
+    "wovel prandish cormant elvy saddow plenth",
+    "quimber of the tallow rosk and fennick ovar",
+    "dask morrow.",
+]
 
 
 def _percentile_page():
@@ -28,14 +32,20 @@ def _percentile_page():
     for k, t in enumerate(PROSE):
         lines.append(([136, 114 + 40 * k, 1209 if k < 3 else 277, 36], t.capitalize() if k == 0 else t))
     # the header row: the first two ordinals read alone, the rest as one line
-    lines += [([441, 312, 66, 28], "99th"), ([533, 311, 65, 30], "95th"),
-              ([623, 312, 700, 28], "90th 85th 80th 75th 70th 65th 60th 55th")]
+    lines += [
+        ([441, 312, 66, 28], "99th"),
+        ([533, 311, 65, 30], "95th"),
+        ([623, 312, 700, 28], "90th 85th 80th 75th 70th 65th 60th 55th"),
+    ]
     for r, (label, w) in enumerate([("Vandor Coll.", 228), ("Pellis Univ.", 179), ("Other ones", 166)]):
         y = 357 + 45 * r
         lines.append(([142, y, w, 32], label))
         if r < 2:
-            lines += [([441, y, 54, 31], "2.94"), ([533, y, 54, 31], "1.72"),
-                      ([623, y, 695, 31], "0.77 0.58 0.31 0.21 0.14 0.09 0.06 0.04")]
+            lines += [
+                ([441, y, 54, 31], "2.94"),
+                ([533, y, 54, 31], "1.72"),
+                ([623, y, 695, 31], "0.77 0.58 0.31 0.21 0.14 0.09 0.06 0.04"),
+            ]
         else:
             lines.append(([441, y, 880, 31], "1.12 0.36 0.14 0.07 0.05 0.03 0.02 0.01 0.01 0.00"))
     for k in range(14):
@@ -56,7 +66,7 @@ class PercentileTableReadsAcross(unittest.TestCase):
         order, cols = analysis.reading_order(ocr, 1482, 1918, {})
         texts = [ocr[i]["text"] for i in order]
         k = texts.index("99th")
-        self.assertEqual(texts[k:k + 3], ["99th", "95th", "90th 85th 80th 75th 70th 65th 60th 55th"])
+        self.assertEqual(texts[k : k + 3], ["99th", "95th", "90th 85th 80th 75th 70th 65th 60th 55th"])
         k = texts.index("Vandor Coll.")
         self.assertEqual(texts[k + 1], "2.94")
         self.assertEqual(cols, 1)
@@ -90,8 +100,12 @@ def _line(text, x, y, h=36):
 
 
 class TableHeadingReadOutOfOrder(unittest.TestCase):
-    PARA = ["Torvel anquish meldrop sarvin oblique trenna wovel", "prandish cormant elvy saddow plenth quimber",
-            "of the tallow rosk and fennick ovar dask", "morrow lindle:"]
+    PARA = [
+        "Torvel anquish meldrop sarvin oblique trenna wovel",
+        "prandish cormant elvy saddow plenth quimber",
+        "of the tallow rosk and fennick ovar dask",
+        "morrow lindle:",
+    ]
     AFTER = ["Wendrop the sallow kinnet barrow selvin", "trossel and the minnick orrow dale."]
 
     def _page(self, d, ocr_lines, rule=True):
@@ -102,7 +116,7 @@ class TableHeadingReadOutOfOrder(unittest.TestCase):
                 x, y, ww, h = w["box"]
                 dr.rectangle([x, y + 8, x + ww, y + h - 8], fill=0)
         if rule:
-            dr.rectangle([135, 582, 1172, 594], fill=0)          # the table's top rule
+            dr.rectangle([135, 582, 1172, 594], fill=0)  # the table's top rule
         f = Path(d, "p.png")
         im.save(f)
         return f

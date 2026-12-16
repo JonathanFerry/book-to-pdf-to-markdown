@@ -32,9 +32,21 @@ class FitWordBoxes(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_slid_boxes_snap_to_the_ink(self):
-        o = {"width": 600, "height": 120, "lines": [{"text": "one two three", "box": [110, 40, 320, 40], "words": [
-            {"text": "one", "box": [110, 40, 100, 40]}, {"text": "two", "box": [215, 40, 130, 40]},
-            {"text": "three", "box": [350, 40, 80, 40]}]}]}
+        o = {
+            "width": 600,
+            "height": 120,
+            "lines": [
+                {
+                    "text": "one two three",
+                    "box": [110, 40, 320, 40],
+                    "words": [
+                        {"text": "one", "box": [110, 40, 100, 40]},
+                        {"text": "two", "box": [215, 40, 130, 40]},
+                        {"text": "three", "box": [350, 40, 80, 40]},
+                    ],
+                }
+            ],
+        }
         self.assertEqual(fit_word_boxes(o, self.img), 1)
         spans = [(w["box"][0], w["box"][0] + w["box"][2]) for w in o["lines"][0]["words"]]
         for (a, b), (ia, ib) in zip(spans, ((100, 181), (200, 331), (352, 421))):
@@ -44,9 +56,17 @@ class FitWordBoxes(unittest.TestCase):
             self.assertLess(b - ib, 3)
 
     def test_unreadable_line_kept(self):
-        o = {"width": 600, "height": 120, "lines": [{"text": "a b c d e f", "box": [100, 40, 320, 40],
-                                                      "words": [{"text": c, "box": [100 + 50 * k, 40, 40, 40]}
-                                                                for k, c in enumerate("abcdef")]}]}
+        o = {
+            "width": 600,
+            "height": 120,
+            "lines": [
+                {
+                    "text": "a b c d e f",
+                    "box": [100, 40, 320, 40],
+                    "words": [{"text": c, "box": [100 + 50 * k, 40, 40, 40]} for k, c in enumerate("abcdef")],
+                }
+            ],
+        }
         before = [w["box"][:] for w in o["lines"][0]["words"]]
         fit_word_boxes(o, self.img)
         self.assertEqual([w["box"] for w in o["lines"][0]["words"]], before)
@@ -69,8 +89,15 @@ class PrintedAddresses(unittest.TestCase):
     def test_linked_across_a_line_break(self):
         pdf = pikepdf.new()
         pdf.add_blank_page(page_size=(612, 792))
-        o = {"width": 612, "height": 792, "lines": [L("see the site (www.tidyhome-", 100), L("blog.com/notes) for more", 140),
-                                                   L("Amazon.com sells it", 180)]}
+        o = {
+            "width": 612,
+            "height": 792,
+            "lines": [
+                L("see the site (www.tidyhome-", 100),
+                L("blog.com/notes) for more", 140),
+                L("Amazon.com sells it", 180),
+            ],
+        }
         for ln in o["lines"]:
             x = 50
             for w in ln["words"]:
@@ -88,8 +115,9 @@ class ShortMisread(unittest.TestCase):
         body = [L("we went out of it and out of it again and out of the room", 0) for _ in range(3)]
         vocab = {"of": 9, "at": 9, "it": 9, "out": 9}
         page = {"lines": [L("please count me out ot it", 0)]}
-        made = correct_confusions([page], vocab, lambda ws: {w for w in ws if w == "ot"},
-                                  book_bigrams([{"lines": body}]))
+        made = correct_confusions(
+            [page], vocab, lambda ws: {w for w in ws if w == "ot"}, book_bigrams([{"lines": body}])
+        )
         self.assertEqual(page["lines"][0]["text"], "please count me out of it")
         self.assertEqual(made, [{"from": "ot", "to": "of"}])
 

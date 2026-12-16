@@ -14,8 +14,13 @@ from bookcap.pdfbuild import PRINTED_LINK_NAME, verify_links
 def _pdf(path, name, uri="http://www.example.com"):
     pdf = pikepdf.new()
     pdf.add_blank_page(page_size=(300, 400))
-    a = pikepdf.Dictionary(Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Link, Rect=[10, 10, 80, 20],
-                           Border=[0, 0, 0], A=pikepdf.Dictionary(S=pikepdf.Name.URI, URI=pikepdf.String(uri)))
+    a = pikepdf.Dictionary(
+        Type=pikepdf.Name.Annot,
+        Subtype=pikepdf.Name.Link,
+        Rect=[10, 10, 80, 20],
+        Border=[0, 0, 0],
+        A=pikepdf.Dictionary(S=pikepdf.Name.URI, URI=pikepdf.String(uri)),
+    )
     if name:
         a.NM = pikepdf.String(name)
     pdf.pages[0].obj.Annots = pikepdf.Array([pdf.make_indirect(a)])
