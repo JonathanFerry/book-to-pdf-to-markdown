@@ -51,3 +51,11 @@ include = ["bookcap*"]
 
 [tool.setuptools.package-data]
 bookcap = ["briefs/*.md"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = [".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I", "UP", "SIM"]
