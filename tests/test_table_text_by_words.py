@@ -27,7 +27,7 @@ class TableTextByWords(unittest.TestCase):
                 "lines": [line("Weary Hopeful Restless", 100), line("Zebra Quantum Lantern", 200)],
             }
             reader = ["No Plan Plan Weary Restless Hopeful Resting Drifting Waiting and more text here"]
-            with mock.patch.object(ocrfix, "ink_softness", lambda *a: 99):
+            with mock.patch.object(ocrfix.lines, "ink_softness", lambda *a: 99):
                 moved = ocrfix.separate_figure_text(ocr, reader, f)
         self.assertEqual(moved, 1)
         self.assertEqual([ln["text"] for ln in ocr["lines"]], ["Weary Hopeful Restless"])

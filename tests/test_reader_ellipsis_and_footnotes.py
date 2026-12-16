@@ -76,7 +76,7 @@ class ShortSecondLineOfAFootnote(unittest.TestCase):
             "height": 1000,
             "lines": [{"text": "By later, healed the bary etrue dile, in dile", "box": [100, 410, 800, 60]}],
         }
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", fake):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix.lines, "_read_band", fake):
             self.assertEqual(ocrfix.split_merged_lines(o, self.page(d), book_h=34), 1)
         self.assertEqual(len(o["lines"]), 2)
 

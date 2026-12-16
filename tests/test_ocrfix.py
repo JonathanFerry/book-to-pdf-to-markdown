@@ -1,4 +1,4 @@
-"""Recorded OCR repairs and flags (bookcap/ocrfix.py, analysis.flag_suspect_words).
+"""Recorded OCR repairs and flags (bookcap/ocrfix/, analysis.flag_suspect_words).
 
 Each test reproduces a failure measured in the live 208-page pilot and proves the repair is
 conservative: it fixes the measured case and leaves the look-alike legitimate text alone."""

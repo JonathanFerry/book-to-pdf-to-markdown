@@ -68,7 +68,10 @@ CENTRES = [(400 + c * 1100, 520) for c in range(3)]
 class WordAt(unittest.TestCase):
     def test_a_missed_number_is_added_on_its_own_ink(self):
         ocr = captions_with_rings()
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", lambda *a: [("2", None, [])]):
+        with (
+            tempfile.TemporaryDirectory() as d,
+            mock.patch.object(ocrfix.lines, "_read_band", lambda *a: [("2", None, [])]),
+        ):
             img = ringed_page(d, CENTRES)
             done = ocrfix.apply_corrections(ocr, img, 7, [{"page": 7, "at": inner(*CENTRES[1]), "text": "2"}])
         self.assertEqual(len(done), 1)
@@ -84,7 +87,10 @@ class WordAt(unittest.TestCase):
     def test_a_different_reading_is_not_added_unless_seen(self):
         ocr = captions_with_rings()
         n = len(ocr["lines"])
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", lambda *a: [("cO", None, [])]):
+        with (
+            tempfile.TemporaryDirectory() as d,
+            mock.patch.object(ocrfix.lines, "_read_band", lambda *a: [("cO", None, [])]),
+        ):
             img = ringed_page(d, CENTRES)
             self.assertEqual(
                 ocrfix.apply_corrections(ocr, img, 7, [{"page": 7, "at": inner(*CENTRES[0]), "text": "3"}]), []
@@ -100,7 +106,10 @@ class WordAt(unittest.TestCase):
         ocr = captions_with_rings()
         cx, cy = CENTRES[2]
         ocr["lines"].append(line("G", cx - 96, cy - 96, 192, 192))  # misread, boxed on the ring
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", lambda *a: [("5", None, [])]):
+        with (
+            tempfile.TemporaryDirectory() as d,
+            mock.patch.object(ocrfix.lines, "_read_band", lambda *a: [("5", None, [])]),
+        ):
             img = ringed_page(d, CENTRES)
             c = [{"page": 7, "at": inner(cx, cy), "text": "5"}]
             done = ocrfix.apply_corrections(ocr, img, 7, c)
@@ -113,7 +122,10 @@ class WordAt(unittest.TestCase):
 
     def test_the_fitted_box_is_kept(self):
         ocr = captions_with_rings()
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", lambda *a: [("1", None, [])]):
+        with (
+            tempfile.TemporaryDirectory() as d,
+            mock.patch.object(ocrfix.lines, "_read_band", lambda *a: [("1", None, [])]),
+        ):
             img = ringed_page(d, CENTRES)
             ocrfix.apply_corrections(ocr, img, 7, [{"page": 7, "at": inner(*CENTRES[0]), "text": "1"}])
             before = [ln for ln in ocr["lines"] if ln["text"] == "1"][0]["box"][:]
@@ -125,7 +137,7 @@ class WordAt(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             img = ringed_page(d, CENTRES)
             for k, (cx, cy) in enumerate(CENTRES):
-                with mock.patch.object(ocrfix, "_read_band", lambda *a, k=k: [(str(k + 1), None, [])]):
+                with mock.patch.object(ocrfix.lines, "_read_band", lambda *a, k=k: [(str(k + 1), None, [])]):
                     ocrfix.apply_corrections(ocr, img, 7, [{"page": 7, "at": inner(cx, cy), "text": str(k + 1)}])
         got = drawn_order(ocr)
         for k in range(3):
@@ -146,7 +158,10 @@ class WordAt(unittest.TestCase):
             ]
 
         before = caption_sizes(ocr)
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", lambda *a: [("2", None, [])]):
+        with (
+            tempfile.TemporaryDirectory() as d,
+            mock.patch.object(ocrfix.lines, "_read_band", lambda *a: [("2", None, [])]),
+        ):
             img = ringed_page(d, CENTRES)
             for cx, cy in CENTRES:
                 ocrfix.apply_corrections(ocr, img, 7, [{"page": 7, "at": inner(cx, cy), "text": "2"}])

@@ -218,8 +218,8 @@ class ClippedStarts(unittest.TestCase):
         ocr = self.ocr()
         with (
             tempfile.TemporaryDirectory() as d,
-            mock.patch.object(ocrfix, "_read_band", fake),
-            mock.patch.object(ocrfix, "known_word", lambda w, v=None: w.lower() in {"pointed"}),
+            mock.patch.object(ocrfix.lines, "_read_band", fake),
+            mock.patch.object(ocrfix.wordlist, "known_word", lambda w, v=None: w.lower() in {"pointed"}),
         ):
             n = ocrfix.reread_clipped_starts(ocr, self.page(d))
         self.assertEqual(n, 1)
@@ -235,8 +235,8 @@ class ClippedStarts(unittest.TestCase):
         ocr = self.ocr()
         with (
             tempfile.TemporaryDirectory() as d,
-            mock.patch.object(ocrfix, "_read_band", fake),
-            mock.patch.object(ocrfix, "known_word", lambda w, v=None: False),
+            mock.patch.object(ocrfix.lines, "_read_band", fake),
+            mock.patch.object(ocrfix.wordlist, "known_word", lambda w, v=None: False),
         ):
             self.assertEqual(ocrfix.reread_clipped_starts(ocr, self.page(d)), 0)
         self.assertEqual(ocr["lines"][0]["text"], "inted so that")
@@ -247,7 +247,7 @@ class ClippedStarts(unittest.TestCase):
         ocr["lines"][0]["box"][0] = ocr["lines"][0]["words"][0]["box"][0] = 150
         with (
             tempfile.TemporaryDirectory() as d,
-            mock.patch.object(ocrfix, "_read_band", lambda *a: calls.append(1) or []),
+            mock.patch.object(ocrfix.lines, "_read_band", lambda *a: calls.append(1) or []),
         ):
             self.assertEqual(ocrfix.reread_clipped_starts(ocr, self.page(d)), 0)
         self.assertEqual(calls, [])
@@ -261,8 +261,8 @@ class ClippedStarts(unittest.TestCase):
         ocr["lines"][0]["words"][0]["text"] = "louth"
         with (
             tempfile.TemporaryDirectory() as d,
-            mock.patch.object(ocrfix, "_read_band", fake),
-            mock.patch.object(ocrfix, "known_word", lambda w, v=None: w.lower() in {"youth"}),
+            mock.patch.object(ocrfix.lines, "_read_band", fake),
+            mock.patch.object(ocrfix.wordlist, "known_word", lambda w, v=None: w.lower() in {"youth"}),
         ):
             n = ocrfix.reread_clipped_starts(ocr, self.page(d))
         self.assertEqual(n, 1)
@@ -277,8 +277,8 @@ class ClippedStarts(unittest.TestCase):
         ocr["lines"][0]["words"][0]["text"] = "Book 09"
         with (
             tempfile.TemporaryDirectory() as d,
-            mock.patch.object(ocrfix, "_read_band", fake),
-            mock.patch.object(ocrfix, "known_word", lambda w, v=None: w.lower() in {"ira"}),
+            mock.patch.object(ocrfix.lines, "_read_band", fake),
+            mock.patch.object(ocrfix.wordlist, "known_word", lambda w, v=None: w.lower() in {"ira"}),
         ):
             self.assertEqual(ocrfix.reread_clipped_starts(ocr, self.page(d)), 0)
         self.assertEqual(ocr["lines"][0]["text"], "Book 09 so that")
@@ -345,7 +345,9 @@ class Handwriting(unittest.TestCase):
             ],
         }
         marks = [[690, 95, 30, 60], [110, 290, 30, 60]]
-        with mock.patch.object(ocrfix, "known_word", lambda w, v=None: w.lower() in {"plain", "question", "here"}):
+        with mock.patch.object(
+            ocrfix.wordlist, "known_word", lambda w, v=None: w.lower() in {"plain", "question", "here"}
+        ):
             n = handwriting.drop_pen_words(ocr, marks, 29, 1600)
         self.assertEqual(n, 2)
         self.assertEqual(ocr["lines"][0]["text"], "Plain zorbel")
@@ -508,7 +510,7 @@ class LabelsAndCorrections(unittest.TestCase):
             im.save(f)
             for reading, n in (("alm.", 1), ("zap", 0)):
                 ocr = {"width": 1000, "height": 400, "lines": [line("the point of", 100, 100, 600)]}
-                with mock.patch.object(ocrfix, "_read_band", lambda *a, r=reading: [(r, [0, 0, 10, 10], [])]):
+                with mock.patch.object(ocrfix.lines, "_read_band", lambda *a, r=reading: [(r, [0, 0, 10, 10], [])]):
                     done = ocrfix.apply_corrections(ocr, f, 7, [{"page": 7, "below": "the point of", "text": "aim."}])
                 self.assertEqual(len(done), n)
                 if n:
@@ -531,7 +533,7 @@ class LabelsAndCorrections(unittest.TestCase):
                 c = {"page": 7, "below": "Chapter 9", "text": "1. Note (2011)."}
                 if at:
                     c["at"] = at
-                with mock.patch.object(ocrfix, "_read_band", read):
+                with mock.patch.object(ocrfix.lines, "_read_band", read):
                     done = ocrfix.apply_corrections(ocr, f, 7, [c])
                 self.assertEqual(len(done), n)
             self.assertEqual(ocr["lines"][-1]["text"], "1. Note (2011).")

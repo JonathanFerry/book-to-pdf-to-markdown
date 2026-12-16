@@ -42,7 +42,7 @@ class SparseMergedLine(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as d,
             mock.patch.object(
-                ocrfix, "_read_band", _band(["This note reflects the power of the law", "and the time it took"])
+                ocrfix.lines, "_read_band", _band(["This note reflects the power of the law", "and the time it took"])
             ),
         ):
             o = self.ocr("to day yet es thy a some rome unting ote lavo gight")
@@ -52,14 +52,14 @@ class SparseMergedLine(unittest.TestCase):
             )
 
     def test_without_the_books_height_a_sparse_page_is_left_alone(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", _band(["a b", "c d"])):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix.lines, "_read_band", _band(["a b", "c d"])):
             o = self.ocr("garbled")
             self.assertEqual(ocrfix.split_merged_lines(o, _footnote_page(d)), 0)
 
     def test_a_reread_that_reads_worse_is_rejected(self):
         with (
             tempfile.TemporaryDirectory() as d,
-            mock.patch.object(ocrfix, "_read_band", _band(["CONEIDENTIAT INOEODN", "CONFIDE LOONALI"])),
+            mock.patch.object(ocrfix.lines, "_read_band", _band(["CONEIDENTIAT INOEODN", "CONFIDE LOONALI"])),
         ):
             o = self.ocr("CONFIDENTIAL NOFORN banner")
             self.assertEqual(ocrfix.split_merged_lines(o, _footnote_page(d), book_h=34), 0)
@@ -140,7 +140,7 @@ class ReReadConfidence(unittest.TestCase):
                 )
             ]
 
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", fake):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix.lines, "_read_band", fake):
             o = {
                 "width": 1000,
                 "height": 1000,

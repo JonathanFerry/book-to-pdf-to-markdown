@@ -48,8 +48,8 @@ class ThreeLines(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as d,
-            mock.patch.object(ocrfix, "_read_band", fake),
-            mock.patch.object(ocrfix, "dictionary", lambda: set(" ".join(reads.values()).split())),
+            mock.patch.object(ocrfix.lines, "_read_band", fake),
+            mock.patch.object(ocrfix.wordlist, "dictionary", lambda: set(" ".join(reads.values()).split())),
         ):
             ocr = self._ocr()
             self.assertEqual(ocrfix.split_merged_lines(ocr, _three_line_page(d)), 1)
@@ -64,8 +64,10 @@ class ThreeLines(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as d,
-            mock.patch.object(ocrfix, "_read_band", fake),
-            mock.patch.object(ocrfix, "dictionary", lambda: {"cue", "be", "cold", "at", "would", "not", "with"}),
+            mock.patch.object(ocrfix.lines, "_read_band", fake),
+            mock.patch.object(
+                ocrfix.wordlist, "dictionary", lambda: {"cue", "be", "cold", "at", "would", "not", "with"}
+            ),
         ):
             ocr = self._ocr()
             ocrfix.split_merged_lines(ocr, _three_line_page(d))
@@ -108,7 +110,7 @@ class DropCapShape(unittest.TestCase):
             self.skipTest("no serif font")
         im = Image.new("L", (60, 100), 255)
         ImageDraw.Draw(im).text((12, 0), "I", font=font, fill=0)
-        with tempfile.TemporaryDirectory() as td, mock.patch.object(ocrfix, "_read_band", lambda *a: []):
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(ocrfix.lines, "_read_band", lambda *a: []):
             ok = ocrfix._attach_drop_cap(ocr, np.asarray(im), td, "d", [100, 98, 50, 90], [])
         self.assertTrue(ok)  # "I" or "E" make "deas" a word; the shape says I
         self.assertTrue(ocr["lines"][0]["text"].startswith("Ideas are"))
@@ -126,7 +128,7 @@ class DropCapShape(unittest.TestCase):
             ],
         }
         crop = np.full((100, 60), 255, dtype=np.uint8)
-        with tempfile.TemporaryDirectory() as td, mock.patch.object(ocrfix, "_read_band", lambda *a: []):
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(ocrfix.lines, "_read_band", lambda *a: []):
             self.assertFalse(ocrfix._attach_drop_cap(ocr, crop, td, "d", [100, 98, 50, 90], []))
 
 
@@ -149,7 +151,7 @@ class MarkedLines(unittest.TestCase):
             "height": 400,
             "lines": [{"text": "sometime lutte¿o isorder¿ He calls  bundanc¿nd along", "box": [100, 200, 800, 30]}],
         }
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", fake):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix.lines, "_read_band", fake):
             self.assertEqual(ocrfix.reread_marked_lines(ocr, self._page(d)), 1)
         self.assertEqual(ocr["lines"][0]["text"], good)
 
@@ -160,7 +162,7 @@ class MarkedLines(unittest.TestCase):
             return [("the ¿ word ¿ quoted ¿", [0, 2, band.shape[1], band.shape[0] - 4], [])]
 
         ocr = {"width": 1000, "height": 400, "lines": [{"text": was, "box": [100, 200, 800, 30]}]}
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", fake):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix.lines, "_read_band", fake):
             self.assertEqual(ocrfix.reread_marked_lines(ocr, self._page(d)), 0)
         self.assertEqual(ocr["lines"][0]["text"], was)
 

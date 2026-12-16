@@ -108,7 +108,7 @@ class TableTextKept(unittest.TestCase):
                     {"text": "SAMPLE PANEL LABEL", "box": [100, 200, 600, 30]},
                 ],
             }
-            with mock.patch.object(ocrfix, "ink_softness", lambda *a: 99):
+            with mock.patch.object(ocrfix.lines, "ink_softness", lambda *a: 99):
                 moved = ocrfix.separate_figure_text(ocr, ["18 Daniel Corder 6’3” Mar. 4, 1990"], f)
         self.assertEqual(moved, 1)
         self.assertEqual([ln["text"] for ln in ocr["lines"]], ["18 Daniel Corder 6'3\" Mar. 4, 1990"])

@@ -44,26 +44,26 @@ def _reads(text):
 
 class ParagraphEnds(unittest.TestCase):
     def test_short_last_line_under_a_full_line_is_recovered(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", _reads("do.”")):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix.lines, "_read_band", _reads("do.”")):
             o = _ocr()
             added, _ = ocrfix.recover_missed_lines(o, _page(d, (100, 300)), None)
             self.assertEqual(added, 1)
             self.assertIn("do.”", [ln["text"] for ln in o["lines"]])
 
     def test_italic_word_read_as_cyrillic_is_mapped_back(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", _reads("ироп.")):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix.lines, "_read_band", _reads("ироп.")):
             o = _ocr()
             ocrfix.recover_missed_lines(o, _page(d, (100, 300)), None)
             self.assertIn("upon.", [ln["text"] for ln in o["lines"]])
 
     def test_short_mark_away_from_the_left_edge_is_not_a_paragraph_end(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", _reads("do.")):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix.lines, "_read_band", _reads("do.")):
             o = _ocr()
             added, _ = ocrfix.recover_missed_lines(o, _page(d, (500, 300)), None)
             self.assertEqual(added, 0)
 
     def test_non_words_are_not_added(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", _reads("xqzt vlrm")):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix.lines, "_read_band", _reads("xqzt vlrm")):
             o = _ocr()
             added, _ = ocrfix.recover_missed_lines(o, _page(d, (100, 300)), None)
             self.assertEqual(added, 0)

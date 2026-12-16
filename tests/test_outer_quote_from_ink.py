@@ -127,7 +127,7 @@ class AfterReaderDashes(unittest.TestCase):
             self.assertTrue(ocr["lines"][-1]["text"].endswith("moor\u2014dusk.\u2019 \u201d"), ocr["lines"][-1]["text"])
 
     def test_pipeline_runs_it_after_reader_typography(self):
-        src = (Path(ocrfix.__file__).parent / "pipeline.py").read_text()
+        src = (Path(ocrfix.__file__).parent.parent / "pipeline.py").read_text()
         self.assertLess(src.index("ocrfix.reader_typography("), src.index("ocrfix.outer_quote_from_ink("))
 
 

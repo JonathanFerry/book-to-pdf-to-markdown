@@ -38,7 +38,7 @@ def _fake_band(band, td, tag):
 
 class SplitMergedDupes(unittest.TestCase):
     def test_half_already_read_is_not_doubled(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", _fake_band):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix.lines, "_read_band", _fake_band):
             ocr = _ocr()
             self.assertEqual(ocrfix.split_merged_lines(ocr, _page(d)), 1)
             texts = [ln["text"] for ln in ocr["lines"]]
@@ -48,7 +48,7 @@ class SplitMergedDupes(unittest.TestCase):
             self.assertNotIn("Tbe frst lne tbe secand lne", texts)
 
     def test_both_halves_kept_when_neither_was_read(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", _fake_band):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix.lines, "_read_band", _fake_band):
             ocr = _ocr(clean_second=False)
             self.assertEqual(ocrfix.split_merged_lines(ocr, _page(d)), 1)
             texts = [ln["text"] for ln in ocr["lines"]]

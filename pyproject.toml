@@ -70,6 +70,7 @@ ignore = [
 # standalone scripts: sys.path set up before imports, short-lived open() calls
 "library/**" = ["E402", "SIM115", "UP031"]
 "highlights/**" = ["E402", "SIM115", "UP031"]
+"bookcap/ocrfix/__init__.py" = ["F401"]  # re-exports the submodules' names
 "tests/**" = ["B017"]  # assertRaises(Exception) where any failure is the point
 
 [tool.ruff.lint.isort]

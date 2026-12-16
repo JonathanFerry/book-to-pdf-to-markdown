@@ -17,7 +17,12 @@ bookcap/
   capture/macos.py       real reader driver (Apple Books; Preview for harness tests; Kindle experimental)
   capture/sim.py         deterministic reader simulator with fault injection (tests, pilots)
   ocr.py            Vision OCR (cached by image sha256, bounded concurrency), PDF text layer → same JSON
-  ocrfix.py         recorded repairs of measured Vision failures (garbled quotes, misread page numbers)
+  ocrfix/           recorded repairs of measured Vision failures; every name is importable from bookcap.ocrfix
+    wordlist.py       the system word list (is this an English word?)
+    quotes.py         garbled closing quotes in the text, the book's vocabulary
+    quote_ink.py      punctuation before a closing quote, read from the ink
+    lines.py          folios, glyph confusions, line-level repairs (merged, missed, clipped lines; figures)
+    reader_text.py    words and lines corrected from the reader's own page text
   analysis.py       reading order, line roles, printed page numbers, quality flags, book-level checks
   pdfbuild.py       searchable PDF: page image + invisible text layer (glyphless Type0 font)
   pdfverify.py      independent PDF checks (3 extractors, search, positions, render, qpdf)
