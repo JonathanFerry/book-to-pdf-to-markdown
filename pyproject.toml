@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "book-to-pdf-to-markdown"
+dynamic = ["version"]
+description = "Turn authorized book sources into validated, searchable PDFs and page-cited Markdown on macOS."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "LICENSE-UPSTREAM-MIT", "NOTICE"]
+authors = [{ name = "Jonathan Ferry" }]
+requires-python = ">=3.12"
+classifiers = [
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Topic :: Text Processing",
+]
+# Same packages as requirements.txt, which pins the exact versions CI tests.
+dependencies = [
+    "fonttools>=4.68.0",
+    "lxml>=6.1.3",
+    "numpy>=2.5.5",
+    "packaging>=26.3",
+    "pikepdf>=10.18.2",
+    "pillow>=13.0.0",
+    "pypdf>=7.1.1",
+]
+
+[project.optional-dependencies]
+# library/ and highlights/ scripts (Book List spreadsheet); same as requirements-optional.txt.
+library = ["openpyxl>=3.1.5"]
+dev = [
+    "rapidfuzz>=3.14.6",
+    "ruff>=0.17",
+    "mypy>=2.5",
+    "coverage>=7",
+]
+
+[project.scripts]
+bookcap = "bookcap.cli:main"
+
+[project.urls]
+Repository = "https://github.com/JonathanFerry/book-to-pdf-to-markdown"
+
+[tool.setuptools.dynamic]
+version = { attr = "bookcap.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["bookcap*"]
+
+[tool.setuptools.package-data]
+bookcap = ["briefs/*.md"]

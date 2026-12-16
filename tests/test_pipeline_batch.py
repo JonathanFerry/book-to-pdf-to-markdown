@@ -446,6 +446,13 @@ class TestLeakGuard(TempWorkspace):
         }.items():
             c, out = self.run_guard({name: data})
             self.assertEqual(c, 1, f"{name} should be refused: {out}")
+        # docs/img/ may hold README screenshots, within a size cap; images elsewhere stay refused
+        code, out = self.run_guard({"docs/img/demo.png": b"\x89PNG"})
+        self.assertEqual(code, 0, out)
+        code, _ = self.run_guard({"docs/img/big.png": b"\x89PNG" + b"0" * 2_000_000})
+        self.assertEqual(code, 1)
+        code, _ = self.run_guard({"docs/img/notes.pdf": b"%PDF-1.4"})
+        self.assertEqual(code, 1)
         guard = self.tmp / "ws" / "leakguard"
         guard.mkdir(parents=True)
         (guard / "denylist.txt").write_text("someone@example.org\n")

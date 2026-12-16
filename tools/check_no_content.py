@@ -81,6 +81,10 @@ GUARD_DIR = workspace_root() / "leakguard"
 # Code folders are never fingerprinted as "book text" (they sit inside book-notes).
 NOT_BOOK_TEXT = [REPO, REPO.parent / "upstream-book-capture"]
 ALLOW_TEXT_FILES = {"LICENSE", "LICENSE-UPSTREAM-MIT", "NOTICE"}
+# README screenshots and GIFs. Make them from the invented demo book (examples/demo.py) only.
+DOC_IMAGE_DIR = "docs/img/"
+DOC_IMAGE_EXT = {".png", ".gif", ".jpg", ".jpeg", ".webp"}
+DOC_IMAGE_MAX_BYTES = 2_000_000
 
 
 def words(text: str) -> list[str]:
@@ -231,6 +235,10 @@ def check(files: list[tuple[str, bytes]]) -> list[str]:
     for name, data in files:
         low = name.lower()
         ext = Path(low).suffix
+        if name.startswith(DOC_IMAGE_DIR) and ext in DOC_IMAGE_EXT:
+            if len(data) > DOC_IMAGE_MAX_BYTES:
+                problems.append(f"{name}: {len(data):,} bytes (limit {DOC_IMAGE_MAX_BYTES:,} for docs images)")
+            continue
         if ext in FORBIDDEN_EXT:
             problems.append(f"{name}: file type {ext} is never committed (book content, images, binaries)")
             continue
