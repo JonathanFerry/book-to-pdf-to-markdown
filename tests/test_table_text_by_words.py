@@ -60,7 +60,7 @@ class GapLines(unittest.TestCase):
         self.assertEqual(added[0]["text"], "eighteen nineteen and a missing line")
         self.assertEqual(added[0]["box"][1], 250)
         # its words laid out across the line, left to right, none of them empty (not every word
-        # of a filled line on top of the others)
+        # of a filled line drawn on top of the others)
         xs = [w["box"][0] for w in added[0]["words"]]
         self.assertEqual(xs, sorted(xs))
         self.assertTrue(all(w["box"][2] > 5 for w in added[0]["words"]))

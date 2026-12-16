@@ -44,8 +44,8 @@ class Settings(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(load(d).STRUCTURE_OK, {})
             (Path(d) / "library.toml").write_text(
-                '[structure_ok]\n"book-1: no back matter after p. 21" = "the text ends there"\n', encoding="utf-8")
-            self.assertEqual(load(d).STRUCTURE_OK, {"book-1: no back matter after p. 21": "the text ends there"})
+                '[structure_ok]\n"book-1: no back matter after p. 30" = "the text ends there"\n', encoding="utf-8")
+            self.assertEqual(load(d).STRUCTURE_OK, {"book-1: no back matter after p. 30": "the text ends there"})
 
 
 class AcceptedChecks(unittest.TestCase):
@@ -65,7 +65,7 @@ class AcceptedChecks(unittest.TestCase):
 
     def test_split(self):
         checks = ["book-1: 'Chapter 3' spans 60 pages (pp. 41-100); chapters missing?",
-                  "book-2: no back matter after p. 21"]
+                  "book-2: no back matter after p. 30"]
         ok = {checks[1]: "the text ends there",
               "book-1: 'Chapter 3' spans 48 pages (pp. 41-88); chapters missing?": "old wording"}
         shown, accepted, stale = self.split(checks, ok)
