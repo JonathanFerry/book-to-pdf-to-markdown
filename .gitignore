@@ -1,11 +1,18 @@
-# --- Never commit book content or processing output -------------------------
-# The workspace (../workspace next to this repo, or $BOOKCAP_HOME) lives outside this repository.
-# These patterns are a second line of defence; tools/check_no_content.py is the first.
+# ---------------------------------------------------------------------------
+# Book content and personal data. Never in Git.
+# The workspace lives outside the repo ($BOOKCAP_HOME or ../workspace).
+# tools/check_no_content.py is the enforcing check; this file only stops accidents.
+# Every extension the guard refuses is ignored here too (tests/test_gitignore_sync.py).
+# ---------------------------------------------------------------------------
+# Books and page images
 *.pdf
 *.epub
 *.mobi
 *.azw*
 *.djvu
+*.cbz
+*.cbr
+*.ibooks
 *.png
 *.jpg
 *.jpeg
@@ -16,36 +23,71 @@
 *.tiff
 *.gif
 *.bmp
-# README screenshots (tools/check_no_content.py allows images here, size-capped)
+# README screenshots (the leak guard allows images here, size-capped)
 !docs/img/**
+
+# Spreadsheets, documents, exports (reading lists, highlight exports)
+*.xlsx
+*.xls
+*.csv
+*.tsv
+*.docx
+*.doc
+*.pptx
+*.odt
+*.rtf
+*.pages
+*.numbers
+*.key
+
+# Data, archives, databases, media, fonts
 *.zip
+*.tar
+*.gz
+*.tgz
+*.7z
+*.rar
 *.npz
 *.npy
+*.pkl
 *.sqlite
+*.sqlite3
+*.sqlite*-*
 *.db
+*.db-*
+*.mp3
+*.m4a
+*.mp4
+*.mov
+*.ttf
+*.otf
+*.woff
+*.woff2
+
+# Pipeline output, wherever it lands
 manifest.json
 pages.json
-*.jsonl
 status.json
 status.md
+*.jsonl
 RECOVERY*.md
+Full Text*
+AI Summary*
+Markdown[:_]*
 book-captures/
 BookCapture/
+
+# A workspace accidentally created at the repo root
+/workspace/
 /captures/
 /output/
 /work/
 /books/
-Full Text*
-AI Summary*
-Markdown[:_]*
-# Private workspace files, if a workspace or one of its files lands at the repository root
-# (bookcap refuses a workspace inside the repository; these are the backstop).
-/workspace/
 /config.toml
 /library.toml
+/inventory.csv
 /leakguard/
 /notes/
-/inventory.csv
 /drive/
 /queue/
 /logs/
@@ -56,40 +98,53 @@ Markdown[:_]*
 /review/
 /qa/
 /review.html
-# SQLite files and their journals
-*.sqlite3
-*.sqlite3-*
-*.sqlite-*
-*.db-*
-# --- Local environment and secrets -------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Secrets
+# ---------------------------------------------------------------------------
+.env
+.env.*
+.envrc
+*.pem
+*.p12
+credentials*.json
+token*.json
+client_secret*
+
+# ---------------------------------------------------------------------------
+# Python, build and tool output
+# ---------------------------------------------------------------------------
 .venv
+venv/
 __pycache__/
-# Build, coverage and tool caches
-dist/
-build/
+*.py[cod]
 *.egg-info/
+build/
+dist/
 .coverage
 .coverage.*
 htmlcov/
 .mypy_cache/
 .ruff_cache/
-*.pyc
+.pytest_cache/
+.tox/
+.nox/
+*.log
 native/bookcap-native
 native/*.building
-.env
-.env.*
-*.pem
-*.key
-credentials*.json
-token*.json
-client_secret*
+
+# ---------------------------------------------------------------------------
+# Editors and OS
+# ---------------------------------------------------------------------------
 .DS_Store
-# --- Claude Code: personal and session files -----------------------------------
-# CLAUDE.md and .claude/agents/ are shared on purpose; these are machine-local.
+.idea/
+.vscode/
+*.swp
+*~
+
+# ---------------------------------------------------------------------------
+# Claude Code: machine-local files (CLAUDE.md and .claude/agents/ are shared)
+# ---------------------------------------------------------------------------
 .claude/settings.local.json
 .claude/worktrees/
 CLAUDE.local.md
-# --- Tool caches -----------------------------------------------------------------
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
