@@ -4,7 +4,7 @@
 (shown as `$TMP`); nothing from a real book is involved. Run it yourself with
 `.venv/bin/python examples/demo.py`.
 
-- **Commit** 83039ec, Python 3.14.7, macOS 27.2.1 on Apple Silicon, 15 December 2026.
+- **Commit** a7a1553, Python 3.14.7, macOS 27.2.1 on Apple Silicon, 15 December 2026.
 - **Input:** 3 pages, 2 of them scans with no text layer (OCR'd with Apple Vision).
 - **Pages checked:** all 3 by `bookcap qa`. It flagged 2 for a human look: a band of ink OCR left
   unread, and an off-centre page. That is what `qa` is for, so those flags are left in.
