@@ -5,12 +5,19 @@ on:
   pull_request:
 permissions:
   contents: read
+concurrency:
+  # a newer push to the same branch or pull request cancels the run it replaces
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   checks:
     # Every test that doesn't need macOS; the others skip themselves (skipUnless macOS) and run below.
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0   # v7.1.0
         with:
           python-version: "3.12"
@@ -31,13 +38,21 @@ jobs:
         run: |
           coverage run -m unittest discover -b -s tests -t .
           coverage report
+      - name: Build the package with the oldest setuptools pyproject.toml allows
+        run: |
+          python -m venv "$RUNNER_TEMP/st"
+          "$RUNNER_TEMP/st/bin/pip" install -q "setuptools==77.0.1"
+          "$RUNNER_TEMP/st/bin/pip" wheel -q --no-deps --no-build-isolation -w "$RUNNER_TEMP/wheel" .
 
   full-suite:
     # Every test, including the ones that need Apple Vision, PDFKit and textutil.
     # Fixtures are generated at run time; no book content is needed.
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0   # v7.1.0
         with:
           python-version: "3.13"
