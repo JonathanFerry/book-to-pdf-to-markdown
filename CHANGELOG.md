@@ -10,6 +10,7 @@ All notable changes, newest first.
   workspace (`library.toml`, `config.toml`, `library-text.toml`) instead of the code. New
   `library.toml` keys: `book_file_prefix`, `master_name`, `drive_pdfs_folder`, `notes_skip_dirs`,
   `summaries_doc`, `text_template`.
+- `contrib/README.md` describes the optional library workflow.
 - The `cli` agent runner keeps the operator's own Claude Code setup out of agent runs: `--permission-mode
   dontAsk`, project settings only, safe mode (no CLAUDE.md, skills, plugins or hooks), auto-memory off and
   deny rules for network commands.
