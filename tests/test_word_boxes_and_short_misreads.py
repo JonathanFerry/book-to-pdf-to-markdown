@@ -5,11 +5,12 @@ misread ("out ot it") on a page with no reader text."""
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pikepdf
 from PIL import Image, ImageDraw
 
-from bookcap.ocrfix import book_bigrams, correct_confusions, fit_word_boxes
+from bookcap.ocrfix import book_bigrams, correct_confusions, fit_word_boxes, wordlist
 from bookcap.pdfbuild import _address_goes_on, _printed_url, link_printed_addresses
 
 
@@ -110,6 +111,30 @@ class PrintedAddresses(unittest.TestCase):
         self.assertEqual(len(pdf.pages[0].obj.Annots), 2)
 
 
+# A fixed word list, so the result does not depend on the system dictionary
+# (Linux word lists include abbreviations such as "OT").
+WORDS = {
+    "please",
+    "count",
+    "me",
+    "out",
+    "of",
+    "it",
+    "at",
+    "we",
+    "went",
+    "and",
+    "again",
+    "the",
+    "room",
+    "celebration",
+    "does",
+    "happen",
+    "if",
+}
+
+
+@mock.patch.object(wordlist, "_DICT", WORDS)
 class ShortMisread(unittest.TestCase):
     def test_out_ot_it(self):
         body = [L("we went out of it and out of it again and out of the room", 0) for _ in range(3)]
