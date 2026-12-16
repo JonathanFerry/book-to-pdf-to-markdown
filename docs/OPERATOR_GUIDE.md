@@ -164,7 +164,7 @@ bin/bookcap approve <book> --note "read REVIEW.md; ok"
 bin/bookcap upload plan <book>
 bin/bookcap upload prepare <book> --i-authorize-upload   # needs uploads_enabled = true
 bin/bookcap upload record <book> --kind book --drive-id … --md5 … --size …
-bin/bookcap index                                     # library/INDEX.md
+bin/bookcap index                                     # <workspace>/library/INDEX.md (or --out DIR)
 ```
 
 Re-running production never repeats capture or a finished stage; an interrupted agent's finished

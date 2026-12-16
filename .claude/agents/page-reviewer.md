@@ -26,7 +26,7 @@ the machine OCR text (`ocr_text`) and its `confidence`. Read every crop image wi
    refers to. If not (a logo, an ornament or border, a book-cover or product photo, an author photo, a
    decorative illustration such as a chapter-opening engraving), answer only
    `decorative: <what it is>` (e.g. `decorative: publisher logo`) and nothing more; it is left out of
-   the source text. Otherwise write it up (Book Notes - Master Rules §7):
+   the source text. Otherwise write it up:
    - **The test:** someone who has never seen it could redraw it from the write-up alone.
    - **Start with the kind of visual:** `Cycle diagram:`, `Table:`, `Bar chart:`, `Worksheet:`.
    - **Copy every word in it exactly,** including typos. Titles in capitals stay in capitals; small

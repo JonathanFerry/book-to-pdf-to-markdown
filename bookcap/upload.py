@@ -6,8 +6,8 @@ authorizes uploads a transport (the Google Drive connector driven from a
 Claude session, or another tool he chooses) can be plugged in without
 redesign:
 
-* destinations: the searchable book → My Drive › Writings › Book Summaries ›
-  Read Books; the approved summary → My Drive › Writings › Book Summaries;
+* destinations: two Drive folders set in <workspace>/config.toml [drive], one for the searchable
+  book and one for the approved summary;
 * de-duplication: before creating, search the folder for a file whose
   `appProperties.bookcap_sha256` (or md5Checksum) equals the local file; skip if
   found;
@@ -27,8 +27,9 @@ from typing import Protocol
 
 from .util import BookcapError, append_jsonl, md5_file, now_iso, read_jsonl, sha256_file
 
-READ_BOOKS_PATH = "My Drive/Writings/Book Summaries/Read Books"
-SUMMARIES_PATH = "My Drive/Writings/Book Summaries"
+# Labels for the two folders in plans and messages; config.toml [drive] can name the real paths.
+READ_BOOKS_PATH = "Read Books"
+SUMMARIES_PATH = "Book Summaries"
 PROTECTED_NAME_PREFIXES = ("Markdown:",)   # highlight notes: never written or replaced
 
 
@@ -39,10 +40,12 @@ class Transport(Protocol):
 
 
 def folders(cfg) -> tuple[dict, dict]:
-    """Folder ids live in <workspace>/config.toml ([drive] read_books_folder_id, summaries_folder_id),
-    never in the repository."""
-    return ({"path": READ_BOOKS_PATH, "id": cfg.drive.get("read_books_folder_id", "")},
-            {"path": SUMMARIES_PATH, "id": cfg.drive.get("summaries_folder_id", "")})
+    """Folder ids (and, optionally, their paths for display) live in <workspace>/config.toml ([drive]
+    read_books_folder_id, summaries_folder_id, read_books_folder_path, summaries_folder_path), never in
+    the repository."""
+    d = cfg.drive
+    return ({"path": d.get("read_books_folder_path", READ_BOOKS_PATH), "id": d.get("read_books_folder_id", "")},
+            {"path": d.get("summaries_folder_path", SUMMARIES_PATH), "id": d.get("summaries_folder_id", "")})
 
 
 MIME = {".pdf": "application/pdf", ".epub": "application/epub+zip", ".md": "text/markdown"}

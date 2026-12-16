@@ -136,3 +136,23 @@ class TestTranscriptAuditScope(unittest.TestCase):
         cmd = agents.claude_command(cfg, "p", agents.task_commands(self.task))
         self.assertNotIn("Bash(python3 -I:*)", cmd)
         self.assertIn(f"Bash({self.check})", cmd)
+
+
+class TestWorkspaceDefaults(unittest.TestCase):
+    """Paths default to the workspace; config.toml can point them elsewhere."""
+
+    def test_framework_dir_defaults_to_the_workspace(self):
+        from bookcap.config import Config
+        self.assertEqual(Config(home=Path("/w")).summary_framework_dir, Path("/w/summary-framework"))
+
+    def test_framework_dir_and_drive_paths_from_config(self):
+        from bookcap.config import load_config
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "config.toml").write_text(
+                'summary_framework_dir = "/fw"\n[drive]\nread_books_folder_id = "a"\n'
+                'read_books_folder_path = "Drive/Books"\n', encoding="utf-8")
+            cfg = load_config(Path(d))
+        self.assertEqual(cfg.summary_framework_dir, Path("/fw"))
+        books, summaries = upload.folders(cfg)
+        self.assertEqual((books["path"], books["id"]), ("Drive/Books", "a"))
+        self.assertEqual((summaries["path"], summaries["id"]), (upload.SUMMARIES_PATH, ""))

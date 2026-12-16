@@ -1,4 +1,4 @@
-"""Interface to the existing summary framework (~/Documents/context/book-notes/summary-framework).
+"""Interface to the summary framework (config.toml `summary_framework_dir`, default <workspace>/summary-framework).
 
 This project does not summarize. It prepares a handoff the framework's
 WORKFLOW.md can start from (step 1 "Source" is satisfied; step 2 can begin
