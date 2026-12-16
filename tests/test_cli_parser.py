@@ -1,4 +1,4 @@
-"""The command line after it was split into groups (review item 11): every command keeps its help text,
+"""The command line, built by one helper per group of commands: every command keeps its help text,
 its handler and its defaults, and `--help` lists the commands in the same order."""
 
 import argparse

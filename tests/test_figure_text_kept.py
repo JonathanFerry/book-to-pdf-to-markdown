@@ -24,7 +24,7 @@ class ReaderTextKeepsBoxText(unittest.TestCase):
         reader = [BODY, "TABLE 6.2. Companies.", "Harlow: Could become the finest at making garden tools", BODY]
         n = run(lambda o, p: ocrfix.figure_text_out(o, [], p, 1000, reader), Image.new("L", (1200, 1000), 255), ocr)
         kept = [ln["text"] for ln in ocr["lines"]]
-        self.assertEqual(n, 0)  # a captioned table's cells all stay (2026-12-06)
+        self.assertEqual(n, 0)  # a captioned table's cells all stay
         self.assertIn("Harlow could become the finest", kept)
         self.assertIn("Path Taken", kept)
 

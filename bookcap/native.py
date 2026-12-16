@@ -46,10 +46,10 @@ class _OcrHelper:
     """One long-lived `bookcap-native ocr-batch` process that reads many single images.
 
     Every launch of the helper registers with the window server (it links AppKit for the capture
-    commands), and the re-read steps OCR thousands of small strips per book. Launched one process
-    per strip, two rebuild workers reached ~25 launches a second; WindowServer, answering a
-    permission check for each, stopped responding and was restarted, ending the login session
-    (2026-12-01 23:49). One helper per option set and Python process keeps that to a handful."""
+    commands), and the re-read steps OCR thousands of small strips per book. One process per strip
+    means ~25 launches a second with two rebuild workers, and WindowServer, answering a permission
+    check for each, can stop responding and end the login session. One helper per option set and
+    Python process keeps that to a handful."""
 
     def __init__(self, opts: tuple):
         self.opts = opts

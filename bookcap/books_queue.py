@@ -134,8 +134,8 @@ def run_queue(
     rechecker = rechecker or (lambda b: Pipeline(cfg, b, log=log).recheck_end())
     results = []
     # keep the Mac awake for the whole run, not only while a book is being captured: between captures (a
-    # book's OCR takes 10-15 minutes) the display slept and locked, and the next capture couldn't run
-    # (2026-11-29 03:29). The heartbeat also counts as user activity, so no screen saver or lock comes up.
+    # book's OCR takes 10-15 minutes) the display can sleep and lock, and the next capture can't run.
+    # The heartbeat also counts as user activity, so no screen saver or lock comes up.
     awake = _stay_awake() if runner_is_live(runner, opener) else None
     try:
         return _run_items(cfg, q, queue_path, note, runner, opener, waiter, closer, log, results, rechecker)
@@ -168,7 +168,7 @@ def _stay_awake():
 
 
 def bring_books_forward() -> None:
-    """Books in front before a capture starts (an app left in front paused the first title, 2026-11-29)."""
+    """Books in front before a capture starts (an app left in front would pause the first title)."""
     run(["osascript", "-e", 'tell application "Books" to activate'], timeout=15, check=False)
     time.sleep(1.5)
 

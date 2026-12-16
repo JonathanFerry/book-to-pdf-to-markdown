@@ -39,8 +39,8 @@ logger = logging.getLogger(__name__)
 
 FOOTER_FRAC = 0.075  # the drawn page number lives in the bottom 7.5% of the page
 CELL = 6  # px: grid for grouping missed ink
-OFF_CENTRE = 0.10  # a selection more than a tenth of its height off its letters' centre (measured
-# 2026-11-29: typical lines are 1.5% off, 99 in 100 within 4-9%)
+OFF_CENTRE = 0.10  # a selection more than a tenth of its height off its letters' centre (measured:
+# typical lines are 1.5% off, 99 in 100 within 4-9%)
 KEPT_OFF_CENTRE = 0.25  # the same for a text layer kept from the source PDF, against its usual offset:
 # a publisher's boxes follow font metrics, so only a clear misplacement counts
 _FOREIGN = set(

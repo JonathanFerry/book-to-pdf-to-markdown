@@ -3181,7 +3181,7 @@ def figure_text_out(ocr: dict, figures: list, image_path, body_w: float = 0.0, r
     """Words printed inside a figure (a diagram's labels, an infographic's numbers, a facsimile of an old
     page) are part of the picture, crisp or not: they move to `figure_lines`.
     - A captioned figure: every line in its area (caption_regions) except the caption. A table is typeset
-      text, captioned or not: its cells stay selectable (decided 2026-12-06).
+      text, captioned or not: its cells stay selectable.
     - Other figures: lines lying mostly inside a figure's box; kept are full lines of running text and the
       short last line of a paragraph, and type on a flat tinted panel (a chapter opener's tab).
     - A one- or two-letter label (a diagram's node) below or between paragraphs on a page with a figure.

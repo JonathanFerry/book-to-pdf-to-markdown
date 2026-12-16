@@ -1,6 +1,6 @@
 """Figure regions on a page image, and the words of the text layer that belong to them.
 
-Rule for the searchable text (decided 2026-12-06): only text that lies outside a figure is selectable,
+Rule for the searchable text: only text that lies outside a figure is selectable,
 that is body text, headings, captions and step numbers. Everything printed in a figure leaves the text
 layer: a photo's lettering, a chart's labels, axis text and legends, a diagram's callouts, a slide's text.
 Tables and worksheets are text and stay.

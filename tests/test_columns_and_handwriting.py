@@ -1,5 +1,5 @@
-"""Column-aware reading order, clipped line starts read again, and handwriting kept out of the text
-(2026-12-05). Fixtures are drawn at run time with invented words."""
+"""Column-aware reading order, clipped line starts read again, and handwriting kept out of the text.
+Fixtures are drawn at run time with invented words."""
 
 import re
 import tempfile
@@ -542,7 +542,7 @@ class LabelsAndCorrections(unittest.TestCase):
 
 class Round5(unittest.TestCase):
     """Labels read last instead of dropped, leaders that are not rules, a form's blanks that are not a column,
-    one type size for every column (2026-12-05, round 5)."""
+    one type size for every column."""
 
     def test_dotted_leaders_are_not_a_rule(self):
         lines = []

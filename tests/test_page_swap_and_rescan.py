@@ -1,4 +1,4 @@
-"""2026-12-05: a rescanned PDF can have two pages bound out of order put back (`redo --stage acquire
+"""A rescanned PDF can have two pages bound out of order put back (`redo --stage acquire
 --swap-pages A,B`); and redoing a stage after validation keeps a book that validation stopped at
 NEEDS_REVIEW instead of letting it through."""
 

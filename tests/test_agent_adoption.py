@@ -1,4 +1,4 @@
-"""Agent outputs are adopted only with evidence tied to them (review item 09): a clean transcript audit
+"""Agent outputs are adopted only with evidence tied to them: a clean transcript audit
 recorded with the outputs' digests, or the operator's explicit decision. Uses the fake CLI in prodfix."""
 
 import json

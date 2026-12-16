@@ -1,4 +1,4 @@
-"""Handwriting kept out of the searchable text (decided 2026-12-05): a scanned book can hold a reader's
+"""Handwriting kept out of the searchable text: a scanned book can hold a reader's
 own pen marks on printed pages (a completed exam: answers circled or crossed out, "(pg. 79)" notes, a name
 and a date). The page image keeps them as scanned; the text layer must not.
 

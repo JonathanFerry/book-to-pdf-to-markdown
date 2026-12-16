@@ -1,4 +1,4 @@
-"""Clean pages of a scanned book (decided 2026-12-03): a scan should read like a born-digital PDF
+"""Clean pages of a scanned book: a scan should read like a born-digital PDF
 (e.g. a scanned workbook or manual): white paper, straight lines of text, nothing of the scanner's edge or what
 lay under the page, the text block centred on pages of one size with running heads at one height.
 
@@ -274,8 +274,8 @@ def _field(tracks, n_across: int, n_along: int, taper: float = 60.0, reach: floa
 
 
 def straighten_rules(a: np.ndarray):
-    """Printed rules, borders and table lines set straight (decided 2026-12-03: a box round a portrait
-    that wasn't a rectangle): horizontal ones by moving the pixels near them up or down, vertical ones
+    """Printed rules, borders and table lines set straight (a box round a portrait
+    should be a rectangle): horizontal ones by moving the pixels near them up or down, vertical ones
     sideways; the text between them stays where it is. Returns (image, largest move px)."""
     m = a < INK
     h, w = a.shape

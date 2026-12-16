@@ -1,4 +1,4 @@
-"""Figure text found from the figures on the page image (bookcap/figures.py, 2026-12-06): labels drawn
+"""Figure text found from the figures on the page image (bookcap/figures.py): labels drawn
 crisp in a chart or diagram leave the text layer; captions, body text and tables stay; corrections can
 put a line back ("keep")."""
 
@@ -135,7 +135,7 @@ if __name__ == "__main__":
 class KeepSurvivesWholePageRule(unittest.TestCase):
     """An ad page at the back of a book: a book-cover picture with its lettering
     dropped, and a short blurb set under it that is no running text. figure_text_out's whole-page rule
-    takes every line on such a page; a line a "keep" correction put back must stay (2026-12-06)."""
+    takes every line on such a page; a line a "keep" correction put back must stay."""
 
     def page(self, tmp):
         im = Image.new("RGB", (W, H), "white")

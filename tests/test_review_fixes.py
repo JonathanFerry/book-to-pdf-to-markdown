@@ -1,4 +1,4 @@
-"""Fixes from the operator's page-by-page QA review of 2026-11-28 (invented pages, no book content)."""
+"""Fixes from a page-by-page QA review (invented pages, no book content)."""
 
 import tempfile
 import unittest
@@ -49,7 +49,7 @@ class CaptionedFigures(unittest.TestCase):
         ocr = {"width": 1200, "height": 1000, "lines": lines}
         n = run(lambda o, p: ocrfix.figure_text_out(o, [], p, 1000), Image.new("L", (1200, 1000), 255), ocr)
         kept = [ln["text"] for ln in ocr["lines"]]
-        self.assertEqual(n, 3)  # a table is typeset text: its cells stay (2026-12-06)
+        self.assertEqual(n, 3)  # a table is typeset text: its cells stay
         self.assertIn("end of paragraph.", kept)
         self.assertTrue(any(t.startswith("FIGURE 2.4") for t in kept))
         self.assertTrue(any(t.startswith("TABLE 6.2") for t in kept))

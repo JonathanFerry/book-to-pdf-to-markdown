@@ -1,4 +1,4 @@
-"""Every outcome prints a valid next command and the real output paths (review item 10)."""
+"""Every outcome prints a valid next command and the real output paths."""
 
 import contextlib
 import io

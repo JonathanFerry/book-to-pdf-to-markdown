@@ -1,5 +1,5 @@
 """OCR corrections that put a missed short word back where it is printed (a step's number in its ring), take
-junk words out of a line, and drop one of two labels that read alike (2026-12-06). Fixtures are drawn at run
+junk words out of a line, and drop one of two labels that read alike. Fixtures are drawn at run
 time with invented words; Vision is stood in for by a fake reader."""
 
 import re

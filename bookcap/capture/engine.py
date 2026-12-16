@@ -66,7 +66,7 @@ logger = logging.getLogger(__name__)
 SAME_FRACTION = 0.00002
 PIXEL_DELTA = 2
 # A screen saved in an earlier session can come back re-rendered: Books redraws the same page with a
-# scattering of pixels a few grey levels off (measured 2026-12-01: up to 0.9 % of pixels, never more than
+# scattering of pixels a few grey levels off (measured: up to 0.9 % of pixels, never more than
 # 30 levels). Matching a live screen to a SAVED one therefore also accepts a re-render: no pixel more than
 # RERENDER_DELTA levels off (any text or caption change moves pixels by far more; the closest pair of real
 # neighbouring pages measured had 2e-5 of pixels beyond it), the same mean brightness (a grey loading

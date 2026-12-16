@@ -1,4 +1,4 @@
-"""2026-12-05 (audit fix 4): two PDF-verification alarms on a scanned book that were the checker's, not
+"""Two PDF-verification alarms on a scanned book that were the checker's, not
 the PDF's. A facsimile printed sideways that pdftotext reads short while PDFKit and pypdf find every
 letter; and a facsimile page whose words are read in another order, next to the page that retypes it."""
 
