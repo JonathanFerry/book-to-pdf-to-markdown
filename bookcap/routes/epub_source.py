@@ -23,6 +23,10 @@ from xml.etree import ElementTree as ET
 
 from ..util import BookcapError, Skip, run
 
+# Largest EPUB member read into memory. A real book's largest file (a full-page image, a long chapter)
+# is a few megabytes; a member past this is a damaged or hostile file, not a book.
+MAX_MEMBER_BYTES = 256 * 1024 * 1024
+
 FONT_OBFUSCATION = {"http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"}
 BLOCK = {
     "p",
@@ -69,6 +73,9 @@ class EpubReader:
 
     def read(self, name: str) -> bytes:
         if self.zip:
+            size = self.zip.getinfo(name).file_size  # zipfile never reads past the size recorded here
+            if size > MAX_MEMBER_BYTES:
+                raise BookcapError(f"EPUB member {name} is {size:,} bytes (limit {MAX_MEMBER_BYTES:,})")
             return self.zip.read(name)
         return (self.path / name).read_bytes()
 

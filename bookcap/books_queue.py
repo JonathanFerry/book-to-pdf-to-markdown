@@ -87,9 +87,14 @@ def window_snapshot() -> dict:
         return {}
 
 
+def applescript_string(s: str) -> str:
+    """The text of an AppleScript string literal: backslashes first, then double quotes."""
+    return s.replace("\\", "\\\\").replace('"', '\\"')
+
+
 def close_book(window_title: str) -> bool:
     """Close a Books reading window through the File menu (never a keyboard shortcut)."""
-    t = window_title.replace('"', '\\"')
+    t = applescript_string(window_title)
     script = [
         'tell application "System Events" to tell process "Books"',
         f'perform action "AXRaise" of window "{t}"',

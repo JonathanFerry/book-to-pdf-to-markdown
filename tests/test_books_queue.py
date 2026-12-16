@@ -180,3 +180,9 @@ class Queue(TempWorkspace):
         rep = books_queue.run_queue(self.cfg, p, **kw)
         self.assertEqual(rep["results"][0]["outcome"], "end already re-checked")
         self.assertEqual(opened, ["1"])
+
+
+class AppleScriptQuoting(TempWorkspace):
+    def test_backslashes_and_quotes_in_a_window_title_are_escaped(self):
+        self.assertEqual(books_queue.applescript_string('A "B" C\\'), 'A \\"B\\" C\\\\')
+        self.assertEqual(books_queue.applescript_string("plain"), "plain")

@@ -170,5 +170,27 @@ class TestEpub(TempWorkspace):
                 self.assertIn("not decrypted", b.m["state_history"][-1]["reason"])
 
 
+class EpubMemberCap(unittest.TestCase):
+    def test_a_member_over_the_cap_is_refused_before_it_is_read(self):
+        import tempfile
+        from unittest import mock
+
+        from bookcap.routes import epub_source
+        from bookcap.util import BookcapError
+
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "b.epub"
+            with zipfile.ZipFile(p, "w") as z:
+                z.writestr("mimetype", "application/epub+zip")
+                z.writestr("big.xhtml", "x" * 2000)
+            r = epub_source.EpubReader(p)
+            try:
+                self.assertEqual(r.read("mimetype"), b"application/epub+zip")
+                with mock.patch.object(epub_source, "MAX_MEMBER_BYTES", 1000), self.assertRaises(BookcapError):
+                    r.read("big.xhtml")
+            finally:
+                r.close()
+
+
 if __name__ == "__main__":
     unittest.main()
