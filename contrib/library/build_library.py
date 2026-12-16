@@ -362,7 +362,7 @@ def is_index(d):
     return d["kind"] == "back" and d["title"].strip().lower() in ("index", "general index", "subject index")
 
 
-def main():
+def main():  # noqa: C901
     for d in (TEXT, BRIEFS):
         d.mkdir(parents=True, exist_ok=True)
     for f in TEXT.glob("*.md"):
@@ -456,7 +456,7 @@ def main():
 
         def fits(pts):  # 8k left for each file's header
             return (
-                max(sum(len(x[2]) for x in pt) + (len(hsec) if k == 0 else 0) for k, pt in enumerate(pts))
+                max(sum(len(x[2]) for x in pt) + (len(hsec) if k == 0 else 0) for k, pt in enumerate(pts))  # noqa: B023
                 <= MAX_CHARS - 8000
             )
 

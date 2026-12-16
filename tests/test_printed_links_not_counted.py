@@ -1,6 +1,5 @@
-"""12-03 rebuild g: the links made over printed addresses (PR #70) were counted by verify_links as
-extra reader links ("page 218: 2 link(s) in the PDF, 0 expected", 26 books held for review), and on a
-book with no reader links the build report gained a links entry with no "unresolved" (KeyError)."""
+"""Links made over printed addresses are not counted by verify_links as extra reader links, and on a book
+with no reader links the build report's links entry still has its "unresolved" count."""
 
 import tempfile
 import unittest

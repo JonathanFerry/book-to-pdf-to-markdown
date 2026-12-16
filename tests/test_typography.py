@@ -1,4 +1,4 @@
-"""12-03: OCR reads an em dash as a hyphen; the reader's text has the printed dash and the PDF's text takes
+"""OCR reads an em dash as a hyphen; the reader's text has the printed dash and the PDF's text takes
 it where the words otherwise match. Quotes stay straight, so Preview's search finds what a keyboard types."""
 
 import unittest

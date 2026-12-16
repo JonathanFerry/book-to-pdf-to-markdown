@@ -1,10 +1,7 @@
-"""12-06 text-layer scorecard (every finished PDF read as Preview copies it, against Apple Books' own page
-text): the commonest loss left was punctuation OCR dropped from a word it read right, above all a
-sentence's stop or question mark before a closing quote ('Old ships are a burden"', "She can't get
-upstairs"). reconcile_lines took such words for the same word and kept OCR's. Now the reader's marks round
-a word with the same letters are taken, only ever added (the reader's text drops the stop of a paragraph
-carried over to the next page). A table's cells, which OCR lists out of order along a row, are matched
-left to right, so each takes its own words ("Jan Novak" no longer lost to "6 Michael")."""
+"""Punctuation OCR dropped from a word it read right, above all a stop or question mark before a closing
+quote, is taken from the reader's text when the letters match, and only ever added (the reader's text drops
+the stop of a paragraph carried over to the next page). A table's cells, which OCR lists out of order along
+a row, are matched left to right, so each takes its own words."""
 
 import unittest
 

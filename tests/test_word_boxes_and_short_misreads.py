@@ -1,6 +1,5 @@
-"""12-03 fourth exhaustive pass on one book: word boxes a letter short or slid along the line
-("human resources" boxed as "an resourc"), web addresses printed as plain text left unlinked, and a short
-misread ("out ot it") on a page with no reader text."""
+"""Word boxes a letter short or slid along the line are refitted, web addresses printed as plain text are
+linked, and a short misread on a page with no reader text is corrected."""
 
 import tempfile
 import unittest

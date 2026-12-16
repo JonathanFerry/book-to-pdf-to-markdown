@@ -1,5 +1,5 @@
 #!/bin/bash
-# bookcap command (book-to-pdf-to-markdown). Uses the repo's own virtualenv.
+# bookcap command (book-to-pdf-to-markdown). Runs with the repo's .venv when there is one (see bin/pick-python.sh).
 # The personal library workflow's commands (contrib/) are forwarded to contrib/bin/bookcap-contrib.
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 for arg in "$@"; do
@@ -9,4 +9,6 @@ for arg in "$@"; do
     *) break ;;
   esac
 done
-exec "$ROOT/.venv/bin/python" -m bookcap.cli "$@"
+. "$ROOT/bin/pick-python.sh"
+pick_python "$ROOT" || exit 1
+exec "$PY" -m bookcap.cli "$@"

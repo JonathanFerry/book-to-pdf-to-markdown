@@ -1,8 +1,6 @@
-"""12-03 second exhaustive pass on one book: reconcile_lines still gave a compound broken at its own
-hyphen a second one ("long-term-" / "-minded", 2,747 lines library-wide); a web address broken after a
-slash was set whole on its first line and the next line repeated its end ("…/site/dailypost/" /
-"dailypost/"), which also left "inactivel," beside it; and words on pages with no reader text kept OCR's
-misread letters ("taced", "celebrotion")."""
+"""reconcile_lines doesn't give a compound broken at its own hyphen a second hyphen; a web address broken
+after a slash is not set whole on its first line with the next line repeating its end; and words on pages
+with no reader text get OCR's look-alike letters corrected."""
 
 import unittest
 

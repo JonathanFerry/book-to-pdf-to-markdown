@@ -1,5 +1,5 @@
-"""12-03: highlights the cleaner used to leave (shaded boxes, overlapping
-highlights), and the guard that keeps a publisher's own yellow figure (invented images only)."""
+"""The cleaner removes highlights on shaded boxes and overlapping highlights, and keeps a publisher's own
+yellow figure (invented images only)."""
 
 import unittest
 

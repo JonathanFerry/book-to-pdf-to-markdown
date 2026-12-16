@@ -1,5 +1,6 @@
 [build-system]
-requires = ["setuptools>=69"]
+# 77.0.1 is the first release that reads the license expression and license-files (PEP 639); CI builds with it.
+requires = ["setuptools>=77.0.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -61,13 +62,16 @@ extend-exclude = [".venv"]
 src = [".", "contrib"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "B", "I", "UP", "SIM"]
+select = ["E", "F", "W", "B", "I", "UP", "SIM", "C901"]
 ignore = [
     "E501",  # ruff format sets the line length; what is left is long strings and comments
     "SIM102",  # nested ifs are kept where a comment explains the inner condition
     "SIM108",  # if/else kept where a comment sits on one branch
-    "B023",  # loop variables in closures: most are sort keys or helpers called inside the loop; to review
 ]
+
+[tool.ruff.lint.mccabe]
+# A ceiling for new code. The older functions above it carry `# noqa: C901` until they are split up.
+max-complexity = 25
 
 [tool.ruff.lint.per-file-ignores]
 # standalone scripts: sys.path set up before imports, short-lived open() calls
@@ -93,7 +97,6 @@ module = [
     "bookcap.analysis",
     "bookcap.capture.engine",
     "bookcap.figures",
-    "bookcap.handwriting",
     "bookcap.imaging",
     "bookcap.native",
     "bookcap.ocr",
@@ -104,19 +107,13 @@ module = [
     "bookcap.pdfbuild",
     "bookcap.pdfverify",
     "bookcap.pipeline",
-    "bookcap.qa",
-    "bookcap.queue",
     "bookcap.readercheck",
-    "bookcap.regress",
     "bookcap.routes.epub_source",
-    "bookcap.routes.pdf_source",
     "bookcap.scanclean",
-    "bookcap.scorecard",
     "bookcap.strip",
     "bookcap.structure",
     "bookcap.structure_text",
     "bookcap.textexport",
-    "bookcap.validate",
     "bookcap.webaddress",
     "bookcap_contrib.produce",
 ]

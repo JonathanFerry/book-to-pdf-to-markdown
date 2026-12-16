@@ -1,4 +1,4 @@
-"""12-06: two layout regressions found when three books were rebuilt on the 12-05 column code.
+"""Two table layout rules for column detection.
 
 1. A table of percentiles (a header row "99th 95th ...", rows of a label and figures) under running text was
    split into two columns: its header lines ("95th") counted as lines starting with a small letter (the

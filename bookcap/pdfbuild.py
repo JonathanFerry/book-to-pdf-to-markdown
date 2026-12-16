@@ -370,7 +370,7 @@ def _step_captions(flat: list[dict], med: float, multi: bool) -> dict:
         ]
 
         def cover(o):
-            return box(o)[0] - med <= cx <= box(o)[0] + box(o)[2] + med
+            return box(o)[0] - med <= cx <= box(o)[0] + box(o)[2] + med  # noqa: B023
 
         below = [o for o in text if box(o)[1] >= y and cover(o)]
         above = [o for o in text if 0 <= y - (box(o)[1] + box(o)[3]) <= 4 * med and cover(o)]
@@ -386,7 +386,7 @@ def _step_captions(flat: list[dict], med: float, multi: bool) -> dict:
     return out
 
 
-def text_layer_ops(
+def text_layer_ops(  # noqa: C901
     ocr: dict, page_w: float, page_h: float, font_res: str = "/FBC", level: bool = False
 ) -> tuple[str, int]:
     """PDF operators drawing every OCR word invisibly inside its box.
@@ -1691,7 +1691,7 @@ def index_links(page: dict, where: dict[int, int], screen_words: list | None = N
                         span = [j for j in range(tgt, max(tgt, nxt) + 1) if j < len(screen_words)][:3]
 
                         def score(j):
-                            return len(term_words & screen_words[j])
+                            return len(term_words & screen_words[j])  # noqa: B023
 
                         best = max(span, key=lambda j: (score(j), -j))
                         if score(best) > score(tgt):
@@ -1870,8 +1870,8 @@ def link_printed_addresses(pdf, pages: list[dict]) -> int:
         rects = [[float(v) for v in a.Rect] for a in old if a.get("/Subtype") == pikepdf.Name.Link]
 
         def linked(box):
-            cx, cy = (box[0] + box[2] / 2) * sx, ph - (box[1] + box[3] / 2) * sy
-            return any(r[0] <= cx <= r[2] and r[1] <= cy <= r[3] for r in rects)
+            cx, cy = (box[0] + box[2] / 2) * sx, ph - (box[1] + box[3] / 2) * sy  # noqa: B023
+            return any(r[0] <= cx <= r[2] and r[1] <= cy <= r[3] for r in rects)  # noqa: B023
 
         def sub_box(w, start, end):
             t = w.get("text") or ""
@@ -1958,7 +1958,7 @@ def link_printed_addresses(pdf, pages: list[dict]) -> int:
     return added
 
 
-def add_links(pdf, pages: list[dict]) -> dict | None:
+def add_links(pdf, pages: list[dict]) -> dict | None:  # noqa: C901
     """Link annotations for the links recorded on each page, placed on the OCR words they cover.
     Numbered links are notes: each is paired with its in-text reference (which a reader like Apple
     Books does not expose as a link) and the two are linked both ways."""
@@ -2559,7 +2559,7 @@ def add_links(pdf, pages: list[dict]) -> dict | None:
         own = run_of[pending[k][0]] in menus
 
         def same(q):
-            return not own or run_of[pending[on_hub[q]][0]] == run_of[pending[k][0]]
+            return not own or run_of[pending[on_hub[q]][0]] == run_of[pending[k][0]]  # noqa: B023
 
         prev_t = next(
             (pending[on_hub[q]][3][1] for q in range(pos - 1, -1, -1) if pending[on_hub[q]][3] and same(q)), None

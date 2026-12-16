@@ -5,6 +5,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      # one weekly pull request for the Python packages, so the macOS suite runs once
+      python-packages:
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

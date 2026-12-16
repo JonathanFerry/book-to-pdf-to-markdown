@@ -180,7 +180,12 @@ def _add_production_commands(sub) -> None:
     s.add_argument("book")
     s.add_argument("--note", required=True)
     s.set_defaults(fn=cmd_approve)
-    s = sub.add_parser("upload", help="Drive uploads of an approved book: plan | prepare | record")
+    s = sub.add_parser(
+        "upload",
+        help="Drive uploads of an approved book: plan | prepare | record (planning and ledger only)",
+        description="Plans, prepares and records Drive uploads of an approved book. bookcap transfers nothing "
+        "itself: a Drive connector or tool you run does the upload, and `record` logs it in the ledger.",
+    )
     s.add_argument("action", choices=["plan", "prepare", "record"])
     s.add_argument("book")
     s.add_argument("--i-authorize-upload", action="store_true")

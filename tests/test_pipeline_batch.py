@@ -552,6 +552,19 @@ class TestPrePushGuard(TempWorkspace):
         self.assertEqual(code, 0, out)
         self.assertIn("2 outgoing commit(s)", out)
 
+    def test_secret_or_denylisted_string_in_a_pushed_message_is_refused(self):
+        guard = self.tmp / "ws" / "leakguard"
+        guard.mkdir(parents=True)
+        (guard / "denylist.txt").write_text("private.person@example.org\n")
+        tip = self.commit({"a.py": b"x = 1\n"}, msg="Fix upload for private.person@example.org")
+        code, out = self.push(tip)
+        self.assertEqual(code, 1, out)
+        self.assertIn("denylisted", out)
+        tip = self.commit(msg="Rotate " + "sk_" + "live_" + "x" * 30)
+        code, out = self.push(tip, remote=self.git("rev-parse", "HEAD~1"))
+        self.assertEqual(code, 1, out)
+        self.assertIn("secret", out)
+
     def test_dirty_working_folder_does_not_matter(self):
         tip = self.commit({"a.py": b"x = 1\n"})
         (self.repo / "page.png").write_bytes(b"\x89PNG")  # untracked, never pushed

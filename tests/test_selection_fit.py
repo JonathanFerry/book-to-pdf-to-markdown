@@ -1,6 +1,5 @@
-"""12-03: a word's letters in the invisible text layer span exactly its own box, so a reader highlights the
-whole printed word. Stretched together with its trailing space, each letter took a share of the space and
-the word's last letter fell outside its highlight ("Indian|a", "Jone|s")."""
+"""A word's letters in the invisible text layer span exactly its own box, so a reader's highlight covers
+the whole printed word: stretched together with its trailing space, the last letter would fall outside it."""
 
 import re
 import unittest

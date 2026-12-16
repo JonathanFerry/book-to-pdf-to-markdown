@@ -1,4 +1,4 @@
-"""12-06: the outer quote of a nested close that the reader's text leaves out ('dusk.’' where the page prints
+"""The outer quote of a nested close that the reader's text leaves out ('dusk.’' where the page prints
 'dusk.’ ”') is read from the ink: two comma-like marks of the single quote's size, at the top of the
 letters, right after it, with nothing after them on the line. Fixtures are drawn at run time with
 invented words."""
@@ -115,8 +115,8 @@ class OuterQuoteFromInk(unittest.TestCase):
 
 
 class AfterReaderDashes(unittest.TestCase):
-    """12-06: the ink's quote added before reader_typography made the line's words no longer match the
-    reader's one for one, so its dashes stayed hyphens ("said\u2014very" read "said-very")."""
+    """The quote taken from the ink keeps the line's words matched one for one with the reader's, so its
+    dashes still become dashes."""
 
     def test_dash_kept_when_run_after_reader_typography(self):
         with tempfile.TemporaryDirectory() as d:

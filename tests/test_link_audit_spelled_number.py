@@ -1,5 +1,5 @@
-"""12-03: a "chapter two" link to a page that opens with the spelled number ("twO  Folding Charts", as OCR
-reads it) passes the audit; a page that opens with another number still fails."""
+"""The link audit passes a "chapter two" link to a page that opens with the spelled number, however OCR
+cases it; a page that opens with another number still fails."""
 
 import unittest
 

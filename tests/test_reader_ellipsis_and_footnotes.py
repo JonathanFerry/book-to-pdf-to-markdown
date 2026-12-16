@@ -1,7 +1,6 @@
-"""12-06 r14 (the gaps left after r13, page by page): OCR ran a spaced ellipsis into the word after it
-("...1" for ". . . I"), and the rule that keeps a table's numbers
-when they meet the reader's out of step took "...1" for a number, so the reader's ". . . I" was refused. And a footnote alone on a page read as one garbled line was not
-cut when its second line is short: that row's ink only shows at a lower level."""
+"""A spaced ellipsis OCR ran into the word after it is not taken for a table number, so the reader's
+". . . I" is accepted. A footnote alone on a page that OCR read as one garbled line is cut even when its
+second line is short (that row's ink shows only at a lower level)."""
 
 import tempfile
 import unittest

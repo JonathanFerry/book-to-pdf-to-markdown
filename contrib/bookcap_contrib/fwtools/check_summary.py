@@ -393,7 +393,7 @@ def copied_runs(text, ft):
     return runs
 
 
-def main(argv):
+def main(argv):  # noqa: C901
     if len(argv) < 3:
         print(__doc__)
         return 2

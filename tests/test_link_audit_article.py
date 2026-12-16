@@ -1,5 +1,5 @@
-"""12-03: a contents-page link to a long name the target page prints mid-text without its article passes
-the audit ("The Northern Society of Garden Studies")."""
+"""The link audit passes a contents link to a long name that the target page prints mid-text without its
+leading article."""
 
 import unittest
 

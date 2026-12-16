@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import os
 import posixpath
 import re
 import tempfile
@@ -360,18 +361,35 @@ def second_extraction(path: Path, spine: list[dict]) -> list[str]:
 
 def copy_epub(src: Path, dst: Path) -> Path:
     """Preserve the EPUB: a zipped file is copied byte for byte; an unpacked directory is
-    packed in the standard order (mimetype first, stored)."""
-    from ..util import atomic_copy
+    packed in the standard order (mimetype first, stored). A member that resolves outside the folder (a
+    symlink pointing elsewhere) is refused, as EpubReader.read refuses it."""
+    from ..util import _fsync_dir, atomic_copy
 
     if src.is_file():
         atomic_copy(src, dst)
         return dst
+    root = src.resolve()
+
+    def member(p: Path) -> Path:
+        f = p.resolve()
+        if not f.is_relative_to(root):
+            raise BookcapError(f"EPUB member {p.relative_to(src)} points outside the EPUB folder")
+        return f
+
     tmp = dst.with_name(f".{dst.name}.tmp")
-    with zipfile.ZipFile(tmp, "w") as z:
-        z.write(src / "mimetype", "mimetype", compress_type=zipfile.ZIP_STORED)
-        for p in sorted(src.rglob("*")):
-            rel = str(p.relative_to(src)).replace("\\", "/")
-            if p.is_file() and rel != "mimetype":
-                z.write(p, rel, compress_type=zipfile.ZIP_DEFLATED)
-    tmp.replace(dst)
+    try:
+        with open(tmp, "wb") as fh:
+            with zipfile.ZipFile(fh, "w") as z:
+                z.write(member(src / "mimetype"), "mimetype", compress_type=zipfile.ZIP_STORED)
+                for p in sorted(src.rglob("*")):
+                    rel = str(p.relative_to(src)).replace("\\", "/")
+                    if p.is_file() and rel != "mimetype":
+                        z.write(member(p), rel, compress_type=zipfile.ZIP_DEFLATED)
+            fh.flush()
+            os.fsync(fh.fileno())
+        tmp.replace(dst)
+        _fsync_dir(dst.parent)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return dst

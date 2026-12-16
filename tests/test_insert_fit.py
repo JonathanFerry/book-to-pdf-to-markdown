@@ -1,6 +1,6 @@
-"""12-03: words the reader's text has and OCR skipped go into a line only if they fit on it. A table row is
-one line of the reader's text but separate cells to OCR; its other cells were pushed into the narrow cell
-that holds the last number ("Fenwick 4.38 11.27 0.69" in a 64 px box)."""
+"""Words the reader's text has and OCR skipped go into a line only if they fit on it. A table row is one
+line of the reader's text but separate cells to OCR; its other cells are not pushed into the narrow cell
+that holds the last number."""
 
 import unittest
 

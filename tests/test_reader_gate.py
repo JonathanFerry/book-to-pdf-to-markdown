@@ -1,4 +1,4 @@
-"""12-09: each book judged against Apple Books' own text, and decisions that stay decided.
+"""Each book judged against Apple Books' own text, and decisions that stay decided.
 
 - readercheck: a run of the reader's words missing from a page's PDF text (and the pages around it) fails
   the page; an index's A-Z bar, hyphen-joined lists, a table's numbers and a picture's words don't.

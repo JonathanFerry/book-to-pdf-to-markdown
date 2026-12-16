@@ -60,7 +60,8 @@ Nobody kept a ledger that winter. ⟦issue: ocr-uncertain: PDF 42, line reads �
   a page turn, a screenshot, a file rename and a journal write are simulated in the tests, each resumed
   with every screen kept exactly once. Captures that can't be matched are moved aside, never deleted.
 - **Over 700 automated tests**, all run by CI on macOS on every pull request (Vision OCR and PDFKit
-  included), and every test that doesn't need macOS on Linux too, with lint, type and coverage checks.
+  included), and every test that doesn't need macOS on Linux too, with lint and coverage checks. mypy
+  checks 37 of the 59 modules; the other 22 are listed in `pyproject.toml` until their errors are fixed.
 
 ## Why every page turn is proven
 
@@ -115,12 +116,14 @@ bin/bookcap doctor        # checks every prerequisite and permission
 
 `setup.sh` installs into `.venv`, and `bin/bookcap` runs from it. To put a `bookcap` command on your
 PATH instead, install the checkout in editable mode (`pip install -e .`, or `pip install -e ".[dev]"`
-for the linters and test tools). The native helper and workspace are found relative to the checkout,
+for the linters and test tools). Without a `.venv`, `bin/bookcap` uses `$BOOKCAP_PYTHON`, the active
+virtualenv or `python3`, whichever can import bookcap, and says how to set one up if none can. The native helper and workspace are found relative to the checkout,
 so a non-editable install isn't supported. The package holds the converter only: the optional `contrib/`
 workflow runs from the checkout through `bin/bookcap` (or `contrib/bin/bookcap-contrib`).
 
 For Apple Books capture only: give **Accessibility** and **Screen Recording** permission to the app
-you run `bookcap` from (System Settings › Privacy & Security).
+you run `bookcap` from (System Settings › Privacy & Security). The capture clicks menu items by their
+English names, so it needs macOS set to English.
 
 Your books and all output live in a workspace folder next to the repository (or wherever
 `BOOKCAP_HOME` points), never inside it.

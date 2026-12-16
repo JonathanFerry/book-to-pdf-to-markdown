@@ -1,5 +1,5 @@
-"""12-05: a flagged line set from the reader's text (no OCR confidence of its own) still makes a review task;
-it no longer stops validation with a KeyError."""
+"""A flagged line set from the reader's text (no OCR confidence of its own) still makes a review task and
+doesn't stop validation with a KeyError."""
 
 import tempfile
 import unittest

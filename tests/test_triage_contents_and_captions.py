@@ -1,6 +1,6 @@
-"""Second round of 12-02 triage fixes: a contents entry whose first letter OCR dropped, a chapter opener
-OCR broke into pieces, a diagram's labels that repeat the contents entries, a sentence-case figure caption
-with its dot lost, and notes paired chapter by chapter."""
+"""Contents and caption fixes: a contents entry whose first letter OCR dropped, a chapter opener OCR broke
+into pieces, a diagram's labels that repeat the contents entries, a sentence-case figure caption with its
+dot lost, and notes paired chapter by chapter."""
 
 import unittest
 

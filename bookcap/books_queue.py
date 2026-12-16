@@ -197,7 +197,7 @@ def _recheck(b, item, title, rec, opener, waiter, closer, rechecker, log) -> Non
         closer(win)
 
 
-def _run_items(cfg, q, queue_path, note, runner, opener, waiter, closer, log, results, rechecker=None) -> dict:
+def _run_items(cfg, q, queue_path, note, runner, opener, waiter, closer, log, results, rechecker=None) -> dict:  # noqa: C901
     stop_reason = None
     for item in q["books"]:
         title, author = item["title"], item.get("author", "")

@@ -1,6 +1,6 @@
-"""Follow-ups from the 12-02 rebuild: note links are audited as notes wherever they sit (a notes page full
-of numbers is not an index or a contents page), a "[>]" back link keeps its own text, and a footnote
-printed under its own reference gets no link."""
+"""Note links are audited as notes wherever they sit (a notes page full of numbers is not an index or a
+contents page), a "[>]" back link keeps its own text, and a footnote printed under its own reference gets
+no link."""
 
 import unittest
 

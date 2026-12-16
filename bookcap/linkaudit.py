@@ -56,7 +56,7 @@ def _label_has(label: str, n: int) -> bool:
     return int(a) <= n <= int(b or a)
 
 
-def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None) -> dict:
+def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None) -> dict:  # noqa: C901
     """placed: [{"page": 1-based, "text", "target": 1-based page or URL}] from the PDF build;
     pages: the build's page dicts (with "ocr"); labels: PDF page labels by page."""
     lines = [

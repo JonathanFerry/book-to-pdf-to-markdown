@@ -27,6 +27,7 @@ import re
 import shutil
 import tempfile
 from pathlib import Path
+from typing import Any
 
 from . import library
 from .config import load_config
@@ -102,7 +103,7 @@ def _source_from_pdf(tcfg, b) -> dict:
     }
     b2, _ = library.register(tcfg, src, {}, None)
     state = Pipeline(tcfg, b2, log=lambda s: None).run(until="SUMMARY_PENDING")
-    out = {"state": state}
+    out: dict[str, Any] = {"state": state}
     ft = sorted(glob.glob(str(b2.output_dir / "Full Text draft*")))
     orig = sorted(glob.glob(str(b.output_dir / "Full Text draft*")))
     if ft:

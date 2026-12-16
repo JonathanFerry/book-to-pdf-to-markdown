@@ -113,7 +113,9 @@ def add_batch(cfg: Config, path: Path) -> dict:
         raise BookcapError(
             f"batch has {len(jobs)} books; limit is {cfg.limits.max_books_per_batch} (limits.max_books_per_batch)"
         )
-    added, existing, seen = [], [], set()
+    added: list[str] = []
+    existing: list[str] = []
+    seen: set[str] = set()
     parsed = []
     for job in jobs:  # validate everything before registering anything
         src, opts, auth = job_to_source(job)
@@ -228,7 +230,10 @@ class Runner:
                     break
                 self.log(f"[{b.book_id}] UI capture (foreground, one at a time)")
                 st = self._with_retries(
-                    b, lambda b=b: Pipeline(self.cfg, b, self.log, self.driver_factory).run(until="CAPTURED_ONLY")
+                    b,
+                    lambda b=b: Pipeline(self.cfg, b, self.log, self.driver_factory).run(  # type: ignore[misc]
+                        until="CAPTURED_ONLY"
+                    ),
                 )
                 if b.stage_done("acquire") and st not in HOLD_STATES:
                     futures[b.book_id] = pool.submit(self._process, b)

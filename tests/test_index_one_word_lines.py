@@ -1,6 +1,6 @@
-"""12-05: an index page's one-word entries OCR never read ("problem", "sickest" under a heading) are set as
-lines of their own from the reader's text, in the rows the page prints them, not glued onto a neighbouring
-entry and not dropped for being short. Fixtures are invented words drawn at run time."""
+"""An index page's one-word entries that OCR never read are set as lines of their own from the reader's
+text, in the rows the page prints them, not glued onto a neighbouring entry and not dropped for being short.
+Fixtures are invented words drawn at run time."""
 
 import tempfile
 import unittest

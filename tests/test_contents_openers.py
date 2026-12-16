@@ -1,7 +1,6 @@
-"""12-03: a book's contents opened the answer key ("Chapter 11 Small Talk"
-on one line there) instead of chapters headed "CHAP-" / "TER 11" over the title; chapter 1's opener
-joined "CHAP-" with a title line beside it that grazed its edge; entries the reader reported with no
-text (chapters 2, 4, 6, 8) were not linked at all."""
+"""Contents links open the chapter openers, not an answer key that repeats the chapter titles; an opener
+printed as "CHAP-" / "TER 11" over its title is found without joining a title line that grazes its edge;
+contents entries the reader reports with no text are still linked."""
 
 import unittest
 

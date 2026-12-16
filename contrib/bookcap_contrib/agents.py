@@ -4,7 +4,8 @@ Two backends, chosen per run (`bookcap produce --runner`):
 
 * ``cli``: runs the agent headlessly with the Claude Code CLI on the operator's own subscription
   (``claude -p``). It is restricted to its task folder by permission rules, with no MCP servers, no web and
-  no subagents, and has a wall-clock timeout. The CLI's JSON result (turns, tokens, API-rate cost estimate)
+  no subagents, and has a wall-clock timeout. The operator's own Claude Code configuration is kept out of the
+  run (see ``claude_command``): no user or local settings, allow rules, hooks, CLAUDE.md, skills or memory. The CLI's JSON result (turns, tokens, API-rate cost estimate)
   goes in the book's cost ledger. Needs a logged-in CLI (`claude` → /login, once).
 * ``session``: the task is prepared and the stage waits (``AwaitingAgent``). An operating Claude session
   launches the agent with the prompt in ``PROMPT.txt`` (Workflow or Agent tool), then reruns
@@ -151,7 +152,9 @@ class Task:
 
 # Read-only helpers the audit accepts with plain path arguments inside the task folder; anything else on a Bash
 # line is flagged. The CLI allows none of them explicitly: its built-in read-only set already lets `ls`/`wc` run
-# inside the working directory (the task folder) and asks, so denies in -p mode, for paths outside it.
+# inside the working directory (the task folder) and asks, so denies in -p mode, for paths outside it. The one
+# CLI rule, `Bash(mkdir -p ./out:*)`, is a prefix rule, so the CLI itself would also run `mkdir -p ./out/../x`;
+# the transcript audit is what catches a path like that.
 _SIMPLE_CMDS = ("ls", "wc", "mkdir -p")
 _SHELL_META = re.compile(r"[;&|`$<>(){}\\*?!~\n]")
 # Tools an agent may use; any other tool (web, connectors, subagents, desktop-app tools) is flagged.
@@ -197,7 +200,35 @@ def task_commands(task_root: Path) -> list[str]:
     return [c for c in cmds if isinstance(c, str)]
 
 
+# Settings for the agent run, passed with --settings. User and local settings are not loaded at all
+# (--setting-sources project), so none of the operator's own allow rules, default mode or hooks apply; these deny
+# rules are a second line for network commands, which -p mode would refuse anyway as unapproved.
+AGENT_SETTINGS = {
+    "permissions": {
+        "defaultMode": "dontAsk",
+        "deny": [
+            "WebFetch",
+            "WebSearch",
+            "Bash(curl:*)",
+            "Bash(wget:*)",
+            "Bash(nc:*)",
+            "Bash(ssh:*)",
+            "Bash(scp:*)",
+            "Bash(rsync:*)",
+        ],
+    },
+    "disableAllHooks": True,
+    "autoMemoryEnabled": False,
+}
+# Environment added to the agent run: auto-memory off even if a settings source the CLI still reads turns it on.
+AGENT_ENV = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
+
+
 def claude_command(cfg, prompt: str, commands: list[str] | tuple[()] = ()) -> list[str]:
+    """The argv for one headless agent run. Besides the task's permission rules, it keeps the operator's own
+    Claude Code setup out of the run: only project settings (the task folder has none) plus AGENT_SETTINGS are
+    loaded, the permission mode is dontAsk (anything not allowed here is refused, never asked), and safe mode
+    turns off CLAUDE.md files, skills, plugins, hooks and custom agents."""
     exe = os.environ.get("BOOKCAP_CLAUDE", cfg.agent_cli)
     cmd = [
         exe,
@@ -207,6 +238,14 @@ def claude_command(cfg, prompt: str, commands: list[str] | tuple[()] = ()) -> li
         "json",
         "--model",
         cfg.agent_model,
+        "--permission-mode",
+        "dontAsk",
+        "--setting-sources",
+        "project",
+        "--settings",
+        json.dumps(AGENT_SETTINGS, separators=(",", ":")),
+        "--safe-mode",
+        "--disable-slash-commands",
         "--allowedTools",
         "Read(./**)",
         "Write(./out/**)",
@@ -240,6 +279,7 @@ def run_cli(task: Task, cfg, log: Callable[[str], None]) -> dict:
         r = subprocess.run(
             claude_command(cfg, prompt, task.commands),
             cwd=task.root,
+            env={**os.environ, **AGENT_ENV},
             capture_output=True,
             text=True,
             timeout=task.timeout_s,
@@ -400,7 +440,11 @@ def _bash_ok(command: str, exact: list[str], allowed: list[Path], writable: list
     for c in _SIMPLE_CMDS:
         words = c.split()
         if argv[: len(words)] == words:
-            args = [a for a in argv[len(words) :] if not a.startswith("-")]
+            rest = argv[len(words) :]
+            # only short flag clusters (-l, -la, -w); a long option can carry a path (--files0-from=/etc/x)
+            if any(a.startswith("--") or (a.startswith("-") and not a[1:].isalpha()) for a in rest):
+                return False
+            args = [a for a in rest if not a.startswith("-")]
             scope = writable if c == "mkdir -p" else allowed
             return all(_inside(a, scope, allowed[0]) for a in args)
     return False

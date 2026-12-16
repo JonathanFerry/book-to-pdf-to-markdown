@@ -5,6 +5,14 @@ led up to v1.0.0 are in [docs/history/DEVELOPMENT_LOG.md](docs/history/DEVELOPME
 
 ## Unreleased
 
+- The `cli` agent runner keeps the operator's own Claude Code setup out of agent runs: `--permission-mode
+  dontAsk`, project settings only, safe mode (no CLAUDE.md, skills, plugins or hooks), auto-memory off and
+  deny rules for network commands.
+- An unpacked EPUB folder with a link pointing outside it is refused when it is packed, as when it is read.
+- Leak guard: patterns for current OpenAI, Google OAuth, Stripe, Slack, AWS, npm and Hugging Face keys;
+  commit messages get the denylist and secret checks as well as the title check.
+- `bin/bookcap` runs without a repo `.venv` (`$BOOKCAP_PYTHON`, the active virtualenv or `python3`), and the
+  demo runs from any virtualenv. The build needs setuptools 77.0.1 or newer.
 - Packaging: `pyproject.toml` with a `bookcap` entry point (`pip install -e .`); the version is read
   from `bookcap/__init__.py`. `bin/bookcap` works as before.
 - Code style: Ruff lint and format rules in `pyproject.toml`, applied to the whole tree and checked in

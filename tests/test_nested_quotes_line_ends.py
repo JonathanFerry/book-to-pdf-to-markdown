@@ -1,7 +1,6 @@
-"""12-05 (r4 audit): the outer quote of a nested close ('end.’ ”') still went missing in three places: on
-the page's last line (nothing after it bounded its share of the reader's text), before the next
-paragraph's opening quote that OCR read as a mark of its own ("«"), and on a line holding only the rest of
-a word broken at the line before ("resched-" / "ule.’")."""
+"""The outer quote of a nested close is kept in three more places: on the page's last line (where nothing
+after it bounds its share of the reader's text), before the next paragraph's opening quote that OCR read as
+a mark of its own, and on a line holding only the rest of a word broken at the line before."""
 
 import unittest
 

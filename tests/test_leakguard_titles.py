@@ -55,3 +55,60 @@ class GeneratedBoilerplate(unittest.TestCase):
             draft = f'---\nmethod: "{name} 1.1.0, pdf"\n---\nThe body text.\n## Transcription notes\nboilerplate\n'
             self.assertEqual(guard.strip_generated(draft).strip(), "The body text.", name)
         self.assertEqual(guard.strip_generated("plain text"), "plain text")
+
+
+def _fake(*parts: str) -> str:
+    """A fake key joined at run time, so this file never holds a string the guard would flag."""
+    return "".join(parts)
+
+
+class SecretPatterns(unittest.TestCase):
+    def secret(self, text):
+        return any(p.search(text) for p in guard.SECRET)
+
+    def test_current_key_formats_are_caught(self):
+        for key in (
+            _fake("sk-", "proj-", "Ab3_" * 12, "xyz"),
+            _fake("sk-", "svcacct-", "x" * 40),
+            _fake("GOC", "SPX-", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4"),
+            _fake("sk_", "live_", "51H", "x" * 40),
+            _fake("rk_", "live_", "51H", "x" * 40),
+            _fake("https://hooks.", "slack.com/services/T0000/B0000/", "X" * 24),
+            _fake("github_", "pat_", "1" * 22, "_", "a" * 59),
+            _fake("gh", "p_", "a" * 36),
+            _fake("AS", "IA", "ABCDEFGHIJKLMNOP"),
+            _fake("aws_secret_", "access_key = ", "A" * 40),
+        ):
+            self.assertTrue(self.secret(f"value = '{key}'"), key[:12])
+
+    def test_ordinary_text_is_not_a_secret(self):
+        for text in ("task-list-for-the-reader", "sk-learn is a library", "sk_test_value", "hooks.slack.com docs"):
+            self.assertFalse(self.secret(text), text)
+
+
+class CommitMessageChecks(unittest.TestCase):
+    """Commit messages get the title, denylist and secret checks that files get."""
+
+    def test_denylisted_string_secret_and_title(self):
+        deny = {"private.person@example.org"}
+        self.assertEqual(guard.message_problems("m", "Fix the page map for Book 12", deny, TITLES), [])
+        self.assertTrue(guard.message_problems("m", "Fix upload for Private.Person@example.org", deny, TITLES))
+        self.assertTrue(guard.message_problems("m", "Rotate " + _fake("sk_", "live_", "x" * 30), deny, TITLES))
+        self.assertTrue(guard.message_problems("m", "Rebuild the orchard ledger", set(), TITLES))
+
+    def test_commit_msg_hook_refuses_a_denylisted_string(self):
+        import os
+        import subprocess
+        import sys
+
+        with tempfile.TemporaryDirectory() as d:
+            lg = Path(d, "ws", "leakguard")
+            lg.mkdir(parents=True)
+            (lg / "denylist.txt").write_text("private.person@example.org\n")
+            msg = Path(d, "MSG")
+            run = [sys.executable, "-I", str(Path(guard.__file__)), "--message", str(msg)]
+            env = dict(os.environ, BOOKCAP_HOME=str(Path(d, "ws")))
+            msg.write_text("Fix upload for private.person@example.org\n")
+            self.assertEqual(subprocess.run(run, env=env, capture_output=True).returncode, 1)
+            msg.write_text("Fix upload\n# private.person@example.org in a comment line is ignored\n")
+            self.assertEqual(subprocess.run(run, env=env, capture_output=True).returncode, 0)

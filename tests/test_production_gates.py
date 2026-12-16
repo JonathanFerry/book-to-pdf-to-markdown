@@ -1,5 +1,6 @@
-"""Regression tests for weaknesses found while reviewing PR #1: audit bypass on retry, recheck inputs,
-chapter-key matching, the documented length exception, and connector-style Drive metadata."""
+"""Production gates: outputs from a flagged run aren't adopted on retry, recheck inputs, chapter-key
+matching, the documented length exception, connector-style Drive metadata, and the agent run's isolation
+and transcript audit."""
 
 import json
 import os
@@ -255,6 +256,49 @@ class TestTranscriptAuditScope(unittest.TestCase):
         cmd = agents.claude_command(cfg, "p", [self.check])
         for bare in ("Glob", "Grep", "Read", "Bash(ls:*)", "Bash(wc:*)"):
             self.assertNotIn(bare, cmd)
+
+    def test_cli_run_ignores_the_operators_own_claude_settings(self):
+        from types import SimpleNamespace
+
+        cfg = SimpleNamespace(agent_cli="claude", agent_model="m", agent_effort=None)
+        cmd = agents.claude_command(cfg, "p", [self.check])
+
+        def value(flag):
+            self.assertEqual(cmd.count(flag), 1, flag)
+            return cmd[cmd.index(flag) + 1]
+
+        self.assertEqual(value("--permission-mode"), "dontAsk")
+        self.assertEqual(value("--setting-sources"), "project")  # no user or local settings
+        self.assertIn("--safe-mode", cmd)  # no CLAUDE.md, skills, plugins or hooks
+        self.assertIn("--disable-slash-commands", cmd)
+        settings = json.loads(value("--settings"))
+        self.assertEqual(settings["permissions"]["defaultMode"], "dontAsk")
+        self.assertTrue(settings["disableAllHooks"])
+        self.assertFalse(settings["autoMemoryEnabled"])
+        for rule in ("WebFetch", "Bash(curl:*)", "Bash(wget:*)", "Bash(nc:*)"):
+            self.assertIn(rule, settings["permissions"]["deny"])
+        self.assertNotIn("bypassPermissions", " ".join(cmd))
+        self.assertEqual(agents.AGENT_ENV, {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"})
+
+    def test_cli_run_passes_the_isolating_environment(self):
+        seen = {}
+
+        def fake_run(argv, **kw):
+            seen.update(kw)
+            raise FileNotFoundError
+
+        from types import SimpleNamespace
+
+        task = SimpleNamespace(prepare=lambda: "p", root=self.task, commands=[], timeout_s=5)
+        cfg = SimpleNamespace(agent_cli="claude", agent_model="m", agent_effort=None)
+        with mock.patch.object(agents.subprocess, "run", fake_run), self.assertRaises(agents.AgentFailed):
+            agents.run_cli(task, cfg, lambda m: None)
+        self.assertEqual(seen["env"].get("CLAUDE_CODE_DISABLE_AUTO_MEMORY"), "1")
+
+    def test_helper_options_that_could_carry_a_path_are_flagged(self):
+        for c in ("wc --files0-from=/etc/passwd", "ls --hide=x out", "wc -w -/etc/x"):
+            self.assertFalse(self.audit(("Bash", {"command": c}))["clean"], c)
+        self.assertTrue(self.audit(("Bash", {"command": "ls -la out"}))["clean"])
 
 
 class TestWorkspaceDefaults(unittest.TestCase):

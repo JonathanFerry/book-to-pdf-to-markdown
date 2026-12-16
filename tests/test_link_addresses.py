@@ -1,7 +1,6 @@
-"""12-03: blue addresses the reader drew but the PDF left unlinked: two addresses in one blue run,
-"Bunkrooms.com (www.bunkrooms.com)", an address broken at a line end after an opening bracket
-("(www.focusmeter.-" / "com)"), a bare name broken at its dot ("fairsouth.-" / "com)"); and an address
-never keeps the bracket or comma after it."""
+"""Blue addresses the reader draws are linked in the PDF: two addresses in one blue run, an address in
+brackets after a name, an address broken at a line end after an opening bracket, a bare name broken at its
+dot; and a link never keeps the bracket or comma after it."""
 
 import unittest
 

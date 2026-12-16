@@ -1,4 +1,4 @@
-"""12-03: a slanted ghost line OCR read across several real lines (low confidence, tall, words not in the
+"""A slanted ghost line OCR read across several real lines (low confidence, tall, words not in the
 reader's text) is dropped before the reader-text corrections; a real tall line or a confident one stays."""
 
 import unittest

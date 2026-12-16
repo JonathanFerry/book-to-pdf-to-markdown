@@ -26,6 +26,7 @@ import hashlib
 import logging
 import re
 from pathlib import Path
+from typing import Any
 
 from . import pdfverify
 from .review import build_review_queue
@@ -161,7 +162,7 @@ def photo_completeness(pl, ana: dict) -> dict:
     return {"status": status, "evidence": evidence, "problems": problems}
 
 
-def evaluate(pl) -> dict:
+def evaluate(pl) -> dict:  # noqa: C901
     b = pl.book
     idx = pl.pages_index()
     ana = read_json(b.output_dir / "analysis.json") or {"pages": [], "book": {"flags": [], "printed_sequence": {}}}
@@ -227,7 +228,7 @@ def evaluate(pl) -> dict:
     info_only = ROUTE_INFO_ONLY.get(route, set())
     page_flags = [f for p in ana["pages"] for f in p["flags"]]
     all_flags = page_flags + ana["book"]["flags"] + [s for s in b.m["suspects"] if s.get("stage") == "acquire"]
-    rc = {"available": False}
+    rc: dict[str, Any] = {"available": False}
     if route == "capture":
         try:
             rc = readercheck.check(b.root, idx["pages"], pdf_path)
@@ -426,7 +427,8 @@ def verify_preserved_pdf(pl, pdf_path: Path, title: str, author: str) -> dict:
             o = None
         return None if o is None else sum(len(pdfverify.letters(ln.get("text", ""))) for ln in o.get("lines", []))
 
-    textless, pictures = [], []
+    textless: list[int] = []
+    pictures: list[int] = []
     for i, t in enumerate(a):
         if len(pdfverify.letters(t)) >= 10 or idx["pages"][i].get("blank"):
             continue

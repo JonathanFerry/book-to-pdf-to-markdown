@@ -107,7 +107,7 @@ def reader_word(ocr_word: str, reader: str, anchored: bool = False) -> str | Non
     return y
 
 
-def correct_from_reader_text(ocr: dict, page_text, image_path=None) -> list[dict]:
+def correct_from_reader_text(ocr: dict, page_text, image_path=None) -> list[dict]:  # noqa: C901
     """Words OCR misread, corrected from the reader's own text of the same screen (Apple Books captures):
     OCR's words and the reader's are aligned in order, and a word is replaced only where the text either
     side of it matches (or it ends the page's text), and only as `reader_word` allows. Boxes are kept.
@@ -532,7 +532,7 @@ def relay_words(line: dict) -> None:
         at += width + unit
 
 
-def reconcile_lines(ocr: dict, page_text) -> list[dict]:
+def reconcile_lines(ocr: dict, page_text) -> list[dict]:  # noqa: C901
     """Each OCR line of the page's text set to the reader's own words for it (Apple Books captures): the
     reader's text is aligned to OCR's in order, a line's share of it is what lies between the last word
     matched on the lines before and the first matched on the lines after, and the line takes it where
@@ -908,7 +908,7 @@ def reconcile_lines(ocr: dict, page_text) -> list[dict]:
     return changed
 
 
-def fill_gap_lines(ocr: dict, page_text, image_path) -> int:
+def fill_gap_lines(ocr: dict, page_text, image_path) -> int:  # noqa: C901
     """Lines OCR never read, from the reader's own text (Apple Books captures): where the reader's words
     between two read lines are missing from OCR's text, and the page leaves room for them (a gap of one
     or more lines' spacing between the two, with ink in it, not a picture's), they are set as lines in
@@ -1193,7 +1193,7 @@ def _trim_run(run: list, prev, nxt, flat) -> list:
     return run
 
 
-def fill_lost_runs(ocr: dict, page_text, image_path, min_run: int = 4) -> int:
+def fill_lost_runs(ocr: dict, page_text, image_path, min_run: int = 4) -> int:  # noqa: C901
     """A last pass for lines OCR never read that `fill_gap_lines` leaves: a run of the reader's words (at
     least `min_run`) that OCR's text of the page doesn't have anywhere, between the words OCR read before
     and after it (or before the first line read, or after the last), set on the lines of ink in that room
@@ -1358,7 +1358,7 @@ def _ink_columns(gray, y0: int, y1: int, x0: int, x1: int, thr: float):
     return (band < thr).any(axis=0)
 
 
-def fit_word_boxes(ocr: dict, image_path) -> int:
+def fit_word_boxes(ocr: dict, image_path) -> int:  # noqa: C901
     """Snap each word's box to the word's own ink, so selecting a word selects all of it and no more.
     OCR's word boxes, and words set from the reader's text over them, can sit a letter short ("in" ending
     inside the n) or slid along the line ("human resources" boxed as "an resourc"). In each level line the
@@ -1408,10 +1408,10 @@ def fit_word_boxes(ocr: dict, image_path) -> int:
             continue
 
         def to_px(x):
-            return x * kx - X0
+            return x * kx - X0  # noqa: B023
 
         def to_oc(c):
-            return (c + X0) / kx
+            return (c + X0) / kx  # noqa: B023
 
         # gaps in the ink: (start, end) column ranges with no ink
         gaps, c, n = [], 0, len(cols)
@@ -1460,8 +1460,8 @@ def fit_word_boxes(ocr: dict, image_path) -> int:
         def reach(c, step, limit, gap=0.13):
             last, blank = c, 0
             c += step
-            while 0 <= c < n and blank < gap * hpx and (c - limit) * step <= 0:
-                if cols[c]:
+            while 0 <= c < n and blank < gap * hpx and (c - limit) * step <= 0:  # noqa: B023
+                if cols[c]:  # noqa: B023
                     last, blank = c, 0
                 else:
                     blank += 1
@@ -1469,7 +1469,7 @@ def fit_word_boxes(ocr: dict, image_path) -> int:
             return last
 
         def ink_in(a, b):
-            return np.nonzero(cols[max(0, int(a)) : max(0, int(b))])[0]
+            return np.nonzero(cols[max(0, int(a)) : max(0, int(b))])[0]  # noqa: B023
 
         first = ink_in(starts[0] - 0.15 * hpx, ends[0] if len(words) == 1 else lefts[1] if lefts[1] else ends[0])
         last = ink_in(starts[-1] if len(words) == 1 else rights[-2], ends[-1] + 0.15 * hpx)
