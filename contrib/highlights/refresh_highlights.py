@@ -26,6 +26,7 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))
@@ -63,7 +64,10 @@ def main():
         if a.booklist
         else pathlib.Path(sorted(glob.glob(str(BN / "source/booklist-*/Book List.xlsx")))[-1])
     )
-    work = pathlib.Path(a.work or f"/tmp/highlight-refresh-{datetime.datetime.now():%Y%m%d-%H%M%S}")
+    # copies of the Books databases: a private (0700) folder unless --work names one
+    work = pathlib.Path(
+        a.work or tempfile.mkdtemp(prefix=f"highlight-refresh-{datetime.datetime.now():%Y%m%d-%H%M%S}-")
+    )
     (work / "db").mkdir(parents=True, exist_ok=True)
     (work / "toc").mkdir(exist_ok=True)
     for sub in ("AEAnnotation", "BKLibrary"):  # work on copies only (opening can write -wal/-shm)
