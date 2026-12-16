@@ -443,7 +443,7 @@ def apply_case(slug, t):
     return t
 
 
-def render(aid, hl, title, author, category, read, slug, header_extra=None, heading=None, merge_hl=None):
+def render(aid, hl, title, author, category, read, slug, header_extra=None, heading=None, merge_hl=None):  # noqa: C901
     # Book order (2026-11-18): by book file, then exact position inside it. A file is keyed by its id when the location
     # names one, and files are ordered by the lowest spine number seen for that id, so highlights recorded against two
     # editions with different spine numbering still land in reading order.

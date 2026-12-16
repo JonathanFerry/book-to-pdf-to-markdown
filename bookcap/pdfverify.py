@@ -149,7 +149,7 @@ def misplaced_pages(expected: list[str], got: list[str]) -> list[int]:
     return misplaced
 
 
-def verify_pdf(
+def verify_pdf(  # noqa: C901
     pdf: Path,
     pages: list[dict],
     title: str,

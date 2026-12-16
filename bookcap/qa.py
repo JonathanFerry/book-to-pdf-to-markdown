@@ -173,7 +173,7 @@ def _ink(g: np.ndarray) -> np.ndarray:
     return g < 150
 
 
-def check_page(
+def check_page(  # noqa: C901
     img: Image.Image, sel: list[dict], scale: float, ocr: dict, figures: list, unknown: set, kept_layer: bool = False
 ) -> dict:
     """Problems on one page. `sel`: PDFKit lines in points; `scale`: image px per point. `kept_layer`: the

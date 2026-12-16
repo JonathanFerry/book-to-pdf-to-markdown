@@ -488,7 +488,7 @@ _MARKER = re.compile(
 )
 
 
-def attach_line_starts(ocr: dict, image_path) -> int:
+def attach_line_starts(ocr: dict, image_path) -> int:  # noqa: C901
     """What OCR leaves off the start of a line: a list's number or bullet ("1.", "\u2022") and a fill-in
     blank ("____ happened"). OCR reads them unevenly (the 1. dropped, the 2. as a line of its own, the 3.
     joined to its text), so a page's selection and copied text lose them here and there. A marker read as
@@ -710,7 +710,7 @@ def attach_line_starts(ocr: dict, image_path) -> int:
     return changed
 
 
-def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> int:
+def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> int:  # noqa: C901
     """Two printed lines OCR read as one (it returns a garbled line twice the usual height, e.g. "g in
     stadent pas parenthe stud" for two lines about a student's parents): a line about twice the page's
     usual height whose ink shows two bodies of small letters, one above the other at about a line's
@@ -797,7 +797,7 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
                 cnt = (reg < 150).sum(axis=1)
 
             def rows(level):
-                hot = cnt >= level * cnt.max()
+                hot = cnt >= level * cnt.max()  # noqa: B023
                 out, st = [], None
                 for i, v in enumerate(hot):
                     if v and st is None:
@@ -839,7 +839,7 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
                 if not 2 <= len(bd) <= 3:
                     return False
                 return all(
-                    0.6 * m_ * sy <= q[1] - p[1] <= 1.6 * m_ * sy
+                    0.6 * m_ * sy <= q[1] - p[1] <= 1.6 * m_ * sy  # noqa: B023
                     and abs((p[1] - p[0]) - (q[1] - q[0])) <= 0.35 * max(p[1] - p[0], q[1] - q[0])
                     for p, q in zip(bd, bd[1:], strict=False)
                 )
@@ -883,7 +883,7 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
                 text, box, words = got[0]
 
                 def to_page(b, h0=h0):
-                    return [(c0 + b[0]) / sx, (r0 + h0 + b[1]) / sy, b[2] / sx, b[3] / sy]
+                    return [(c0 + b[0]) / sx, (r0 + h0 + b[1]) / sy, b[2] / sx, b[3] / sy]  # noqa: B023
 
                 # (OCR's own confidence in the re-read half; 0.5 where it gave none)
                 conf = getattr(got[0], "confidence", 0.5)
@@ -906,7 +906,7 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
                     return re.findall(r"[A-Za-z]{2,}", t or "")
 
                 def real(t):
-                    return sum(1 for x in ws(t) if wordlist.known_word(x, vocab))
+                    return sum(1 for x in ws(t) if wordlist.known_word(x, vocab))  # noqa: B023
 
                 got_t = " ".join(hf["text"] for hf in halves)
 
@@ -924,7 +924,7 @@ def split_merged_lines(ocr: dict, image_path, book_h: float | None = None) -> in
                 vocab = wordlist.dictionary()
 
                 def share(t):
-                    return (lambda w: sum(1 for x in w if x.lower() in vocab) / max(1, len(w)))(
+                    return (lambda w: sum(1 for x in w if x.lower() in vocab) / max(1, len(w)))(  # noqa: B023
                         re.findall(r"[A-Za-z]{2,}", t or "")
                     )
 
@@ -1037,7 +1037,7 @@ def _dot_before_digits(g, box, sx: float, sy: float) -> bool:
     return bh <= dh / 3.0 and bw <= dh / 3.0 and bot - br[-1] <= 0.15 * dh and bh >= 2
 
 
-def reread_suspects(
+def reread_suspects(  # noqa: C901
     ocr: dict, image_path, unknown: set, extra: set = frozenset(), known=None, vocab: set = frozenset()
 ) -> list[dict]:
     """Words OCR most likely misread, read again from the ink with their neighbours at three sizes: a word
@@ -1143,14 +1143,14 @@ def reread_suspects(
 
             def fits(tok) -> bool:
                 c_new = core(tok)
-                if re.fullmatch(r"\d{2,3}", c_old):
-                    return tok.startswith("." + c_old) and c_new == c_old
-                if _SW.match(c_old):
-                    return bool(re.fullmatch(r"[A-Z]&[A-Z]", c_new)) and c_new[0] == c_old[0] and c_new[-1] == c_old[-1]
+                if re.fullmatch(r"\d{2,3}", c_old):  # noqa: B023
+                    return tok.startswith("." + c_old) and c_new == c_old  # noqa: B023
+                if _SW.match(c_old):  # noqa: B023
+                    return bool(re.fullmatch(r"[A-Z]&[A-Z]", c_new)) and c_new[0] == c_old[0] and c_new[-1] == c_old[-1]  # noqa: B023
                 return (
-                    c_new.lower() != c_old.lower()
+                    c_new.lower() != c_old.lower()  # noqa: B023
                     and bool(re.fullmatch(r"[A-Za-z][A-Za-z'-]*", c_new))
-                    and _edits(c_new.lower(), c_old.lower()) <= 2
+                    and _edits(c_new.lower(), c_old.lower()) <= 2  # noqa: B023
                     and all(known(p) or p.lower() in vocab for p in c_new.split("-") if p)
                 )
 
@@ -1182,7 +1182,7 @@ def reread_suspects(
     return changes
 
 
-def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> list[dict]:
+def apply_corrections(ocr: dict, image_path, page: int, corrections: list) -> list[dict]:  # noqa: C901
     """A book's own corrections for misreads that only a reader of the page could settle (options.
     ocr_corrections), each checked against the page image when it was written down:
     - {"page", "find", "replace"}: words of a line, exactly as OCR read them, replaced word for word (the
@@ -1632,7 +1632,7 @@ def drop_rule_dots(ocr: dict, image_path) -> int:
         a, b = max(0, int((x - 0.15 * med) * sx)), min(g.shape[1], int((x + 0.15 * med) * sx) + 1)
 
         def dotted(t0, t1) -> bool:
-            win = g[max(0, int(t0 * sy)) : int(t1 * sy), a:b]
+            win = g[max(0, int(t0 * sy)) : int(t1 * sy), a:b]  # noqa: B023
             if not win.size or float(np.median(win)) < 200:
                 return False  # not on paper (a slide, a photograph)
             band = (win < 160).any(axis=1)
@@ -2006,7 +2006,7 @@ def _trim_left_fragment(words, px0, med, rebuild) -> None:
             rebuild(ln)
 
 
-def attach_blanks(ocr: dict, image_path) -> int:
+def attach_blanks(ocr: dict, image_path) -> int:  # noqa: C901
     """Fill-in blanks ("It is OK to ________", "If ______ happens", "is__________,") that OCR left out or
     read as one underscore: thin bars on a line's baseline that no word with letters stands over become
     underscores in their place in the line. A line of blanks and tick marks with no letters (a rating
@@ -2500,7 +2500,7 @@ def _attach_drop_cap(ocr: dict, crop, td, tag, box, got) -> bool:
     return True
 
 
-def recover_missed_lines(
+def recover_missed_lines(  # noqa: C901
     ocr: dict, image_path, labels: set | None = None, book_line: tuple | None = None
 ) -> tuple[int, int]:
     """A whole line of text that OCR skipped (Vision occasionally drops a line of a paragraph, e.g. one
@@ -2619,7 +2619,7 @@ def recover_missed_lines(
             )
 
             def to_page(b):
-                return [(cx0 + b[0]) / sx, (cy0 + b[1]) / sy, b[2] / sx, b[3] / sy]
+                return [(cx0 + b[0]) / sx, (cy0 + b[1]) / sy, b[2] / sx, b[3] / sy]  # noqa: B023
 
             # a line of text, not a logo or ornament read as characters ("0002")
             # a short item is kept when the page or book repeats it (a speaker label) or it is a number on

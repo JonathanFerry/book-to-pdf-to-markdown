@@ -162,7 +162,7 @@ def photo_completeness(pl, ana: dict) -> dict:
     return {"status": status, "evidence": evidence, "problems": problems}
 
 
-def evaluate(pl) -> dict:
+def evaluate(pl) -> dict:  # noqa: C901
     b = pl.book
     idx = pl.pages_index()
     ana = read_json(b.output_dir / "analysis.json") or {"pages": [], "book": {"flags": [], "printed_sequence": {}}}

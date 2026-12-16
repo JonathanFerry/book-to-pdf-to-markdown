@@ -129,7 +129,7 @@ def rule_marks(lines: list[dict], lh: float) -> list[float]:
     return out
 
 
-def column_blocks(
+def column_blocks(  # noqa: C901
     boxes: list, lh: float, H: float = 0.0, texts: list | None = None, rules: list | None = None
 ) -> list[list[int]] | None:
     """Blocks of a page laid out in columns, in reading order: column by column, and within a column
@@ -310,7 +310,7 @@ def column_blocks(
                     [i for i in r if i in L],
                     [i for i in r if i in R],
                     [i for i in r if i not in L and i not in R],
-                    lambda part: [sorted(part, key=lambda i: (Y0[i], X0[i]))],
+                    lambda part: [sorted(part, key=lambda i: (Y0[i], X0[i]))],  # noqa: B023
                 )
             return out
         # inside a column, a short narrow caption beside the text it sits in (a portrait's name) comes after
@@ -1000,7 +1000,7 @@ def _drop_off_run(pas: list[PageAnalysis], cands: list, reach: int = 12) -> None
 CONFUSABLE_SWAPS = [("f", "j"), ("j", "f"), ("t", "f"), ("f", "t"), ("l", "i"), ("i", "l"), ("t", "i"), ("i", "t")]
 
 
-def flag_suspect_words(pages: list[tuple[dict, PageAnalysis]]) -> None:
+def flag_suspect_words(pages: list[tuple[dict, PageAnalysis]]) -> None:  # noqa: C901
     """Flag (never fix) two OCR failure modes measured in the live pilot, using macOS's spell
     checker (is this an English word?) and the book's own vocabulary as evidence:
     * possible_misread: an unknown word that becomes a known word by swapping one italic
@@ -1115,7 +1115,7 @@ def pages_per_screen(arabic: list[tuple[int, int]]) -> int:
     return 2 if steps and sum(1 for s in steps if s == 2) > 0.6 * len(steps) else 1
 
 
-def analyze_book(pages: list[tuple[dict, PageAnalysis]], route: str) -> dict:
+def analyze_book(pages: list[tuple[dict, PageAnalysis]], route: str) -> dict:  # noqa: C901
     """Cross-page checks. Returns {"flags": [...], "printed_sequence": {...}, "running_heads": [...]}"""
     filter_to_folio_class([pa for _, pa in pages])
     resolve_printed([pa for _, pa in pages])

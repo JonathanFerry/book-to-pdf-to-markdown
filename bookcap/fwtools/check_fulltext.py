@@ -67,7 +67,7 @@ def strip_code(text):
     return re.sub(r"`[^`\n]*`", lambda m: " " * len(m.group(0)), text)
 
 
-def main(argv):
+def main(argv):  # noqa: C901
     if len(argv) < 2:
         print(__doc__)
         return 2

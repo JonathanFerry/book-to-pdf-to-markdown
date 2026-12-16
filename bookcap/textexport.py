@@ -208,7 +208,7 @@ def print_label_starts(labels: list[str | None]) -> list[list[str]]:
     return out
 
 
-def export_full_text(pl) -> Path:
+def export_full_text(pl) -> Path:  # noqa: C901
     b = pl.book
     idx = pl.pages_index()
     if idx["route"] == "epub":

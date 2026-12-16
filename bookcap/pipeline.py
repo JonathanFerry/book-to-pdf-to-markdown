@@ -1002,7 +1002,7 @@ class Pipeline:
         )
 
     # ------------------------------------------------------------------ OCR
-    def stage_ocr(self, st: dict) -> None:
+    def stage_ocr(self, st: dict) -> None:  # noqa: C901
         b = self.book
         idx = self.pages_index()
         if idx["route"] == "epub":
