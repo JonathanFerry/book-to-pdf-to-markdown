@@ -122,7 +122,8 @@ so a non-editable install isn't supported. The package holds the converter only:
 workflow runs from the checkout through `bin/bookcap` (or `contrib/bin/bookcap-contrib`).
 
 For Apple Books capture only: give **Accessibility** and **Screen Recording** permission to the app
-you run `bookcap` from (System Settings › Privacy & Security).
+you run `bookcap` from (System Settings › Privacy & Security). The capture clicks menu items by their
+English names, so it needs macOS set to English.
 
 Your books and all output live in a workspace folder next to the repository (or wherever
 `BOOKCAP_HOME` points), never inside it.
