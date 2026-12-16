@@ -1,0 +1,15 @@
+#!/bin/sh
+# Run the leak guard with a Python it supports (3.11+): the repository's .venv if present, else python3.
+ROOT="$(git rev-parse --show-toplevel)" || exit 1
+PY="$ROOT/.venv/bin/python"
+[ -x "$PY" ] || PY=python3
+if ! command -v "$PY" >/dev/null 2>&1; then
+    echo "leak guard: no Python found (no .venv and no python3 on PATH); it needs Python 3.11 or newer." >&2
+    exit 1
+fi
+if ! "$PY" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    echo "leak guard: needs Python 3.11 or newer, but $PY is $("$PY" -V 2>&1)." >&2
+    echo "Create the venv (python3.12 -m venv .venv) or put a newer python3 first on PATH." >&2
+    exit 1
+fi
+exec "$PY" -I "$ROOT/tools/check_no_content.py" "$@"

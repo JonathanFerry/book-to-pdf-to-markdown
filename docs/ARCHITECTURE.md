@@ -44,7 +44,7 @@ tools/pilot.py               pilot harness (measures against a trusted transcrip
 
 ```
 <workspace>/
-  config.toml            limits, Drive folder ids, uploads_enabled = false
+  config.toml            limits, Drive folder ids and paths, summary_framework_dir, uploads_enabled = false
   status.json, status.md
   queue/                 batches.json, last_run.json
   leakguard/             denylist.txt, shingles.txt (local only)

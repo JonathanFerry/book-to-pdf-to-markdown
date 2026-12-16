@@ -593,7 +593,7 @@ def cmd_upload(cfg, a):
 def cmd_index(cfg, a):
     import subprocess
     tool = Path(__file__).resolve().parent / "fwtools" / "library_index.py"
-    out = Path(a.out).expanduser() if a.out else Path.home() / "Documents/context/book-notes/library"
+    out = Path(a.out).expanduser() if a.out else cfg.home / "library"
     r = subprocess.run([sys.executable, "-I", str(tool), str(cfg.books_dir), "--out", str(out)], capture_output=True, text=True)
     print(r.stdout or r.stderr)
     return r.returncode
@@ -803,7 +803,7 @@ def _add_production_commands(sub) -> None:
     s.add_argument("--remote-parent", help="parent ID read from Drive metadata")
     s.add_argument("--remote-name", help="file name read from Drive metadata")
     s.set_defaults(fn=cmd_upload)
-    s = sub.add_parser("index", help="regenerate library/INDEX.md from the summaries' front matter")
+    s = sub.add_parser("index", help="regenerate INDEX.md from the summaries' front matter (default <workspace>/library)")
     s.add_argument("--out")
     s.set_defaults(fn=cmd_index)
 

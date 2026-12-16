@@ -2,7 +2,8 @@
 
 `bookcap produce <book>` takes a book from its validated permanent file to one three-level summary that
 is ready for your approval. The rules, layout and quality standards are those of the summary
-framework (a folder outside Git, set as `summary_framework_dir` in `<workspace>/config.toml`). This page covers how the
+framework (a folder outside Git, set as `summary_framework_dir` in `<workspace>/config.toml`; default
+`<workspace>/summary-framework`). This page covers how the
 pipeline runs them.
 
 ## Stages
@@ -55,8 +56,10 @@ Each agent stage is a task folder, `tasks/<stage>/`, with:
   summary and its check results. With the `cli` runner, what an agent sends to the model is whatever it
   reads, so the book's text leaves this Mac for the model provider.
 - **Permission rules, not a sandbox.** The `cli` runner limits the Claude CLI with its own permission rules
-  (`--allowedTools` reads in the task folder and writes in `out/`; no web tools, no sub-agents, no MCP
-  servers) and audits the transcript afterwards. Those are the CLI's controls, not an operating-system
+  (`--allowedTools` reads in the task folder and writes in `out/`; the only shell commands are the exact
+  checker command its brief gives and plain `ls`/`wc`/`mkdir -p`; no web tools, no sub-agents, no MCP
+  servers) and audits the transcript afterwards: a path outside the task folder or any other shell command
+  is flagged. Those are the CLI's controls, not an operating-system
   boundary: the process runs as you, with your file and network access. For confinement enforced by the
   OS, use the CLI's own sandboxing, or run supervised (the `session` runner) and watch it.
 - **Audits.** Outputs are adopted only with evidence recorded for exactly those files: a clean transcript

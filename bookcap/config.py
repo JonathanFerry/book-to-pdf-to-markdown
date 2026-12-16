@@ -2,7 +2,7 @@
 
 The workspace holds every book-derived file: captures, OCR, manifests, PDFs,
 logs. By default it is the `workspace` folder next to this repository
-(book-notes/book-capture/workspace), deliberately outside the Git repository;
+(../workspace), deliberately outside the Git repository;
 BOOKCAP_HOME overrides it. Limits come from <workspace>/config.toml when
 present; every key is optional.
 """
@@ -96,9 +96,11 @@ class Config:
     agent_model: str = "claude-opus-5-5"  # the same capable model for writing, validation and correction
     agent_effort: str = ""              # empty = the CLI's default effort
     drive: dict = field(default_factory=dict)   # folder ids, from config.toml [drive]; never in Git
-    summary_framework_dir: Path = field(
-        default_factory=lambda: Path.home() / "Documents/context/book-notes/summary-framework"
-    )
+    summary_framework_dir: Path | None = None   # config.toml summary_framework_dir; default <workspace>/summary-framework
+
+    def __post_init__(self):
+        if self.summary_framework_dir is None:
+            self.summary_framework_dir = self.home / "summary-framework"
 
     @property
     def books_dir(self) -> Path:

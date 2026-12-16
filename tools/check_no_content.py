@@ -294,10 +294,21 @@ def build_fingerprints(roots: list[Path]) -> int:
     return 0
 
 
+def default_roots() -> list[Path]:
+    """<workspace>/books, plus notes_root from <workspace>/library.toml when it is set."""
+    roots = [GUARD_DIR.parent / "books"]
+    lib = GUARD_DIR.parent / "library.toml"
+    if lib.exists():
+        import tomllib
+        notes = tomllib.loads(lib.read_text(encoding="utf-8")).get("notes_root")
+        if isinstance(notes, str) and notes:
+            roots.append(Path(notes).expanduser())
+    return roots
+
+
 def main(argv: list[str]) -> int:
     if "--build-fingerprints" in argv:
-        roots = [Path(a).expanduser() for a in argv[argv.index("--build-fingerprints") + 1:]] or [
-            Path.home() / "Documents/context/book-notes", GUARD_DIR.parent / "books"]
+        roots = [Path(a).expanduser() for a in argv[argv.index("--build-fingerprints") + 1:]] or default_roots()
         return build_fingerprints([r for r in roots if r.exists()])
     if "--build-titles" in argv:
         return build_titles(Path(argv[argv.index("--build-titles") + 1]).expanduser())

@@ -133,11 +133,26 @@ class Task:
         return self.check(self.out_dir) if self.check else []
 
 
-def claude_command(cfg, prompt: str) -> list[str]:
+# Commands a brief tells its agent to run, quoted in backticks (the checker invocation).
+_BRIEF_CMD = re.compile(r"`(python3 -I [^`\n]+)`")
+# Read-only helpers the agent may run with plain arguments; anything else on a Bash line is flagged.
+_SIMPLE_CMDS = ("ls", "wc", "mkdir -p")
+_SHELL_META = re.compile(r"[;&|`$<>(){}\\*?!~\n]")
+
+
+def task_commands(task_root: Path) -> list[str]:
+    """The exact commands the task's brief (its TASK.md) tells the agent to run."""
+    f = Path(task_root) / "TASK.md"
+    if not f.exists():
+        return []
+    return sorted(set(_BRIEF_CMD.findall(f.read_text(encoding="utf-8"))))
+
+
+def claude_command(cfg, prompt: str, commands: list[str] = ()) -> list[str]:
     exe = os.environ.get("BOOKCAP_CLAUDE", cfg.agent_cli)
     cmd = [exe, "-p", prompt, "--output-format", "json", "--model", cfg.agent_model,
            "--allowedTools", "Read(./**)", "Write(./out/**)", "Edit(./out/**)", "MultiEdit(./out/**)", "Glob", "Grep",
-           "Bash(python3 -I:*)", "Bash(ls:*)", "Bash(wc:*)", "Bash(mkdir -p ./out:*)",
+           *[f"Bash({c})" for c in commands], "Bash(ls:*)", "Bash(wc:*)", "Bash(mkdir -p ./out:*)",
            "--disallowedTools", "WebFetch", "WebSearch", "Task", "Agent",
            "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
     if cfg.agent_effort:
@@ -151,7 +166,7 @@ def run_cli(task: Task, cfg, log: Callable[[str], None]) -> dict:
     t0 = time.monotonic()
     logf = task.root / f"agent-{int(time.time())}.log"
     try:
-        r = subprocess.run(claude_command(cfg, prompt), cwd=task.root, capture_output=True, text=True,
+        r = subprocess.run(claude_command(cfg, prompt, task_commands(task.root)), cwd=task.root, capture_output=True, text=True,
                            timeout=task.timeout_s)
     except subprocess.TimeoutExpired:
         raise AgentFailed(f"agent timed out after {task.timeout_s / 60:.0f} min")
@@ -239,11 +254,31 @@ def audit_transcript(session_id: str, task_root: Path, allowed_extra: list[Path]
     return audit_transcript_file(hits[0], task_root, allowed_extra)
 
 
+def _inside(p: str, allowed: list[Path]) -> bool:
+    try:
+        rp = Path(p).resolve()
+    except (OSError, RuntimeError):
+        return False
+    return any(rp.is_relative_to(a) for a in allowed)
+
+
+def _bash_ok(command: str, exact: list[str]) -> bool:
+    """A Bash command is allowed only if it is one of the brief's exact commands, or a plain ls/wc/mkdir -p
+    with no shell syntax (paths are checked separately)."""
+    command = command.strip()
+    if command in exact:
+        return True
+    if _SHELL_META.search(command) or ".." in command:
+        return False
+    return any(command == c or command.startswith(c + " ") for c in _SIMPLE_CMDS)
+
+
 def audit_transcript_file(path: Path, task_root: Path, allowed_extra: list[Path] = ()) -> dict:
-    """Flag tool calls in an agent transcript that name files outside its task folder, or use a tool it was
-    not meant to have (web, connectors, subagents). Works for cli transcripts and session-runner agents
-    (Workflow/Agent transcripts) alike."""
-    allowed = [str(Path(task_root).resolve()), str(Path(task_root))] + [str(Path(p).resolve()) for p in allowed_extra]
+    """Flag tool calls in an agent transcript that name files outside its task folder, run a Bash command
+    that is not on the task's allow-list, or use a tool it was not meant to have (web, connectors,
+    subagents). Works for cli transcripts and session-runner agents (Workflow/Agent transcripts) alike."""
+    allowed = [Path(task_root).resolve()] + [Path(p).resolve() for p in allowed_extra]
+    exact = task_commands(task_root)
     flags, calls = [], 0
     for line in Path(path).read_text(encoding="utf-8", errors="ignore").splitlines():
         try:
@@ -258,9 +293,12 @@ def audit_transcript_file(path: Path, task_root: Path, allowed_extra: list[Path]
             if name in ("WebFetch", "WebSearch", "Task", "Agent") or str(name).startswith("mcp__") and "ccd_" not in str(name):
                 flags.append({"tool": name, "detail": "tool not allowed"})
                 continue
+            if name == "Bash" and not _bash_ok(str(inp.get("command", "")), exact):
+                flags.append({"tool": name, "detail": "command not allowed", "command": str(inp.get("command", ""))[:200]})
+                continue
             text = json.dumps(inp)
             for p in re.findall(r"(?<![\w.])(/(?:Users|private|tmp|Volumes|var)/[^\s\"'\\]+)", text):
-                if not any(p.startswith(a) for a in allowed) and "/.claude/projects/" not in p:
+                if not _inside(p, allowed) and "/.claude/projects/" not in p:
                     flags.append({"tool": name, "path": p[:200]})
     return {"audited": True, "transcript": str(path), "tool_calls": calls, "flags": flags[:50], "clean": not flags}
 
