@@ -10,6 +10,7 @@ nothing here works around content protection.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import subprocess
@@ -131,12 +132,12 @@ class MacReaderDriver:
         w = self._win or self._target()
         if not w or not w["bounds"][3]:
             return self._crop
-        l, _, r, b = self._crop
+        ln, _, r, b = self._crop
         if self.p.chrome_bottom_pt:
             # the reader's footer (its page number, "Go back to page N" badge): page numbers come from
             # the reader itself instead (print labels, or its own numbers when there is no print map)
             b = 1 - self.p.chrome_bottom_pt / w["bounds"][3]
-        return (l, self.p.chrome_top_pt / w["bounds"][3], r, b)
+        return (ln, self.p.chrome_top_pt / w["bounds"][3], r, b)
 
     # ------------------------------------------------------------ discovery
     def _target(self) -> dict | None:
@@ -160,7 +161,10 @@ class MacReaderDriver:
     def _title_ok(self, title: str) -> bool:
         if not self.expected_title:
             return True
-        norm = lambda s: re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+
+        def norm(s):
+            return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+
         return norm(self.expected_title)[:40] in norm(title) or norm(title)[:40] in norm(self.expected_title)
 
     @staticmethod
@@ -412,7 +416,7 @@ end tell'''
         if not w:
             return bool(n)
         for near in self.p.overlays:
-            try:
+            with contextlib.suppress(Exception):
                 n += native.call(
                     "ax-dismiss",
                     "--pid",
@@ -423,8 +427,6 @@ end tell'''
                     (w.get("title") or "")[:40],
                     timeout=30,
                 ).get("pressed", 0)
-            except Exception:
-                pass
         if n:
             self.clock.sleep(1.0)
         return bool(n)
@@ -440,11 +442,18 @@ end tell'''
             return None
         menu, item = self.p.print_pages_menu
         tell = f'tell application "System Events" to tell process "{self.p.app_name}" to '
-        click = lambda name: run(
-            ["osascript", "-e", tell + f'click menu item "{name}" of menu 1 of menu bar item "{menu}" of menu bar 1'],
-            timeout=20,
-            check=False,
-        )
+
+        def click(name):
+            return run(
+                [
+                    "osascript",
+                    "-e",
+                    tell + f'click menu item "{name}" of menu 1 of menu bar item "{menu}" of menu bar 1',
+                ],
+                timeout=20,
+                check=False,
+            )
+
         digital = self.location()
         click(item)
 
@@ -608,7 +617,7 @@ end tell'''
         )
         if names.returncode or marks.returncode:
             return None
-        for n, m in zip(names.stdout.strip().split(", "), marks.stdout.strip().split(", ")):
+        for n, m in zip(names.stdout.strip().split(", "), marks.stdout.strip().split(", "), strict=False):
             if m.strip() not in ("", "missing value"):
                 return n.strip()
         return None
@@ -707,7 +716,7 @@ end tell'''
         return facts
 
 
-import os as _os
+import os as _os  # noqa: E402
 
 CAPTURE_DISPLAY = _os.environ.get("BOOKCAP_CAPTURE_DISPLAY", "secondary")  # "secondary" | "any"
 

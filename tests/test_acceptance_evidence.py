@@ -49,7 +49,7 @@ class AcceptanceEvidence(TempWorkspace):
 
     def accept(self, report: dict, note: str = "checked") -> None:
         acc = self.book.m.setdefault("options", {}).setdefault("accepted_flags", {})
-        for k, t in zip(report["blocking_keys"], report["blocking"]):
+        for k, t in zip(report["blocking_keys"], report["blocking"], strict=False):
             acc[k] = {"note": note, "problem": t}
 
     def test_same_finding_stays_accepted_changed_finding_reopens(self):

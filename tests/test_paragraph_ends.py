@@ -48,13 +48,13 @@ class ParagraphEnds(unittest.TestCase):
             o = _ocr()
             added, _ = ocrfix.recover_missed_lines(o, _page(d, (100, 300)), None)
             self.assertEqual(added, 1)
-            self.assertIn("do.”", [l["text"] for l in o["lines"]])
+            self.assertIn("do.”", [ln["text"] for ln in o["lines"]])
 
     def test_italic_word_read_as_cyrillic_is_mapped_back(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", _reads("ироп.")):
             o = _ocr()
             ocrfix.recover_missed_lines(o, _page(d, (100, 300)), None)
-            self.assertIn("upon.", [l["text"] for l in o["lines"]])
+            self.assertIn("upon.", [ln["text"] for ln in o["lines"]])
 
     def test_short_mark_away_from_the_left_edge_is_not_a_paragraph_end(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", _reads("do.")):

@@ -94,6 +94,7 @@ class TableTextKept(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from unittest import mock
+
         from PIL import Image
 
         with tempfile.TemporaryDirectory() as d:
@@ -110,7 +111,7 @@ class TableTextKept(unittest.TestCase):
             with mock.patch.object(ocrfix, "ink_softness", lambda *a: 99):
                 moved = ocrfix.separate_figure_text(ocr, ["18 Daniel Corder 6’3” Mar. 4, 1990"], f)
         self.assertEqual(moved, 1)
-        self.assertEqual([l["text"] for l in ocr["lines"]], ["18 Daniel Corder 6'3\" Mar. 4, 1990"])
+        self.assertEqual([ln["text"] for ln in ocr["lines"]], ["18 Daniel Corder 6'3\" Mar. 4, 1990"])
 
 
 class ReconcileLines(unittest.TestCase):

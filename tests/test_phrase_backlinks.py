@@ -24,7 +24,9 @@ class PhraseBackLinks(unittest.TestCase):
                 "habit of practice: See chapter notes.",
             ],
         )
-        for ln, t in zip(notes["links"], ("really have patience:", "lazy and the stupid:", "habit of practice:")):
+        for ln, t in zip(
+            notes["links"], ("really have patience:", "lazy and the stupid:", "habit of practice:"), strict=False
+        ):
             ln["text"] = t
         rep = run(body + [notes])
         back = {e["text"]: e["target"] for e in rep["placed"] if e.get("kind") == "note"}

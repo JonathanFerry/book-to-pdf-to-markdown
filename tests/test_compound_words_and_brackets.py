@@ -20,7 +20,8 @@ class CompoundAtBreak(unittest.TestCase):
         o = {"lines": [L("finished during one long all-"), L("nighter and plenty of coffee to spare")]}
         correct_from_reader_text(o, ["finished during one long all-nighter and plenty of coffee to spare"])
         self.assertEqual(
-            [l["text"] for l in o["lines"]], ["finished during one long all-", "nighter and plenty of coffee to spare"]
+            [ln["text"] for ln in o["lines"]],
+            ["finished during one long all-", "nighter and plenty of coffee to spare"],
         )
 
     def test_misread_across_break_still_fixed(self):

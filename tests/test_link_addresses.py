@@ -18,7 +18,11 @@ def run(words, x, y, h=30):
 
 def line(text, x, y, h=30):
     r = run(text.split(), x, y, h)
-    return {"text": text, "box": r["box"], "words": [{"text": w, "box": b} for w, b in zip(r["words"], r["wboxes"])]}
+    return {
+        "text": text,
+        "box": r["box"],
+        "words": [{"text": w, "box": b} for w, b in zip(r["words"], r["wboxes"], strict=False)],
+    }
 
 
 class AddressRuns(unittest.TestCase):

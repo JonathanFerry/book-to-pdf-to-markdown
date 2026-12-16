@@ -15,6 +15,11 @@ jobs:
           python-version: "3.12"
       - name: Leak guard (no book content, images, PDFs, manifests or secrets)
         run: python3 -I tools/check_no_content.py --all
+      - name: Lint and format (Ruff)
+        run: |
+          pip install -q "ruff==0.17.7"
+          ruff check .
+          ruff format --check .
       - name: Platform-independent tests (capture engine, manifest, leak guard)
         run: |
           pip install -q -r requirements.txt

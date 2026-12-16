@@ -83,7 +83,9 @@ def _blue_page(rows, h=1000, w=1000):
 
 class SplitAddresses(unittest.TestCase):
     def runs(self, rows):
-        import tempfile, pathlib
+        import pathlib
+        import tempfile
+
         from bookcap.pdfbuild import blue_runs
 
         im, ocr = _blue_page(rows)

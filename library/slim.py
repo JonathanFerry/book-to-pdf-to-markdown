@@ -14,7 +14,14 @@ QA files, work files, source copies, local PDFs) goes to the Mac trash with /usr
 Held books (manifest options.drive_hold) and records with no Drive PDF are never touched.
 """
 
-import argparse, hashlib, json, os, pathlib, subprocess, sys, datetime
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import pathlib
+import subprocess
+import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "library"))
 import settings as S  # noqa: E402

@@ -1,7 +1,10 @@
 """search.py "terms" [--book ID] [-k N] [--highlights]   BM25 page search over the library on Drive (porter stemming; index cached, rebuilt when Drive changes).
 FTS syntax works: "exact phrase", a OR b, NEAR(a b, 10), prefix*. --highlights searches only the owner's ★ highlights."""
 
-import argparse, sys, sqlite3, re
+import argparse
+import re
+import sqlite3
+import sys
 
 sys.path.insert(0, __import__("os").path.dirname(__file__))
 from _lib import db
@@ -40,5 +43,5 @@ else:
         + (" and book=?" if o.book else "")
         + " order by bm25(p) limit ?"
     )
-    for b, p, l, ch, s in c.execute(sql, [o.q] + ([o.book] if o.book else []) + [o.k]):
-        print(f"=== {b} p.{p}" + (f" (printed {l})" if l else "") + f" — {ch}\n{s}\n")
+    for b, p, ln, ch, s in c.execute(sql, [o.q] + ([o.book] if o.book else []) + [o.k]):
+        print(f"=== {b} p.{p}" + (f" (printed {ln})" if ln else "") + f" — {ch}\n{s}\n")

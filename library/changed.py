@@ -17,7 +17,14 @@ NEW = no Drive file of that name yet (upload with the Drive connector create_fil
 CHANGED = a Drive file exists but differs (upload a new version of that same file: Manage versions in Chrome).
 """
 
-import argparse, datetime, hashlib, json, pathlib, re, shutil, sys
+import argparse
+import datetime
+import hashlib
+import json
+import pathlib
+import re
+import shutil
+import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "library"))
 import settings as S  # noqa: E402
@@ -70,7 +77,7 @@ def main():
     print(f"same: {same}; new: {len(new)}; changed: {len(changed)}")
     if unconfirmed:
         print("\nCHECK: these results come from the Drive for desktop copy, which can be stale:")
-        for tag, name, remote in unconfirmed:
+        for _tag, name, remote in unconfirmed:
             if remote is None:
                 print(
                     f"  NEW      {name}  (missing there; if you uploaded it recently, check Drive before"

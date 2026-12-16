@@ -62,8 +62,8 @@ def infer_printed(labels: list) -> tuple[list, int]:
     and backwards from the first such pair down to page 1. Anything inconsistent stays unknown, so a real
     gap still shows as a gap. Returns (labels, number inferred)."""
     out, n = list(labels), 0
-    anchors = [(i, int(l)) for i, l in enumerate(labels) if l and str(l).isdigit()]
-    for (i1, v1), (i2, v2) in zip(anchors, anchors[1:]):
+    anchors = [(i, int(ln)) for i, ln in enumerate(labels) if ln and str(ln).isdigit()]
+    for (i1, v1), (i2, v2) in zip(anchors, anchors[1:], strict=False):
         if v2 - v1 == i2 - i1:
             for k in range(i1 + 1, i2):
                 if out[k] in (None, ""):
@@ -344,14 +344,14 @@ def detect(pl) -> dict:
     ana = read_json(b.output_dir / "analysis.json")
     pages = []
     printed, inferred = infer_printed([p.get("printed") for p in ana["pages"]])
-    for e, p, pr in zip(idx["pages"], ana["pages"], printed):
+    for e, p, pr in zip(idx["pages"], ana["pages"], printed, strict=False):
         o = pl.ocr_for(e) or {"lines": []}
         roles = {int(k): v for k, v in p["roles"].items()}
         body = [i for i in p["order"] if roles.get(i) in ("body", "heading", "footnote")]
         lines = [o["lines"][i]["text"] for i in body if i < len(o["lines"])]
         heads = [o["lines"][i]["text"] for i in body if roles.get(i) == "heading" and i < len(o["lines"])]
         if e["index"] <= max(40, len(idx["pages"]) // 5):  # contents pages: all lines, numbers paired by height
-            allb = [(l["text"], l["box"]) for l in o["lines"]]
+            allb = [(ln["text"], ln["box"]) for ln in o["lines"]]
             lines_c = pair_number_column(allb) if allb else lines
         else:
             lines_c = lines
@@ -361,7 +361,7 @@ def detect(pl) -> dict:
                 "printed": pr,
                 "lines": lines_c,
                 "top": (heads[:6] + lines[:4]),
-                "rows": [(l["text"], l["box"]) for l in o["lines"] if l.get("text") and l.get("box")],
+                "rows": [(ln["text"], ln["box"]) for ln in o["lines"] if ln.get("text") and ln.get("box")],
             }
         )
     n = len(pages)

@@ -27,10 +27,9 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from .agents import AgentFailed, AwaitingAgent, NeedsAudit, Task, record_session_usage, run_task
+from .agents import AgentFailed, AwaitingAgent, NeedsAudit, Task, run_task
 from .util import (
     BookcapError,
-    append_jsonl,
     atomic_write_json,
     atomic_write_text,
     now_iso,
@@ -178,7 +177,7 @@ class Producer:
         with b.locked():
             self.p.mkdir(exist_ok=True)
             self.qc.mkdir(exist_ok=True)
-            for name, s in self.pm["stages"].items():
+            for _name, s in self.pm["stages"].items():
                 if s.get("status") == "running":  # a previous process died here
                     s["status"] = "interrupted"
             b.save()
@@ -372,7 +371,7 @@ class Producer:
             )
             self.book.save()
             try:
-                res = run_task(self.book, task, self.cfg, self.backend, self.ledger, self.log)
+                run_task(self.book, task, self.cfg, self.backend, self.ledger, self.log)
                 s.pop("error", None)
                 return
             except AwaitingAgent:
@@ -390,7 +389,7 @@ class Producer:
                     f"TOKENS SECONDS --transcript PATH`, or adopt them yourself: `bin/bookcap produce "
                     f'{self.book.book_id} --adopt-unaudited {name} --note "why"`. Then rerun `bin/bookcap produce '
                     f"{self.book.book_id}`.",
-                )
+                ) from e
             except AgentFailed as e:
                 s.update(status="failed", error=str(e))
                 self.book.save()
@@ -398,7 +397,7 @@ class Producer:
                 if "not logged in" in str(e):
                     raise _Hold(
                         str(e), "Log the Claude CLI in (`claude`, then /login), or rerun with `--runner session`."
-                    )
+                    ) from e
 
     def _budget_guard(self, name: str) -> None:
         spent = sum(r.get("cost_usd_api_rate") or 0 for r in read_jsonl(self.ledger))
@@ -412,7 +411,6 @@ class Producer:
     def stage_write(self) -> None:
         if self.st("write").get("status") == "done" and self.summary.exists():
             return
-        fw = self.cfg.summary_framework_dir
         root = self.p / "tasks" / "write"
         root.mkdir(parents=True, exist_ok=True)
         fmf = root / "frontmatter.yaml"
@@ -496,7 +494,6 @@ class Producer:
     def stage_validate(self) -> None:
         if self.st("validate").get("status") == "done" and (self.qc / "validation.json").exists():
             return
-        fw = self.cfg.summary_framework_dir
 
         def check(out: Path) -> list[str]:
             try:
@@ -585,7 +582,6 @@ class Producer:
         if not findings and not last.get("fails"):
             self.done(name, changed=False, note="nothing to correct")
             return False
-        fw = self.cfg.summary_framework_dir
         root = self.p / "tasks" / name
         (root / "out").mkdir(parents=True, exist_ok=True)
         fpath = root / "findings.json"

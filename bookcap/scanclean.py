@@ -310,7 +310,7 @@ def _main_run(prof: np.ndarray, gap: int):
     if not len(on):
         return None
     runs, s = [], on[0]
-    for x, y in zip(on[:-1], on[1:]):
+    for x, y in zip(on[:-1], on[1:], strict=False):
         if y - x > gap:
             runs.append((s, x + 1))
             s = y
@@ -453,8 +453,11 @@ def clean_book(srcs: list[Path], dsts: list[Path], bitonal: bool = False) -> dic
             warped.append(round(warp, 1))
     H = int(np.median([a.shape[0] for k, (a, _, _) in enumerate(done) if k not in kept] or [1]))
     W = int(np.median([a.shape[1] for k, (a, _, _) in enumerate(done) if k not in kept] or [1]))
+
     # the usual top margin: from pages whose block fills most of the page (body text, not a short page)
-    full = lambda a, b: b and (b[3] - b[1]) > 0.6 * a.shape[0]
+    def full(a, b):
+        return b and (b[3] - b[1]) > 0.6 * a.shape[0]
+
     tops = [b[1] for k, (a, _, b) in enumerate(done) if k not in kept and full(a, b)]
     top = int(np.median(tops)) if tops else None
     report = {
@@ -471,7 +474,7 @@ def clean_book(srcs: list[Path], dsts: list[Path], bitonal: bool = False) -> dic
         "bitonal": bitonal,
     }
     report["colour_kept"] = len(kept)
-    for k, ((a, ang, box), d) in enumerate(zip(done, dsts)):
+    for k, ((a, ang, box), d) in enumerate(zip(done, dsts, strict=False)):
         if k in kept:
             d.parent.mkdir(parents=True, exist_ok=True)
             with Image.open(srcs[k]) as im:

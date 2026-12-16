@@ -55,7 +55,7 @@ class NotTaken(unittest.TestCase):
 
     def test_margin_label_keeps_ocr_order(self):
         lines = [L("for you in many ways.", x=200, y=0), L("pist:", x=0, y=2, w=60)]
-        self.assertEqual([l["text"] for l in _rows_left_to_right(lines)], ["for you in many ways.", "pist:"])
+        self.assertEqual([ln["text"] for ln in _rows_left_to_right(lines)], ["for you in many ways.", "pist:"])
 
 
 if __name__ == "__main__":

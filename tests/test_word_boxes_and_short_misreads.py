@@ -49,7 +49,7 @@ class FitWordBoxes(unittest.TestCase):
         }
         self.assertEqual(fit_word_boxes(o, self.img), 1)
         spans = [(w["box"][0], w["box"][0] + w["box"][2]) for w in o["lines"][0]["words"]]
-        for (a, b), (ia, ib) in zip(spans, ((100, 181), (200, 331), (352, 421))):
+        for (a, b), (ia, ib) in zip(spans, ((100, 181), (200, 331), (352, 421)), strict=False):
             self.assertLessEqual(a, ia)
             self.assertGreaterEqual(b, ib)
             self.assertLess(ia - a, 3)

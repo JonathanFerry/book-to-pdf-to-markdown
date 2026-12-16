@@ -34,9 +34,9 @@ def _crop(src: Path, box, out: Path, scale: tuple[float, float], pad: float = 12
     with Image.open(src) as im:
         sx, sy = scale
         x, y, w, h = box
-        l, t = max(0, int((x - pad) * sx)), max(0, int((y - pad) * sy))
+        ln, t = max(0, int((x - pad) * sx)), max(0, int((y - pad) * sy))
         r, b = min(im.width, int((x + w + pad) * sx)), min(im.height, int((y + h + pad) * sy))
-        c = im.crop((l, t, r, b))
+        c = im.crop((ln, t, r, b))
         c.thumbnail((1568, 1568))
         out.parent.mkdir(parents=True, exist_ok=True)
         c.convert("RGB").save(out, format="PNG")
@@ -106,7 +106,7 @@ def build_review_queue(pl, ana: dict) -> dict:
                         if kind in ("figure", "table_suspect", "math_suspect")
                         else "transcribe_page",
                         "reason": kind,
-                        "ocr_text": "\n".join(l["text"] for l in ocr["lines"])[:4000],
+                        "ocr_text": "\n".join(ln["text"] for ln in ocr["lines"])[:4000],
                         "crop": str(out),
                         "est_tokens": w * h // IMAGE_TOKENS_DIV + OUTPUT_TOKENS * 2 + PROMPT_TOKENS,
                     }

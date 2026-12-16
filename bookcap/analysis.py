@@ -160,7 +160,7 @@ def column_blocks(
         np.array(
             [
                 bool(m and m.group(0).islower() and (m.start() == 0 or not t[m.start() - 1].isalnum()))
-                for m, t in zip(first, texts or [])
+                for m, t in zip(first, texts or [], strict=False)
             ]
         )
         if texts is not None
@@ -337,7 +337,10 @@ def column_blocks(
         a heading set beside a sidebar doesn't cut the sidebar in two."""
         span = sorted(span, key=lambda i: Y0[i])
         edges = [Y0[i] for i in span]
-        sec = lambda y: sum(1 for e in edges if e <= y)
+
+        def sec(y):
+            return sum(1 for e in edges if e <= y)
+
         parts: dict = {}
         for k, side in enumerate((left, right)):
             for run in bands(side):
@@ -399,10 +402,10 @@ def reading_order(
     lines: list[dict], W: float, H: float, roles: dict[int, str], rules: list | None = None
 ) -> tuple[list[int], int]:
     """_reading_order, with a picture's labels (lines marked "label" at OCR) read after the page's text."""
-    labels = [i for i, l in enumerate(lines) if l.get("label") and (l.get("text") or "").strip()]
+    labels = [i for i, ln in enumerate(lines) if ln.get("label") and (ln.get("text") or "").strip()]
     if not labels:
         return _reading_order(lines, W, H, roles, rules)
-    keep = [l if not l.get("label") else {**l, "text": ""} for l in lines]
+    keep = [ln if not ln.get("label") else {**ln, "text": ""} for ln in lines]
     order, cols = _reading_order(keep, W, H, roles, rules)
     return order + sorted(labels, key=lambda i: (_box(lines[i])[1], _box(lines[i])[0])), cols
 
@@ -496,13 +499,13 @@ def classify_roles_ex(lines: list[dict], W: float, H: float):
     roles: dict[int, str] = {}
     printed: str | None = None
     cands: list[tuple[str, int]] = []
-    heights = [_box(l)[3] for l in lines if l.get("text", "").strip()]
+    heights = [_box(ln)[3] for ln in lines if ln.get("text", "").strip()]
     body_h = statistics.median(heights) if heights else 0
     headings: list[int] = []
     # Margin bands are judged two ways: against the image (full-bleed screenshots and PDF
     # pages) and against the text block plus a clear gap (photos, where the page does not
     # fill the frame).
-    live = [i for i, l in enumerate(lines) if l.get("text", "").strip()]
+    live = [i for i, ln in enumerate(lines) if ln.get("text", "").strip()]
     by_top = sorted(live, key=lambda i: _box(lines[i])[1])
     top_ids, bottom_ids = set(), set()
     if len(by_top) >= 6 and body_h:
@@ -510,7 +513,7 @@ def classify_roles_ex(lines: list[dict], W: float, H: float):
         y1 = max(_box(lines[i])[1] + _box(lines[i])[3] for i in live)
         span = max(1.0, y1 - y0)
         tops = [_box(lines[i])[1] for i in by_top]
-        steps = [b - a for a, b in zip(tops, tops[1:]) if b - a > body_h * 0.5]
+        steps = [b - a for a, b in zip(tops, tops[1:], strict=False) if b - a > body_h * 0.5]
         pitch = statistics.median(steps) if steps else body_h * 1.5
         first, second = (
             by_top[0],
@@ -534,15 +537,15 @@ def classify_roles_ex(lines: list[dict], W: float, H: float):
             and _box(lines[last])[1] - (_box(lines[prev])[1] + _box(lines[prev])[3]) > 1.3 * pitch
         ):
             bottom_ids = {i for i in live if abs(_box(lines[i])[1] - _box(lines[last])[1]) < body_h * 0.6}
-    for i, l in enumerate(lines):
-        t = l.get("text", "").strip()
+    for i, ln in enumerate(lines):
+        t = ln.get("text", "").strip()
         if not t:
             continue
         toks = t.split()
         if toks:
             toks[0], toks[-1] = fix_digits(toks[0]), fix_digits(toks[-1])
             t = " ".join(toks)
-        x, y, w, h = _box(l)
+        x, y, w, h = _box(ln)
         in_top = y + h < H * 0.085 or i in top_ids
         in_bottom = y > H * 0.905 or i in bottom_ids
         short = len(t) <= 70
@@ -566,10 +569,10 @@ def classify_roles_ex(lines: list[dict], W: float, H: float):
             roles[i] = "body"
     # Footnotes: small lines in the lower part, starting with a marker.
     if body_h:
-        for i, l in enumerate(lines):
+        for i, ln in enumerate(lines):
             if roles.get(i) == "body":
-                x, y, w, h = _box(l)
-                t = l["text"].strip()
+                x, y, w, h = _box(ln)
+                t = ln["text"].strip()
                 if y > H * 0.70 and h < body_h * 0.82 and re.match(r"^(\d{1,3}|[*†‡§])\s*\S", t):
                     roles[i] = "footnote"
     cands.sort(key=lambda c: -c[1])
@@ -633,10 +636,10 @@ def analyze_page(
     W, H = float(ocr.get("width", 1)), float(ocr.get("height", 1))
     roles, printed, headings, cands = classify_roles_ex(lines, W, H)
     order, columns = reading_order(lines, W, H, roles, [r["x"] for r in ocr.get("rules", [])])
-    confs = [float(l.get("confidence", 1.0)) for l in lines if l.get("text", "").strip()]
-    chars = sum(len(l.get("text", "")) for l in lines)
+    confs = [float(ln.get("confidence", 1.0)) for ln in lines if ln.get("text", "").strip()]
+    chars = sum(len(ln.get("text", "")) for ln in lines)
     mean_conf = float(np.mean(confs)) if confs else 0.0
-    low = [i for i, l in enumerate(lines) if l.get("text", "").strip() and float(l.get("confidence", 1)) < low_line]
+    low = [i for i, ln in enumerate(lines) if ln.get("text", "").strip() and float(ln.get("confidence", 1)) < low_line]
     pnum, pkind = None, None
     if printed:
         if printed.isdigit():
@@ -755,7 +758,7 @@ def _captions_only(lines: list, figures: list) -> bool:
     """Every text line on the page sits against a picture (just above, below or beside it, within a line
     and a half): a photo with its caption ("Coach Pat Doe, 2013." under his portrait)."""
     boxes = [f["bbox"] for f in figures if f.get("bbox")]
-    ls = [l for l in lines if l.get("box") and (l.get("text") or "").strip()]
+    ls = [ln for ln in lines if ln.get("box") and (ln.get("text") or "").strip()]
     if not boxes or not ls or len(ls) > 3:
         return False
 
@@ -769,7 +772,7 @@ def _captions_only(lines: list, figures: list) -> bool:
             over_y and (fx - gap <= x + w <= fx + 1 or fx + fw - 1 <= x <= fx + fw + gap)
         )
 
-    return all(any(against(l["box"], fb) for fb in boxes) for l in ls)
+    return all(any(against(ln["box"], fb) for fb in boxes) for ln in ls)
 
 
 def calm_display_pages(results: list) -> int:
@@ -779,10 +782,10 @@ def calm_display_pages(results: list) -> int:
     searchable line is at least 1.8 times the book's usual line height. A page whose few words are body-size
     (a table kept as a picture, text lost to OCR) keeps its flag. Returns the number calmed."""
     hs = sorted(
-        l["box"][3]
+        ln["box"][3]
         for o, _ in results
-        for l in o.get("lines", [])
-        if l.get("box") and l["box"][2] >= 0.4 * float(o.get("width") or 1)
+        for ln in o.get("lines", [])
+        if ln.get("box") and ln["box"][2] >= 0.4 * float(o.get("width") or 1)
     )
     if len(hs) < 50:
         return 0
@@ -791,7 +794,7 @@ def calm_display_pages(results: list) -> int:
     for o, pa in results:
         if not any(f["kind"] == "near_empty_ocr" for f in pa.flags):
             continue
-        big = max((l["box"][3] for l in o.get("lines", []) if l.get("box")), default=0)
+        big = max((ln["box"][3] for ln in o.get("lines", []) if ln.get("box")), default=0)
         pic = sum(f.get("area_frac", 0) for f in (pa.figures or []))
         why = (
             "the cover"
@@ -814,17 +817,17 @@ def calm_display_pages(results: list) -> int:
 
 def _table_suspect(lines: list[dict], W: float) -> bool:
     """Many short lines whose left edges cluster into >= 3 columns across rows."""
-    short = [l for l in lines if 0 < len(l.get("text", "").strip()) <= 25]
+    short = [ln for ln in lines if 0 < len(ln.get("text", "").strip()) <= 25]
     if len(short) < 9:
         return False
-    xs = sorted(round(_box(l)[0] / (W / 40)) for l in short)
+    xs = sorted(round(_box(ln)[0] / (W / 40)) for ln in short)
     clusters = {}
     for x in xs:
         clusters[x] = clusters.get(x, 0) + 1
     strong = [c for c, n in clusters.items() if n >= 3]
     rows = {}
-    for l in short:
-        y = round(_box(l)[1] / max(_box(l)[3], 1))
+    for ln in short:
+        y = round(_box(ln)[1] / max(_box(ln)[3], 1))
         rows[y] = rows.get(y, 0) + 1
     multi_rows = sum(1 for v in rows.values() if v >= 3)
     return len(strong) >= 3 and multi_rows >= 3
@@ -837,8 +840,8 @@ def find_figures(arr: np.ndarray, lines: list[dict], W: float, H: float, min_fra
     bg = float(np.median(arr))
     ink = (bg - arr.astype(np.int16)) > 50 if bg > 100 else (arr.astype(np.int16) - bg) > 50
     mask = ink.copy()
-    for l in lines:
-        x, y, bw, bh = _box(l)
+    for ln in lines:
+        x, y, bw, bh = _box(ln)
         x0, y0 = max(0, int((x - bh * 0.3) * sx)), max(0, int((y - bh * 0.3) * sy))
         x1, y1 = min(w, int((x + bw + bh * 0.3) * sx)), min(h, int((y + bh * 1.3) * sy))
         mask[y0:y1, x0:x1] = False
@@ -1011,8 +1014,8 @@ def flag_suspect_words(pages: list[tuple[dict, PageAnalysis]]) -> None:
 
     vocab: dict[str, int] = {}
     for o, _ in pages:
-        for l in o.get("lines", []):
-            for w in re.findall(r"[A-Za-z]+", l.get("text", "")):
+        for ln in o.get("lines", []):
+            for w in re.findall(r"[A-Za-z]+", ln.get("text", "")):
                 vocab[w.lower()] = vocab.get(w.lower(), 0) + 1
     letters = "abcdefghijklmnopqrstuvwxyz"
     # collect candidates first, then ask the spell checker once
@@ -1023,9 +1026,9 @@ def flag_suspect_words(pages: list[tuple[dict, PageAnalysis]]) -> None:
         for i in pa.order:
             if pa.roles.get(i) not in ("body", "footnote", "heading"):
                 continue
-            l = lines[i]
-            text = l.get("text", "")
-            x, y, w_, h = _box(l)
+            ln = lines[i]
+            text = ln.get("text", "")
+            x, y, w_, h = _box(ln)
             gap_before = prev_bottom is None or (y - prev_bottom) > 1.5 * h
             prev_bottom = y + h
             starts_after_hyphen = prev_hyphen
@@ -1064,7 +1067,10 @@ def flag_suspect_words(pages: list[tuple[dict, PageAnalysis]]) -> None:
             frag_opts.update(c + f.lower() for c in letters)
     pool = swaps | frag_opts
     unknown_swaps = native.spell_unknown(sorted(pool | {w.capitalize() for w in pool}))
-    known = lambda w: w not in unknown_swaps or w.capitalize() not in unknown_swaps  # "chris" -> "Chris"
+
+    def known(w):
+        return w not in unknown_swaps or w.capitalize() not in unknown_swaps  # "chris" -> "Chris"
+
     for pa, i, text, words, frag in sites:
         for w in words:
             if w not in unknown:
@@ -1103,7 +1109,9 @@ def flag_suspect_words(pages: list[tuple[dict, PageAnalysis]]) -> None:
 
 def pages_per_screen(arabic: list[tuple[int, int]]) -> int:
     """2 when most adjacent images advance the printed number by exactly 2 (a two-page spread per screen), else 1."""
-    steps = [(n2 - n1) / (p2 - p1) for (p1, n1), (p2, n2) in zip(arabic, arabic[1:]) if p2 > p1 and n2 > n1]
+    steps = [
+        (n2 - n1) / (p2 - p1) for (p1, n1), (p2, n2) in zip(arabic, arabic[1:], strict=False) if p2 > p1 and n2 > n1
+    ]
     return 2 if steps and sum(1 for s in steps if s == 2) > 0.6 * len(steps) else 1
 
 
@@ -1146,7 +1154,7 @@ def analyze_book(pages: list[tuple[dict, PageAnalysis]], route: str) -> dict:
     # Two-page spreads (a reader showing two pages per screen): printed numbers advance by 2 per image.
     # Detected from the book's own sequence: most adjacent images step by exactly 2 per image.
     ppi = pages_per_screen(arabic)
-    for (p1, n1), (p2, n2) in zip(arabic, arabic[1:]):
+    for (p1, n1), (p2, n2) in zip(arabic, arabic[1:], strict=False):
         if n2 == n1:
             dups.append((p1, p2, n1))
         elif n2 < n1:
@@ -1189,7 +1197,7 @@ def analyze_book(pages: list[tuple[dict, PageAnalysis]], route: str) -> dict:
                 "detail": f"printed page {n} appears on pages {p1} and {p2} (duplicate or misread)",
             }
         )
-    for p1, p2, n1, n2 in backwards:
+    for _p1, p2, n1, n2 in backwards:
         flags.append(
             {
                 "kind": "printed_page_backwards",
@@ -1203,7 +1211,7 @@ def analyze_book(pages: list[tuple[dict, PageAnalysis]], route: str) -> dict:
     for ocr, pa in pages:
         keys.append(page_text_key(ocr, pa))
     by_hash: dict[str, int] = {}
-    for (ocr, pa), k in zip(pages, keys):
+    for (ocr, pa), k in zip(pages, keys, strict=False):
         if len(k) < 80:
             continue
         hsh = hashlib.sha1(k.encode()).hexdigest()

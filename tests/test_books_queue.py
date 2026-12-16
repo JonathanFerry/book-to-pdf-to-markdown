@@ -29,7 +29,9 @@ class Queue(TempWorkspace):
                 return "PAUSED"
             return "SUMMARY_PENDING"
 
-        waiter = lambda title, **k: None if title == "Book 2" else title
+        def waiter(title, **k):
+            return None if title == "Book 2" else title
+
         rep = books_queue.run_queue(
             self.cfg,
             self.make_queue(4),

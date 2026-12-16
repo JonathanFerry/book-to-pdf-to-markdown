@@ -103,8 +103,8 @@ def _skip_words(book_dir: Path, page: int) -> set:
     if not f.exists():
         return set()
     o = json.loads(f.read_text())
-    txt = [l.get("text", "") for l in o.get("figure_lines", [])]
-    txt += [l.get("text", "") for l in o.get("lines", []) if l.get("exclude_from_text_layer")]
+    txt = [ln.get("text", "") for ln in o.get("figure_lines", [])]
+    txt += [ln.get("text", "") for ln in o.get("lines", []) if ln.get("exclude_from_text_layer")]
     return {sc.key(w) for t in txt for w in sc.words(t) if sc.key(w)}
 
 
@@ -143,7 +143,7 @@ def _ocr_text(book_dir: Path, page: int) -> str:
     except Exception:
         return ""
     t = "\n".join(
-        l.get("text", "") for l in o.get("lines", []) if l.get("text") and not l.get("exclude_from_text_layer")
+        ln.get("text", "") for ln in o.get("lines", []) if ln.get("text") and not ln.get("exclude_from_text_layer")
     )
     return re.sub(r"(\w)[-\u2010\u00ad]\n(?=[a-z])", r"\1", t)
 

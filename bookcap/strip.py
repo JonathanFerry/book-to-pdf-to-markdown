@@ -22,9 +22,9 @@ def _norm(t: str) -> str:
 def matching_lines(ocr: dict | None, texts: list[str]) -> list[dict]:
     want = {_norm(t) for t in texts if _norm(t)}
     return [
-        l
-        for l in (ocr or {}).get("lines", []) + (ocr or {}).get("figure_lines", [])
-        if l.get("box") and _norm(l.get("text", "")) in want
+        ln
+        for ln in (ocr or {}).get("lines", []) + (ocr or {}).get("figure_lines", [])
+        if ln.get("box") and _norm(ln.get("text", "")) in want
     ]
 
 
@@ -52,30 +52,30 @@ def strip_page(image: Path, ocr: dict, texts: list[str], out_dir: Path) -> tuple
     sx = im.size[0] / float(ocr.get("width") or im.size[0])
     sy = im.size[1] / float(ocr.get("height") or im.size[1])
     removed, kept = [], []
-    for l in hits:
-        x, y, w, h = l["box"]
+    for ln in hits:
+        x, y, w, h = ln["box"]
         pad = max(3, int(0.3 * h * sy))
         x0, y0 = int(x * sx) - pad, int(y * sy) - pad
         x1, y1 = int((x + w) * sx) + pad, int((y + h) * sy) + pad
         ring = _ring(im, x0, y0, x1, y1, max(4, pad))
         if not ring:
-            kept.append(f"{l.get('text')!r}: at the page edge")
+            kept.append(f"{ln.get('text')!r}: at the page edge")
             continue
         med = tuple(sorted(c[k] for c in ring)[len(ring) // 2] for k in range(3))
         off = sum(1 for c in ring if max(abs(c[k] - med[k]) for k in range(3)) > 24)
         if off > 0.02 * len(ring):
-            kept.append(f"{l.get('text')!r}: other print around it")
+            kept.append(f"{ln.get('text')!r}: other print around it")
             continue
         im.paste(med, (max(0, x0), max(0, y0), min(im.size[0], x1), min(im.size[1], y1)))
-        removed.append(l)
+        removed.append(ln)
     if not removed:
         return image, ocr, 0, kept
     out_dir.mkdir(parents=True, exist_ok=True)
     dst = out_dir / (Path(image).stem + ".png")
     im.save(dst)
     clean = copy.deepcopy(ocr)
-    ids = {id(l) for l in removed}
+    ids = {id(ln) for ln in removed}
     for key in ("lines", "figure_lines"):
         if key in clean:
-            clean[key] = [c for c, o in zip(clean[key], ocr.get(key, [])) if id(o) not in ids]
+            clean[key] = [c for c, o in zip(clean[key], ocr.get(key, []), strict=False) if id(o) not in ids]
     return dst, clean, len(removed), kept

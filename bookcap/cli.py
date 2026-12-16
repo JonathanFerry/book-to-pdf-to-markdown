@@ -46,7 +46,9 @@ def cmd_doctor(cfg, a) -> int:
         print(f"  MISSING bookcap-native: {e}")
         ok = False
     try:
-        import pikepdf, pypdf, fontTools  # noqa: F401
+        import fontTools  # noqa: F401
+        import pikepdf  # noqa: F401
+        import pypdf  # noqa: F401
 
         print("  ok  python packages (pikepdf, pypdf, fonttools, pillow, numpy)")
     except ImportError as e:
@@ -124,13 +126,13 @@ def cmd_resume(cfg, a):
     b = library.resolve(cfg, a.book)
     with b.locked():
         if b.state == "PAUSED":
-            for name, s in b.m["stages"].items():
+            for _name, s in b.m["stages"].items():
                 if s.get("status") in ("running", "failed"):
                     s["status"] = "pending"
             target = b.leave_hold("operator resumed")
             print(f"resuming from {target}")
         elif b.state == "FAILED":
-            for name, s in b.m["stages"].items():
+            for _name, s in b.m["stages"].items():
                 if s.get("status") in ("running", "failed"):
                     s["status"] = "pending"
             b.leave_hold("operator retry after failure")
@@ -175,7 +177,7 @@ def parse_pages(spec: str) -> list[int]:
             else:
                 out.add(int(part))
         except ValueError:
-            raise BookcapError(f"page list wants numbers and ranges like 198-202,205 (got {part!r})")
+            raise BookcapError(f"page list wants numbers and ranges like 198-202,205 (got {part!r})") from None
     return sorted(out)
 
 
@@ -196,7 +198,7 @@ def cmd_redo(cfg, a):
                 try:
                     p1, p2 = (int(v) for v in x.split(","))
                 except ValueError:
-                    raise BookcapError(f"--swap-pages wants two page numbers like 59,60 (got {x!r})")
+                    raise BookcapError(f"--swap-pages wants two page numbers like 59,60 (got {x!r})") from None
                 sw.append([p1, p2])
             b.m.setdefault("options", {})["swap_pages"] = sw
             b.save()
@@ -234,7 +236,7 @@ def cmd_redo(cfg, a):
                 try:
                     corr = json.loads(Path(a.ocr_corrections).read_text())
                 except (OSError, ValueError) as ex:
-                    raise BookcapError(f"--ocr-corrections wants a JSON list file ({ex})")
+                    raise BookcapError(f"--ocr-corrections wants a JSON list file ({ex})") from ex
                 if not valid_corrections(corr):
                     raise BookcapError(
                         "--ocr-corrections: each entry needs page and find/replace, below/text, drop, keep, label or at/text"
@@ -401,7 +403,7 @@ def cmd_accept(cfg, a):
 
         at = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
         acc = b.m.setdefault("options", {}).setdefault("accepted_flags", {})
-        for k, t in zip(keys, texts):
+        for k, t in zip(keys, texts, strict=False):
             acc[k] = {"note": a.note, "at": at, "kind": "operator_exception", **({"problem": t} if t else {})}
         b.save()
         b.transition("VALIDATING", "operator accepted: " + a.note, force=True)
@@ -556,7 +558,7 @@ def cmd_scorecard(cfg, a):
     """Score finished PDFs' text layers against the reader's own page text (read-only)."""
     from . import scorecard
 
-    rows = scorecard.run(cfg.books_dir, Path(a.out), a.books or None, workers=a.workers)
+    scorecard.run(cfg.books_dir, Path(a.out), a.books or None, workers=a.workers)
     m = re.search(r"\*\*(\d+ of \d+) scored books pass", (Path(a.out) / "SCORECARD.md").read_text())
     print(f"{m.group(1) if m else '?'} scored books pass; see {Path(a.out) / 'SCORECARD.md'}")
     return 0
@@ -617,8 +619,8 @@ def cmd_structure(cfg, a):
 
 
 def cmd_produce(cfg, a):
-    from .produce import Producer, produce
     from .agents import record_operator_adoption, record_session_usage
+    from .produce import Producer, produce
 
     b = library.resolve(cfg, a.book)
     ledger, tasks = b.root / "production" / "costs.jsonl", b.root / "production" / "tasks"
@@ -664,7 +666,7 @@ def cmd_approve(cfg, a):
 
     b = library.resolve(cfg, a.book)
     print(f"{b.book_id}: {Producer(cfg, b).approve(a.note)}")
-    _print((b.m.get("approval") or {}))
+    _print(b.m.get("approval") or {})
     return 0
 
 

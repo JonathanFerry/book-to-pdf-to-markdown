@@ -10,7 +10,7 @@ from pathlib import Path
 
 from bookcap import upload
 from bookcap.produce import Producer, produce
-from bookcap.util import read_jsonl, sha256_file, md5_file
+from bookcap.util import md5_file, read_jsonl, sha256_file
 from tests import prodfix
 from tests.helpers import TempWorkspace
 

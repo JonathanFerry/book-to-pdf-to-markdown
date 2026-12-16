@@ -85,7 +85,7 @@ def _label(m: np.ndarray) -> tuple[np.ndarray, int]:
     lab = np.zeros(m.shape, dtype=np.int32)
     n = 0
     h, w = m.shape
-    for y0, x0 in zip(*np.nonzero(m)):
+    for y0, x0 in zip(*np.nonzero(m), strict=False):
         if lab[y0, x0]:
             continue
         n += 1
@@ -121,7 +121,7 @@ def _runs_at_least(m: np.ndarray, n: int, axis: int) -> np.ndarray:
     for y in np.nonzero(a.any(axis=1))[0]:
         st = np.nonzero(d[y] == 1)[0]
         en = np.nonzero(d[y] == -1)[0]
-        for s, e in zip(st, en):
+        for s, e in zip(st, en, strict=False):
             if e - s >= n:
                 out[y, s:e] = True
     return out if axis == 1 else out.T
@@ -145,8 +145,8 @@ def _distance_within(m: np.ndarray, d: int) -> np.ndarray:
 def _ocr_boxes(ocr: dict) -> list:
     out = []
     for k in ("lines", "figure_lines"):
-        for l in ocr.get(k) or []:
-            for w in l.get("words") or [l]:
+        for ln in ocr.get(k) or []:
+            for w in ln.get("words") or [ln]:
                 if w.get("box"):
                     out.append(w["box"])
     return out
@@ -267,8 +267,8 @@ def candidates(lines: list[dict], regions: list[dict], W: float, H: float) -> li
     if not figs:
         return [None] * len(lines)
     dists = [_distance_within(r["mask"], NEAR_CELLS) for r in figs]
-    boxes = [l["box"] for l in lines]
-    texts = [(l.get("text") or "").strip() for l in lines]
+    boxes = [ln["box"] for ln in lines]
+    texts = [(ln.get("text") or "").strip() for ln in lines]
     hs = sorted(b[3] for b in boxes if b[3] > 0)
     lh = hs[len(hs) // 2] if hs else 20
     # lines stacked into blocks: vertically close, overlapping across
@@ -295,9 +295,9 @@ def candidates(lines: list[dict], regions: list[dict], W: float, H: float) -> li
         blk_n[blk[i]] = blk_n.get(blk[i], 0) + 1
         blk_w[blk[i]] = blk_w.get(blk[i], 0) + len(texts[i].split())
     out: list[dict | None] = []
-    for i, ((x, y, w, h), t) in enumerate(zip(boxes, texts)):
+    for i, ((x, y, w, h), t) in enumerate(zip(boxes, texts, strict=False)):
         best = (0.0, None, 99.0)
-        for r, dt in zip(figs, dists):
+        for r, dt in zip(figs, dists, strict=False):
             fr = _frac_in((x, y, w, h), r)
             cx, cy = r["cell"]
             x0, x1 = max(0, int(x / cx)), min(dt.shape[1], int((x + w) / cx) + 1)
@@ -358,7 +358,7 @@ def caption_like(text: str, nwords: int, hr: float) -> bool:
 
 def figure_lines_to_move(ocr: dict, img) -> list[dict]:
     """The lines of `ocr['lines']` printed in a figure of the page (see the module's notes)."""
-    lines = [l for l in ocr.get("lines", []) if l.get("box") and (l.get("text") or "").strip()]
+    lines = [ln for ln in ocr.get("lines", []) if ln.get("box") and (ln.get("text") or "").strip()]
     if not lines:
         return []
     regions = find_regions(img, ocr)
@@ -370,20 +370,20 @@ def figure_lines_to_move(ocr: dict, img) -> list[dict]:
     soft = [fl["box"] for fl in ocr.get("figure_lines", []) if fl.get("box") and not fl.get("dropped")]
     confirmed: dict[int, bool] = {}
     moved = []
-    for l, c in zip(lines, cand):
+    for ln, c in zip(lines, cand, strict=False):
         if c is None:
             continue
         r = c["region"]
         if id(r) not in confirmed:
             confirmed[id(r)] = any(_frac_in(b, r) >= 0.5 for b in soft)
-        cap = caption_like(l["text"], c["nwords"], c["hr"])
+        cap = caption_like(ln["text"], c["nwords"], c["hr"])
         if confirmed[id(r)]:
             ok = not cap or (c["flag"] == "inside" and c["nwords"] < 6)
         else:
-            x, y, w, h = l["box"]
+            x, y, w, h = ln["box"]
             ry, rh = r["box"][1], r["box"][3]
             level = ry <= y + h / 2 <= ry + rh
             ok = not cap and r["textcov"] < 0.2 and (c["flag"] == "inside" or level)
         if ok:
-            moved.append(l)
+            moved.append(ln)
     return moved

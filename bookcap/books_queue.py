@@ -21,8 +21,8 @@ import json
 import time
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from . import library
 from .util import atomic_write_json, atomic_write_text, now_iso, run
@@ -124,7 +124,6 @@ def run_queue(
     runner = runner or (lambda b: Pipeline(cfg, b, log=log).run(until="SUMMARY_PENDING"))
     rechecker = rechecker or (lambda b: Pipeline(cfg, b, log=log).recheck_end())
     results = []
-    stop_reason = None
     # keep the Mac awake for the whole run, not only while a book is being captured: between captures (a
     # book's OCR takes 10-15 minutes) the display slept and locked, and the next capture couldn't run
     # (2026-11-29 03:29). The heartbeat also counts as user activity, so no screen saver or lock comes up.
@@ -145,6 +144,7 @@ def _stay_awake():
     Event that stops the heartbeat."""
     import os
     import threading
+
     from .capture.macos import keep_awake
 
     keep_awake(os.getpid())

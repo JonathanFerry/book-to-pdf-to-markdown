@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
 import random
 import re
@@ -169,12 +168,12 @@ def ocr_text_by_page(book) -> dict[int, str]:
     out = {}
     for e in idx["pages"]:
         o = read_json(book.root / e["ocr"]) if e.get("ocr") else {"lines": []}
-        out[e["index"]] = "\n".join(l["text"] for l in o["lines"])
+        out[e["index"]] = "\n".join(ln["text"] for ln in o["lines"])
     return out
 
 
 def cmd_capture(a) -> None:
-    from bookcap import library, imaging
+    from bookcap import library
     from bookcap.capture.sim import Faults, SimCrash, SimReader
     from bookcap.config import load_config
     from bookcap.pipeline import Pipeline
@@ -204,8 +203,11 @@ def cmd_capture(a) -> None:
     )
     sim = SimReader(screens, faults, start_index=min(5, n - 1), title="pilot")
     b, _ = library.register(cfg, {"type": "sim", "title": a.title, "author": a.author, "pilot": "capture"})
-    log = open(out / "pipeline.log", "a")
-    say = lambda s: (log.write(s + "\n"), log.flush())
+    log = open(out / "pipeline.log", "a")  # noqa: SIM115  (open for the whole run)
+
+    def say(s):
+        return (log.write(s + "\n"), log.flush())
+
     t1 = time.time()
     crashed = False
     try:
@@ -220,8 +222,6 @@ def cmd_capture(a) -> None:
     recs = read_jsonl(b.captures_journal)
     import hashlib
 
-    sha = {hashlib.sha256(s.tobytes()).hexdigest(): pages[i] for i, s in enumerate(screens)}
-    captured = [sha.get(r["pixel_sha256"]) for r in recs]
     # Identity by sequence of pixel hashes (identical blank pages share a hash).
     expected_seq = [hashlib.sha256(s.tobytes()).hexdigest() for s in screens]
     exact_once = [r["pixel_sha256"] for r in recs] == expected_seq
@@ -391,7 +391,7 @@ def cmd_photos(a) -> None:
     tp = {p: clean_truth(truth[p]) for p in pages}
     matched = {}
     order_seen = []
-    for i, txt in sorted(got.items()):
+    for _i, txt in sorted(got.items()):
         if len(norm(txt)) < 30:
             continue
         best = min(tp, key=lambda p: Levenshtein.normalized_distance(norm(tp[p])[:1500], norm(clean_truth(txt))[:1500]))

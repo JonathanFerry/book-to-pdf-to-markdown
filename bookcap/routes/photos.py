@@ -27,7 +27,7 @@ from PIL import Image
 
 from .. import analysis, imaging, native
 from ..library import PHOTO_EXT
-from ..util import atomic_write_json, atomic_write_text, sha256_file
+from ..util import atomic_write_text, sha256_file
 
 
 def natural_key(s: str):
@@ -119,9 +119,9 @@ def text_angle(ocr: dict) -> float:
     """Median tilt of the text lines in degrees (image coordinates, y down; positive =
     lines fall to the right)."""
     angles = []
-    for l in ocr.get("lines", []):
-        q = l.get("quad")
-        if q and len(l.get("text", "")) > 15 and abs(q[2] - q[0]) > 1:
+    for ln in ocr.get("lines", []):
+        q = ln.get("quad")
+        if q and len(ln.get("text", "")) > 15 and abs(q[2] - q[0]) > 1:
             angles.append(float(np.degrees(np.arctan2(q[3] - q[1], q[2] - q[0]))))
     return float(np.median(angles)) if len(angles) >= 3 else 0.0
 
@@ -157,7 +157,7 @@ def visual_duplicates(cands: list[dict], already: set[int], ocr_by: dict[str, di
     text, so text could not confirm or rule out a re-shot page. (All text pages look alike at
     thumbnail scale, so this is never used to compare two readable pages.)"""
     letters = [
-        sum(len(re.sub(r"[^A-Za-z]", "", l["text"])) for l in ocr_by[c["image"]].get("lines", [])) for c in cands
+        sum(len(re.sub(r"[^A-Za-z]", "", ln["text"])) for ln in ocr_by[c["image"]].get("lines", [])) for c in cands
     ]
     sigs = []
     for c in cands:
@@ -258,7 +258,7 @@ def infer_order(
     for i, c in enumerate(cands):
         pas.append(analysis.analyze_page(i + 1, ocr[c["image"]]))
     analysis.filter_to_folio_class(pas)
-    for c, pa in zip(cands, pas):
+    for c, pa in zip(cands, pas, strict=False):
         c["printed"] = pa.printed
         c["printed_num"] = pa.printed_num if pa.printed_kind == "arabic" else None
     dated = all(c["exif_time"] is not None for c in cands)
@@ -336,7 +336,7 @@ def infer_order(
 
 def find_duplicates(cands: list[dict], ocr: dict[str, dict], analyses) -> list[tuple[int, int]]:
     """Pairs (keep, drop) of candidates showing the same page."""
-    keys = [analysis.page_text_key(ocr[c["image"]], pa) for c, pa in zip(cands, analyses)]
+    keys = [analysis.page_text_key(ocr[c["image"]], pa) for c, pa in zip(cands, analyses, strict=False)]
     sh = [analysis.shingles(k) for k in keys]
     pairs = []
     dropped = set()
@@ -362,7 +362,7 @@ def quality_flags(cands: list[dict], ocr: dict[str, dict]) -> list[dict]:
     for c in cands:
         name = c["photo"] + (f" ({c['half']})" if c["half"] else "")
         lines = ocr[c["image"]].get("lines", [])
-        conf = np.mean([l["confidence"] for l in lines]) if lines else 0
+        conf = np.mean([ln["confidence"] for ln in lines]) if lines else 0
         if not lines and c.get("blank"):
             continue  # a blank page has no edges to be sharp: not a blur problem
         if med and c["blur"] < 0.35 * med:
@@ -395,9 +395,9 @@ def quality_flags(cands: list[dict], ocr: dict[str, dict]) -> list[dict]:
             )
         if lines:
             angles = []
-            for l in lines:
-                q = l.get("quad")
-                if q and len(l["text"]) > 15:
+            for ln in lines:
+                q = ln.get("quad")
+                if q and len(ln["text"]) > 15:
                     angles.append(np.degrees(np.arctan2(q[3] - q[1], q[2] - q[0])))
             if angles and abs(float(np.median(angles))) > 3:
                 flags.append(

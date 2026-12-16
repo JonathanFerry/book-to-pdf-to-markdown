@@ -22,8 +22,7 @@ from pathlib import Path
 from . import native
 from .util import BookcapError, TransientError, atomic_write_json, read_json, run, sha256_file
 
-
-GLOBAL_OCR_SLOTS: "threading.BoundedSemaphore | None" = None  # set by the batch runner
+GLOBAL_OCR_SLOTS: threading.BoundedSemaphore | None = None  # set by the batch runner
 
 
 # Bump when the cached result's meaning changes (new fields the pipeline relies on, a different helper

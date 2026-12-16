@@ -61,8 +61,8 @@ class ColumnBlocks(unittest.TestCase):
     def test_single_column_page_is_unchanged(self):
         lines = [line(f"one wide line {k} of plain text here", 100, 300 + k * 60, 3000) for k in range(12)]
         ocr = {"width": 3400, "height": 2200, "lines": lines}
-        boxes = [l["box"] for l in lines]
-        self.assertIsNone(analysis.column_blocks(boxes, LH, 2200, [l["text"] for l in lines]))
+        boxes = [lin["box"] for lin in lines]
+        self.assertIsNone(analysis.column_blocks(boxes, LH, 2200, [lin["text"] for lin in lines]))
         with mock.patch.object(analysis, "column_blocks", lambda *a, **k: None):
             before = drawn_order(ocr)
         self.assertEqual(drawn_order(ocr), before)
@@ -73,22 +73,24 @@ class ColumnBlocks(unittest.TestCase):
         for k in range(8):
             lines.append(line(f"CHAPTER {k + 1}", 200, 300 + k * 120, 400))
             lines.append(line(f"THE ZORBEL PROBLEM {k}", 1000, 300 + k * 120, 900))
-        texts = [l["text"] for l in lines]
-        self.assertIsNone(analysis.column_blocks([l["box"] for l in lines], LH, 2200, texts))
+        texts = [lin["text"] for lin in lines]
+        self.assertIsNone(analysis.column_blocks([lin["box"] for lin in lines], LH, 2200, texts))
 
     def test_narrow_numbers_are_not_a_column(self):
         lines = []
         for k in range(8):
             lines.append(line(f"a long contents entry about zorbels {k}", 200, 300 + k * 60, 1600))
             lines.append(line(f"{k + 10}", 3000, 300 + k * 60, 60))
-        self.assertIsNone(analysis.column_blocks([l["box"] for l in lines], LH, 2200, [l["text"] for l in lines]))
+        self.assertIsNone(
+            analysis.column_blocks([lin["box"] for lin in lines], LH, 2200, [lin["text"] for lin in lines])
+        )
 
     def test_three_caption_columns(self):
         lines = []
         for c in range(3):
             for k in range(6):
                 lines.append(line(f"cap{c} line {k} with some words", 100 + c * 1100, 1200 + k * 60, 950))
-        got = analysis.column_blocks([l["box"] for l in lines], LH, 2200, [l["text"] for l in lines])
+        got = analysis.column_blocks([lin["box"] for lin in lines], LH, 2200, [lin["text"] for lin in lines])
         self.assertIsNotNone(got)
         order = [lines[i]["text"][:4] for blk in got for i in blk]
         self.assertEqual(order, ["cap0"] * 6 + ["cap1"] * 6 + ["cap2"] * 6)
@@ -102,7 +104,7 @@ class ColumnBlocks(unittest.TestCase):
             for k in range(2):
                 lines.append(line(f"cell{r} right {k} more words", 1800, y + k * 60, 1300))
             y += 3 * 60 + 80
-        got = analysis.column_blocks([l["box"] for l in lines], LH, 2200, [l["text"] for l in lines])
+        got = analysis.column_blocks([lin["box"] for lin in lines], LH, 2200, [lin["text"] for lin in lines])
         order = [lines[i]["text"].split()[0:2] for blk in got for i in blk]
         self.assertEqual([o[0] for o in order], [f"cell{r}" for r in range(4) for _ in range(5)])
         self.assertEqual(order[:5], [["cell0", "left"]] * 3 + [["cell0", "right"]] * 2)
@@ -131,7 +133,7 @@ class ColumnBlocks(unittest.TestCase):
             lines.append(line(f"{k + 7}.", 1700, y, 60))
             lines.append(line(f"right statement {k} words go on", 1950, y, 1250))
             y += 60 + 100
-        got = analysis.column_blocks([l["box"] for l in lines], LH, 2200, [l["text"] for l in lines])
+        got = analysis.column_blocks([lin["box"] for lin in lines], LH, 2200, [lin["text"] for lin in lines])
         order = [lines[i]["text"] for blk in got for i in blk]
         firsts = [order.index(f"{k}.") for k in range(1, 15)]
         self.assertEqual(firsts, sorted(firsts))  # 1 .. 6 then 7 .. 14
@@ -157,8 +159,8 @@ class ColumnBlocks(unittest.TestCase):
             if k % 2:
                 ln["words"].insert(0, {"text": "\u2022", "box": [1230, ln["box"][1], 20, LH]})
             lines.append(ln)
-        boxes = [analysis.text_box(l) for l in lines]
-        texts = [l["text"] for l in lines]
+        boxes = [analysis.text_box(lin) for lin in lines]
+        texts = [lin["text"] for lin in lines]
         self.assertIsNone(analysis.column_blocks(boxes, LH, 2200, texts))  # capitals both sides
         rules = analysis.rule_marks(lines, LH)
         self.assertEqual(len(rules), 1)
@@ -174,7 +176,7 @@ class ColumnBlocks(unittest.TestCase):
             lines.append(line(t, 120, 700 + k * 60, 160))
         for k in range(16):
             lines.append(line(f"right column {k} words here", 1800, 300 + k * 60, 1400))
-        got = analysis.column_blocks([l["box"] for l in lines], LH, 2200, [l["text"] for l in lines])
+        got = analysis.column_blocks([lin["box"] for lin in lines], LH, 2200, [lin["text"] for lin in lines])
         order = [lines[i]["text"] for blk in got for i in blk]
         self.assertLess(order.index("wrapped text 9 goes"), order.index("Colonel"))
         # at the end of the page: anywhere inside the text it would break a sentence
@@ -192,11 +194,13 @@ class ClippedStarts(unittest.TestCase):
         return f
 
     def ocr(self):
-        mk = lambda t, x, y: {
-            "text": t,
-            "box": [x, y - 10, 900 - x, 50],
-            "words": [{"text": w, "box": [x + 120 * k, y - 10, 100, 50]} for k, w in enumerate(t.split())],
-        }
+        def mk(t, x, y):
+            return {
+                "text": t,
+                "box": [x, y - 10, 900 - x, 50],
+                "words": [{"text": w, "box": [x + 120 * k, y - 10, 100, 50]} for k, w in enumerate(t.split())],
+            }
+
         return {
             "width": 1200,
             "height": 400,
@@ -208,7 +212,9 @@ class ClippedStarts(unittest.TestCase):
         }
 
     def test_lost_letters_are_read_again(self):
-        fake = lambda band, td, tag: [("pointed so that", [0, 10, band.shape[1], 30], [])]
+        def fake(band, td, tag):
+            return [("pointed so that", [0, 10, band.shape[1], 30], [])]
+
         ocr = self.ocr()
         with (
             tempfile.TemporaryDirectory() as d,
@@ -223,7 +229,9 @@ class ClippedStarts(unittest.TestCase):
         self.assertLess(ln["box"][0], 190)
 
     def test_a_different_reading_is_not_glued_on(self):
-        fake = lambda band, td, tag: [("zap inted so", [0, 10, band.shape[1], 30], [])]
+        def fake(band, td, tag):
+            return [("zap inted so", [0, 10, band.shape[1], 30], [])]
+
         ocr = self.ocr()
         with (
             tempfile.TemporaryDirectory() as d,
@@ -245,7 +253,9 @@ class ClippedStarts(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_a_first_letter_half_outside_is_read_again(self):
-        fake = lambda band, td, tag: [("Youth so that", [0, 10, band.shape[1], 30], [])]
+        def fake(band, td, tag):
+            return [("Youth so that", [0, 10, band.shape[1], 30], [])]
+
         ocr = self.ocr()
         ocr["lines"][0]["text"] = "louth so that"
         ocr["lines"][0]["words"][0]["text"] = "louth"
@@ -259,7 +269,9 @@ class ClippedStarts(unittest.TestCase):
         self.assertEqual(ocr["lines"][0]["text"], "Youth so that")
 
     def test_an_acronym_is_not_changed_by_a_first_letter_reading(self):
-        fake = lambda band, td, tag: [("IRA so that", [0, 10, band.shape[1], 30], [])]
+        def fake(band, td, tag):
+            return [("IRA so that", [0, 10, band.shape[1], 30], [])]
+
         ocr = self.ocr()
         ocr["lines"][0]["text"] = "Book 09 so that"
         ocr["lines"][0]["words"][0]["text"] = "Book 09"
@@ -399,7 +411,10 @@ class SuspectWords(unittest.TestCase):
             "lines": [{"text": " ".join(words), "box": [100, 195, 800, 40], "words": ws}],
         }
         calls = []
-        fake = lambda *a, **k: calls.append(1) or {"lines": [{"text": readings[(len(calls) - 1) % 3]}]}
+
+        def fake(*a, **k):
+            return calls.append(1) or {"lines": [{"text": readings[(len(calls) - 1) % 3]}]}
+
         with tempfile.TemporaryDirectory() as d, mock.patch("bookcap.native.call", fake):
             ch = ocrfix.reread_suspects(
                 ocr,
@@ -538,7 +553,7 @@ class Round5(unittest.TestCase):
             lines.append(line(f"{'..' if k % 2 else '...'} (555) 020-{k:04d}", 2900, y + 10, 330))
         self.assertEqual(analysis.rule_marks(lines, LH), [])
         got = analysis.column_blocks(
-            [l["box"] for l in lines], LH, 2200, [l["text"] for l in lines], rules=analysis.rule_marks(lines, LH)
+            [ln["box"] for ln in lines], LH, 2200, [ln["text"] for ln in lines], rules=analysis.rule_marks(lines, LH)
         )
         self.assertIsNone(got)  # each name stays on its row with its number
 
@@ -549,7 +564,7 @@ class Round5(unittest.TestCase):
             lines.append(line(f"right answer {k} quindle wem", 1800, 300 + k * 60, w))
         lines.append(line("____ fasp", 2900, 300 + 3 * 60, 300))
         lines.append(line("____ morrow", 2900, 300 + 8 * 60, 300))
-        got = analysis.column_blocks([l["box"] for l in lines], LH, 2200, [l["text"] for l in lines])
+        got = analysis.column_blocks([ln["box"] for ln in lines], LH, 2200, [ln["text"] for ln in lines])
         order = [lines[i]["text"] for blk in got for i in blk]
         self.assertEqual(order.index("____ fasp"), order.index("right answer 3 quindle wem") + 1)
         self.assertEqual(order.index("____ morrow"), order.index("right answer 8 quindle wem") + 1)
@@ -582,7 +597,7 @@ class Round5(unittest.TestCase):
         ]
         ocr = {"width": 3400, "height": 2200, "lines": lines}
         ocrfix.mark_labels(ocr)
-        self.assertEqual(sorted(l["text"] for l in lines if l.get("label")), ["2", "7", "Plimming", "Zorbing"])
+        self.assertEqual(sorted(ln["text"] for ln in lines if ln.get("label")), ["2", "7", "Plimming", "Zorbing"])
         got = drawn_order(ocr)
         self.assertEqual(sorted(got[-4:]), ["2", "7", "Plimming", "Zorbing"])
         caps = [i for i, t in enumerate(got) if t.startswith("caption")]

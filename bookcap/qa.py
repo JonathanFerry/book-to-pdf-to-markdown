@@ -31,8 +31,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from . import native
-from .util import BookcapError, atomic_write_json
 from .imaging import BOOKS_HIGHLIGHTS
+from .util import BookcapError, atomic_write_json
 
 FOOTER_FRAC = 0.075  # the drawn page number lives in the bottom 7.5% of the page
 CELL = 6  # px: grid for grouping missed ink
@@ -41,10 +41,57 @@ OFF_CENTRE = 0.10  # a selection more than a tenth of its height off its letters
 KEPT_OFF_CENTRE = 0.25  # the same for a text layer kept from the source PDF, against its usual offset:
 # a publisher's boxes follow font metrics, so only a clear misplacement counts
 _FOREIGN = set(
-    "et est sed non quod ad cum ut atque enim vel nec etiam qui quae sunt esse "
-    "und der die das ist nicht kann du ich wir mit von zu "
-    "che il la le lo gli non per si sono "
-    "de des du les une est pas que qui".split()
+    [
+        "et",
+        "est",
+        "sed",
+        "non",
+        "quod",
+        "ad",
+        "cum",
+        "ut",
+        "atque",
+        "enim",
+        "vel",
+        "nec",
+        "etiam",
+        "qui",
+        "quae",
+        "sunt",
+        "esse",
+        "und",
+        "der",
+        "die",
+        "das",
+        "ist",
+        "nicht",
+        "kann",
+        "du",
+        "ich",
+        "wir",
+        "mit",
+        "von",
+        "zu",
+        "che",
+        "il",
+        "la",
+        "le",
+        "lo",
+        "gli",
+        "non",
+        "per",
+        "si",
+        "sono",
+        "de",
+        "des",
+        "du",
+        "les",
+        "une",
+        "est",
+        "pas",
+        "que",
+        "qui",
+    ]
 )
 
 
@@ -57,7 +104,7 @@ def _groups(mask: np.ndarray, cell: int = CELL) -> list[tuple[int, int, int, int
     grid = pad.reshape(gh, cell, gw, cell).sum(axis=(1, 3)) >= 2
     seen = np.zeros_like(grid)
     out = []
-    for gy, gx in zip(*np.nonzero(grid)):
+    for gy, gx in zip(*np.nonzero(grid), strict=False):
         if seen[gy, gx]:
             continue
         stack, cells = [(gy, gx)], []
@@ -134,7 +181,7 @@ def check_page(
     H, W = g.shape
     ow = float(ocr.get("width") or W)
     k = W / ow  # image px per OCR unit
-    rects = [[l["x"] * scale, l["y"] * scale, l["w"] * scale, l["h"] * scale, l.get("text", "")] for l in sel]
+    rects = [[ln["x"] * scale, ln["y"] * scale, ln["w"] * scale, ln["h"] * scale, ln.get("text", "")] for ln in sel]
     figs = [[f[0] * k, f[1] * k, f[2] * k, f[3] * k] for f in figures]
     picture = bool(ocr.get("picture_page"))
     hs = sorted(r[3] for r in rects if len(r[4].split()) >= 4)
@@ -178,7 +225,6 @@ def check_page(
             if re.search(r"[A-Za-z0-9]", t):
                 add("empty selection", (x, y, w, h), f'"{t[:40]}" selects blank space')
             continue
-        top, bot = rows[0], rows[-1] + 1
         # where the selection should sit: centred half a body height above the baseline (the body is the
         # densest run of rows: small letters, or the capitals of an all-caps line)
         cnt = ink.sum(axis=1)
@@ -275,7 +321,9 @@ def check_page(
             cov[max(0, int(y - m)) : int(y + h + m), max(0, int(x - m)) : int(x + w + m)] = True
         for fx, fy, fw, fh in figs:
             cov[max(0, int(fy)) : int(fy + fh), max(0, int(fx)) : int(fx + fw)] = True
-        for fl in ocr.get("figure_lines", []) + [l for l in ocr.get("lines", []) if l.get("exclude_from_text_layer")]:
+        for fl in ocr.get("figure_lines", []) + [
+            ln for ln in ocr.get("lines", []) if ln.get("exclude_from_text_layer")
+        ]:
             # picture words and running heads, kept out on purpose
             if fl.get("box"):
                 fx, fy, fw, fh = (v * k for v in fl["box"])
@@ -368,8 +416,8 @@ def _overlay(img: Image.Image, sel: list[dict], scale: float, problems: list[dic
     r = width / im.width
     im = im.resize((width, int(im.height * r)))
     d = ImageDraw.Draw(im, "RGBA")
-    for l in sel:
-        x, y, w, h = (v * scale * r for v in (l["x"], l["y"], l["w"], l["h"]))
+    for ln in sel:
+        x, y, w, h = (v * scale * r for v in (ln["x"], ln["y"], ln["w"], ln["h"]))
         d.rectangle((x, y, x + w, y + h), fill=(40, 110, 255, 45), outline=(40, 110, 255, 140))
     for p in problems:
         x, y, w, h = (v * r for v in p["box"])
@@ -483,8 +531,8 @@ def run(book, pdf_path: Path, out_html: Path | None = None, sample: int = 8, see
     # one spell-check call for the whole book
     words = set()
     for p in pdfl:
-        for l in p["lines"]:
-            words.update(w.lower() for w in re.findall(r"[A-Za-z][a-z']+", l.get("text", "")) if len(w) >= 3)
+        for ln in p["lines"]:
+            words.update(w.lower() for w in re.findall(r"[A-Za-z][a-z']+", ln.get("text", "")) if len(w) >= 3)
     unknown = set()
     if words:
         import subprocess
@@ -499,7 +547,7 @@ def run(book, pdf_path: Path, out_html: Path | None = None, sample: int = 8, see
             unknown = set()
     accepted = _load_accepted(qa_dir)
     pages = []
-    for i, (e, pl) in enumerate(zip(idx, pdfl)):
+    for i, (e, pl) in enumerate(zip(idx, pdfl, strict=False)):
         n = e["index"]
         ocr = page_ocr(root, e)
         with Image.open(page_image(root, e)) as im:

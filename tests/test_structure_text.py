@@ -3,8 +3,7 @@
 import random
 import unittest
 
-from bookcap import structure as S
-from bookcap import structure_text as T
+from bookcap import structure as S, structure_text as T
 
 PROSE = (
     "The lantern keeper counted the ships each evening and wrote their names in a narrow book that "
@@ -20,10 +19,10 @@ def rows(lines, top=200, gap=80):
 WORDS = PROSE.lower().replace(",", "").replace(".", "").split()
 
 
-def body(n=6, k=[0]):
+def body(n=6, k=[0]):  # noqa: B006  (k counts calls on purpose)
     """Prose lines, different on every call (no two pages begin alike)."""
     out = []
-    for j in range(n):
+    for _j in range(n):
         k[0] += 1
         r = random.Random(k[0])
         out.append(" ".join(r.choice(WORDS) for _ in range(13)))

@@ -29,9 +29,9 @@ import re
 import shutil
 import subprocess
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
 
 from .util import BookcapError, append_jsonl, atomic_write_json, atomic_write_text, now_iso, read_jsonl
 
@@ -204,14 +204,14 @@ def run_cli(task: Task, cfg, log: Callable[[str], None]) -> dict:
             timeout=task.timeout_s,
         )
     except subprocess.TimeoutExpired:
-        raise AgentFailed(f"agent timed out after {task.timeout_s / 60:.0f} min")
+        raise AgentFailed(f"agent timed out after {task.timeout_s / 60:.0f} min") from None
     except FileNotFoundError:
-        raise AgentFailed(f"agent CLI not found: {cfg.agent_cli}")
+        raise AgentFailed(f"agent CLI not found: {cfg.agent_cli}") from None
     atomic_write_text(logf, (r.stdout or "") + "\n--- stderr ---\n" + (r.stderr or ""))
     try:
         res = json.loads((r.stdout or "").strip().splitlines()[-1])
     except (json.JSONDecodeError, IndexError):
-        raise AgentFailed(f"agent CLI returned no JSON result (exit {r.returncode}); see {logf.name}")
+        raise AgentFailed(f"agent CLI returned no JSON result (exit {r.returncode}); see {logf.name}") from None
     res["wall_s"] = round(time.monotonic() - t0, 1)
     if r.returncode != 0 and not res.get("is_error"):
         raise AgentFailed(f"agent CLI exited with status {r.returncode}; see {logf.name}")
@@ -265,7 +265,7 @@ def output_digests(out_dir: Path) -> dict[str, str]:
     )
 
 
-def adoption_evidence(ledger: Path, task: "Task") -> tuple[bool, str]:
+def adoption_evidence(ledger: Path, task: Task) -> tuple[bool, str]:
     """Whether the stage's current outputs may be adopted: the latest evidence for the stage must be a clean,
     complete audit or an operator decision, recorded for exactly these output files."""
     recs = [

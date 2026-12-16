@@ -169,7 +169,7 @@ def print_label_starts(labels: list[str | None]) -> list[list[str]]:
             clean.append(None)
             continue
         if a.isdigit():
-            hi = max(hi or 0, int((lab.partition("-")[2] or a)))
+            hi = max(hi or 0, int(lab.partition("-")[2] or a))
         clean.append(lab)
     labels = clean
     out, last = [], None
@@ -225,7 +225,7 @@ def export_full_text(pl) -> Path:
     }[route]
     pages = ana["pages"]
     ocrs = [pl.ocr_for(e) or {"lines": [], "width": 1, "height": 1} for e in idx["pages"]]
-    everything = [l["text"] for o in ocrs for l in o["lines"]]
+    everything = [lin["text"] for o in ocrs for lin in o["lines"]]
     vocab = _vocab(everything)
     issues: list[str] = []
     joins = {"dropped": 0, "kept": 0, "unverified": 0}
@@ -248,7 +248,7 @@ def export_full_text(pl) -> Path:
     )
     if starts_here is not None:
         gaps = {}  # the print edition's own labels replace footer folios
-    for k, (e, o, p, printed) in enumerate(zip(idx["pages"], ocrs, pages, printed_labels)):
+    for k, (e, o, p, printed) in enumerate(zip(idx["pages"], ocrs, pages, printed_labels, strict=False)):
         n = e["index"]
         if starts_here is not None:
             new = starts_here[k]
@@ -370,7 +370,7 @@ def export_full_text(pl) -> Path:
         fids = sorted(
             (k for k in reviewed if k.startswith(f"p{n:04d}-figure-")), key=lambda k: int(k.rsplit("-", 1)[1])
         )
-        for i, f in enumerate(p["figures"]):
+        for i in range(len(p["figures"])):
             if n == 1 and b.m.get("cover"):
                 continue  # the cover: not reviewed (review.py); its title and author are checked from its OCR
             r = reviewed[fids[i]] if i < len(fids) else {}

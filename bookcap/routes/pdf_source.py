@@ -21,14 +21,13 @@ Encrypted PDFs are skipped, not decrypted.
 from __future__ import annotations
 
 import hashlib
-import tempfile
 from pathlib import Path
 
 import pikepdf
 
 from .. import imaging, ocr as ocr_mod
 from ..pdfverify import letters, similarity
-from ..util import Skip, atomic_copy, run, sha256_file
+from ..util import Skip, atomic_copy, run
 
 MARKUP_SUBTYPES = {
     "/Text",
@@ -59,7 +58,7 @@ def inspect_pdf(path: Path) -> dict:
     try:
         pdf = pikepdf.open(path)
     except pikepdf.PasswordError:
-        raise Skip("PDF is password-protected; skipped")
+        raise Skip("PDF is password-protected; skipped") from None
     with pdf:
         if pdf.is_encrypted:
             raise Skip("PDF is encrypted; it is not decrypted (restriction respected)")
@@ -141,7 +140,7 @@ def page_text_and_ink(pdf: Path, workdir: Path, dpi: int = 40) -> list[dict]:
     renders = sorted(workdir.glob("ink-*.png"))
     out = []
     for i, page in enumerate(layer):
-        chars = sum(len(l["text"]) for l in page["lines"])
+        chars = sum(len(ln["text"]) for ln in page["lines"])
         ink = None
         if i < len(renders):
             st = imaging.stats(imaging.load_gray(renders[i]))
@@ -182,8 +181,8 @@ def text_layer_agreement(layer_pages: list[dict], ocr_results: dict[int, dict]) 
     """Similarity of the PDF's own text vs Vision OCR of the rendered page (sampled pages)."""
     agree = {}
     for p, o in ocr_results.items():
-        lt = "\n".join(l["text"] for l in layer_pages[p - 1]["lines"])
-        ot = "\n".join(l["text"] for l in o.get("lines", []))
+        lt = "\n".join(ln["text"] for ln in layer_pages[p - 1]["lines"])
+        ot = "\n".join(ln["text"] for ln in o.get("lines", []))
         if len(letters(ot)) >= 40:
             agree[p] = round(similarity(lt, ot), 4)
     return agree
@@ -197,6 +196,6 @@ def is_bitonal(path) -> bool:
         out = subprocess.run(["pdfimages", "-list", str(path)], capture_output=True, text=True, timeout=300).stdout
     except (OSError, subprocess.SubprocessError):
         return False
-    rows = [l.split() for l in out.splitlines()[2:] if l.strip()]
+    rows = [ln.split() for ln in out.splitlines()[2:] if ln.strip()]
     bpc = [r[6] for r in rows if len(r) > 6 and r[2] == "image"]
     return bool(bpc) and all(b == "1" for b in bpc)

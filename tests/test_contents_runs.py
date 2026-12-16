@@ -167,7 +167,7 @@ class ContentsRuns(unittest.TestCase):
                 "image": "/nonexistent.png",
                 "dpi": 100,
                 "ocr": o,
-                "links": [{"text": l["text"], "url": "", "box": l["box"]} for l in o["lines"][1:]],
+                "links": [{"text": ln["text"], "url": "", "box": ln["box"]} for ln in o["lines"][1:]],
             }
 
         pages = [

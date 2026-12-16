@@ -12,7 +12,14 @@ Usage: python3 -I new_book_checks.py <AEAnnotation copy> <build dir> <build repo
                                      <image-highlight-rows.tsv> <toc baseline.json> <out.md> <out.json>
 """
 
-import sys, os, re, json, csv, sqlite3, unicodedata, collections
+import collections
+import csv
+import json
+import os
+import re
+import sqlite3
+import sys
+import unicodedata
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "library"))
 import settings as S  # noqa: E402
@@ -94,14 +101,18 @@ for r in rows:
                 seen.add(k)
                 flag(check, r["file"], k, ctx(t, m))
 
+
 # ---- 2. duplicates and overlaps inside one note ------------------------------------------------------------------
-alnum = lambda s: re.sub(r"[^a-z0-9]+", " ", unicodedata.normalize("NFKD", s.lower())).strip()
+def alnum(s):
+    return re.sub(r"[^a-z0-9]+", " ", unicodedata.normalize("NFKD", s.lower())).strip()
+
+
 per_file = collections.defaultdict(list)
 for r in rows:
     per_file[r["file"]].append(r)
 for fn, rs in per_file.items():
     ns = [(r, alnum(r["text"])) for r in rs]
-    for i, (a, na) in enumerate(ns):
+    for _i, (a, na) in enumerate(ns):
         if len(na) < 40:
             continue  # short repeats (a recurring "Q&A" heading, a worksheet title) aren't copies
         for b, nb in ns:
@@ -163,7 +174,7 @@ for r in rows:
 SP = re.compile(r"^epubcfi\(/\d+/(\d+)\[([^\]]*)\]")
 for f in files:
     seen = collections.defaultdict(set)
-    for u, cfi in con.execute(
+    for _u, cfi in con.execute(
         "SELECT ZANNOTATIONUUID, ZANNOTATIONLOCATION FROM ZAEANNOTATION WHERE ZANNOTATIONTYPE=2 AND ZANNOTATIONDELETED=0 AND ZANNOTATIONASSETID=?",
         (f["asset_id"],),
     ):
@@ -289,7 +300,12 @@ def read_toc(d):  # same reading as ../toc-check/toc_read.py: NCX first, else an
 
 
 TY = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-", "…": "..."})
-N = lambda s: re.sub(r"\s+", " ", unicodedata.normalize("NFKC", s or "").translate(TY)).strip().lower()
+
+
+def N(s):
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", s or "").translate(TY)).strip().lower()
+
+
 base = json.load(open(TOC_BASE, encoding="utf-8")) if os.path.exists(TOC_BASE) else {}
 known = {
     (fn, N(h["heading"])) for fn, r in base.items() for h in r["headings"] if h["status"] != "ok"

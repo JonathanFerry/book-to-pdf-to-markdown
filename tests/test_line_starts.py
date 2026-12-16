@@ -48,7 +48,7 @@ class LineStarts(unittest.TestCase):
             self.line("plain line", 100, 255),
         ]
         n, ocr = self.run_on(im, lines)
-        texts = [l["text"] for l in ocr["lines"]]
+        texts = [ln["text"] for ln in ocr["lines"]]
         self.assertIn("• first item", texts)
         self.assertIn("□ second item", texts)
         self.assertTrue(any(t.startswith("__") and t.endswith("happened if") for t in texts))
@@ -130,7 +130,7 @@ class Blanks(unittest.TestCase):
                 }
             )
         d.rectangle((330, 159 + 20, 480, 161 + 20), fill=0)  # a blank after the second row's words
-        for k, x in enumerate((60, 160, 260, 360)):  # a scale: four bars with ticks
+        for _k, x in enumerate((60, 160, 260, 360)):  # a scale: four bars with ticks
             d.rectangle((x, 248, x + 90, 250), fill=0)
             d.line((x + 95, 250, x + 100, 238), fill=0, width=2)
         ocr = {
@@ -143,7 +143,7 @@ class Blanks(unittest.TestCase):
                     "box": [40, 292, 600, 30],
                     "words": [
                         {"text": t, "box": [40 + 70 * i, 292, 60, 30]}
-                        for i, t in enumerate("a long line of running words here".split())
+                        for i, t in enumerate(["a", "long", "line", "of", "running", "words", "here"])
                     ],
                 }
             ],
@@ -152,7 +152,7 @@ class Blanks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "p.png"
             im.save(p)
-            n = ocrfix.attach_blanks(ocr, p)
-        texts = [l["text"] for l in ocr["lines"]]
+            ocrfix.attach_blanks(ocr, p)
+        texts = [ln["text"] for ln in ocr["lines"]]
         self.assertTrue(any(t.startswith("w20 w21 w22 __") for t in texts), texts)
         self.assertTrue(any(t.count("/") == 3 and set(t) <= {"_", "/"} for t in texts), texts)

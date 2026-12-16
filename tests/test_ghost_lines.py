@@ -8,9 +8,9 @@ from tests.test_review_fixes import L
 
 
 def ghost(text, x, y, w, h, conf=0.3):
-    l = L(text, x, y, w, h)
-    l["confidence"] = conf
-    return l
+    ln = L(text, x, y, w, h)
+    ln["confidence"] = conf
+    return ln
 
 
 READER = [

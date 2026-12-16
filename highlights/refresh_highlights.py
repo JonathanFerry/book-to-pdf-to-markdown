@@ -17,7 +17,15 @@ books_sha.tsv; --install all also takes changed notes, which needs the owner's O
 New-book checks (new_book_checks.py) and the verifier run on every refresh; read their reports before installing.
 """
 
-import argparse, datetime, glob, hashlib, os, pathlib, shutil, subprocess, sys
+import argparse
+import datetime
+import glob
+import hashlib
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))
@@ -98,7 +106,7 @@ def main():
         work / "checks.log",
     )
 
-    tsv = [l.rstrip("\n").split("\t") for l in open(DATA / "books_sha.tsv")]
+    tsv = [ln.rstrip("\n").split("\t") for ln in open(DATA / "books_sha.tsv")]
     cur = {r[1]: r[0] for r in tsv}
     built = sorted(f for f in os.listdir(out) if f.endswith(".md"))
     same = [f for f in built if cur.get(f) == sha(out / f)]

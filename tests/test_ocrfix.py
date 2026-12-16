@@ -28,7 +28,7 @@ class TestQuoteRepair(unittest.TestCase):
     def run_fix(self, *texts):
         p = page(*texts)
         n = ocrfix.repair_quotes([p, VOCAB_PAGE])
-        return n, [l["text"] for l in p["lines"]], p
+        return n, [ln["text"] for ln in p["lines"]], p
 
     def test_garbage_becomes_closing_quote_only_when_open(self):
         n, out, p = self.run_fix('She wrote "The plan works wellẠại', "Then the bus leftại")

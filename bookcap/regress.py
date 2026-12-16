@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import glob
 import json
-import os
 import re
 import shutil
 import tempfile
@@ -41,8 +40,8 @@ def _page_texts(pdf: Path) -> list[str]:
 
 def _snapshot(b) -> dict:
     import hashlib
+
     import pikepdf
-    from . import readercheck
 
     m = b.m
     lk = (m["stages"].get("pdf") or {}).get("links") or {}
@@ -104,7 +103,8 @@ def _source_from_pdf(tcfg, b) -> dict:
     orig = sorted(glob.glob(str(b.output_dir / "Full Text draft*")))
     if ft:
         j = Path(tcfg.home) / "ft.json"
-        import contextlib, io
+        import contextlib
+        import io
 
         with contextlib.redirect_stdout(io.StringIO()):
             check_fulltext.main(["check_fulltext", ft[0], "--json", str(j)])
@@ -171,7 +171,7 @@ def _pages_diff(exp: dict, got: dict) -> tuple[list[str], list[str]]:
         return [], []
     if len(e) != len(g):
         return [f"page count of the text layer: was {len(e)}, now {len(g)}"], []
-    changed = [i + 1 for i, (a, c) in enumerate(zip(e, g)) if a != c]
+    changed = [i + 1 for i, (a, c) in enumerate(zip(e, g, strict=False)) if a != c]
     if not changed:
         return [], []
     re_, rg = (exp.get("reader") or {}).get("pages"), (got.get("reader") or {}).get("pages")
@@ -201,7 +201,9 @@ def _diff(exp: dict, got: dict) -> list[str]:
         if exp.get(k) != got.get(k):
             out.append(f"{k}: was {exp.get(k)}, now {got.get(k)}")
     if exp.get("labels") != got.get("labels"):
-        ch = [i + 1 for i, (a, b) in enumerate(zip(exp.get("labels", []), got.get("labels", []))) if a != b]
+        ch = [
+            i + 1 for i, (a, b) in enumerate(zip(exp.get("labels", []), got.get("labels", []), strict=False)) if a != b
+        ]
         out.append(f"page labels changed on pages {ch[:10]}")
     e, g = {tuple(x) for x in exp.get("links", [])}, {tuple(x) for x in got.get("links", [])}
     for x in sorted(e - g):

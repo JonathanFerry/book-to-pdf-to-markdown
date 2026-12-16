@@ -2,7 +2,12 @@
 copies). Reads the book files through Google Drive for desktop, read-only. The search index is a throwaway cache in
 ~/Library/Caches/book-library/, rebuilt automatically whenever any book file on Drive changes; deleting it is safe."""
 
-import pathlib, re, sqlite3, unicodedata, sys, os
+import os
+import pathlib
+import re
+import sqlite3
+import sys
+import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import settings as S  # noqa: E402
@@ -56,12 +61,12 @@ def parse(path):
         body = raw[: cut.start()] if cut else raw
         pos = mk.end() + (cut.start() if cut else len(raw))
         lines = body.rstrip("\n").split("\n")
-        text = "\n".join(l for l in lines if not l.startswith("★ ")).strip()
+        text = "\n".join(ln for ln in lines if not ln.startswith("★ ")).strip()
         page = int(mk.group(1))
         yield ("page", book, page, mk.group(2) or "", chapter, text, (mk.group(0) + body).strip())
-        for l in lines:
-            if l.startswith("★ "):
-                t = l[2:].removeprefix("(page approximate) ")
+        for ln in lines:
+            if ln.startswith("★ "):
+                t = ln[2:].removeprefix("(page approximate) ")
                 kind = "picture" if t.startswith("Picture") else "text"
                 yield ("hl", book, page, kind, t)
 
@@ -111,7 +116,7 @@ def page_block(book, page):
     r = db().execute("select file from p where book=? and page=?", (book, page)).fetchone()
     if not r:
         return None
-    for kind, b, p, *rest in parse(LIB / r[0]):
+    for kind, _b, p, *rest in parse(LIB / r[0]):
         if kind == "page" and p == page:
             return r[0], rest[-1]
     return None

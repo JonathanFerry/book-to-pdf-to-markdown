@@ -7,6 +7,7 @@ serving a stale binary silently).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import platform
@@ -71,10 +72,8 @@ class _OcrHelper:
                 self.p.kill()
                 self.p.wait()
         for f in (self.p.stdin, self.p.stdout):
-            try:
+            with contextlib.suppress(Exception):
                 f.close()
-            except Exception:
-                pass
         self.p = None
 
     def read(self, image: str, lang: str | None, timeout: float) -> dict:
@@ -142,10 +141,8 @@ def call(*args: str, timeout: float = 120) -> dict:
     res = run([str(exe), *args], timeout=timeout, check=False)
     if res.returncode != 0:
         msg = res.stderr.strip()
-        try:
+        with contextlib.suppress(Exception):
             msg = json.loads(msg.splitlines()[-1]).get("error", msg)
-        except Exception:
-            pass
         if res.returncode == 3:
             raise BookcapError(f"permission missing: {msg}")
         raise BookcapError(f"bookcap-native {args[0]}: {msg}")

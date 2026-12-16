@@ -52,7 +52,7 @@ def content_overlap(a: str, b: str) -> float:
 def ocr_page_text(ocr: dict | None) -> str:
     if not ocr:
         return ""
-    return "\n".join(l.get("text", "") for l in ocr.get("lines", []) if not l.get("exclude_from_text_layer"))
+    return "\n".join(ln.get("text", "") for ln in ocr.get("lines", []) if not ln.get("exclude_from_text_layer"))
 
 
 def pdftotext_pages(pdf: Path, timeout: float = 600) -> list[str]:
@@ -268,7 +268,7 @@ def verify_pdf(
             pw, ph = im.width * 72 / dpi, im.height * 72 / dpi
         sx, sy = pw / img_w, ph / img_h
         bw = bbox_words(pdf, i + 1)
-        ocr_words = [(w["text"], w["box"]) for l in ocr["lines"] for w in (l.get("words") or [])]
+        ocr_words = [(w["text"], w["box"]) for ln in ocr["lines"] for w in (ln.get("words") or [])]
         for text, box in rng.sample(ocr_words, min(8, len(ocr_words))):
             if len(text) < 4:
                 continue

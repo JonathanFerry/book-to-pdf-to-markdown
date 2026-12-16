@@ -75,7 +75,7 @@ class TableRows(unittest.TestCase):
         reconcile_lines(
             o, ["5", "Jan Novak", "Mar. 3, 1990", "Defense", "6", "Tomas Brezik", "Apr. 9, 1991", "Forward"]
         )
-        texts = [l["text"] for l in o["lines"]]
+        texts = [ln["text"] for ln in o["lines"]]
         self.assertIn("Jan Novak", texts)
         self.assertIn("Tomas Brezik", texts)
         self.assertEqual(texts.count("Tomas Brezik"), 1)
@@ -83,7 +83,7 @@ class TableRows(unittest.TestCase):
     def test_line_order_on_the_page_kept(self):
         o = {"lines": [L("Mar. 3, 1990", x=729, y=111, w=150), L("5", x=156, y=114, w=12)]}
         reconcile_lines(o, ["5", "Mar. 3, 1990"])
-        self.assertEqual([l["text"] for l in o["lines"]], ["Mar. 3, 1990", "5"])
+        self.assertEqual([ln["text"] for ln in o["lines"]], ["Mar. 3, 1990", "5"])
 
 
 class NumbersKept(unittest.TestCase):

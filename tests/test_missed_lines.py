@@ -49,7 +49,7 @@ class MissedLines(unittest.TestCase):
             with mock.patch("bookcap.native.call", side_effect=fake):
                 added, unread = ocrfix.recover_missed_lines(ocr, p)
         self.assertEqual((added, unread), (1, 0))
-        self.assertEqual([l["text"] for l in ocr["lines"]], ["one", "two", "line three", "four"])
+        self.assertEqual([ln["text"] for ln in ocr["lines"]], ["one", "two", "line three", "four"])
         y = ocr["lines"][2]["box"][1]
         self.assertTrue(90 <= y <= 105, y)
 
@@ -91,8 +91,8 @@ class FigureText(unittest.TestCase):
             im.save(p)
             n = ocrfix.separate_figure_text(ocr, [], p)
         self.assertEqual(n, 1)
-        self.assertEqual([l["text"] for l in ocr["figure_lines"]], ["BOOK COVER TITLE"])
-        self.assertIn("A caption next to the photo", [l["text"] for l in ocr["lines"]])
+        self.assertEqual([ln["text"] for ln in ocr["figure_lines"]], ["BOOK COVER TITLE"])
+        self.assertIn("A caption next to the photo", [ln["text"] for ln in ocr["lines"]])
 
     def test_crisp_words_on_a_cover_panel_go_with_the_picture(self):
         from PIL import ImageFilter
@@ -122,8 +122,8 @@ class FigureText(unittest.TestCase):
             im.save(p)
             ocrfix.separate_figure_text(ocr, [], p)
         self.assertTrue(ocr.get("picture_page"))
-        self.assertIn("A Cognitive-Behavioral Approach", [l["text"] for l in ocr["figure_lines"]])
-        self.assertEqual([l["text"] for l in ocr["lines"]], ["on the paper"])
+        self.assertIn("A Cognitive-Behavioral Approach", [ln["text"] for ln in ocr["figure_lines"]])
+        self.assertEqual([ln["text"] for ln in ocr["lines"]], ["on the paper"])
 
     def test_without_reader_text_crisp_type_stays_and_a_picture_page_goes(self):
         with tempfile.TemporaryDirectory() as td:
@@ -146,6 +146,6 @@ class FigureText(unittest.TestCase):
             soft = crisp.resize((50, 25)).resize((400, 200), Image.BILINEAR)
             p2 = Path(td) / "soft.png"
             soft.save(p2)
-            ocr2 = {"width": 400, "height": 200, "lines": [dict(l) for l in ocr["lines"]]}
+            ocr2 = {"width": 400, "height": 200, "lines": [dict(ln) for ln in ocr["lines"]]}
             self.assertEqual(ocrfix.separate_figure_text(ocr2, [], p2), 2)
             self.assertTrue(ocr2.get("picture_page"))

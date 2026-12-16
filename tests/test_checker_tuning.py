@@ -2,7 +2,6 @@
 line height, and the re-read must read better), stripped lines left out of the checks, a photo with its
 caption beside it, and front matter in a contents page with unnumbered chapters."""
 
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -49,7 +48,7 @@ class SparseMergedLine(unittest.TestCase):
             o = self.ocr("to day yet es thy a some rome unting ote lavo gight")
             self.assertEqual(ocrfix.split_merged_lines(o, _footnote_page(d, gap_rows=(452,)), book_h=34), 1)
             self.assertEqual(
-                [l["text"] for l in o["lines"]], ["This note reflects the power of the law", "and the time it took"]
+                [ln["text"] for ln in o["lines"]], ["This note reflects the power of the law", "and the time it took"]
             )
 
     def test_without_the_books_height_a_sparse_page_is_left_alone(self):
@@ -104,7 +103,10 @@ class UnnumberedContentsFrontMatter(unittest.TestCase):
             "Rethinking Groupthink",
             "Acknowledgments",
         )
-        body = lambda h: _page(h.upper(), *[f"body text line {i} of the chapter" for i in range(25)])
+
+        def body(h):
+            return _page(h.upper(), *[f"body text line {i} of the chapter" for i in range(25)])
+
         pages = [
             _page(*toc, links=toc[1:]),
             _page("Book 03", "A. Author"),
@@ -145,6 +147,6 @@ class ReReadConfidence(unittest.TestCase):
                 "lines": [{"text": "to day yet es thy rome unting", "box": [100, 410, 800, 60], "confidence": 0.5}],
             }
             self.assertEqual(ocrfix.split_merged_lines(o, _footnote_page(d), book_h=34), 1)
-            self.assertEqual([l["confidence"] for l in o["lines"]], [1.0, 1.0])
+            self.assertEqual([ln["confidence"] for ln in o["lines"]], [1.0, 1.0])
             text, box, words = ocrfix._read("t", [0, 0, 1, 1], [], None)
             self.assertEqual(text, "t")

@@ -30,8 +30,29 @@ from difflib import SequenceMatcher
 NUMBER_WORDS = {
     w: str(i)
     for i, w in enumerate(
-        "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
-        "seventeen eighteen nineteen twenty".split()
+        [
+            "zero",
+            "one",
+            "two",
+            "three",
+            "four",
+            "five",
+            "six",
+            "seven",
+            "eight",
+            "nine",
+            "ten",
+            "eleven",
+            "twelve",
+            "thirteen",
+            "fourteen",
+            "fifteen",
+            "sixteen",
+            "seventeen",
+            "eighteen",
+            "nineteen",
+            "twenty",
+        ]
     )
 }
 NUMBER_WORDS.update(
@@ -318,7 +339,7 @@ class Openers:
                         if (
                             g[3] != v
                             and (not lab or g[3].startswith(lab + " "))
-                            and not any(a != b for a, b in zip(re.findall(r"\d+", g[3]), nums))
+                            and not any(a != b for a, b in zip(re.findall(r"\d+", g[3]), nums, strict=False))
                         ):
                             sc = similar(g[3], v)
                             if sc >= FUZZY:
@@ -433,9 +454,9 @@ def chain(cands: list[dict[int, dict]]) -> list[tuple[str, int | None]]:
                 elif g[y] + 1 == g[x]:
                     cg[x] += cg[y]
     best = max(f, default=0)
-    total = sum(c for c, a in zip(cf, f) if a == best)
+    total = sum(c for c, a in zip(cf, f, strict=False) if a == best)
     through: dict[int, dict[int, int]] = {}
-    for (i, p, _), a, b, ca, cb in zip(nodes, f, g, cf, cg):
+    for (i, p, _), a, b, ca, cb in zip(nodes, f, g, cf, cg, strict=False):
         if a + b - 1 == best:
             through.setdefault(i, {}).setdefault(p, 0)
             through[i][p] += ca * cb
@@ -500,14 +521,20 @@ def match_contents(pages: list[dict]) -> dict | None:
             if sum(len(x["text"]) >= 60 for x in more) > 0.5 * len(more):
                 break  # mostly full lines: running text, not a list
             lo, hi = (pages[j]["index"], 10**9) if front else (0, pages[h]["index"])
-            look = lambda parts, lo=lo, hi=hi: index.find(parts, lo, hi)
+
+            def look(parts, lo=lo, hi=hi):
+                return index.find(parts, lo, hi)
+
             found, total = _found_share(segment(more, look), look)
             if not more or not total or found < 0.5 * total or found < min(2, total):
                 break
             block.append(j)
             lines += more
         lo, hi = (pages[block[-1]]["index"], 10**9) if front else (0, pages[h]["index"])
-        find = lambda parts, lo=lo, hi=hi: index.find(parts, lo, hi)
+
+        def find(parts, lo=lo, hi=hi):
+            return index.find(parts, lo, hi)
+
         entries = segment(lines, find)
         score = _found_share(entries, find)[0]
         if best is None or score > best[0]:
@@ -516,7 +543,7 @@ def match_contents(pages: list[dict]) -> dict | None:
     cands = [find(tuple(e["parts"])) for e in entries]
     repeated = {i for i, c in enumerate(cands) if len(c) > REPEATED}
     req = [i for i, e in enumerate(entries) if not e["optional"]]
-    status = dict(zip(req, chain([{} if i in repeated else cands[i] for i in req])))
+    status = dict(zip(req, chain([{} if i in repeated else cands[i] for i in req]), strict=False))
     for i in repeated:
         if i in status:
             status[i] = ("repeated", None)

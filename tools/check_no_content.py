@@ -35,13 +35,12 @@ Standard library only. Exit 1 if anything is found.
 from __future__ import annotations
 
 import hashlib
-import os
-import zipfile
-from xml.etree import ElementTree
 import re
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 FORBIDDEN_EXT = {
     ".pdf",

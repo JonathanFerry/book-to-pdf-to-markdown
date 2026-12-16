@@ -31,9 +31,9 @@ import contextlib
 import itertools
 import os
 import shutil
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Callable
 
 import numpy as np
 
@@ -44,8 +44,8 @@ from ..util import (
     NeedsIntervention,
     Skip,
     append_jsonl,
-    free_disk_bytes,
     dir_size,
+    free_disk_bytes,
     now_iso,
     read_jsonl,
     repair_jsonl_tail,

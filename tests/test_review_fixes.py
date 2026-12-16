@@ -48,7 +48,7 @@ class CaptionedFigures(unittest.TestCase):
         ]
         ocr = {"width": 1200, "height": 1000, "lines": lines}
         n = run(lambda o, p: ocrfix.figure_text_out(o, [], p, 1000), Image.new("L", (1200, 1000), 255), ocr)
-        kept = [l["text"] for l in ocr["lines"]]
+        kept = [ln["text"] for ln in ocr["lines"]]
         self.assertEqual(n, 3)  # a table is typeset text: its cells stay (2026-12-06)
         self.assertIn("end of paragraph.", kept)
         self.assertTrue(any(t.startswith("FIGURE 2.4") for t in kept))
@@ -60,7 +60,9 @@ class CaptionedFigures(unittest.TestCase):
         left = {
             "width": 1200,
             "height": 1000,
-            "lines": [L(t, 450, 100 + 60 * i, 300) for i, t in enumerate("A SHORT ESSAY ON GARDEN WALLS".split())],
+            "lines": [
+                L(t, 450, 100 + 60 * i, 300) for i, t in enumerate(["A", "SHORT", "ESSAY", "ON", "GARDEN", "WALLS"])
+            ],
         }
         right = {
             "width": 1200,
@@ -95,7 +97,9 @@ class LineEdges(unittest.TestCase):
         lines[3]["words"][0]["box"] = [50, 248, 25, 32]
         ocr = {"width": 1000, "height": 400, "lines": lines}
         run(ocrfix.fix_line_edges, im, ocr)
-        self.assertEqual([l["text"] for l in ocr["lines"]], ["For example,", "—REVIEWER", "—Gazette", "✓ FIELD NOTES"])
+        self.assertEqual(
+            [ln["text"] for ln in ocr["lines"]], ["For example,", "—REVIEWER", "—Gazette", "✓ FIELD NOTES"]
+        )
 
 
 class TextLayer(unittest.TestCase):
@@ -129,8 +133,13 @@ class TextLayer(unittest.TestCase):
                 rows.append((oy, fs))
         tab, title = rows[0], rows[1]  # emitted top row first
         lift = 0.2
-        bottom = lambda r: r[0] - lift * r[1]
-        top = lambda r: bottom(r) + r[1]
+
+        def bottom(r):
+            return r[0] - lift * r[1]
+
+        def top(r):
+            return bottom(r) + r[1]
+
         self.assertLessEqual(min(top(tab), top(title)) - max(bottom(tab), bottom(title)), 0.01 * 36)
 
     def test_grid_keeps_each_line_on_its_letters_when_spacing_is_uneven(self):
@@ -145,15 +154,16 @@ class TextLayer(unittest.TestCase):
         self.assertGreaterEqual(len(g), 8)
         heights = {round(v[1], 3) for v in g.values()}
         self.assertEqual(len(heights), 1)
-        for l in lines:
-            if id(l) in g:
-                top, band, _ = g[id(l)]
-                self.assertAlmostEqual(top + band / 2, pdfbuild._text_centre(l), delta=0.5)
+        for ln in lines:
+            if id(ln) in g:
+                top, band, _ = g[id(ln)]
+                self.assertAlmostEqual(top + band / 2, pdfbuild._text_centre(ln), delta=0.5)
 
 
 class SpreadEvidence(unittest.TestCase):
     def test_short_left_aligned_page_is_not_a_spread(self):
         import numpy as np
+
         from bookcap import imaging
 
         a = np.full((900, 700), 255, dtype=np.uint8)
@@ -169,6 +179,7 @@ class SpreadEvidence(unittest.TestCase):
         # a half-title page: one title line set right of centre, the rest blank (a single page that
         # looked like a spread with an empty left page)
         import numpy as np
+
         from bookcap import imaging
 
         a = np.full((1702, 1482), 255, dtype=np.uint8)

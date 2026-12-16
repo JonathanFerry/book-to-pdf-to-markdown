@@ -4,24 +4,23 @@ durability and the leak guard."""
 from __future__ import annotations
 
 import json
-import zlib
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from unittest import mock
 
 from PIL import Image, ImageFilter
 
-from bookcap import library, native, ocr as ocr_mod
+from bookcap import cli as cli_mod, library, native, ocr as ocr_mod
 from bookcap.capture.sim import Faults, SimCrash, SimReader, make_text_screens
 from bookcap.manifest import Book
 from bookcap.pipeline import Pipeline
 from bookcap.queue import Runner, add_batch
-from bookcap import cli as cli_mod
 from bookcap.util import BookcapError, TransientError, append_jsonl, atomic_write_json, read_jsonl, repair_jsonl_tail
 from tests.helpers import TempWorkspace, book_pages, cer
 from tests.test_ocr_pdf import make_text_pdf
@@ -92,7 +91,7 @@ class TestPhotos(TempWorkspace):
         from bookcap import pdfverify
 
         pages = pdfverify.pdftotext_pages(Path(b.m["artifacts"]["searchable_pdf"]["path"]))
-        for i, (t, g) in enumerate(zip(texts, pages)):
+        for i, (t, g) in enumerate(zip(texts, pages, strict=False)):
             self.assertLess(cer(f"TEST BOOK {t} {11 + i}", g), 0.03, f"page {i}")
 
     def test_15b_missing_photo_is_detected(self):
@@ -408,9 +407,8 @@ class TestManifest(TempWorkspace):
     def test_atomic_write_leaves_no_partial_file(self):
         p = self.tmp / "m.json"
         atomic_write_json(p, {"ok": 1})
-        with mock.patch("os.replace", side_effect=OSError("disk full")):
-            with self.assertRaises(OSError):
-                atomic_write_json(p, {"ok": 2})
+        with mock.patch("os.replace", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            atomic_write_json(p, {"ok": 2})
         self.assertEqual(json.loads(p.read_text()), {"ok": 1})
         self.assertEqual([x.name for x in self.tmp.iterdir()], ["m.json"])
 
@@ -429,7 +427,7 @@ class TestManifest(TempWorkspace):
     def test_second_process_cannot_work_on_same_book(self):
         b = Book.create(self.tmp / "lk", "lk", {"type": "sim"})
         with b.locked():
-            code = (
+            code = (  # noqa: UP031
                 "import sys; sys.path.insert(0, %r)\nfrom bookcap.manifest import Book\n"
                 "from pathlib import Path\ntry:\n  b=Book.open(Path(%r))\n  b.locked().__enter__()\n  print('GOT')\n"
                 "except Exception as e:\n  print('BLOCKED')"

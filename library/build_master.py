@@ -4,7 +4,13 @@ Sized for ~300 books: master ~50 words per book, index ~10-15 one-line entries p
 Index pages are checked against each book's page range; bad entries are dropped and reported.
 """
 
-import json, pathlib, datetime, re, collections, unicodedata, sys
+import collections
+import datetime
+import json
+import pathlib
+import re
+import sys
+import unicodedata
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "library"))
 import settings as S  # noqa: E402
@@ -96,12 +102,12 @@ idx = [
 letter = None
 for k in sorted(terms, key=lambda k: k.lstrip("0123456789 ") or k):
     L = (k.lstrip("0123456789 ")[:1] or "#").upper()
-    if L != letter:
+    if letter != L:
         idx += ["", f"## {L}", ""]
         letter = L
     idx.append(f"- **{terms[k]['label']}** — " + "; ".join(sorted(set(terms[k]["refs"]))))
 (OUT / "Drive/Library Index.md").write_text("\n".join(idx) + "\n")
-print(f"master {len(s.split())} words; index {sum(len(l.split()) for l in idx)} words, {len(terms)} headwords")
+print(f"master {len(s.split())} words; index {sum(len(ln.split()) for ln in idx)} words, {len(terms)} headwords")
 if missing:
     print("NO META:", missing)
 for d in dropped:

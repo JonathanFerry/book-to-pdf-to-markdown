@@ -131,6 +131,7 @@ class QARun(unittest.TestCase):
 
     def run_qa(self, n_pdf_pages, out_html=None, lines=None):
         from unittest import mock
+
         from bookcap.util import atomic_write_json
 
         def fake(cmd, pdf, out, timeout):
@@ -214,6 +215,7 @@ class QARun(unittest.TestCase):
         clean.convert("RGB").save(self.root / "clean.png")
         self.index([{"index": 1, "image": "flag.png"}, {"index": 2, "analysis_image": "clean.png"}])
         from unittest import mock
+
         from bookcap.util import atomic_write_json
 
         def fake(cmd, pdf, out, timeout):

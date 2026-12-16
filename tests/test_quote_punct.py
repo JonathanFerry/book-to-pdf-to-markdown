@@ -31,9 +31,9 @@ def _render(printed: str):
     font = _font(SIZE)
     im = Image.new("L", (900, 160), 255)
     ImageDraw.Draw(im).text((X, BASE), printed, fill=0, font=font, anchor="ls")
-    l, t, r, b = font.getbbox(printed, anchor="ls")
+    ln, t, r, b = font.getbbox(printed, anchor="ls")
     xh = -font.getbbox("x", anchor="ls")[1]
-    return np.asarray(im), [X + l, BASE + t, r - l, b - t], BASE, xh
+    return np.asarray(im), [X + ln, BASE + t, r - ln, b - t], BASE, xh
 
 
 def _tail(printed: str):

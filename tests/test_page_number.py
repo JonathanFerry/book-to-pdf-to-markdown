@@ -32,6 +32,7 @@ class PalettePages(unittest.TestCase):
     def test_text_page_with_blue_links_is_small_and_accurate(self):
         import pikepdf
         from PIL import ImageDraw
+
         from bookcap.pdfbuild import _palette_text_page
 
         im = Image.new("RGB", (600, 800), "white")
@@ -49,6 +50,7 @@ class PalettePages(unittest.TestCase):
 
     def test_photo_stays_jpeg(self):
         import pikepdf
+
         from bookcap.pdfbuild import _palette_text_page
 
         rng = np.random.default_rng(0)

@@ -44,7 +44,7 @@ def _page(d, layer_last: str, printed_tail: str, sup: str = "", measured=True):
     hgt = font.getbbox("Hy", anchor="ls")[3] - font.getbbox("Hy", anchor="ls")[1]
     words, cur = [], X
     toks = LEAD.split() + layer_last.split()
-    for i, t in enumerate(toks):
+    for _i, t in enumerate(toks):
         w = font.getlength(t)
         words.append({"text": t, "box": [cur, top, w, hgt]})
         cur += w + font.getlength(" ")

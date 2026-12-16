@@ -122,7 +122,7 @@ def score_page(rtext, ptext, figwords, near=""):
                 continue
             if len(ra) == len(pa):
                 left_r, left_p = [], []
-                for i, j in zip(ra, pa):
+                for i, j in zip(ra, pa, strict=False):
                     if difflib.SequenceMatcher(None, rk[i], pk[j]).ratio() >= 0.6:
                         c["letters"] += 1
                         ex["letters"].append(f"{R[i]} -> {P[j]}")
@@ -201,8 +201,8 @@ def book(d: str):
         figw = set()
         f = d / "ocr" / f"page_{i + 1:04d}.json"
         if f.exists():
-            for l in json.loads(f.read_text()).get("figure_lines", []):
-                figw.update(key(w) for w in words(l.get("text", "")))
+            for ln in json.loads(f.read_text()).get("figure_lines", []):
+                figw.update(key(w) for w in words(ln.get("text", "")))
         near = " " + " ".join(key(w) for q in (i - 1, i + 1) if 0 <= q < len(pp) for w in words(pp[q]) if key(w)) + " "
         c, ex = score_page(rt, pp[i], figw, near)
         tot.update(c)

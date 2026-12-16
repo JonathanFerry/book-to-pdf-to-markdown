@@ -30,9 +30,10 @@ from __future__ import annotations
 import os
 import resource
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from .util import (
     BookcapError,
@@ -146,7 +147,7 @@ class Book:
     @classmethod
     def create(
         cls, root: Path, book_id: str, source: dict, options: dict | None = None, authorization: dict | None = None
-    ) -> "Book":
+    ) -> Book:
         root = Path(root)
         if (root / "manifest.json").exists():
             raise BookcapError(f"book already exists: {root}")
@@ -178,7 +179,7 @@ class Book:
         return b
 
     @classmethod
-    def open(cls, root: Path) -> "Book":
+    def open(cls, root: Path) -> Book:
         b = cls(root)
         if b.load() is None:
             raise BookcapError(f"no manifest at {root}")
@@ -207,7 +208,7 @@ class Book:
         append_jsonl(self.events_path, rec)
 
     @contextmanager
-    def locked(self) -> Iterator["Book"]:
+    def locked(self) -> Iterator[Book]:
         with file_lock(self.lock_path):
             self.load()
             yield self
@@ -340,9 +341,7 @@ class Book:
     def clear_suspects(self, kinds: set[str] | None = None, stage: str | None = None) -> None:
         keep = []
         for s in self.m["suspects"]:
-            if kinds is not None and s["kind"] not in kinds:
-                keep.append(s)
-            elif stage is not None and s.get("stage") != stage:
+            if kinds is not None and s["kind"] not in kinds or stage is not None and s.get("stage") != stage:
                 keep.append(s)
         self.m["suspects"] = keep
 

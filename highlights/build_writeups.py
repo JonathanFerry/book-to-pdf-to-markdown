@@ -5,7 +5,11 @@ Each write-up is the row's text from its "{Highlighted image/table ...}" line to
 (paragraphs starting *Decided, *Note:, *Check:, *2026-). Rows whose status in the TSV doesn't start with "write-up" are skipped
 (row 23: an empty mis-tap). Rows 26-27 are retired (not in the TSV). The book's words are never changed here."""
 
-import sys, re, csv, json, hashlib
+import csv
+import hashlib
+import json
+import re
+import sys
 
 MD, TSV, OUT = sys.argv[1:4]
 src = open(MD, encoding="utf-8").read()

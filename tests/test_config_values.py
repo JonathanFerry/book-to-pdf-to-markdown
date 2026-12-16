@@ -144,14 +144,14 @@ class BatchValues(TempWorkspace):
 
     def test_photo_page_range_must_be_ordered_and_positive(self):
         for bad in ("[0, 10]", "[20, 10]", '["1", "9"]', "[1]"):
-            with self.subTest(value=bad):
-                with self.assertRaises(BookcapError):
-                    queue.add_batch(self.cfg, self.batch("approved = true", f"expected_printed_range = {bad}\n"))
+            with self.subTest(value=bad), self.assertRaises(BookcapError):
+                queue.add_batch(self.cfg, self.batch("approved = true", f"expected_printed_range = {bad}\n"))
         queue.check_page_range([1, 240])
 
     def test_stored_approval_is_checked_when_the_batch_runs(self):
-        from bookcap.util import atomic_write_json
         import argparse
+
+        from bookcap.util import atomic_write_json
 
         atomic_write_json(
             self.cfg.queue_dir / "batches.json", {"batches": {"demo": {"books": [], "approved": "false"}}}

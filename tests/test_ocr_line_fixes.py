@@ -42,7 +42,10 @@ class ThreeLines(unittest.TestCase):
             "1": "and the second of them reads like this",
             "2": "with the third one ending the paragraph",
         }
-        fake = lambda band, td, tag: [(reads[tag[-1]], [0, 2, band.shape[1], band.shape[0] - 4], [])]
+
+        def fake(band, td, tag):
+            return [(reads[tag[-1]], [0, 2, band.shape[1], band.shape[0] - 4], [])]
+
         with (
             tempfile.TemporaryDirectory() as d,
             mock.patch.object(ocrfix, "_read_band", fake),
@@ -50,13 +53,15 @@ class ThreeLines(unittest.TestCase):
         ):
             ocr = self._ocr()
             self.assertEqual(ocrfix.split_merged_lines(ocr, _three_line_page(d)), 1)
-            texts = [l["text"] for l in ocr["lines"]]
+            texts = [ln["text"] for ln in ocr["lines"]]
             for t in reads.values():
                 self.assertIn(t, texts)
             self.assertNotIn("cue be cold at would not with", texts)
 
     def test_a_worse_reading_is_not_kept(self):
-        fake = lambda band, td, tag: [("xq zzv wrr pplk", [0, 2, band.shape[1], band.shape[0] - 4], [])]
+        def fake(band, td, tag):
+            return [("xq zzv wrr pplk", [0, 2, band.shape[1], band.shape[0] - 4], [])]
+
         with (
             tempfile.TemporaryDirectory() as d,
             mock.patch.object(ocrfix, "_read_band", fake),
@@ -64,7 +69,7 @@ class ThreeLines(unittest.TestCase):
         ):
             ocr = self._ocr()
             ocrfix.split_merged_lines(ocr, _three_line_page(d))
-            self.assertIn("cue be cold at would not with", [l["text"] for l in ocr["lines"]])
+            self.assertIn("cue be cold at would not with", [ln["text"] for ln in ocr["lines"]])
 
 
 def _font():
@@ -135,7 +140,10 @@ class MarkedLines(unittest.TestCase):
 
     def test_marked_line_is_read_again(self):
         good = 'sometimes "clutter" or "disorder." He calls it "abundance," and along'
-        fake = lambda band, td, tag: [(good, [0, 2, band.shape[1], band.shape[0] - 4], [])]
+
+        def fake(band, td, tag):
+            return [(good, [0, 2, band.shape[1], band.shape[0] - 4], [])]
+
         ocr = {
             "width": 1000,
             "height": 400,
@@ -147,7 +155,10 @@ class MarkedLines(unittest.TestCase):
 
     def test_kept_when_the_reading_is_no_better(self):
         was = "the word ¿quoted¿ here"
-        fake = lambda band, td, tag: [("the ¿ word ¿ quoted ¿", [0, 2, band.shape[1], band.shape[0] - 4], [])]
+
+        def fake(band, td, tag):
+            return [("the ¿ word ¿ quoted ¿", [0, 2, band.shape[1], band.shape[0] - 4], [])]
+
         ocr = {"width": 1000, "height": 400, "lines": [{"text": was, "box": [100, 200, 800, 30]}]}
         with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", fake):
             self.assertEqual(ocrfix.reread_marked_lines(ocr, self._page(d)), 0)

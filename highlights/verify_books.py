@@ -1,7 +1,14 @@
 """Verify ./books against the working DB, identify orphans via chapter titles vs ledger, compare word counts.
 Usage: python3 -I verify_books.py <AEAnnotation.sqlite> <books dir> <extract_report.json> <Book List.xlsx> <out.json>"""
 
-import sys, os, re, json, sqlite3, datetime, collections, openpyxl
+import datetime
+import json
+import os
+import re
+import sqlite3
+import sys
+
+import openpyxl
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "library"))
 import settings as S  # noqa: E402
@@ -11,7 +18,12 @@ ANN, BOOKS, REP, XLSX, OUT = sys.argv[1:6]
 con = sqlite3.connect(f"file:{ANN}?mode=ro", uri=True)
 rep = json.load(open(REP))
 res = {"fidelity": [], "orphans": [], "word_flags": []}
-ws_norm = lambda s: re.sub(r"\s+", " ", s).strip()
+
+
+def ws_norm(s):
+    return re.sub(r"\s+", " ", s).strip()
+
+
 _fx = os.path.join(DATA, "highlight_fixes.json")
 FIXES = json.load(open(_fx, encoding="utf-8")) if os.path.exists(_fx) else []
 _dr = os.path.join(DATA, "drop_highlights.json")
@@ -28,7 +40,10 @@ LAYOUT = (
     if (os.path.exists(_lo) and rep.get("layout_tables_on"))
     else {}
 )  # table layouts, only if the build used them
-layout_words = lambda s: re.sub(r"^\|?(\s*:?-+:?\s*\|)+\s*$", " ", s, flags=re.M).replace("|", " ").split()
+
+
+def layout_words(s):
+    return re.sub(r"^\|?(\s*:?-+:?\s*\|)+\s*$", " ", s, flags=re.M).replace("|", " ").split()
 
 
 def fixed(slug, t, uuid=None):  # same hand-approved fixes the extractor applies
@@ -58,14 +73,14 @@ for f in rep["files"]:
     hc = int(re.search(r"^highlight_count: (\d+)$", fm, re.M).group(1))
     nc = int(re.search(r"^note_count: (\d+)$", fm, re.M).group(1))
     guide = f.get("reading_guide", rep.get("reading_guide", []))  # the how-to-read lines under the title (2, or 3)
-    title_line = next(l for l in body.split("\n") if l.startswith("# "))
+    title_line = next(ln for ln in body.split("\n") if ln.startswith("# "))
     guide_ok = (
         (
             body.split(title_line + "\n\n", 1)[1].startswith("\n\n".join(guide) + "\n\n")
             and all(body.count(g) == 1 for g in guide)
         )
         if guide
-        else not any(l.startswith("*Each paragraph is one highlight") for l in body.split("\n"))
+        else not any(ln.startswith("*Each paragraph is one highlight") for ln in body.split("\n"))
     )
     # picture/table write-ups. Each must appear once; one that follows a saved title must come right after that highlight's text.
     wus = [w for w in rep.get("writeups_inserted", []) if w["file"] == f["file"]] if rep.get("writeups_on") else []
@@ -118,7 +133,10 @@ for f in rep["files"]:
         if rep.get("skipped_lines_on") and (n or "").strip().lower() == "skipped"
     }  # written as "*Skipped*"
     flat_body = ws_norm(body.replace("  \n", " "))
-    alnum = lambda t: re.sub(r"[^a-z0-9]+", " ", t.lower()).strip()
+
+    def alnum(t):
+        return re.sub(r"[^a-z0-9]+", " ", t.lower()).strip()
+
     n_own = len(db) - sum(
         1
         for i in f.get("merged_from", [])
@@ -195,7 +213,42 @@ for r in res["fidelity"]:
 
 # ---- 2. orphans: chapter titles vs 86 ledger titles (+ date proximity as a separate, weaker hint)
 STOP = set(
-    "a an the and or of to in on for with your you my our is are be how what why who from at by as it its this that not do does can".split()
+    [
+        "a",
+        "an",
+        "the",
+        "and",
+        "or",
+        "of",
+        "to",
+        "in",
+        "on",
+        "for",
+        "with",
+        "your",
+        "you",
+        "my",
+        "our",
+        "is",
+        "are",
+        "be",
+        "how",
+        "what",
+        "why",
+        "who",
+        "from",
+        "at",
+        "by",
+        "as",
+        "it",
+        "its",
+        "this",
+        "that",
+        "not",
+        "do",
+        "does",
+        "can",
+    ]
 )
 GENERIC = {"chapter", "introduction", "part", "conclusion", "preface", "prologue", "epilogue", "contents"}
 
@@ -240,9 +293,9 @@ for f in rep["files"]:
     titles = f.get("ledger_titles") or ([f["title"]] if f.get("source") == "gdoc" else [])
     want = sorted(
         {
-            l["read"]
-            for l in ledger
-            if l["title"] in titles or (f.get("source") == "gdoc" and l["title"].startswith(f["title"]))
+            ln["read"]
+            for ln in ledger
+            if ln["title"] in titles or (f.get("source") == "gdoc" and ln["title"].startswith(f["title"]))
         }
     )
     if not want:
@@ -265,19 +318,19 @@ for f in rep["files"]:
     ct = f["stored_chapter_titles"]
     ctoks = {stem(w) for c in ct for w in toks(c)}
     scored = []
-    for l in ledger:
-        lt = {stem(w) for w in toks(l["title"])}
+    for ln in ledger:
+        lt = {stem(w) for w in toks(ln["title"])}
         ov = ctoks & lt
         if ov:
-            scored.append((len(ov), sorted(ov), l))
+            scored.append((len(ov), sorted(ov), ln))
     scored.sort(key=lambda x: -x[0])
     lo, hi = f["first_highlight"], f["last_highlight"]
     d0 = datetime.date.fromisoformat(lo) - datetime.timedelta(days=3)
     d1 = datetime.date.fromisoformat(hi) + datetime.timedelta(days=45)
     near = [
-        l
-        for l in ledger
-        if re.match(r"\d{4}-\d\d-\d\d$", l["read"]) and d0 <= datetime.date.fromisoformat(l["read"]) <= d1
+        ln
+        for ln in ledger
+        if re.match(r"\d{4}-\d\d-\d\d$", ln["read"]) and d0 <= datetime.date.fromisoformat(ln["read"]) <= d1
     ]
     o = {
         "file": f["file"],
@@ -286,8 +339,8 @@ for f in rep["files"]:
         "first": lo,
         "last": hi,
         "stored_chapter_titles": ct,
-        "title_matches": [{"ledger": l["title"], "overlap": ov, "n": n} for n, ov, l in scored[:3]],
-        "ledger_read_within_window": [{"ledger": l["title"], "read": l["read"]} for l in near],
+        "title_matches": [{"ledger": ln["title"], "overlap": ov, "n": n} for n, ov, ln in scored[:3]],
+        "ledger_read_within_window": [{"ledger": ln["title"], "read": ln["read"]} for ln in near],
     }
     res["orphans"].append(o)
     print(f"\n{f['file']} ({f['highlights']} hl, {lo}→{hi}) chapter titles: {[c[:40] for c in ct] or 'none'}")

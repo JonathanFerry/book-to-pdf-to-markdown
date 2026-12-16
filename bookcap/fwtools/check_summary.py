@@ -15,7 +15,10 @@ Canonical copy: personal-book-capture/bookcap/fwtools/ (Git); summary-framework/
 Standard library only; no book content.
 """
 
-import hashlib, json, re, sys
+import hashlib
+import json
+import re
+import sys
 
 LEVELS = [
     ("level1", re.compile(r"^level\s*1\b", re.I), "Level 1: Quick Refresher"),
@@ -74,9 +77,68 @@ PDFCITE = re.compile(r"\bPDF (\d+)\b")
 CHREF = re.compile(r"\(Chs?\.\s?(\d+)(?:\s?[-–,]\s?(\d+))*")
 QUOTE = re.compile(r"“([^”\n]+)”|(?<![\w=])\"([^\"\n]+)\"")
 STOP = set(
-    "the a an and or of to in on for with that this from by as at is are was were be been it its their "
-    "his her they them he she you your our we not but if then than so such can may into about more most "
-    "how what why when which who whom each every all any".split()
+    [
+        "the",
+        "a",
+        "an",
+        "and",
+        "or",
+        "of",
+        "to",
+        "in",
+        "on",
+        "for",
+        "with",
+        "that",
+        "this",
+        "from",
+        "by",
+        "as",
+        "at",
+        "is",
+        "are",
+        "was",
+        "were",
+        "be",
+        "been",
+        "it",
+        "its",
+        "their",
+        "his",
+        "her",
+        "they",
+        "them",
+        "he",
+        "she",
+        "you",
+        "your",
+        "our",
+        "we",
+        "not",
+        "but",
+        "if",
+        "then",
+        "than",
+        "so",
+        "such",
+        "can",
+        "may",
+        "into",
+        "about",
+        "more",
+        "most",
+        "how",
+        "what",
+        "why",
+        "when",
+        "which",
+        "who",
+        "whom",
+        "each",
+        "every",
+        "all",
+        "any",
+    ]
 )
 COPY_N = 12  # words in a shingle for the copying check
 COPY_WARN, COPY_FAIL = 15, 30
@@ -279,7 +341,7 @@ def near_cites(b, pos_start, pos_end, alias=None):
     labs = []
     for _, _, g in chosen:
         labs += cites_in(g)
-    return [(alias or {}).get(l, l) for l in labs]
+    return [(alias or {}).get(ln, ln) for ln in labs]
 
 
 def on_cited_page(ft, n, labs):
@@ -336,13 +398,18 @@ def main(argv):
         print(__doc__)
         return 2
     spath, fpath = argv[1], argv[2]
-    opt = lambda k: argv[argv.index(k) + 1] if k in argv else None
+
+    def opt(k):
+        return argv[argv.index(k) + 1] if k in argv else None
+
     ft = load_fulltext(fpath)
     with open(spath, encoding="utf-8") as fh:
         raw = fh.read()
     fm, body, _ = front_matter(raw)
     fails, warns, info = [], [], {}
-    cites = lambda t: [ft["alias"].get(l, l) for l in cites_in(t)]
+
+    def cites(t):
+        return [ft["alias"].get(ln, ln) for ln in cites_in(t)]
 
     # S1 front matter
     if fm is None:
@@ -490,13 +557,13 @@ def main(argv):
 
     # S5 citations
     all_labs = cites(text)
-    bad = sorted({l for l in all_labs if l not in ft["loc_text"]}, key=lambda x: (len(x), x))
+    bad = sorted({ln for ln in all_labs if ln not in ft["loc_text"]}, key=lambda x: (len(x), x))
     if bad:
         fails.append(f"S5 citations: {len(bad)} location(s) not in the book: {', '.join(bad[:15])}")
     info["citations"] = len(all_labs)
     for d, s in matched:
         locs = set(d["locs"])
-        outside = [l for l in cites(s["text"]) if l in ft["loc_text"] and l not in locs]
+        outside = [ln for ln in cites(s["text"]) if ln in ft["loc_text"] and ln not in locs]
         if outside:
             warns.append(
                 f"S5 citations: '{s['title'][:50]}' cites {len(outside)} location(s) outside its chapter "
@@ -736,7 +803,9 @@ def main(argv):
     if ana:
         cur, thin = None, []
         by_key = {s["key"]: s for s in chapters}
-        for line in open(ana, encoding="utf-8").read().split("\n"):
+        with open(ana, encoding="utf-8") as f:
+            ana_text = f.read()
+        for line in ana_text.split("\n"):
             h = re.match(r"^##+ (.+)$", line)
             if h:
                 k = key_of(h.group(1))

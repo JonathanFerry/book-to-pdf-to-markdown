@@ -33,7 +33,7 @@ class StripLines(unittest.TestCase):
         out, clean, n, kept = strip.strip_page(img, ocr, ["oceanofpdf.com"], self.tmp / "out")
         self.assertEqual((n, kept), (1, []))
         self.assertNotEqual(out, img)
-        self.assertEqual([l["text"] for l in clean["lines"]], ["Body text of the book"])
+        self.assertEqual([ln["text"] for ln in clean["lines"]], ["Body text of the book"])
         with Image.open(out) as im:
             self.assertEqual(im.getpixel((300, 410)), (250, 248, 240))  # stamp gone
             self.assertEqual(im.getpixel((300, 110)), (20, 20, 20))  # body kept

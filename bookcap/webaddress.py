@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import re
 
-
 URL = re.compile(r"^(?:https?://|www\.)[^\s]+$|^(?:[a-z0-9-]+\.)+(?:com|org|net|edu|gov|io|co|uk)(?:/[^\s]*)?$", re.I)
 
 
@@ -44,9 +43,70 @@ def bare_address(text: str) -> str | None:
 
 
 TLDS = set(
-    "com org net edu gov mil int info biz name pro aero coop museum mobi asia tel travel jobs io co ai app "
-    "dev me tv fm ly gl to ws cc la am im is it xyz online site blog news tech store shop media live life "
-    "world today global email link club space website page cloud agency digital network solutions".split()
+    [
+        "com",
+        "org",
+        "net",
+        "edu",
+        "gov",
+        "mil",
+        "int",
+        "info",
+        "biz",
+        "name",
+        "pro",
+        "aero",
+        "coop",
+        "museum",
+        "mobi",
+        "asia",
+        "tel",
+        "travel",
+        "jobs",
+        "io",
+        "co",
+        "ai",
+        "app",
+        "dev",
+        "me",
+        "tv",
+        "fm",
+        "ly",
+        "gl",
+        "to",
+        "ws",
+        "cc",
+        "la",
+        "am",
+        "im",
+        "is",
+        "it",
+        "xyz",
+        "online",
+        "site",
+        "blog",
+        "news",
+        "tech",
+        "store",
+        "shop",
+        "media",
+        "live",
+        "life",
+        "world",
+        "today",
+        "global",
+        "email",
+        "link",
+        "club",
+        "space",
+        "website",
+        "page",
+        "cloud",
+        "agency",
+        "digital",
+        "network",
+        "solutions",
+    ]
 )
 
 

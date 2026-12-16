@@ -13,8 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bookcap import readercheck as rc
-from bookcap import regress
+from bookcap import readercheck as rc, regress
 from bookcap.validate import _accepted_texts
 
 LINE1 = "The first line of the page runs on here with plenty of words"
@@ -62,9 +61,12 @@ class AzBar(unittest.TestCase):
 class TrimRun(unittest.TestCase):
     def test_trims(self):
         import re
+
         from bookcap import ocrfix
 
-        flat = lambda t: re.sub(r"[\W_]", "", t).lower()
+        def flat(t):
+            return re.sub(r"[\W_]", "", t).lower()
+
         run = ["47(9):", "p.", "2214-9.", "51.Halvorsen,"]
         self.assertEqual(ocrfix._trim_run(run, None, {"text": "51. Halvorsen, K., et al."}, flat), run[:3])
         self.assertEqual(
@@ -200,7 +202,7 @@ class FillLostRuns(unittest.TestCase):
         }
         n = ocrfix.fill_lost_runs(ocr, ["DEDICATION " + LINE2 + " " + LINE1 + " " + LINE3], img)
         self.assertEqual(n, 1)
-        new = [l for l in ocr["lines"] if l.get("lost_run")][0]
+        new = [ln for ln in ocr["lines"] if ln.get("lost_run")][0]
         self.assertEqual(new["text"], LINE2)
         self.assertAlmostEqual(new["box"][1], 160, delta=8)
         self.assertGreaterEqual(new["box"][0], 125)  # beside the drop cap, not over it

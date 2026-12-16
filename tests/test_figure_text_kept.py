@@ -23,7 +23,7 @@ class ReaderTextKeepsBoxText(unittest.TestCase):
         ocr = {"width": 1200, "height": 1000, "lines": lines}
         reader = [BODY, "TABLE 6.2. Companies.", "Harlow: Could become the finest at making garden tools", BODY]
         n = run(lambda o, p: ocrfix.figure_text_out(o, [], p, 1000, reader), Image.new("L", (1200, 1000), 255), ocr)
-        kept = [l["text"] for l in ocr["lines"]]
+        kept = [ln["text"] for ln in ocr["lines"]]
         self.assertEqual(n, 0)  # a captioned table's cells all stay (2026-12-06)
         self.assertIn("Harlow could become the finest", kept)
         self.assertIn("Path Taken", kept)
@@ -42,10 +42,10 @@ class ReaderTextKeepsBoxText(unittest.TestCase):
         }
         reader = ["Harlow could become the finest at making sturdy garden tools for weekend growers."]
         run(lambda o, p: ocrfix.figure_text_out(o, [], p, 1000, reader), Image.new("L", (1200, 1000), 255), ocr)
-        self.assertEqual([l["text"] for l in ocr["lines"]], ["at making sturdy garden", "tools for weekend growers"])
+        self.assertEqual([ln["text"] for ln in ocr["lines"]], ["at making sturdy garden", "tools for weekend growers"])
 
     def test_facing_page_keeps_reader_lines(self):
-        words = "A SHORT GUIDE TO GARDEN TOOLS".split()
+        words = ["A", "SHORT", "GUIDE", "TO", "GARDEN", "TOOLS"]
         left = {
             "width": 1200,
             "height": 1000,
@@ -63,7 +63,7 @@ class ReaderTextKeepsBoxText(unittest.TestCase):
             left, right, 1000, ["Pemberton wrote an effort to describe the method of planting."]
         )
         self.assertEqual(n, 6)
-        self.assertEqual([l["text"] for l in left["lines"]], ["an effort to describe the method"])
+        self.assertEqual([ln["text"] for ln in left["lines"]], ["an effort to describe the method"])
 
 
 if __name__ == "__main__":

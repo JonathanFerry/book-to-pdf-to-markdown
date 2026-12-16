@@ -11,14 +11,12 @@ from unittest import mock
 
 from bookcap import agents, upload
 from bookcap.produce import Producer
-from bookcap.util import read_jsonl
 from tests.test_production import ProdBase
 
 
 class TestReviewProbes(ProdBase):
     def test_audit_flagged_outputs_are_not_adopted_on_retry(self):
         calls = {"n": 0}
-        real = agents.audit_transcript
 
         def flagged_once(session_id, task_root, allowed_extra=()):
             calls["n"] += 1

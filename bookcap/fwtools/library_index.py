@@ -9,7 +9,11 @@ Writes: <library>/INDEX.md (one row per book, plus the topic strings in use). Ge
 Canonical copy: personal-book-capture/bookcap/fwtools/ (Git); summary-framework/tools/ runs this file.
 """
 
-import glob, json, os, re, sys
+import glob
+import json
+import os
+import re
+import sys
 from collections import Counter
 
 
@@ -25,7 +29,8 @@ def parse_value(v):
 
 
 def front_matter(path):
-    text = open(path, encoding="utf-8").read()
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
     m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
     fm = {}
     if m:
@@ -41,13 +46,14 @@ def ledger(book_dir):
     out = {}
     path = os.path.join(book_dir, "uploads.jsonl")
     if os.path.exists(path):
-        for line in open(path, encoding="utf-8"):
-            try:
-                r = json.loads(line)
-            except ValueError:
-                continue
-            if r.get("status") == "verified":
-                out[r.get("kind")] = r.get("drive_id", "")
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if r.get("status") == "verified":
+                    out[r.get("kind")] = r.get("drive_id", "")
     return out
 
 

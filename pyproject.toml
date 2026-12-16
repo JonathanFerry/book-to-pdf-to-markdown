@@ -59,3 +59,18 @@ extend-exclude = [".venv"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "I", "UP", "SIM"]
+ignore = [
+    "E501",  # ruff format sets the line length; what is left is long strings and comments
+    "SIM102",  # nested ifs are kept where a comment explains the inner condition
+    "SIM108",  # if/else kept where a comment sits on one branch
+    "B023",  # loop variables in closures: most are sort keys or helpers called inside the loop; to review
+]
+
+[tool.ruff.lint.per-file-ignores]
+# standalone scripts: sys.path set up before imports, short-lived open() calls
+"library/**" = ["E402", "SIM115", "UP031"]
+"highlights/**" = ["E402", "SIM115", "UP031"]
+"tests/**" = ["B017"]  # assertRaises(Exception) where any failure is the point
+
+[tool.ruff.lint.isort]
+combine-as-imports = true

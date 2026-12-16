@@ -2,9 +2,7 @@
 and "goes backwards 95 -> 62": figure pages each carrying one figure ("Figure 62", "Figure 65" three
 pages on) backed each other up as a run of page numbers inside the book's own run (offset 9)."""
 
-import json
 import unittest
-from pathlib import Path
 from types import SimpleNamespace
 
 from bookcap.analysis import resolve_printed

@@ -245,7 +245,7 @@ class Index(unittest.TestCase):
         labels = ["9-12", "13-17", "18-22", "23-26", "27-30"]  # five screens of print pages 9-30
         where = pdfbuild.print_page_screens(labels)
         links = pdfbuild.index_links({"ocr": self.idx_page()}, where)
-        got = {(l["text"], l["target"]) for l in links}
+        got = {(ln["text"], ln["target"]) for ln in links}
         self.assertIn(("10", 0), got)  # term0, 10
         self.assertIn(("20", 2), got)  # 20-22: first end
         self.assertIn(("22", 2), got)  # second end

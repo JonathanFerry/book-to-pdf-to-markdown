@@ -197,8 +197,9 @@ def evaluate(pl) -> dict:
             from .pdfbuild import verify_links
 
             lp = verify_links(pdf_path, links)
-            from .linkaudit import audit
             import pikepdf
+
+            from .linkaudit import audit
 
             with pikepdf.open(pdf_path) as _pdf:
                 _labels = [str(pikepdf.Page(pg).label) for pg in _pdf.pages]
@@ -344,7 +345,7 @@ def _accepted_texts(history: list[dict]) -> set[str]:
     """Problems the operator accepted before keys were recorded: the texts of a NEEDS_REVIEW stop that an
     operator acceptance followed. The same text on a rebuild is the same problem, already decided."""
     out: set[str] = set()
-    for a, nxt in zip(history, history[1:]):
+    for a, nxt in zip(history, history[1:], strict=False):
         if a.get("state") == "NEEDS_REVIEW" and "operator accepted" in str(nxt.get("reason", "")):
             out.add(str(a.get("reason", "")))
     texts = set()
@@ -364,8 +365,9 @@ def _counts(flags):
 def verify_preserved_pdf(pl, pdf_path: Path, title: str, author: str) -> dict:
     """Checks for a preserved/cleaned/repaired source PDF."""
     import random
-    from .routes import pdf_source
+
     from . import native
+    from .routes import pdf_source
     from .util import run
 
     problems, checks = [], {}
@@ -378,7 +380,11 @@ def verify_preserved_pdf(pl, pdf_path: Path, title: str, author: str) -> dict:
     if info["markup"]:
         problems.append(f"markup annotations remain: {info['markup']}")
     base_info = pdf_source.inspect_pdf(pl.absp(idx["base_pdf"]))
-    changed = [i + 1 for i, (a, c) in enumerate(zip(base_info["content_hashes"], info["content_hashes"])) if a != c]
+    changed = [
+        i + 1
+        for i, (a, c) in enumerate(zip(base_info["content_hashes"], info["content_hashes"], strict=False))
+        if a != c
+    ]
     need = set(idx.get("need_ocr", []))
     unexpected = [p for p in changed if p not in need]
     checks["content_changed_pages"] = changed[:50]
@@ -393,7 +399,7 @@ def verify_preserved_pdf(pl, pdf_path: Path, title: str, author: str) -> dict:
     bpages = pdfverify.pypdf_pages(pdf_path)
     content = [
         (i + 1, pdfverify.content_overlap(x, y), pdfverify.similarity(x, y))
-        for i, (x, y) in enumerate(zip(a, bpages))
+        for i, (x, y) in enumerate(zip(a, bpages, strict=False))
         if len(pdfverify.letters(x)) > 40
     ]
     checks["second_extraction"] = {
@@ -414,7 +420,7 @@ def verify_preserved_pdf(pl, pdf_path: Path, title: str, author: str) -> dict:
             o = pl.ocr_for(e) if e.get("ocr") else None
         except Exception:
             o = None
-        return None if o is None else sum(len(pdfverify.letters(l.get("text", ""))) for l in o.get("lines", []))
+        return None if o is None else sum(len(pdfverify.letters(ln.get("text", ""))) for ln in o.get("lines", []))
 
     textless, pictures = [], []
     for i, t in enumerate(a):
@@ -468,13 +474,12 @@ def verify_preserved_pdf(pl, pdf_path: Path, title: str, author: str) -> dict:
 def evaluate_epub(pl, idx: dict) -> dict:
     """EPUB: complete = every spine file present and parsed, every contents entry resolves,
     and a second, independent extraction (textutil) agrees on each spine item's letters."""
-    from .routes import epub_source
 
     b = pl.book
     data = read_json(b.root / "work" / "epub_text.json")
     problems, evidence = [], []
     per = []
-    for i, (bl, sec) in enumerate(zip(data["blocks"], data["second"]), 1):
+    for i, (bl, sec) in enumerate(zip(data["blocks"], data["second"], strict=False), 1):
         first = " ".join(t for _, t in bl)
         if len(pdfverify.letters(first)) < 20 and len(pdfverify.letters(sec)) < 20:
             continue

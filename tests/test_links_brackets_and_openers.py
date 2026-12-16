@@ -57,7 +57,7 @@ class BracketedAddresses(unittest.TestCase):
             {"text": "(www.planbox.com)", "url": "", "box": [100, 100, 600, 30]},
             {"text": "tools.com.", "url": "", "box": [100, 180, 600, 30]},
         ]
-        for k, ln in enumerate(pages[0]["ocr"]["lines"]):
+        for _k, ln in enumerate(pages[0]["ocr"]["lines"]):
             ln["words"] = [
                 {"text": w, "box": [100 + 70 * j, ln["box"][1], 60, 30]} for j, w in enumerate(ln["text"].split())
             ]

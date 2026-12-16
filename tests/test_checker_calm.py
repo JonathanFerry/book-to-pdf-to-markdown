@@ -91,6 +91,7 @@ class DisplayPages(unittest.TestCase):
 class BrokenOffAddress(unittest.TestCase):
     def test_address_the_book_prints_broken_off_stays_text(self):
         import pikepdf
+
         from bookcap import pdfbuild
 
         t1, t2 = "http://www.example.org/press/announce-publication-survey-.", "http://www.example.org/whole/page.html"

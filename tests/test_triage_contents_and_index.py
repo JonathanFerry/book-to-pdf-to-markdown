@@ -75,14 +75,14 @@ class ContentsTargets(unittest.TestCase):
     def test_letter_spaced_and_spelled_out_openers(self):
         names = ["One", "Two", "Three", "Four", "Five", "Six"]
         titles = ["Westmoor", "Kettlebay", "Pinecross", "Oakhollow", "Marble Point", "Gravel Flats"]
-        toc = ("Contents", *[f"Chapter {n}: {t}" for n, t in zip(names, titles)], "Epilogue")
+        toc = ("Contents", *[f"Chapter {n}: {t}" for n, t in zip(names, titles, strict=False)], "Epilogue")
         openers = [
             page(f"CHAPTER{n.upper()}" if k % 2 else f"CHAPTER {n.upper()}", t.upper(), "body")
-            for k, (n, t) in enumerate(zip(names, titles))
+            for k, (n, t) in enumerate(zip(names, titles, strict=False))
         ]
         pages = [page(*toc, links=toc[1:]), *openers, page("Epilogue", "body")]
         got = placed(pages)
-        for k, (n, t) in enumerate(zip(names, titles)):
+        for k, (n, t) in enumerate(zip(names, titles, strict=False)):
             self.assertEqual(got[(1, f"Chapter {n}: {t}")], k + 2)
 
     def test_ocr_lookalike_letters_match(self):

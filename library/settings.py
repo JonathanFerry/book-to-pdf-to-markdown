@@ -9,9 +9,8 @@ from __future__ import annotations
 
 import os
 import pathlib
-import tomllib
-
 import sys
+import tomllib
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:

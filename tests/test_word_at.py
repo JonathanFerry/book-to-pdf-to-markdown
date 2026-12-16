@@ -8,7 +8,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import numpy as np
 from PIL import Image, ImageDraw
 
 from bookcap import ocrfix, pdfbuild
@@ -73,7 +72,7 @@ class WordAt(unittest.TestCase):
             img = ringed_page(d, CENTRES)
             done = ocrfix.apply_corrections(ocr, img, 7, [{"page": 7, "at": inner(*CENTRES[1]), "text": "2"}])
         self.assertEqual(len(done), 1)
-        got = [l for l in ocr["lines"] if l["text"] == "2"]
+        got = [ln for ln in ocr["lines"] if ln["text"] == "2"]
         self.assertEqual(len(got), 1)
         x, y, w, h = got[0]["box"]
         # the block's ink (40 x 90 around the centre), not the ring (192 across)
@@ -108,8 +107,8 @@ class WordAt(unittest.TestCase):
             again = ocrfix.apply_corrections(ocr, img, 7, c)
         self.assertEqual(done[0]["old"], "G")
         self.assertEqual(again, [])  # nothing left to do
-        got = [l for l in ocr["lines"] if l["text"] in ("5", "G")]
-        self.assertEqual([l["text"] for l in got], ["5"])
+        got = [ln for ln in ocr["lines"] if ln["text"] in ("5", "G")]
+        self.assertEqual([ln["text"] for ln in got], ["5"])
         self.assertLess(got[0]["box"][2], 60)
 
     def test_the_fitted_box_is_kept(self):
@@ -117,9 +116,9 @@ class WordAt(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", lambda *a: [("1", None, [])]):
             img = ringed_page(d, CENTRES)
             ocrfix.apply_corrections(ocr, img, 7, [{"page": 7, "at": inner(*CENTRES[0]), "text": "1"}])
-            before = [l for l in ocr["lines"] if l["text"] == "1"][0]["box"][:]
+            before = [ln for ln in ocr["lines"] if ln["text"] == "1"][0]["box"][:]
             ocrfix.fit_word_boxes(ocr, img)
-        self.assertEqual([l for l in ocr["lines"] if l["text"] == "1"][0]["box"], before)
+        self.assertEqual([ln for ln in ocr["lines"] if ln["text"] == "1"][0]["box"], before)
 
     def test_each_number_reads_before_its_caption(self):
         ocr = captions_with_rings()
@@ -151,13 +150,13 @@ class WordAt(unittest.TestCase):
             img = ringed_page(d, CENTRES)
             for cx, cy in CENTRES:
                 ocrfix.apply_corrections(ocr, img, 7, [{"page": 7, "at": inner(cx, cy), "text": "2"}])
-        self.assertEqual(sum(l["text"] == "2" for l in ocr["lines"]), 3)
+        self.assertEqual(sum(ln["text"] == "2" for ln in ocr["lines"]), 3)
         self.assertEqual(caption_sizes(ocr), before)
 
     def _fixed_num(self, text, x, y):
-        l = line(text, x, y, 50, h=92)
-        l["fixed_box"] = True
-        return l
+        ln = line(text, x, y, 50, h=92)
+        ln["fixed_box"] = True
+        return ln
 
     def test_a_number_beside_its_caption_reads_before_the_captions_first_line(self):
         lines = [line("Running head words here", 2000, 60, 1000)]
@@ -193,7 +192,7 @@ class DropAndStrike(unittest.TestCase):
         }
         done = ocrfix.apply_corrections(ocr, None, 4, [{"page": 4, "drop": "Zorbel", "at": [1900, 350, 400, 200]}])
         self.assertEqual(len(done), 1)
-        self.assertEqual([l["box"][0] for l in ocr["lines"] if l["text"] == "Zorbel"], [300])
+        self.assertEqual([ln["box"][0] for ln in ocr["lines"] if ln["text"] == "Zorbel"], [300])
         self.assertEqual(ocr["figure_lines"][0]["box"][0], 2000)
 
     def test_empty_replace_takes_junk_words_out(self):
@@ -208,7 +207,7 @@ class DropAndStrike(unittest.TestCase):
             9,
             [{"page": 9, "find": "_____", "replace": ""}, {"page": 9, "find": "____/_____/__", "replace": ""}],
         )
-        self.assertEqual([l["text"] for l in ocr["lines"]], ["PLIM GUIDE: Tarrock"])
+        self.assertEqual([ln["text"] for ln in ocr["lines"]], ["PLIM GUIDE: Tarrock"])
         self.assertGreater(ocr["lines"][0]["box"][0], 0)
         self.assertEqual(len(ocr["figure_lines"]), 1)
         self.assertTrue(valid_corrections([{"page": 9, "find": "_____", "replace": ""}]))
@@ -237,13 +236,13 @@ class DroppedLabelsKeepTheLayout(unittest.TestCase):
             for t in ["zorb rod", "plim pin", "fasp cup", "wem stop", "yavel guard", "quin spring", "morrow strap"]
         ]
         ocrfix.apply_corrections(ocr, None, 5, corr)
-        self.assertTrue(all(l.get("dropped") for l in ocr["figure_lines"]))
+        self.assertTrue(all(ln.get("dropped") for ln in ocr["figure_lines"]))
         got = drawn_order(ocr)
         cap = got.index("Drawn caption plim tarrock wem,")
         self.assertEqual(got[cap + 1], "with yavel parts shown.")
         self.assertTrue(all(not t.startswith("body") for t in got[:cap]), got)
-        for l in ocr["figure_lines"]:
-            l.pop("dropped")
+        for ln in ocr["figure_lines"]:
+            ln.pop("dropped")
         got = drawn_order(ocr)  # without them, read by rows
         cap = got.index("Drawn caption plim tarrock wem,")
         self.assertTrue(got[cap + 1].startswith("body"), got)

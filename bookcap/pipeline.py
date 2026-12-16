@@ -9,17 +9,14 @@ resets that stage and the ones after it, never the capture.
 from __future__ import annotations
 
 import copy
+import json
 import os
 import re
-import shutil
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
-import json
-
-from . import analysis, imaging, native, ocr as ocr_mod, ocrfix, pdfbuild, pdfverify
-from . import strip as strip_mod
+from . import analysis, imaging, native, ocr as ocr_mod, ocrfix, pdfbuild, strip as strip_mod
 from .config import Config
 from .manifest import NEEDS_HUMAN, Book
 from .routes import epub_source, pdf_source, photos as photos_route
@@ -30,13 +27,13 @@ from .util import (
     TransientError,
     atomic_copy,
     atomic_write_json,
-    run,
     dir_size,
     file_lock,
     free_disk_bytes,
     now_iso,
     read_json,
     read_jsonl,
+    run,
     safe_filename,
     sha256_file,
 )
@@ -306,7 +303,7 @@ class Pipeline:
             srcs = [self.absp(p["image"]) for p in pages]
             dsts = [out / "clean" / Path(p["image"]).name for p in pages]
             st["scan_clean"] = scanclean.clean_book(srcs, dsts, bitonal=pdf_source.is_bitonal(base))
-            for p, d in zip(pages, dsts):
+            for p, d in zip(pages, dsts, strict=False):
                 p["image"] = self.rel(d)
         atomic_write_json(b.root / "pages.json", {"route": "capture", "pages": pages})
 
@@ -455,7 +452,7 @@ class Pipeline:
         )
         second = epub_source.second_extraction(orig, info["spine"])
         pages = []
-        for i, (sp, bl, sec) in enumerate(zip(info["spine"], blocks, second), 1):
+        for i, (sp, bl, _sec) in enumerate(zip(info["spine"], blocks, second, strict=False), 1):
             pages.append(
                 {
                     "index": i,
@@ -821,7 +818,7 @@ class Pipeline:
                         else {"print_label": str(r["location"]["current"])}
                         if self.route == "apple_books"
                         and (r.get("location") or {}).get("kind") == "page"
-                        and not (st.get("normalize") or {}).get("print_page_numbers") == "available"
+                        and (st.get("normalize") or {}).get("print_page_numbers") != "available"
                         else {}
                     ),
                     "source_ref": {"screen": r["file"], "verified": r["verified"], "location": r.get("location")},
@@ -875,7 +872,7 @@ class Pipeline:
             for attempt in range(2):  # Vision occasionally hangs on one call: one retry
                 try:
                     r = native.call("ocr", str(path), timeout=90)
-                    return [" ".join(l["text"].split()) for l in r.get("lines", [])]
+                    return [" ".join(ln["text"].split()) for ln in r.get("lines", [])]
                 except Exception:
                     if attempt:
                         return None
@@ -1029,7 +1026,7 @@ class Pipeline:
         st["languages"] = self.cfg.ocr_languages
         st["ocr_cache_schema"] = ocr_mod.CACHE_SCHEMA
         datas = []
-        for e, img in zip(todo, imgs):
+        for e, img in zip(todo, imgs, strict=False):
             data = json.loads(json.dumps(res[img]))  # copy: the cache keeps the raw OCR
             data["image_sha256"] = sha256_file(img)
             if e.get("ocr_image_for") == "handwriting":
@@ -1052,21 +1049,22 @@ class Pipeline:
                     ps, b.d("ocr") / "cache", self.cfg.ocr_languages, self.cfg.limits.max_ocr_workers
                 ),
             )
-            allp = [[d] + [ocrvote.scaled(x, s) for s, x in ex] for d, ex in zip(datas, extra)]
+            allp = [[d] + [ocrvote.scaled(x, s) for s, x in ex] for d, ex in zip(datas, extra, strict=False)]
             unknown = native.spell_unknown(ocrvote.vocabulary(allp), self.cfg.ocr_languages.split(",")[0].split("-")[0])
             vs = [ocrvote.vote_page(ps, unknown) for ps in allp]
             st["ocr_passes"] = {
                 "passes": ["base"] + names,
                 "words_replaced": sum(v["replaced"] for v in vs),
                 "words_added": sum(v["added"] for v in vs),
-                "pages_changed": [e["index"] for e, v in zip(todo, vs) if v["replaced"] or v["added"]],
-                "samples": [[e["index"], o, n] for e, v in zip(todo, vs) for o, n in v["samples"]][:60],
+                "pages_changed": [e["index"] for e, v in zip(todo, vs, strict=False) if v["replaced"] or v["added"]],
+                "samples": [[e["index"], o, n] for e, v in zip(todo, vs, strict=False) for o, n in v["samples"]][:60],
             }
         # what OCR (and any voting) still read of the pen marks leaves the text
-        for e, data, img in zip(todo, datas, imgs):
+        for e, data, img in zip(todo, datas, imgs, strict=False):
             if e.get("ocr_image_for") == "handwriting":
-                from . import handwriting
                 from PIL import Image as _Image
+
+                from . import handwriting
 
                 with _Image.open(img) as im_:
                     iw = im_.width
@@ -1082,27 +1080,27 @@ class Pipeline:
         st["ornaments_dropped"] = sum(ocrfix.drop_ornaments(d) for d in datas)
         st["lookalikes_fixed"] = sum(ocrfix.fix_lookalikes(d) for d in datas)
         rec = 0
-        for e, d in zip(todo, datas):
+        for e, d in zip(todo, datas, strict=False):
             if e.get("page_text"):
                 rec += ocrfix.recover_standalone(d, e["page_text"], self.absp(e.get("ocr_image") or e["image"]))
         st["recovered_from_reader_text"] = rec
         # the book's usual line (height, width), for pages with too few lines to have one of their own
-        _hs = sorted(l["box"][3] for d in datas for l in d.get("lines", []) if l.get("box"))
-        _ws = sorted(l["box"][2] for d in datas for l in d.get("lines", []) if l.get("box"))
+        _hs = sorted(ln["box"][3] for d in datas for ln in d.get("lines", []) if ln.get("box"))
+        _ws = sorted(ln["box"][2] for d in datas for ln in d.get("lines", []) if ln.get("box"))
         book_line = (_hs[len(_hs) // 2], _ws[len(_ws) // 2]) if len(_hs) >= 50 else None
         # two printed lines OCR read as one garbled line: cut and re-read
         st["merged_lines_split"] = sum(
             ocrfix.split_merged_lines(
                 d, self.absp(e.get("ocr_image") or e["image"]), book_line[0] if book_line else None
             )
-            for e, d in zip(todo, datas)
+            for e, d in zip(todo, datas, strict=False)
         )
         # one printed line read twice (OCR's own reading and our re-read), one of them garbled
         st["reread_duplicates_dropped"] = sum(ocrfix.drop_reread_duplicates(d) for d in datas)
         # whole lines OCR skipped (re-read from the band of ink no OCR line covers)
         missed, unread, missed_pages = 0, 0, []
         labels = ocrfix.book_labels(datas)
-        for e, d in zip(todo, datas):
+        for e, d in zip(todo, datas, strict=False):
             a, u = ocrfix.recover_missed_lines(d, self.absp(e.get("ocr_image") or e["image"]), labels, book_line)
             missed += a
             unread += u
@@ -1125,15 +1123,18 @@ class Pipeline:
         # a line OCR marked as unreadable in places (¿ for lost curly quotes), whether OCR's own reading or
         # a skipped line just re-read: read again on its own
         st["marked_lines_reread"] = sum(
-            ocrfix.reread_marked_lines(d, self.absp(e.get("ocr_image") or e["image"])) for e, d in zip(todo, datas)
+            ocrfix.reread_marked_lines(d, self.absp(e.get("ocr_image") or e["image"]))
+            for e, d in zip(todo, datas, strict=False)
         )
         # the first letters of a line OCR left off ("inted" for "pointed"): read again with the word
         st["clipped_starts_reread"] = sum(
-            ocrfix.reread_clipped_starts(d, self.absp(e.get("ocr_image") or e["image"])) for e, d in zip(todo, datas)
+            ocrfix.reread_clipped_starts(d, self.absp(e.get("ocr_image") or e["image"]))
+            for e, d in zip(todo, datas, strict=False)
         )
         # list numbers, bullets and blanks OCR left off the start of a line
         st["line_starts_attached"] = sum(
-            ocrfix.attach_line_starts(d, self.absp(e.get("ocr_image") or e["image"])) for e, d in zip(todo, datas)
+            ocrfix.attach_line_starts(d, self.absp(e.get("ocr_image") or e["image"]))
+            for e, d in zip(todo, datas, strict=False)
         )
         st["ink_bands_unread"] = unread
         # words printed inside pictures (covers, diagram labels, logos) leave the searchable text; the
@@ -1144,10 +1145,10 @@ class Pipeline:
         sep = [copy.deepcopy(d) for d in datas] if idx["route"] == "capture" else []
         counts = [
             ocrfix.separate_figure_text(c, e.get("page_text"), self.absp(e.get("ocr_image") or e["image"]))
-            for e, c in zip(todo, sep)
+            for e, c in zip(todo, sep, strict=False)
         ]
         rescan = bool((b.m["stages"].get("acquire") or {}).get("rescan"))
-        texty = [c for d, c in zip(datas, sep) if d.get("lines")]
+        texty = [c for d, c in zip(datas, sep, strict=False) if d.get("lines")]
         # (a scan cleaned to crisp black and white, --clean-scan, no longer looks soft: it is a scan all the same)
         scanned = bool((b.m.get("options") or {}).get("clean_scan"))
         if (rescan and texty and sum(1 for c in texty if c.get("picture_page")) > 0.5 * len(texty)) or (
@@ -1157,39 +1158,47 @@ class Pipeline:
             # rule can't tell a picture's words from the page's own; all of its text stays in the text layer
             st["figure_text_skipped"] = "photographed or scanned pages: soft type everywhere"
             sep, counts = [], []
-        for i, (e, k) in enumerate(zip(todo, counts)):
+        for i, (e, k) in enumerate(zip(todo, counts, strict=False)):
             datas[i] = sep[i]
             fig += k
             if k:
                 fig_pages.append(e["index"])
         st["figure_text_lines"] = fig
         st["boxes_trimmed_to_ink"] = sum(
-            ocrfix.trim_to_ink(d, self.absp(e.get("ocr_image") or e["image"])) for e, d in zip(todo, datas)
+            ocrfix.trim_to_ink(d, self.absp(e.get("ocr_image") or e["image"]))
+            for e, d in zip(todo, datas, strict=False)
         )
         # fill-in blanks along a line (and rating scales) that OCR left out or read short
         st["blanks_attached"] = sum(
-            ocrfix.attach_blanks(d, self.absp(e.get("ocr_image") or e["image"])) for e, d in zip(todo, datas)
+            ocrfix.attach_blanks(d, self.absp(e.get("ocr_image") or e["image"]))
+            for e, d in zip(todo, datas, strict=False)
         )
         # a blank placed at a line's start can have a word and a bullet before it ("■ If ____ happens")
         for _ in range(2):
             st["line_starts_attached"] += sum(
-                ocrfix.attach_line_starts(d, self.absp(e.get("ocr_image") or e["image"])) for e, d in zip(todo, datas)
+                ocrfix.attach_line_starts(d, self.absp(e.get("ocr_image") or e["image"]))
+                for e, d in zip(todo, datas, strict=False)
             )
         # the dots of a printed upright rule that OCR read as bullets at the start of the lines beside it
         st["rule_dots_dropped"] = sum(
-            ocrfix.drop_rule_dots(d, self.absp(e.get("ocr_image") or e["image"])) for e, d in zip(todo, datas)
+            ocrfix.drop_rule_dots(d, self.absp(e.get("ocr_image") or e["image"]))
+            for e, d in zip(todo, datas, strict=False)
         )
         # each line's baseline from its ink: selection is centred on the text, not on OCR's box
         st["baselines_measured"] = sum(
-            ocrfix.measure_baselines(d, self.absp(e.get("ocr_image") or e["image"])) for e, d in zip(todo, datas)
+            ocrfix.measure_baselines(d, self.absp(e.get("ocr_image") or e["image"]))
+            for e, d in zip(todo, datas, strict=False)
         )
         # marks at a line's ends that OCR drops or misreads (a tick read as "/", a comma at the margin, the
         # dash before a quotation's source)
         st["line_edges_fixed"] = sum(
-            ocrfix.fix_line_edges(d, self.absp(e.get("ocr_image") or e["image"])) for e, d in zip(todo, datas)
+            ocrfix.fix_line_edges(d, self.absp(e.get("ocr_image") or e["image"]))
+            for e, d in zip(todo, datas, strict=False)
         )
         # the cover (first page, a picture with no reader text): title and author as printed on it
-        first = next(((e, d) for e, d in zip(todo, datas) if e["index"] == 1 and not e.get("page_text")), None)
+        first = next(
+            ((e, d) for e, d in zip(todo, datas, strict=False) if e["index"] == 1 and not e.get("page_text")), None
+        )
         if first:
             title, author = self.title_author()
             d1 = first[1]
@@ -1203,7 +1212,7 @@ class Pipeline:
         st["quote_punct_restored"] = (
             sum(
                 ocrfix.restore_quote_punctuation(d, self.absp(e.get("ocr_image") or e["image"]))
-                for e, d in zip(todo, datas)
+                for e, d in zip(todo, datas, strict=False)
             )
             if self.cfg.ocr_languages.lower().startswith("en")
             else 0
@@ -1213,7 +1222,7 @@ class Pipeline:
         # ("taced" / "faced"), where one usual confusion explains the word and the spell checker agrees
         if idx["route"] == "capture":
             conf = ocrfix.correct_confusions(
-                [d for e, d in zip(todo, datas) if not e.get("page_text")],
+                [d for e, d in zip(todo, datas, strict=False) if not e.get("page_text")],
                 ocrfix.book_vocabulary(datas),
                 native.spell_unknown,
                 ocrfix.book_bigrams(datas),
@@ -1223,7 +1232,7 @@ class Pipeline:
         # words OCR misread, corrected from the reader's own text of the screen ("Fabrenheit", "L" for "8")
         fixes = []
         st["reader_lines_set"] = 0
-        for e, data in zip(todo, datas):
+        for e, data in zip(todo, datas, strict=False):
             if e.get("page_text"):
                 # a slanted ghost line OCR read across several real ones first leaves
                 st["ghost_lines_dropped"] = st.get("ghost_lines_dropped", 0) + ocrfix.drop_ghost_lines(
@@ -1266,16 +1275,18 @@ class Pipeline:
         if opts.get("reread_suspects"):
             from collections import Counter
 
-            core = lambda t: re.sub(r"^[^\w&]+|[^\w&]+$", "", t or "")
+            def core(t):
+                return re.sub(r"^[^\w&]+|[^\w&]+$", "", t or "")
+
             cnt = Counter(
-                core(w.get("text")).lower() for d in datas for l in d.get("lines", []) for w in (l.get("words") or [])
+                core(w.get("text")).lower() for d in datas for ln in d.get("lines", []) for w in (ln.get("words") or [])
             )
             letters = sorted(
                 {
                     core(w.get("text"))
                     for d in datas
-                    for l in d.get("lines", [])
-                    for w in (l.get("words") or [])
+                    for ln in d.get("lines", [])
+                    for w in (ln.get("words") or [])
                     if re.search(r"[A-Za-z]", w.get("text") or "")
                 }
             )
@@ -1283,7 +1294,7 @@ class Pipeline:
             vocab = {w for w, c in cnt.items() if c >= 2}
             extra = set(opts.get("reread_words") or [])
             sus = []
-            for e, data in zip(todo, datas):
+            for e, data in zip(todo, datas, strict=False):
                 for c in ocrfix.reread_suspects(
                     data, self.absp(e.get("ocr_image") or e["image"]), unknown, extra, vocab=vocab
                 ):
@@ -1296,7 +1307,7 @@ class Pipeline:
         # with options.figure_regions = false, and put a single line right with an ocr_corrections entry
         if sep and opts.get("figure_regions", True):
             fr, fr_pages = 0, []
-            for e, data in zip(todo, datas):
+            for e, data in zip(todo, datas, strict=False):
                 k = ocrfix.separate_figure_regions(data, self.absp(e.get("ocr_image") or e["image"]))
                 fr += k
                 if k:
@@ -1305,7 +1316,7 @@ class Pipeline:
             st["figure_region_pages"] = fr_pages
         if opts.get("ocr_corrections"):
             fixed = []
-            for e, data in zip(todo, datas):
+            for e, data in zip(todo, datas, strict=False):
                 fixed += ocrfix.apply_corrections(
                     data, self.absp(e.get("ocr_image") or e["image"]), e["index"], opts["ocr_corrections"]
                 )
@@ -1315,10 +1326,10 @@ class Pipeline:
         # last, each word's box snapped to its own ink, so a selection takes whole words and no more
         st["word_boxes_fitted"] = sum(
             ocrfix.fit_word_boxes(data, self.absp(e.get("ocr_image") or e["image"]))
-            for e, data in zip(todo, datas)
+            for e, data in zip(todo, datas, strict=False)
             if e.get("image") or e.get("ocr_image")
         )
-        for e, data in zip(todo, datas):
+        for e, data in zip(todo, datas, strict=False):
             out = b.ocr_dir / f"page_{e['index']:04d}.json"
             atomic_write_json(out, data)
             e["ocr"] = self.rel(out)
@@ -1356,7 +1367,7 @@ class Pipeline:
             # photographed or scanned pages (found at OCR): their paper isn't flat white, so a figure's box
             # can take in the captions and running text around it; all their words stay in the text layer
             photographed = bool((b.m["stages"].get("ocr") or {}).get("figure_text_skipped"))
-            for i, (e, (o, pa)) in enumerate(zip(idx["pages"], results)):
+            for i, (e, (o, pa)) in enumerate(zip(idx["pages"], results, strict=False)):
                 if e.get("ocr_kind") == "vision" and e.get("image"):
                     k = 0
                     if not photographed:
@@ -1409,7 +1420,7 @@ class Pipeline:
         entries = idx["pages"]
         known = {i: pa.printed_num for i, pa in enumerate(pas) if pa.printed_kind == "arabic" and pa.printed_num}
         fixed = recovered = 0
-        for i, (e, (o, pa)) in enumerate(zip(entries, results)):
+        for i, (e, (o, pa)) in enumerate(zip(entries, results, strict=False)):
             if e.get("ocr_kind") != "vision" or not e.get("image"):
                 continue
             expected = known.get(i)
@@ -1694,9 +1705,8 @@ class Pipeline:
 
     def run_text_only(self) -> None:
         """Regenerate the derived source text (after `bookcap meta`), without touching other stages."""
-        with self.book.locked():
-            with self.book.running_stage("text") as st:
-                self.stage_text(st)
+        with self.book.locked(), self.book.running_stage("text") as st:
+            self.stage_text(st)
 
     def stage_text(self, st: dict) -> None:
         from .textexport import export_full_text

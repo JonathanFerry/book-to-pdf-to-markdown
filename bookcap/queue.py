@@ -33,9 +33,9 @@ import random
 import threading
 import time
 import tomllib
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Callable
 
 from . import library, ocr as ocr_mod
 from .config import Config, require_bool
@@ -184,7 +184,7 @@ class Runner:
                 book.load()
                 book.record_retry("batch", attempt, str(e), backoff)
                 # Unstick the failed stage so the next attempt reruns it.
-                for name, s in book.m["stages"].items():
+                for _name, s in book.m["stages"].items():
                     if s.get("status") in ("running", "failed"):
                         s["status"] = "pending"
                 book.save()

@@ -41,7 +41,7 @@ class SplitMergedDupes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", _fake_band):
             ocr = _ocr()
             self.assertEqual(ocrfix.split_merged_lines(ocr, _page(d)), 1)
-            texts = [l["text"] for l in ocr["lines"]]
+            texts = [ln["text"] for ln in ocr["lines"]]
             self.assertIn("The first line of the chapter", texts)
             self.assertIn("the second line reads well here", texts)
             self.assertNotIn("the secand line reads wel here", texts)
@@ -51,7 +51,7 @@ class SplitMergedDupes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", _fake_band):
             ocr = _ocr(clean_second=False)
             self.assertEqual(ocrfix.split_merged_lines(ocr, _page(d)), 1)
-            texts = [l["text"] for l in ocr["lines"]]
+            texts = [ln["text"] for ln in ocr["lines"]]
             self.assertIn("The first line of the chapter", texts)
             self.assertIn("the secand line reads wel here", texts)
 
@@ -98,7 +98,7 @@ class SameLinePartial(unittest.TestCase):
 
 class RereadDuplicates(unittest.TestCase):
     def ocr(self, *lines):
-        return {"width": 1400, "height": 1900, "lines": [dict(l) for l in lines]}
+        return {"width": 1400, "height": 1900, "lines": [dict(ln) for ln in lines]}
 
     def test_our_garbled_reread_goes_when_ocr_read_the_line(self):
         o = self.ocr(

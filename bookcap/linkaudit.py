@@ -27,8 +27,8 @@ _WEB_OK = re.compile(r"^(https?://[^\s]+\.[A-Za-z]{2,}[^\s]*|mailto:[^\s@]+@[^\s
 
 def _notes_page(lines: list[str]) -> bool:
     """A page of notes: lines that start with a note number or mark ("1 This method of travel ...")."""
-    return sum(1 for l in lines if re.match(r"^(\d{1,3}|[*\u2020\u2021])\s+\w", l)) >= 1 and any(
-        re.match(r"^(\d{1,3}|[*\u2020\u2021])\s+\w", l) for l in lines[:3]
+    return sum(1 for ln in lines if re.match(r"^(\d{1,3}|[*\u2020\u2021])\s+\w", ln)) >= 1 and any(
+        re.match(r"^(\d{1,3}|[*\u2020\u2021])\s+\w", ln) for ln in lines[:3]
     )
 
 
@@ -61,10 +61,10 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
     pages: the build's page dicts (with "ocr"); labels: PDF page labels by page."""
     lines = [
         [
-            _norm_words(l.get("text", ""))
-            for l in sorted(
+            _norm_words(ln.get("text", ""))
+            for ln in sorted(
                 (p.get("ocr") or {}).get("lines", []) + (p.get("ocr") or {}).get("figure_lines", []),
-                key=lambda l: (l.get("box") or [0, 0])[1],
+                key=lambda ln: (ln.get("box") or [0, 0])[1],
             )
         ]
         for p in pages
@@ -73,7 +73,7 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
     def joined(p):
         """The page's lines top to bottom, plus each hyphen-broken heading read whole ("CHAP-" / "TER 2")."""
         o = p.get("ocr") or {}
-        ls = sorted(o.get("lines", []) + o.get("figure_lines", []), key=lambda l: (l.get("box") or [0, 0])[1])
+        ls = sorted(o.get("lines", []) + o.get("figure_lines", []), key=lambda ln: (ln.get("box") or [0, 0])[1])
         out = []
         for a in ls:
             ta = (a.get("text") or "").strip()
@@ -88,16 +88,19 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
                     and ax < b["box"][0] + b["box"][2]
                 ]
                 if below:
-                    out.append(_norm_words(ta[:-1] + (min(below, key=lambda l: l["box"][1]).get("text") or "")))
+                    out.append(_norm_words(ta[:-1] + (min(below, key=lambda ln: ln["box"][1]).get("text") or "")))
         return out
 
-    top = [ls[:6] + joined(p)[:2] for ls, p in zip(lines, pages)]
+    top = [ls[:6] + joined(p)[:2] for ls, p in zip(lines, pages, strict=False)]
     labels = labels or [str(i + 1) for i in range(len(pages))]
     internal = [e for e in placed if isinstance(e["target"], int)]
     per_page: dict[int, int] = {}
     for e in internal:
         per_page[e["page"]] = per_page.get(e["page"], 0) + 1
-    numeric = lambda t: bool(re.fullmatch(r"\d{1,4}\.?", (t or "").strip()))
+
+    def numeric(t):
+        return bool(re.fullmatch(r"\d{1,4}\.?", (t or "").strip()))
+
     # a notes page: several numbered links, most pointing back to where the references are (a numbered
     # contents page points forward)
     notes_pages = set()
@@ -114,8 +117,8 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
     # with words broken across lines joined ("Profitabil-" / "ity"): a heading set over several lines
     def _text(p, n=None):
         o = p.get("ocr") or {}
-        ls = sorted(o.get("lines", []) + o.get("figure_lines", []), key=lambda l: (l.get("box") or [0, 0])[1])
-        raw = "\n".join((l.get("text") or "").strip() for l in (ls[:n] if n else ls))
+        ls = sorted(o.get("lines", []) + o.get("figure_lines", []), key=lambda ln: (ln.get("box") or [0, 0])[1])
+        raw = "\n".join((ln.get("text") or "").strip() for ln in (ls[:n] if n else ls))
         return _norm_words(re.sub(r"(?<=[A-Za-z])-\n(?=[a-z])", "", raw))
 
     tops = [_text(p, 8) for p in pages]
@@ -159,7 +162,7 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
             toc_chapter.setdefault(int(m.group(1)), e["target"])
 
     # numbered worksheets, figures and tables: the caption each one opens ("Worksheet 1.1", "FIGURE 2.4. ...")
-    from .pdfbuild import caption_pages, _LABEL
+    from .pdfbuild import _LABEL, caption_pages
 
     cap_at: dict[int, set] = {}
     for (kind, num), (pi, _box) in caption_pages(pages).items():
@@ -218,8 +221,11 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
             mm = re.match(r"\s*chapters?\s+(\d{1,3})\b", t, re.I)
             ok = (
                 (mm and len(key.split()) <= 3 and toc_chapter.get(int(mm.group(1))) == tgt)
-                or (mm and any(l == f"chapter {mm.group(1)}" for l in tl))
-                or any(key and (key == l or key in l or (l and l in key and len(l) > 3) or _close(key, l)) for l in tl)
+                or (mm and any(ln == f"chapter {mm.group(1)}" for ln in tl))
+                or any(
+                    key and (key == ln or key in ln or (ln and ln in key and len(ln) > 3) or _close(key, ln))
+                    for ln in tl
+                )
                 or _matter_score(key, lines[tgt - 1], lines[0] if lines else []) > 0
                 or (key == "cover" and tgt == 1)
                 or _heading_run(key, tops[tgt - 1])
@@ -229,7 +235,7 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
                 or (len(key.split()) >= 4 and re.sub(r"^(?:the|a|an) ", "", key) in whole[tgt - 1])
                 or (key in _FRONT and tgt < first_chapter and len(lines[tgt - 1]) <= 20)
                 # a section heading set mid-page ("FEARS/WORRIES" under the previous section's text)
-                or any(l and len(l.split()) <= 4 and (l == key or _close(key, l)) for l in lines[tgt - 1])
+                or any(ln and len(ln.split()) <= 4 and (ln == key or _close(key, ln)) for ln in lines[tgt - 1])
             )
             if not ok:
                 bad(e, f"opens p. {tgt}, which doesn't show that title")
@@ -242,11 +248,11 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
             if n is not None and toc_chapter.get(n) == tgt:
                 pass
             elif n is not None and not any(
-                l in (f"chapter {n}", str(n))
-                or l.startswith(f"chapter {n} ")
+                ln in (f"chapter {n}", str(n))
+                or ln.startswith(f"chapter {n} ")
                 # an opener that spells its number ("two quiet rooms")
-                or (l.split() and len(l.split()) <= 6 and _NUMBER_WORDS.get(l.split()[0]) == n)
-                for l in tl
+                or (ln.split() and len(ln.split()) <= 6 and _NUMBER_WORDS.get(ln.split()[0]) == n)
+                for ln in tl
             ):
                 bad(e, f"opens p. {tgt}, which doesn't start chapter {n}")
         elif len(key.split()) <= 2 and _notes_page(lines[tgt - 1]):
@@ -261,8 +267,8 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
             if (
                 key
                 and not any(
-                    key in l or _close(key, l) or (len(l.split()) >= 2 and key.startswith(l + " "))
-                    for l in lines[tgt - 1]
+                    key in ln or _close(key, ln) or (len(ln.split()) >= 2 and key.startswith(ln + " "))
+                    for ln in lines[tgt - 1]
                 )
                 and not _heading_run(key, tops[tgt - 1])
             ):

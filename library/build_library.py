@@ -9,7 +9,15 @@ Read-only inputs: bookcap workspace (pages.json, output/structure.json, manifest
 and the current highlight notes (located by the SHA-256s in scripts/ibooks-extract/books_sha.tsv).
 """
 
-import json, re, sqlite3, pathlib, unicodedata, sys, hashlib, os, bisect
+import bisect
+import hashlib
+import json
+import os
+import pathlib
+import re
+import sqlite3
+import sys
+import unicodedata
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "library"))
 import settings as S  # noqa: E402
@@ -64,7 +72,7 @@ def have_read():
 
 
 def notes_by_file():
-    want = dict(l.rstrip("\n").split("\t") for l in open(S.HIGHLIGHTS_DATA / "books_sha.tsv"))
+    want = dict(ln.rstrip("\n").split("\t") for ln in open(S.HIGHLIGHTS_DATA / "books_sha.tsv"))
     found = {}
     for root, _, fs in os.walk(BN):
         if "book-capture" in root or "library-drive-pilot" in root or "library-tools" in root:
@@ -129,7 +137,10 @@ def pin(highlights, pages):
         stream.append(n)
         pos += len(n)
     S = "".join(stream)
-    page_at = lambda off: pages[bisect.bisect_right(starts, off) - 1]["page"]
+
+    def page_at(off):
+        return pages[bisect.bisect_right(starts, off) - 1]["page"]
+
     cursor, stats = 0, {"exact": 0, "partial": 0, "short": 0, "picture": 0, "approx": 0}
     for h in highlights:
         if h["kind"] == "picture":
@@ -140,7 +151,7 @@ def pin(highlights, pages):
         probes = [(n, "exact")] if len(n) >= 15 else []
         if len(n) >= 60:
             probes += [(n[i : i + 40], "partial") for i in range(0, len(n) - 40, max(20, (len(n) - 40) // 6))]
-        for probe, kind in probes:
+        for probe, _kind in probes:
             off = S.find(probe, cursor)
             if off < 0:
                 off = S.find(probe)
@@ -182,7 +193,7 @@ def pin(highlights, pages):
         quoted = (
             " ".join(re.findall(r'"([^"]+)"', h["text"]))
             + " "
-            + " ".join(l for l in h["text"].splitlines() if l.startswith("|"))
+            + " ".join(ln for ln in h["text"].splitlines() if ln.startswith("|"))
         )
         words = set(re.findall(r"[a-z]{4,}", quoted.lower()))
         best, bs = None, 0

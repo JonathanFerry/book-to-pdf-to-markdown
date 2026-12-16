@@ -15,7 +15,7 @@ class PortraitRect(unittest.TestCase):
     def test_uses_display_holding_window(self):
         (x, y, w, h), disp = portrait_rect((1662, 79, 1024, 768), SCREENS, 0.69)
         self.assertEqual(disp["id"], 25)
-        self.assertTrue(1512 <= x and x + w <= 1512 + 1324)
+        self.assertTrue(x >= 1512 and x + w <= 1512 + 1324)
         self.assertEqual(y, 34)  # visible top = 982-(-11+963)=30, plus margin
         self.assertEqual(h, 963 - 8)
         self.assertAlmostEqual(w / h, 0.69, places=2)
@@ -52,7 +52,9 @@ class Spread(unittest.TestCase):
         self.assertFalse(imaging.spread_evidence(a)["two_pages"])
 
     def test_blank_keeps_size(self):
-        import tempfile, pathlib
+        import pathlib
+        import tempfile
+
         from PIL import Image
 
         with tempfile.TemporaryDirectory() as d:
@@ -71,7 +73,9 @@ if __name__ == "__main__":
 
 class MaskCut(unittest.TestCase):
     def test_detects_straddling_line(self):
-        import tempfile, pathlib
+        import pathlib
+        import tempfile
+
         from PIL import Image
 
         with tempfile.TemporaryDirectory() as d:

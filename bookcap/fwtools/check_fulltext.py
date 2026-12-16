@@ -10,7 +10,10 @@ FAIL lines must be fixed (or the extraction marked unverified). WARN lines are c
 or model to review; each one is explained in the file's "Transcription notes". Standard library only.
 """
 
-import json, re, sys, unicodedata
+import json
+import re
+import sys
+import unicodedata
 
 REQUIRED = [
     "doc_type",
@@ -121,7 +124,7 @@ def main(argv):
         if not pages:
             fails.append("markers: location_scheme is printed_page but there are no ⟦p. n⟧ markers")
         arabic = [(p, int(v)) for p, v in pages if v.isdigit()]
-        for (p1, a), (p2, b) in zip(arabic, arabic[1:]):
+        for (p1, a), (p2, b) in zip(arabic, arabic[1:], strict=False):
             if b <= a:
                 fails.append(f"markers: printed page {b} follows page {a} (backwards or repeated)")
             elif b > a + 1 and not explained(p1, p2):
@@ -132,7 +135,7 @@ def main(argv):
         dup_r = sorted({v for v in romans if romans.count(v) > 1})
         if dup_r:
             fails.append(f"markers: roman page(s) repeated: {', '.join(dup_r)}")
-        for (p1, a), (p2, b) in zip(pdfs, pdfs[1:]):
+        for (p1, a), (p2, b) in zip(pdfs, pdfs[1:], strict=False):
             if b != a + 1 and not explained(p1, p2):
                 fails.append(f"markers: PDF page {b} follows PDF page {a}")
         info["printed_pages"] = f"{len(pages)} markers" + (f", arabic {arabic[0][1]}-{arabic[-1][1]}" if arabic else "")
@@ -141,7 +144,7 @@ def main(argv):
     else:
         if not paras:
             fails.append("markers: location_scheme is paragraph but there are no ⟦¶ c.n⟧ markers")
-        for (p1, c1, n1), (p2, c2, n2) in zip(paras, paras[1:]):
+        for (p1, c1, n1), (p2, c2, n2) in zip(paras, paras[1:], strict=False):
             ok = (c2 == c1 and n2 == n1 + 1) or (c2 == c1 + 1 and n2 == 1)
             if not ok and not explained(p1, p2):
                 fails.append(f"markers: ¶ {c2}.{n2} follows ¶ {c1}.{n1}")
@@ -225,7 +228,7 @@ def main(argv):
             ex = ", ".join(sorted(set(hits))[:6])
             warns.append(f"possible damage, {label}: {len(hits)} (e.g. {ex}) — some may be legitimate")
     split = 0
-    for a, b in zip(paras_txt, paras_txt[1:]):
+    for a, b in zip(paras_txt, paras_txt[1:], strict=False):
         if a.startswith(("#", "-", "*", ">", "{", "|")) or b.startswith(("#", "-", "*", ">", "{", "|", "⟦")):
             continue
         a2 = re.sub(r"⟦[^⟧]*⟧", "", a).rstrip()

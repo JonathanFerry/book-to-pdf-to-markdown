@@ -49,13 +49,13 @@ class SparsePage(unittest.TestCase):
             self.assertEqual(ocrfix.recover_missed_lines(ocr, _footnote_page(d)), (0, 0))  # no size to go by
             added, _ = ocrfix.recover_missed_lines(ocr, _footnote_page(d), book_line=(28, 800))
             self.assertGreaterEqual(added, 1)
-            self.assertTrue(all(l.get("recovered_missed_line") for l in ocr["lines"]))
+            self.assertTrue(all(ln.get("recovered_missed_line") for ln in ocr["lines"]))
 
     def test_a_photograph_is_not_read_as_lines(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", _fake_band):
             ocr = {"width": 1000, "height": 1300, "lines": []}
             ocrfix.recover_missed_lines(ocr, _footnote_page(d, photo=True), book_line=(28, 800))
-            self.assertTrue(all(l["box"][1] < 300 for l in ocr["lines"]))  # only the footnote's band
+            self.assertTrue(all(ln["box"][1] < 300 for ln in ocr["lines"]))  # only the footnote's band
 
 
 def _line(blur=0.0):

@@ -21,9 +21,10 @@ import shutil
 import subprocess
 import tempfile
 import time
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import Any
 
 
 class BookcapError(Exception):
@@ -112,7 +113,7 @@ def atomic_copy(src: Path | str, dst: Path | str) -> None:
 
 def read_json(path: Path | str, default: Any = None) -> Any:
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             return json.load(f)
     except FileNotFoundError:
         return default
@@ -181,7 +182,7 @@ def repair_jsonl_tail(path: Path | str) -> dict | None:
     line is not touched here; `read_jsonl` still reports it as an error."""
     path = Path(path)
     try:
-        f = open(path, "r+b")
+        f = open(path, "r+b")  # noqa: SIM115  (closed by the `with f` below)
     except FileNotFoundError:
         return None
     with f:
@@ -228,7 +229,7 @@ def read_jsonl(path: Path | str) -> list[dict]:
         except (UnicodeDecodeError, json.JSONDecodeError):
             if i == last:  # torn tail from a crash mid-append
                 break
-            raise BookcapError(f"corrupt journal record at line {i + 1} of {path}")
+            raise BookcapError(f"corrupt journal record at line {i + 1} of {path}") from None
     return out
 
 
@@ -266,7 +267,7 @@ def file_lock(path: Path | str, blocking: bool = False) -> Iterator[None]:
     same book fails fast instead of interleaving writes."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    f = open(path, "a+")
+    f = open(path, "a+")  # noqa: SIM115  (held for the lock's lifetime)
     try:
         flags = fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB)
         try:

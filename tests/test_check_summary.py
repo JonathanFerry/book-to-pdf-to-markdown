@@ -1,7 +1,6 @@
 """The three-level summary checker (bookcap/fwtools/check_summary.py) on an invented book:
 a clean summary passes, and each injected defect is caught."""
 
-import hashlib
 import io
 import json
 import tempfile

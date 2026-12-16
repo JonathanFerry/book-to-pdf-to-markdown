@@ -111,8 +111,8 @@ class TableHeadingReadOutOfOrder(unittest.TestCase):
     def _page(self, d, ocr_lines, rule=True):
         im = Image.new("L", (1482, 1918), 255)
         dr = ImageDraw.Draw(im)
-        for l in ocr_lines:
-            for w in l["words"]:
+        for ln in ocr_lines:
+            for w in ln["words"]:
                 x, y, ww, h = w["box"]
                 dr.rectangle([x, y + 8, x + ww, y + h - 8], fill=0)
         if rule:
@@ -138,8 +138,8 @@ class TableHeadingReadOutOfOrder(unittest.TestCase):
             img = self._page(d, ocr["lines"])
             n = ocrfix.fill_gap_lines(ocr, self.READER, img)
         self.assertEqual(n, 0)
-        self.assertEqual(sum(1 for l in ocr["lines"] if l["text"] == "Hollin"), 1)
-        self.assertFalse(any(l.get("from_reader_text") for l in ocr["lines"]))
+        self.assertEqual(sum(1 for ln in ocr["lines"] if ln["text"] == "Hollin"), 1)
+        self.assertFalse(any(ln.get("from_reader_text") for ln in ocr["lines"]))
 
     def test_heading_ocr_never_read_is_still_set(self):
         with tempfile.TemporaryDirectory() as d:
@@ -147,7 +147,7 @@ class TableHeadingReadOutOfOrder(unittest.TestCase):
             img = self._page(d, ocr["lines"])
             n = ocrfix.fill_gap_lines(ocr, self.READER, img)
         self.assertEqual(n, 1)
-        self.assertEqual([l["text"] for l in ocr["lines"] if l.get("from_reader_text")], ["Hollin"])
+        self.assertEqual([ln["text"] for ln in ocr["lines"] if ln.get("from_reader_text")], ["Hollin"])
 
 
 if __name__ == "__main__":

@@ -18,12 +18,33 @@ import re
 NUM_WORDS = {
     w: i
     for i, w in enumerate(
-        "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
-        "seventeen eighteen nineteen twenty".split()
+        [
+            "zero",
+            "one",
+            "two",
+            "three",
+            "four",
+            "five",
+            "six",
+            "seven",
+            "eight",
+            "nine",
+            "ten",
+            "eleven",
+            "twelve",
+            "thirteen",
+            "fourteen",
+            "fifteen",
+            "sixteen",
+            "seventeen",
+            "eighteen",
+            "nineteen",
+            "twenty",
+        ]
     )
 }
 for tens, base in (("twenty", 20), ("thirty", 30)):
-    for i, w in enumerate("one two three four five six seven eight nine".split(), 1):
+    for i, w in enumerate(["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"], 1):
         NUM_WORDS[f"{tens}-{w}"] = base + i
 NUM_WORDS["thirty"] = 30
 
@@ -127,7 +148,9 @@ def _word(w, first, allcaps):
     return pre + "-".join(out) + post
 
 
-import json, os, sys  # noqa: E402
+import json
+import os
+import sys  # noqa: E402
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "library"))
 import settings as _S  # noqa: E402

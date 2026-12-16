@@ -2,13 +2,22 @@
 Usage: python3 -I extract_books.py <AEAnnotation.sqlite> <BKLibrary.sqlite> <toc dir> <Book List.xlsx>
                                    <inventory.csv> <ibooks_inventory.json> <Book Summaries.md> <out dir> <report.json>"""
 
-import sys, os, re, csv, json, sqlite3, datetime, unicodedata, difflib, collections
+import collections
+import datetime
+import difflib
+import json
+import os
+import re
+import sqlite3
+import sys
+import unicodedata
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "library"))
 import settings as S  # noqa: E402
 
 DATA = str(S.HIGHLIGHTS_DATA)  # hand-approved fixes and lists: private, outside Git
 import xml.etree.ElementTree as ET
+
 import openpyxl
 
 ANN, LIB, TOCDIR, XLSX, INV_CSV, INV_JSON, DOC_MD, OUT, REPORT = sys.argv[1:10]
@@ -16,7 +25,12 @@ EXTRACTED = "2026-11-21"  # final rebuild
 EPOCH = 978307200
 con = sqlite3.connect(f"file:{LIB}?mode=ro", uri=True)
 con.execute(f"ATTACH 'file:{ANN}?mode=ro' AS a")
-q = lambda s, *p: con.execute(s, p).fetchall()
+
+
+def q(s, *p):
+    return con.execute(s, p).fetchall()
+
+
 rep = {
     "normalized_whitespace": 0,
     "escaped_line_starts": 0,
@@ -29,7 +43,7 @@ rep = {
 
 
 def day(x):
-    return datetime.datetime.fromtimestamp(float(x) + EPOCH, datetime.timezone.utc).strftime("%Y-%m-%d")
+    return datetime.datetime.fromtimestamp(float(x) + EPOCH, datetime.UTC).strftime("%Y-%m-%d")
 
 
 def y(s):
@@ -71,16 +85,16 @@ def norm_text(s):
         if n:
             s = re.sub("[\u00a0\u202f\u2007]", " ", s)
             rep["nbsp_replaced"] = rep.get("nbsp_replaced", 0) + n
-    lines = [re.sub(r"[ \t]+", " ", l).strip() for l in s.split("\n")]
-    lines = [l for l in lines if l]
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in s.split("\n")]
+    lines = [ln for ln in lines if ln]
     if len(lines) > 1:
         rep["multi_paragraph"] += 1
     out = []
-    for l in lines:
-        if re.match(r"^(#|>|---)", l):
-            l = "\\" + l
+    for ln in lines:
+        if re.match(r"^(#|>|---)", ln):
+            ln = "\\" + ln
             rep["escaped_line_starts"] += 1
-        out.append(l)
+        out.append(ln)
     res = "  \n".join(out)  # one highlight = one paragraph; inner breaks = hard line breaks
     if res.replace("  \n", "\n") != orig:
         rep["normalized_whitespace"] += 1
@@ -144,16 +158,16 @@ def strip_version(t):
 def ledger_match(title):
     k = short_key(title)
 
-    def sc(l):
-        if l["key"] == k:
+    def sc(ln):
+        if ln["key"] == k:
             return 3
-        if l["key"].startswith(k + " ") or k.startswith(l["key"] + " "):
+        if ln["key"].startswith(k + " ") or k.startswith(ln["key"] + " "):
             return 2
-        r = difflib.SequenceMatcher(None, l["key"], k).ratio()
+        r = difflib.SequenceMatcher(None, ln["key"], k).ratio()
         return 1 + r if r >= 0.9 else 0
 
-    scored = sorted(((sc(l), l) for l in ledger), key=lambda x: -x[0])
-    best = [l for s, l in scored if s and s == scored[0][0]]
+    scored = sorted(((sc(ln), ln) for ln in ledger), key=lambda x: -x[0])
+    best = [ln for s, ln in scored if s and s == scored[0][0]]
     return best, {3: "exact", 2: "prefix"}.get(
         scored[0][0], f"fuzzy {scored[0][0] - 1:.2f}" if scored[0][0] else "none"
     )
@@ -210,7 +224,12 @@ NORMALIZE_HEADINGS = True
 # (2026-11-20) A highlight whose Apple Books note is just "Skipped" marks a chapter you skipped.
 # It is written as one line, "*Skipped*", under the chapter heading instead of the repeated title plus "> Note: Skipped".
 SKIPPED_LINES = True
-is_skip = lambda h: SKIPPED_LINES and (h.get("note") or "").strip().lower() == "skipped"
+
+
+def is_skip(h):
+    return SKIPPED_LINES and (h.get("note") or "").strip().lower() == "skipped"
+
+
 # (2026-11-20) Highlights of printed tables laid out as Markdown tables (layout_overrides.json, by UUID).
 # Layout only: the words, in order, must equal Apple's saved text (after the approved fixes), or the build stops.
 LAYOUT_TABLES = True
@@ -220,7 +239,12 @@ LAYOUT = (
     if (LAYOUT_TABLES and os.path.exists(LAYOUT_PATH))
     else {}
 )
-layout_words = lambda s: re.sub(r"^\|?(\s*:?-+:?\s*\|)+\s*$", " ", s, flags=re.M).replace("|", " ").split()
+
+
+def layout_words(s):
+    return re.sub(r"^\|?(\s*:?-+:?\s*\|)+\s*$", " ", s, flags=re.M).replace("|", " ").split()
+
+
 layout_hits = collections.Counter()
 import importlib.util as _ilu
 
@@ -260,7 +284,11 @@ writeup_hits = collections.Counter()
 # (2026-11-19, built 2026-11-21) A re-read gets every Have Read date in the header, oldest first,
 # e.g. "read: 2020-12-26, 2026-04-18". False = first read only.
 ALL_READ_DATES = True
-join_reads = lambda ds: ", ".join(dict.fromkeys(sorted(ds))) if ALL_READ_DATES else sorted(ds)[0]
+
+
+def join_reads(ds):
+    return ", ".join(dict.fromkeys(sorted(ds))) if ALL_READ_DATES else sorted(ds)[0]
+
 
 # ---------------- data --------------------------------------------------------------------------
 lib = {
@@ -282,7 +310,12 @@ rep["drops_unmatched"] = sorted(set(DROPS) - {r[9] for r in rows_all})
 # A kept copy with no page number takes its removed duplicate's page when both start with the same text
 # (2026-11-19: one book lost a page when its shorter copy was dropped).
 _by_uuid = {r[9]: r for r in rows_all}
-_ws = lambda s: re.sub(r"\s+", " ", s or "").strip()
+
+
+def _ws(s):
+    return re.sub(r"\s+", " ", s or "").strip()
+
+
 PAGE_FROM_DROP = {}
 for _u, _d in DROPS.items():
     _dr, _kr = _by_uuid.get(_u), _by_uuid.get(_d.get("kept_uuid"))
@@ -429,9 +462,11 @@ def render(aid, hl, title, author, category, read, slug, header_extra=None, head
         # Highlights from an older copy of the same book (different file, so positions aren't comparable). A highlight already
         # in this copy (same text, or contained in / containing one) is a duplicate and is skipped; it also serves as an anchor.
         # Each new one goes right after the latest anchor or inserted highlight in the same chapter, else at that chapter's start.
-        wsn = lambda t: re.sub(
-            r"[^a-z0-9]+", " ", t.lower()
-        ).strip()  # editions differ in punctuation (“in-love” vs in-love)
+        def wsn(t):
+            return re.sub(
+                r"[^a-z0-9]+", " ", t.lower()
+            ).strip()  # editions differ in punctuation (“in-love” vs in-love)
+
         mk = [h for h in sorted(merge_hl, key=lambda h: (h["key"], h["cd"])) if h["sel"] and h["sel"].strip()]
         tn = [wsn(h["sel"]) for h in keep]
         last, dups, added = {}, 0, 0
@@ -663,8 +698,8 @@ for aid, hl in by_asset.items():
     if not lm:  # notes only for books logged on Have Read (decided 2026-11-19)
         rep.setdefault("not_have_read", []).append({"asset_id": aid, "title": b["title"], "highlights": len(hl)})
         continue
-    cat = next((str(l["category"]) for l in lm if l["category"] and str(l["category"]) != "-"), "")
-    dates = sorted(l["read"] for l in lm if l["read"])
+    cat = next((str(ln["category"]) for ln in lm if ln["category"] and str(ln["category"]) != "-"), "")
+    dates = sorted(ln["read"] for ln in lm if ln["read"])
     read = join_reads(dates) if dates else day(min(h["cd"] for h in hl))
     om = [] if lm else [o for o in other_titles if o["key"] == short_key(b["title"])]
     sheet_title = lm[0]["title"] if lm else (om[0]["title"] if om else None)
@@ -683,9 +718,9 @@ for aid, hl in by_asset.items():
     r.update(
         {
             "ledger_match": quality,
-            "ledger_titles": [l["title"] for l in lm],
+            "ledger_titles": [ln["title"] for ln in lm],
             "ledger_reads": dates,
-            "ledger_category_raw": [l["category"] for l in lm],
+            "ledger_category_raw": [ln["category"] for ln in lm],
             "read_from": "ledger" if dates else "earliest highlight",
             "source_kind": b["source"].split(".")[-1],
         }
@@ -754,19 +789,19 @@ for aid in orphans:
 GD = S.GDOC_BOOK
 GD_T, GD_A, GD_W = GD.get("title", ""), GD.get("author", ""), GD.get("doc_words", 0)
 L = open(DOC_MD, encoding="utf-8").read().split("\n") if GD_T else []
-start = next(i for i, l in enumerate(L) if l.startswith("## ") and GD_T in l) if GD_T else None
+start = next(i for i, ln in enumerate(L) if ln.startswith("## ") and GD_T in ln) if GD_T else None
 if GD_T:
     end = next(i for i in range(start + 1, len(L)) if re.match(r"^#{1,2}( |$)", L[i]))
-    body = [l.rstrip() for l in L[start + 1 : end]]
+    body = [ln.rstrip() for ln in L[start + 1 : end]]
     while body and not body[0]:
         body.pop(0)
     while body and not body[-1]:
         body.pop()
     lm, quality = ledger_match(GD_T)
-    sw_read = join_reads([l["read"] for l in lm if l["read"]])
-    sw_cat = next(str(l["category"]) for l in lm)
+    sw_read = join_reads([ln["read"] for ln in lm if ln["read"]])
+    sw_cat = next(str(ln["category"]) for ln in lm)
     sw_slug = slugify(lm[0]["title"])
-    body = [apply_fixes(sw_slug, l) for l in body]  # approved fixes to your typed notes too
+    body = [apply_fixes(sw_slug, ln) for ln in body]  # approved fixes to your typed notes too
     sw = [
         "---",
         f'title: "{GD_T}"',
@@ -783,7 +818,7 @@ if GD_T:
         "",
     ] + body
     open(os.path.join(OUT, f"{sw_slug}.md"), "w", encoding="utf-8").write("\n".join(sw) + "\n")
-    sw_words = sum(len(re.sub(r"\\(.)", r"\1", re.sub(r"^\s*\* ", "", l)).split()) for l in body if l.strip())
+    sw_words = sum(len(re.sub(r"\\(.)", r"\1", re.sub(r"^\s*\* ", "", ln)).split()) for ln in body if ln.strip())
     rep["files"].append(
         {
             "file": f"{sw_slug}.md",
@@ -792,7 +827,7 @@ if GD_T:
             "category": sw_cat,
             "read": sw_read,
             "source": "gdoc",
-            "lines": sum(1 for l in body if l.strip()),
+            "lines": sum(1 for ln in body if ln.strip()),
             "words": sw_words,
             "doc_entry": 1,
             "doc_words": GD_W,

@@ -1,17 +1,29 @@
 """Per-book iBooks inventory + diff against the Doc inventory. Read-only on the working copies.
 Usage: python3 -I inventory_ibooks.py <AEAnnotation.sqlite> <BKLibrary.sqlite> <inventory.csv> <out.json>"""
 
-import sys, sqlite3, csv, json, re, difflib, datetime, collections
+import collections
+import csv
+import datetime
+import difflib
+import json
+import re
+import sqlite3
+import sys
 
 ann, lib, inv_path, out = sys.argv[1:5]
 con = sqlite3.connect(f"file:{lib}?mode=ro", uri=True)
 con.execute(f"ATTACH 'file:{ann}?mode=ro' AS a")
-q = lambda s, *p: con.execute(s, p).fetchall()
+
+
+def q(s, *p):
+    return con.execute(s, p).fetchall()
+
+
 EPOCH = 978307200
 
 
 def day(x):
-    return datetime.datetime.fromtimestamp(float(x) + EPOCH, datetime.timezone.utc).strftime("%Y-%m-%d") if x else ""
+    return datetime.datetime.fromtimestamp(float(x) + EPOCH, datetime.UTC).strftime("%Y-%m-%d") if x else ""
 
 
 SRC = {

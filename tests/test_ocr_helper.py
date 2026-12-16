@@ -42,7 +42,7 @@ class OcrHelper(unittest.TestCase):
             with mock.patch.dict(os.environ, {"BOOKCAP_OCR_SPAWN": "1"}):
                 want = [native.call("ocr", i, timeout=60) for i in imgs]
             self.assertEqual(got, want)
-            self.assertIn("quick brown fox", " ".join(l["text"] for l in got[0]["lines"]))
+            self.assertIn("quick brown fox", " ".join(ln["text"] for ln in got[0]["lines"]))
 
     def test_a_dead_helper_is_replaced(self):
         with tempfile.TemporaryDirectory() as d:
@@ -52,7 +52,7 @@ class OcrHelper(unittest.TestCase):
             first = h.p.pid
             h.p.kill()
             h.p.wait()
-            self.assertIn("Resilient", " ".join(l["text"] for l in native.call("ocr", img, timeout=60)["lines"]))
+            self.assertIn("Resilient", " ".join(ln["text"] for ln in native.call("ocr", img, timeout=60)["lines"]))
             self.assertNotEqual(h.p.pid, first)  # a fresh helper took over
 
     def test_bad_image_raises_and_helper_survives(self):
@@ -60,7 +60,7 @@ class OcrHelper(unittest.TestCase):
             with self.assertRaises(native.BookcapError):
                 native.call("ocr", str(Path(d, "missing.png")), timeout=60)
             img = _image(d, "Still working")
-            self.assertIn("Still", " ".join(l["text"] for l in native.call("ocr", img, timeout=60)["lines"]))
+            self.assertIn("Still", " ".join(ln["text"] for ln in native.call("ocr", img, timeout=60)["lines"]))
 
 
 if __name__ == "__main__":

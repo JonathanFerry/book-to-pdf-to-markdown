@@ -8,6 +8,7 @@ model of a reader app; see docs/TESTING.md for what a model cannot show.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import unittest
@@ -162,9 +163,8 @@ class TestScenarios(EngineCase):
                 raise SimCrash("power loss")
             return real(path, rec)
 
-        with mock.patch.object(engine_mod, "append_jsonl", flaky):
-            with self.assertRaises(SimCrash):
-                self.engine().run()
+        with mock.patch.object(engine_mod, "append_jsonl", flaky), self.assertRaises(SimCrash):
+            self.engine().run()
         self.engine().run()
         self.assert_complete()
         self.assertTrue(any((self.book.captures_dir / ".orphans").iterdir()))
@@ -191,9 +191,8 @@ class TestScenarios(EngineCase):
             return flaky
 
         for n in (6, 4):  # second crash comes 4 records into the resumed run
-            with mock.patch.object(engine_mod, "append_jsonl", torn_at(n)):
-                with self.assertRaises(SimCrash):
-                    self.engine().run()
+            with mock.patch.object(engine_mod, "append_jsonl", torn_at(n)), self.assertRaises(SimCrash):
+                self.engine().run()
         self.engine().run()
         self.assert_complete()
         torn = self.book.captures_journal.with_name(self.book.captures_journal.name + ".torn")
@@ -266,6 +265,7 @@ class TestScenarios(EngineCase):
         capture and delete the last 3 pages). Distinct pages that look alike at thumbnail scale (a
         run of plates that differ only in their caption) satisfy that rule; here every one is kept."""
         from PIL import Image, ImageDraw
+
         from bookcap.capture.sim import _font
 
         screens = []
@@ -279,7 +279,7 @@ class TestScenarios(EngineCase):
             screens.append(__import__("numpy").asarray(im, dtype="uint8").copy())
         hashes = [imaging.dhash64(s) for s in screens]
         run = best = 0
-        for a, b in zip(hashes, hashes[1:]):
+        for a, b in zip(hashes, hashes[1:], strict=False):
             run = run + 1 if imaging.hamming(a, b) <= 5 else 0
             best = max(best, run)
         self.assertGreaterEqual(best, 3, "fixture must satisfy upstream's 3-in-a-row end rule")
@@ -392,7 +392,7 @@ class TestGuards(EngineCase):
         """The screen-equality metric never confuses two different text screens, while identical
         re-captures compare equal (calibration for SAME_FRACTION)."""
         screens, _ = make_text_screens(30, size=(900, 1200), lines=24)
-        fr = [engine_mod.diff_fraction(a, b) for a, b in zip(screens, screens[1:])]
+        fr = [engine_mod.diff_fraction(a, b) for a, b in zip(screens, screens[1:], strict=False)]
         self.assertGreater(min(fr), engine_mod.SAME_FRACTION * 10)
         self.assertEqual(engine_mod.diff_fraction(screens[3], screens[3].copy()), 0.0)
 
@@ -497,10 +497,8 @@ class TestLocationVerify(EngineCase):
         resume, 'next' does nothing and 'previous' shows an identical white page; the page number saved
         with the last screen proves 'previous' worked, so the book ends instead of pausing as frozen."""
         self.make(Faults(crash_at_press={14}), n=16, blanks={11, 12, 13, 14, 15}, location="page")
-        try:
+        with contextlib.suppress(SimCrash):
             self.engine().run()
-        except SimCrash:
-            pass
         self.sim.faults.crash_at_press = set()
         self.sim._transition = None
         self.engine().run()
@@ -511,10 +509,8 @@ class TestLocationVerify(EngineCase):
         """Resumed just before blank pages ending a chapter: the saved page number lets the identical
         blank screens be kept as pages, not treated as a stuck reader."""
         self.make(Faults(crash_at_press={6}), n=14, blanks={7, 8}, location="page")
-        try:
+        with contextlib.suppress(SimCrash):
             self.engine().run()
-        except SimCrash:
-            pass
         self.sim.faults.crash_at_press = set()
         self.sim._transition = None
         self.engine().run()
@@ -523,16 +519,14 @@ class TestLocationVerify(EngineCase):
     def test_resume_after_reopen_jumps_by_page_number(self):
         """A reopened book is far from where capture stopped: the page number takes it straight back."""
         self.make(Faults(crash_at_press={12}), location="page")
-        try:
+        with contextlib.suppress(SimCrash):
             self.engine().run()
-        except SimCrash:
-            pass
         self.sim.faults.crash_at_press = set()
         self.sim.idx = 2  # the reader reopened near the start
         self.sim._transition = None
         self.engine().run()
         self.assert_complete()
-        events = [json.loads(l) for l in self.book.events_path.read_text().splitlines()]
+        events = [json.loads(ln) for ln in self.book.events_path.read_text().splitlines()]
         self.assertTrue(any(e.get("event") == "resume_jump" for e in events))
 
 
@@ -545,7 +539,7 @@ class FinishedCard(EngineCase):
         self.make(Faults(finished_card_from=9))
         self.engine().run()
         self.assert_complete()
-        events = [json.loads(l) for l in self.book.events_path.read_text().splitlines()]
+        events = [json.loads(ln) for ln in self.book.events_path.read_text().splitlines()]
         self.assertTrue(any(e.get("event") == "overlay_dismissed" and e.get("at") == "verify" for e in events))
 
     def test_finished_card_with_page_numbers(self):
@@ -558,10 +552,8 @@ class FinishedCard(EngineCase):
         last screen. Resume closes it before matching, instead of pausing as 'not showing any captured
         screen'."""
         self.make(Faults(finished_card_from=9, crash_at_press={30}), location="page")
-        try:
+        with contextlib.suppress(SimCrash):
             self.engine().run()
-        except SimCrash:
-            pass
         self.sim.faults.crash_at_press = set()
         self.sim._transition = None
         self.sim._card = True  # the card is up when the book reopens
@@ -594,7 +586,7 @@ class FinishedCard(EngineCase):
             self.sim._transition = None
             self.engine().run()
             self.assert_complete()
-        events = [json.loads(l) for l in self.book.events_path.read_text().splitlines()]
+        events = [json.loads(ln) for ln in self.book.events_path.read_text().splitlines()]
         self.assertTrue(any(e.get("event") == "rerender_matched" for e in events))
 
     def test_redrawn_screen_needs_the_same_page_number(self):
@@ -613,8 +605,11 @@ class FinishedCard(EngineCase):
         """The re-render test keeps distinct text screens apart, and a grey loading placeholder apart
         from a white page; it accepts the drift it is for."""
         screens, _ = make_text_screens(30, size=(900, 1200), lines=24)
-        fr = lambda a: engine_mod.Frame(Path("x"), a, imaging.stats(a), 0.0)
-        for a, b in zip(screens, screens[1:]):
+
+        def fr(a):
+            return engine_mod.Frame(Path("x"), a, imaging.stats(a), 0.0)
+
+        for a, b in zip(screens, screens[1:], strict=False):
             self.assertFalse(engine_mod.rerendered(fr(a), fr(b)))
         caption = screens[4].copy()
         caption[1100:1110, 100:160] = 0  # a short caption line differs
@@ -631,7 +626,7 @@ class FinishedCard(EngineCase):
         self.make(Faults(finished_card_from=9, sticky_card=True), location="page")
         self.engine().run()
         self.assert_complete()
-        events = [json.loads(l) for l in self.book.events_path.read_text().splitlines()]
+        events = [json.loads(ln) for ln in self.book.events_path.read_text().splitlines()]
         self.assertTrue(any(e.get("event") == "overlay_masked" for e in events))
 
     def test_card_that_will_not_close_over_text_pauses(self):

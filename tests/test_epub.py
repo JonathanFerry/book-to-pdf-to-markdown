@@ -121,7 +121,9 @@ class TestEpub(TempWorkspace):
         self.assertIn("⟦p. 6⟧ ⟦p. 7⟧", draft)
         self.assertRegex(draft, r"\w ⟦p\. 3⟧ \w")  # mid-paragraph
         out = self.tmp / "ft.json"
-        import contextlib, io, json
+        import contextlib
+        import io
+        import json
 
         with contextlib.redirect_stdout(io.StringIO()):
             check_fulltext.main(["check_fulltext", str(draft_path), "--json", str(out)])

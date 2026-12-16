@@ -29,7 +29,7 @@ def _label(ink: np.ndarray):
     lab = np.zeros((h, w), np.int32)
     comps = []
     n = 0
-    for y, x in zip(*np.nonzero(ink)):
+    for y, x in zip(*np.nonzero(ink), strict=False):
         if lab[y, x]:
             continue
         n += 1
@@ -82,7 +82,7 @@ def pen_mask(gray: np.ndarray) -> tuple[np.ndarray, dict]:
     boxes = []
     for k in sorted(pen, key=lambda k: comps[k][2]):
         y0, y1, x0, x1, _ = comps[k]
-        for b, gr in zip(boxes, groups):
+        for b, gr in zip(boxes, groups, strict=False):
             if x0 - b[3] <= 4.5 * xh and min(y1, b[1]) - max(y0, b[0]) > 0:
                 b[0], b[1], b[2], b[3] = min(b[0], y0), max(b[1], y1), min(b[2], x0), max(b[3], x1)
                 gr.append(k)
@@ -93,7 +93,7 @@ def pen_mask(gray: np.ndarray) -> tuple[np.ndarray, dict]:
     # "inside" a mark: across its whole width, but only the height of its row of strokes (a tall bracket
     # reaching into the printed line above must not take that line's letters)
     inner = []
-    for b, gr in zip(boxes, groups):
+    for b, gr in zip(boxes, groups, strict=False):
         cy = float(np.median([(comps[k][0] + comps[k][1]) / 2.0 for k in gr]))
         hh = float(np.median([comps[k][1] - comps[k][0] for k in gr]))
         inner.append([max(b[0], cy - 0.6 * hh), min(b[1], cy + 0.6 * hh), b[2], b[3]])
@@ -141,6 +141,7 @@ def drop_pen_words(ocr: dict, marks: list, xh: float, img_w: float | None = None
     across, its own row), and the non-words right after it on its line, leave the text. Returns the
     number of words dropped."""
     import re
+
     from .ocrfix import known_word
 
     if not marks:

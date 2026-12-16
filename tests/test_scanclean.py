@@ -107,7 +107,7 @@ class Clean(unittest.TestCase):
                 a = np.asarray(Image.open(p))
                 self.assertEqual(a.shape, (1100, 800))
                 boxes.append(scanclean.content_box(a))
-            for x0, y0, x1, y1 in boxes:
+            for x0, _y0, x1, _y1 in boxes:
                 self.assertLessEqual(abs((x0 + x1) / 2 - 400), 3)
             self.assertLessEqual(max(b[1] for b in boxes) - min(b[1] for b in boxes), 3)
 

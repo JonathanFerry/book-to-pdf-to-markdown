@@ -11,11 +11,10 @@ import numpy as np
 import pikepdf
 from PIL import Image, ImageDraw, ImageFilter
 
-from bookcap import analysis, native, pdfbuild, pdfverify
-from bookcap import ocr as ocr_mod
+from bookcap import analysis, native, ocr as ocr_mod, pdfbuild, pdfverify
 from bookcap.capture.sim import _font
 from bookcap.routes import pdf_source
-from bookcap.util import Skip, run
+from bookcap.util import Skip
 from tests.helpers import PARAGRAPHS, TempWorkspace, book_pages, cer, text_page, wrap
 
 MAC = native.is_macos()
@@ -97,7 +96,7 @@ class TestOCRQuality(TempWorkspace):
         f = _font(26)
         left = [f"Left column line {i} about evidence" for i in range(1, 13)]
         right = [f"Right column line {i} about caveats" for i in range(1, 13)]
-        for i, (a, b) in enumerate(zip(left, right)):
+        for i, (a, b) in enumerate(zip(left, right, strict=False)):
             d.text((90, 150 + i * 60), a, fill=15, font=f)
             d.text((760, 150 + i * 60), b, fill=15, font=f)
         o, p = self.ocr(im, "twocol")
@@ -133,7 +132,7 @@ class TestSearchablePDF(TempWorkspace):
             self.assertGreaterEqual(rep["checks"][name]["min"], 0.97, name)
         # Copy/paste fidelity against the text that was drawn on the page
         got = pdfverify.pdftotext_pages(out)
-        for i, (t, g) in enumerate(zip(texts, got)):
+        for i, (t, g) in enumerate(zip(texts, got, strict=False)):
             self.assertLess(cer(f"TEST BOOK {t} {41 + i}", g), 0.02)
         with pikepdf.open(out) as pdf:
             self.assertEqual([str(p.label) for p in pdf.pages], [str(41 + i) for i in range(6)])
@@ -291,6 +290,7 @@ class TestPDFRoute(TempWorkspace):
         # on a photographed page a figure's box can take in the text around it (grey, uneven paper):
         # moving words out of figures is not done there at all
         from unittest import mock
+
         from bookcap import ocrfix
 
         def swallow(ocr, *a, **k):

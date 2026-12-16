@@ -6,8 +6,6 @@ progress can be checked at any time without watching a terminal.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from . import library
 from .config import Config
 from .util import atomic_write_json, atomic_write_text, now_iso, read_json, read_jsonl

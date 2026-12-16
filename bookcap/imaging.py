@@ -63,8 +63,8 @@ def load_gray(path: Path | str, crop: tuple[float, float, float, float] | None =
         raise ImageInvalid(f"{Path(path).name}: {type(e).__name__}: {e}") from e
     if crop:
         w, h = g.size
-        l, t, r, b = crop
-        g = g.crop((int(l * w), int(t * h), int(r * w), int(b * h)))
+        ln, t, r, b = crop
+        g = g.crop((int(ln * w), int(t * h), int(r * w), int(b * h)))
     return np.asarray(g, dtype=np.uint8)
 
 
@@ -95,8 +95,8 @@ def validate_image(
     region = full
     if crop:
         h, w = full.shape
-        l, t, r, b = crop
-        region = full[int(t * h) : int(b * h), int(l * w) : int(r * w)]
+        ln, t, r, b = crop
+        region = full[int(t * h) : int(b * h), int(ln * w) : int(r * w)]
     return stats(region)
 
 
@@ -144,6 +144,7 @@ def save_page_from_capture(src, dst, crop=None, blank=True, aspect: float | None
     (the running title above the text becomes top padding, as in the reader). Written atomically."""
     import os
     from pathlib import Path
+
     from PIL import ImageDraw
 
     with Image.open(src) as im:
@@ -153,8 +154,8 @@ def save_page_from_capture(src, dst, crop=None, blank=True, aspect: float | None
         flat = Image.alpha_composite(bg, rgba).convert("RGB")
         if crop:
             w, h = flat.size
-            l, t, r, b = crop
-            box = (int(l * w), int(t * h), int(r * w), int(b * h))
+            ln, t, r, b = crop
+            box = (int(ln * w), int(t * h), int(r * w), int(b * h))
             if blank:
                 d = ImageDraw.Draw(flat)
                 for rect in ((0, 0, w, box[1]), (0, box[3], w, h), (0, 0, box[0], h), (box[2], 0, w, h)):
@@ -220,7 +221,7 @@ def _undo_multiply(rgb, out, y0, y1, x0, x1, colours, white, stats) -> bool:
     return False
 
 
-def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tuple["Image.Image", dict]:
+def remove_highlight_tint(im: Image.Image, palette: dict | None = None) -> tuple[Image.Image, dict]:
     """Paint a reader's highlight fill behind text back to white, leaving the text itself.
 
     A band of rows is cleaned only when all of these hold; otherwise it is left as it is:
@@ -272,7 +273,9 @@ def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tup
                 continue  # coloured text, not a fill: nothing to do
                 # (a fill has full rows above and below its letters)
         colour = tuple(int(c) for c in np.median(rgb[y0:y1, x0:x1][fill], axis=0))
-        name = next((k for k, c in palette.items() if max(abs(a - b) for a, b in zip(colour, c)) <= 14), None)
+        name = next(
+            (k for k, c in palette.items() if max(abs(a - b) for a, b in zip(colour, c, strict=False)) <= 14), None
+        )
         if small and not name:
             continue  # a small block of another colour: design, left
         paper = 255.0
@@ -352,7 +355,7 @@ def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tup
     return Image.fromarray(out.astype(np.uint8)), stats
 
 
-def ink_kept(before: "Image.Image", after: "Image.Image", dark: int = 140, new_share: float = 0.001) -> bool:
+def ink_kept(before: Image.Image, after: Image.Image, dark: int = 140, new_share: float = 0.001) -> bool:
     """True when cleaning kept every letter: no pixel inside a dark stroke of `before` (dark with dark
     pixels on all four sides, i.e. not a letter's anti-aliased edge, which lightens once the fill behind it
     is gone) turned light in `after`, and `after` has (almost) no dark pixels `before` lacked. A proof at
@@ -381,7 +384,7 @@ BOOKS_LINK_BLUE = (0, 0, 228)
 BOOKS_VISITED_PURPLE = (79, 31, 134)
 
 
-def recolor_visited_links(im: "Image.Image") -> tuple["Image.Image", int]:
+def recolor_visited_links(im: Image.Image) -> tuple[Image.Image, int]:
     """Repaint visited-link purple text (and its anti-aliased edges, which lie between white and the
     purple) in link blue. Only bands of text height are touched, so a purple picture is left alone.
     Returns (image, pixels changed)."""

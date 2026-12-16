@@ -59,8 +59,8 @@ class ContentsEntries(unittest.TestCase):
     def test_opener_broken_into_pieces(self):
         names = ["One", "Two", "Three", "Four", "Five"]
         titles = ["Carthage", "Fairbanks", "Annandale", "Chesapeake Beach", "Detrital Wash"]
-        toc = ("Contents", *[f"Chapter {n}: {t}" for n, t in zip(names, titles)], "Epilogue")
-        openers = [page(f"CHAPTER {n.upper()}", t.upper(), "body") for n, t in zip(names, titles)]
+        toc = ("Contents", *[f"Chapter {n}: {t}" for n, t in zip(names, titles, strict=False)], "Epilogue")
+        openers = [page(f"CHAPTER {n.upper()}", t.upper(), "body") for n, t in zip(names, titles, strict=False)]
         # "CHAPTER FOUR" read as "TER FOUR" over "CHAP", above the title
         openers[3] = page("TER FOUR", "CHAP", "CHESAPEAKE BEACH", "body")
         pages = [page(*toc, links=toc[1:]), *openers, page("Epilogue", "body")]
