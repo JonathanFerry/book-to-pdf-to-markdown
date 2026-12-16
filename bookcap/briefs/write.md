@@ -6,7 +6,7 @@ You write the permanent reference summary of this book from its **complete text*
 - Input, read only: `{in_dir}`
 - Output, write only here: `{out_dir}`
 
-Open nothing else on this computer: no other folders, no web, no connectors, no subagents. Run scripts with `python3 -I`. If your memory of the book differs from the text, the text wins; add no outside knowledge.
+Open nothing else on this computer: no other folders, no web, no connectors, no subagents. Run no command except the checker command below. If your memory of the book differs from the text, the text wins; add no outside knowledge.
 
 ## Inputs
 - `{source_name}`: the complete book. `⟦PDF n · p. m⟧` starts page n of the permanent file, printed page m: cite the printed page, `(p. m)`, or `(PDF n)` when a page has no printed number. `## ` headings are the book's divisions; `{{Figure: …}}` describes a picture; `⟦issue: …⟧` marks text the extraction could not read with confidence.

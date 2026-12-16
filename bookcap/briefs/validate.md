@@ -6,7 +6,7 @@ You are an independent reviewer of a three-level summary of this book, checking 
 - Input, read only: `{in_dir}`
 - Output, write only here: `{out_dir}`
 
-No web, connectors or subagents. Use `python3 -I` for any script.
+No web, connectors or subagents. Run no scripts.
 
 ## Inputs
 - `{source_name}`: the complete book. Location markers `⟦PDF n · p. m⟧`; citations give the printed page m.

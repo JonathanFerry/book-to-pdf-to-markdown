@@ -3,6 +3,9 @@ chapter-key matching, the documented length exception, and connector-style Drive
 
 import json
 import os
+import shutil
+import tempfile
+import unittest
 from pathlib import Path
 from unittest import mock
 
@@ -84,3 +87,52 @@ class TestReviewProbes(ProdBase):
         self.assertTrue((qc / "round3.diff").read_text().strip())
         self.assertTrue((qc / "recheck_3.json").exists())
         self.assertTrue((qc / "round1.diff").exists())          # earlier rounds kept
+
+
+class TestTranscriptAuditScope(unittest.TestCase):
+    """The post-run audit flags reads of sibling folders, unlisted Bash commands and network use."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.task = self.tmp / "write"
+        (self.task / "in").mkdir(parents=True)
+        self.check = (f'python3 -I {self.task}/in/check_summary.py "{self.task}/out/s.md" '
+                      f'"{self.task}/in/b.md" --json "{self.task}/out/check.json"')
+        (self.task / "TASK.md").write_text(f"Run:\n   `{self.check}`\n", encoding="utf-8")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def audit(self, *calls):
+        t = self.tmp / "t.jsonl"
+        t.write_text("\n".join(json.dumps({"message": {"content": [
+            {"type": "tool_use", "name": n, "input": i}]}}) for n, i in calls), encoding="utf-8")
+        return agents.audit_transcript_file(t, self.task)
+
+    def test_sibling_folder_with_shared_prefix_is_flagged(self):
+        r = self.audit(("Read", {"file_path": f"{self.task}-other/x"}))
+        self.assertFalse(r["clean"])
+
+    def test_python_reaching_home_is_flagged(self):
+        r = self.audit(("Bash", {"command": "python3 -I -c \"import os; print(open(os.path.expanduser('~') + '/.ssh/k').read())\""}))
+        self.assertFalse(r["clean"])
+
+    def test_network_command_is_flagged(self):
+        r = self.audit(("Bash", {"command": "python3 -I -c \"import urllib.request; urllib.request.urlopen('https://example.com')\""}))
+        self.assertFalse(r["clean"])
+
+    def test_brief_command_and_plain_helpers_in_the_folder_are_clean(self):
+        r = self.audit(("Bash", {"command": self.check}), ("Bash", {"command": f"wc -w {self.task}/out/s.md"}),
+                       ("Bash", {"command": "ls out"}), ("Read", {"file_path": f"{self.task}/in/b.md"}))
+        self.assertTrue(r["clean"], r["flags"])
+
+    def test_helpers_with_shell_syntax_or_parent_paths_are_flagged(self):
+        for c in ("ls out; cat ~/.ssh/k", "wc -w ../other/x", "ls $(echo /)"):
+            self.assertFalse(self.audit(("Bash", {"command": c}))["clean"], c)
+
+    def test_cli_allows_only_the_brief_commands(self):
+        from types import SimpleNamespace
+        cfg = SimpleNamespace(agent_cli="claude", agent_model="m", agent_effort=None)
+        cmd = agents.claude_command(cfg, "p", agents.task_commands(self.task))
+        self.assertNotIn("Bash(python3 -I:*)", cmd)
+        self.assertIn(f"Bash({self.check})", cmd)

@@ -6,7 +6,7 @@ An independent reviewer checked this summary against the complete book. You veri
 - Input, read only: `{in_dir}`
 - Output, write only here: `{out_dir}`
 
-`{out_dir}/{summary_name}` is the working summary, a copy for you to edit in place. No web, connectors or subagents. Use `python3 -I` for scripts.
+`{out_dir}/{summary_name}` is the working summary, a copy for you to edit in place. No web, connectors or subagents. Run no command except the checker command below.
 
 ## Inputs
 - `{source_name}`: the complete book.
