@@ -75,3 +75,25 @@ ignore = [
 
 [tool.ruff.lint.isort]
 combine-as-imports = true
+
+[tool.mypy]
+python_version = "3.12"
+# Modules that type-check cleanly today; add more as they are cleaned up.
+files = [
+    "bookcap/util.py",
+    "bookcap/config.py",
+    "bookcap/manifest.py",
+    "bookcap/status.py",
+    "bookcap/hints.py",
+    "bookcap/capture/driver.py",
+    "bookcap/capture/sim.py",
+]
+follow_imports = "silent"
+ignore_missing_imports = true
+
+[tool.coverage.run]
+source = ["bookcap"]
+branch = true
+
+[tool.coverage.report]
+skip_empty = true

@@ -7,7 +7,8 @@ permissions:
   contents: read
 jobs:
   checks:
-    runs-on: ubuntu-latest     # fast subset; the full-suite job below runs every test on macOS
+    # Every test that doesn't need macOS; the others skip themselves (skipUnless macOS) and run below.
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0   # v7.1.0
@@ -15,15 +16,21 @@ jobs:
           python-version: "3.12"
       - name: Leak guard (no book content, images, PDFs, manifests or secrets)
         run: python3 -I tools/check_no_content.py --all
+      - name: Install Poppler, qpdf, a word list and Python packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q poppler-utils qpdf wamerican
+          pip install -q -r requirements-dev.txt
       - name: Lint and format (Ruff)
         run: |
-          pip install -q "ruff==0.17.7"
           ruff check .
           ruff format --check .
-      - name: Platform-independent tests (capture engine, manifest, leak guard)
+      - name: Type check (mypy, the modules listed in pyproject.toml)
+        run: mypy
+      - name: Tests with coverage
         run: |
-          pip install -q -r requirements.txt
-          python -m unittest tests.test_capture_engine tests.test_pipeline_batch.TestManifest tests.test_pipeline_batch.TestLeakGuard tests.test_production tests.test_check_summary tests.test_structure tests.test_epub
+          coverage run -m unittest discover -b -s tests -t .
+          coverage report
 
   full-suite:
     # Every test, including the ones that need Apple Vision, PDFKit and textutil.
@@ -41,4 +48,4 @@ jobs:
       - name: Build the native helper
         run: python -c "from bookcap import native; print('native helper:', native.ensure_built())"
       - name: All tests
-        run: python -m unittest discover -s tests -t .
+        run: python -m unittest discover -b -s tests -t .

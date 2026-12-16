@@ -60,7 +60,7 @@ Nobody kept a ledger that winter. ‚ü¶issue: ocr-uncertain: PDF 42, line reads ‚Ä
   a page turn, a screenshot, a file rename and a journal write are simulated in the tests, each resumed
   with every screen kept exactly once. Captures that can't be matched are moved aside, never deleted.
 - **Over 700 automated tests**, all run by CI on macOS on every pull request (Vision OCR and PDFKit
-  included), plus the leak guard and core suites on Linux.
+  included), and every test that doesn't need macOS on Linux too, with lint, type and coverage checks.
 
 ## Why every page turn is proven
 

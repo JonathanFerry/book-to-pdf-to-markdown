@@ -1,8 +1,12 @@
 # Testing: what is proven and what stays heuristic
 
-Run: `.venv/bin/python -m unittest discover -s tests -t .` (648 tests, about two and a half minutes on an
-M-series Mac; the OCR/PDF tests need macOS Vision and PDFKit). CI runs every test on a macOS runner,
-and the leak guard plus the platform-independent tests on Linux. Every fixture (page images, PDFs, photos) is generated at run time.
+Run: `.venv/bin/python -m unittest discover -b -s tests -t .` (over 700 tests, about three minutes on an
+M-series Mac; `-b` hides the output of passing tests). CI runs every test on a macOS runner. On Linux it
+runs the same discovery: tests that need macOS (Vision, PDFKit, textutil) skip themselves with
+`skipUnless(native.is_macos())`, so a new portable test runs on both without being listed anywhere.
+The Linux job also runs the leak guard, Ruff (`ruff check`, `ruff format --check`), mypy on the modules
+listed in `pyproject.toml`, and a coverage report. Dependabot proposes pip and GitHub Actions updates
+weekly. Every fixture (page images, PDFs, photos) is generated at run time.
 
 ## The capture engine against a fault-injecting simulator
 

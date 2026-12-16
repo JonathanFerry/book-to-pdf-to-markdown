@@ -7,9 +7,10 @@ test if called, and a generated PDF is converted to SUMMARY_PENDING (the default
 from __future__ import annotations
 
 import subprocess
+import unittest
 from unittest import mock
 
-from bookcap import agents, library, upload
+from bookcap import agents, library, native, upload
 from bookcap.pipeline import Pipeline
 from tests.helpers import TempWorkspace
 from tests.test_ocr_pdf import make_text_pdf
@@ -23,6 +24,7 @@ def forbidden(name):
 
 
 class LocalConversionBoundary(TempWorkspace):
+    @unittest.skipUnless(native.is_macos(), "needs macOS PDFKit to validate the PDF")
     def test_run_to_summary_pending_calls_no_model_and_no_drive(self):
         pdf = self.tmp / "local.pdf"
         make_text_pdf(

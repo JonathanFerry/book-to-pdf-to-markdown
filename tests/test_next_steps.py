@@ -3,8 +3,9 @@
 import contextlib
 import io
 import shlex
+import unittest
 
-from bookcap import cli, hints, library
+from bookcap import cli, hints, library, native
 from tests.helpers import TempWorkspace
 from tests.test_ocr_pdf import make_text_pdf
 
@@ -52,6 +53,7 @@ class NextSteps(TempWorkspace):
                 cli.main([cmd, "--help"])
             self.assertEqual(cm.exception.code, 0, cmd)
 
+    @unittest.skipUnless(native.is_macos(), "needs macOS PDFKit to validate the PDF")
     def test_run_prints_the_real_outputs(self):
         b = self.book()
         out = io.StringIO()
