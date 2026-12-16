@@ -234,6 +234,32 @@ class EpubFolderContainment(unittest.TestCase):
         with self.assertRaises(BookcapError):
             r.read("link.opf")
 
+    def test_copy_refuses_a_symlink_out_of_the_folder(self):
+        from bookcap.routes import epub_source
+        from bookcap.util import BookcapError
+
+        (self.ep / "OEBPS").mkdir()
+        (self.ep / "OEBPS" / "link.xhtml").symlink_to(self.base / "outside.opf")
+        dst = self.base / "copy.epub"
+        with self.assertRaises(BookcapError) as cm:
+            epub_source.copy_epub(self.ep, dst)
+        self.assertIn("outside the EPUB folder", str(cm.exception))
+        self.assertFalse(dst.exists())
+        self.assertEqual(list(self.base.glob(".copy.epub*")), [])  # no temp file left behind
+
+    def test_copy_packs_links_that_stay_inside_the_folder(self):
+        import zipfile
+
+        from bookcap.routes import epub_source
+
+        (self.ep / "OEBPS").mkdir()
+        (self.ep / "OEBPS" / "a.xhtml").write_text("<p>a</p>")
+        (self.ep / "OEBPS" / "b.xhtml").symlink_to(self.ep / "OEBPS" / "a.xhtml")
+        dst = epub_source.copy_epub(self.ep, self.base / "copy.epub")
+        with zipfile.ZipFile(dst) as z:
+            self.assertEqual(z.namelist()[0], "mimetype")
+            self.assertEqual(z.read("OEBPS/b.xhtml"), b"<p>a</p>")
+
     def test_member_over_the_cap_is_refused(self):
         from unittest import mock
 
