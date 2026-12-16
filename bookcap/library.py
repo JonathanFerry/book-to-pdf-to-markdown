@@ -42,7 +42,7 @@ def fingerprint(source: dict) -> str:
 
 
 def all_books(cfg: Config) -> list[Book]:
-    out = []
+    out: list[Book] = []
     if not cfg.books_dir.exists():
         return out
     for d in sorted(cfg.books_dir.iterdir()):

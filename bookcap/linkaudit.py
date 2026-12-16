@@ -152,10 +152,11 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
             ),
             default=0,
         )
-    problems, kinds = [], {}
+    problems: list[str] = []
+    kinds: dict = {}
     # where the contents page says each chapter starts ("CHAPTER 7 Low Tide" -> its page): a
     # chapter reference opening that page is right even when the opener's numeral isn't in the text
-    toc_chapter = {}
+    toc_chapter: dict = {}
     for e in placed:
         m = re.match(r"\s*chapter\s+(\d{1,3})\b", e.get("text") or "", re.I)
         if m and isinstance(e["target"], int) and e["page"] in hubs:

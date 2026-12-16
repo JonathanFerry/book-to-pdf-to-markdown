@@ -4,8 +4,9 @@ Run: `.venv/bin/python -m unittest discover -b -s tests -t .` (over 700 tests, a
 M-series Mac; `-b` hides the output of passing tests). CI runs every test on a macOS runner. On Linux it
 runs the same discovery: tests that need macOS (Vision, PDFKit, textutil) skip themselves with
 `skipUnless(native.is_macos())`, so a new portable test runs on both without being listed anywhere.
-The Linux job also runs the leak guard, Ruff (`ruff check`, `ruff format --check`), mypy on the modules
-listed in `pyproject.toml`, and a coverage report. Dependabot proposes pip and GitHub Actions updates
+The Linux job also runs the leak guard, Ruff (`ruff check`, `ruff format --check`), mypy over `bookcap` and
+`contrib/bookcap_contrib` (modules with known errors are listed as skipped in `pyproject.toml`), and a
+coverage report. Dependabot proposes pip and GitHub Actions updates
 weekly. Every fixture (page images, PDFs, photos) is generated at run time.
 
 ## The capture engine against a fault-injecting simulator

@@ -46,7 +46,7 @@ def _crop(src: Path, box, out: Path, scale: tuple[float, float], pad: float = 12
 def build_review_queue(pl, ana: dict) -> dict:
     b = pl.book
     idx = pl.pages_index()
-    tasks = []
+    tasks: list[dict] = []
     crops = b.review_dir / "crops"
     by_index = {e["index"]: e for e in idx["pages"]}
     for p in ana["pages"]:

@@ -204,7 +204,7 @@ class MacReaderDriver:
     def remember_windows(self) -> None:
         """Windows open when capture begins are never treated as pop-ups to close."""
         try:
-            self.known_window_ids = {w["id"] for w in native.windows(owner=self.p.app_name)}
+            self.known_window_ids: set | None = {w["id"] for w in native.windows(owner=self.p.app_name)}
         except Exception:
             logger.debug("could not list windows at capture start", exc_info=True)
             self.known_window_ids = None

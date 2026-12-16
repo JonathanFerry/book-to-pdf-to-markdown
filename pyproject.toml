@@ -81,18 +81,46 @@ combine-as-imports = true
 
 [tool.mypy]
 python_version = "3.12"
-# Modules that type-check cleanly today; add more as they are cleaned up.
-files = [
-    "bookcap/util.py",
-    "bookcap/config.py",
-    "bookcap/manifest.py",
-    "bookcap/status.py",
-    "bookcap/hints.py",
-    "bookcap/capture/driver.py",
-    "bookcap/capture/sim.py",
-]
+# Every module is checked, so a new one is typed from the start. The modules listed under the override
+# below still have errors and are skipped until they are cleaned up; remove a module from the list when
+# `mypy` passes without it.
+files = ["bookcap", "contrib/bookcap_contrib"]
 follow_imports = "silent"
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = [
+    "bookcap.analysis",
+    "bookcap.capture.engine",
+    "bookcap.figures",
+    "bookcap.handwriting",
+    "bookcap.imaging",
+    "bookcap.native",
+    "bookcap.ocr",
+    "bookcap.ocrfix.lines",
+    "bookcap.ocrfix.quote_ink",
+    "bookcap.ocrfix.reader_text",
+    "bookcap.ocrvote",
+    "bookcap.pdfbuild",
+    "bookcap.pdfverify",
+    "bookcap.pipeline",
+    "bookcap.qa",
+    "bookcap.queue",
+    "bookcap.readercheck",
+    "bookcap.regress",
+    "bookcap.routes.epub_source",
+    "bookcap.routes.pdf_source",
+    "bookcap.scanclean",
+    "bookcap.scorecard",
+    "bookcap.strip",
+    "bookcap.structure",
+    "bookcap.structure_text",
+    "bookcap.textexport",
+    "bookcap.validate",
+    "bookcap.webaddress",
+    "bookcap_contrib.produce",
+]
+ignore_errors = true
 
 [tool.coverage.run]
 source = ["bookcap"]

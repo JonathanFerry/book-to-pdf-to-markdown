@@ -197,7 +197,7 @@ def task_commands(task_root: Path) -> list[str]:
     return [c for c in cmds if isinstance(c, str)]
 
 
-def claude_command(cfg, prompt: str, commands: list[str] = ()) -> list[str]:
+def claude_command(cfg, prompt: str, commands: list[str] | tuple[()] = ()) -> list[str]:
     exe = os.environ.get("BOOKCAP_CLAUDE", cfg.agent_cli)
     cmd = [
         exe,
@@ -349,7 +349,7 @@ def record_operator_adoption(ledger: Path, stage: str, task_root: Path, note: st
 
 
 def audit_transcript(
-    session_id: str, task_root: Path, allowed_extra: list[Path] = (), commands: list[str] | None = None
+    session_id: str, task_root: Path, allowed_extra: list[Path] | tuple[()] = (), commands: list[str] | None = None
 ) -> dict:
     """Audit a cli agent's transcript, found by its session id in the CLI's projects folder."""
     projects = projects_dir()
@@ -407,7 +407,7 @@ def _bash_ok(command: str, exact: list[str], allowed: list[Path], writable: list
 
 
 def audit_transcript_file(
-    path: Path, task_root: Path, allowed_extra: list[Path] = (), commands: list[str] | None = None
+    path: Path, task_root: Path, allowed_extra: list[Path] | tuple[()] = (), commands: list[str] | None = None
 ) -> dict:
     """Flag tool calls in an agent transcript that name a path outside its task folder (absolute, ~ or relative,
     resolved from the task folder), write outside its out/ and scratch/ folders, run a Bash command that is not
@@ -538,10 +538,9 @@ PRICES = {
 
 def transcript_cost(path: Path) -> dict:
     """Tokens and an API-rate estimate from an agent transcript's per-request usage (each request counted once)."""
-    seen, t = (
-        set(),
-        {"requests": 0, "input": 0, "output": 0, "cache_read": 0, "cache_write_5m": 0, "cache_write_1h": 0, "usd": 0.0},
-    )
+    seen: set = set()
+    t: dict = {"requests": 0, "input": 0, "output": 0, "cache_read": 0, "cache_write_5m": 0, "cache_write_1h": 0}
+    t["usd"] = 0.0
     for line in Path(path).read_text(encoding="utf-8", errors="ignore").splitlines():
         try:
             x = json.loads(line)
