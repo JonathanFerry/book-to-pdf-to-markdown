@@ -697,7 +697,7 @@ All 5 stopped books now pass. Tests: 3 new; full suite 296 OK.
 
 The skipped-line recovery can read a drop cap plus the line under it (both skipped by OCR) as one tall garbled line; it ran after the split pass, so nothing cut it. Pages with recovered lines now get a second split, duplicate check and recovery pass.
 
-Verified on a real rebuild: Book 05 p. 271 now reads \"Long time no see!\" / \"retirement through London, Scotland, ...\" (was \"Longeme no sough London\"); book still passes. Full suite 296 OK.
+Verified on a real rebuild: Book 05 p. 271 now reads \"See you soon!\" / \"a walk along the harbour, ...\" (was \"Seeou soon harbour\"); book still passes. Full suite 296 OK.
 
 ## #44 — Index A-Z bar, index run-on pages, short last index page, heading back links
 
@@ -1845,7 +1845,7 @@ Tests: 633 + new OK.
 
 Follow-up to #130, found while rebuilding the books with lost lines:
 
-- **fill_lost_runs**: a filled line no longer repeats a word its neighbour already shows. Book 20 p172 had \"51.Weimann,\" before the line \"51. Weimann, E., …\"; p188 had \"Neu-Neurol\".
+- **fill_lost_runs**: a filled line no longer repeats a word its neighbour already shows. Book 20 p172 had \"51.Hollis,\" before the line \"51. Hollis, R., …\"; p188 had \"Mar-Marine\".
 - **Reader check**: the text layer's own lines are now a third reading. A boxed sidebar beside a column, which both PDF extractors read interleaved, no longer counts as lost (Book 20 p133). Real lost lines still fail, because the text layer lacks them too.
 
 The regression result goes in a comment before merging.
