@@ -119,6 +119,8 @@ def make_pdf(path: Path, work: Path) -> None:
 def bookcap(env: dict, *args: str, ok=(0,)) -> str:
     """Run bin/bookcap, echo the command and its output, return stdout."""
     print(f"\n$ bin/bookcap {' '.join(args)}")
+    # the same interpreter as the demo, whether or not the checkout has its own .venv
+    env = {**env, "BOOKCAP_PYTHON": sys.executable}
     r = subprocess.run([str(ROOT / "bin" / "bookcap"), *args], env=env, capture_output=True, text=True)
     out = (r.stdout + r.stderr).rstrip()
     print("\n".join("  " + ln for ln in out.splitlines()[:40]))
