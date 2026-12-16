@@ -162,7 +162,7 @@ ALLOW_TEXT_FILES = {"LICENSE", "LICENSE-UPSTREAM-MIT", "NOTICE"}
 # The only paths that may have an otherwise refused data extension (.json): tool configuration the repo may
 # share. They still get every other check. Each needs a matching "!" line in .gitignore
 # (tests/test_gitignore_sync.py).
-ALLOW_DATA_FILES = (".claude/settings.json", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json")
+ALLOW_DATA_FILES = (".claude-plugin/plugin.json", ".claude-plugin/marketplace.json")
 # README screenshots and GIFs. Make them from the invented demo book (examples/demo.py) only.
 DOC_IMAGE_DIR = "docs/img/"
 DOC_IMAGE_EXT = {".png", ".gif", ".jpg", ".jpeg", ".webp"}

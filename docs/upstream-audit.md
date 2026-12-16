@@ -64,7 +64,7 @@ pointer moves. Neither is handled upstream.
 | F9 | Every frame fully decoded and checked; black/blank windows → SKIPPED (not circumvented) | `engine.grab`, `_check_blocked` | test_12, test_protected_window_is_skipped |
 | F10 | `en-US` default; reading order computed from geometry (columns detected) | `analysis.reading_order` | test_two_column_reading_order |
 | F11 | OCR cache keyed by image sha256 | `ocr.ocr_images` | test_17 |
-| F12 | Review queue with guardrails: agreement with Vision, length limit, `[illegible]` only | `review.py`, `.claude/agents/page-reviewer.md` | — (no agent call in tests) |
+| F12 | Review queue with guardrails: agreement with Vision, length limit, `[illegible]` only | `review.py`, `examples/page-reviewer.md` | — (no agent call in tests) |
 | F13 | Searchable PDF builder + independent verification; existing PDFs preserved | `pdfbuild.py`, `pdfverify.py`, `routes/pdf_source.py` | test_16, TestPDFRoute |
 | F14 | Order from printed page numbers, cross-checked with EXIF time and filename; spreads, duplicates, blur | `routes/photos.py` | test_15, 15b, 15c |
 | F15 | Cloud Reader capture removed | — | — |
@@ -73,4 +73,4 @@ pointer moves. Neither is handled upstream.
 Removed upstream files (still in Git history at `ab057b8`): `scripts/*.mjs`, `scripts/vision-ocr.swift`
 (replaced by `native/BookcapNative.swift`), `commands/`, `agents/content-writer.md`, `skills/`,
 `templates/`, `.claude-plugin/`, upstream community files. `agents/ocr-reader.md` became
-`.claude/agents/page-reviewer.md` with stricter rules.
+`examples/page-reviewer.md` with stricter rules.

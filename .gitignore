@@ -34,7 +34,6 @@
 *.tsv
 *.json
 # the repository's own tool config (tools/check_no_content.py ALLOW_DATA_FILES)
-!.claude/settings.json
 !.claude-plugin/plugin.json
 !.claude-plugin/marketplace.json
 *.docx
@@ -149,8 +148,9 @@ native/*.building
 *~
 
 # ---------------------------------------------------------------------------
-# Claude Code: machine-local files (CLAUDE.md and .claude/agents/ are shared)
+# Local assistant setup and development notes: kept on the machine, not in Git
 # ---------------------------------------------------------------------------
-.claude/settings.local.json
-.claude/worktrees/
+/CLAUDE.md
 CLAUDE.local.md
+/.claude/
+/docs/history/

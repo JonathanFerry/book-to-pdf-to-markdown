@@ -508,7 +508,7 @@ class TestLeakGuard(TempWorkspace):
         ):
             c, out = self.run_guard({name: b"Title,Author\nSome Book,A. Author\n"})
             self.assertEqual(c, 1, f"{name} should be refused: {out}")
-        c, out = self.run_guard({".claude/settings.json": b'{"permissions": {}}\n'})
+        c, out = self.run_guard({".claude-plugin/plugin.json": b'{"name": "x"}\n'})
         self.assertEqual(c, 0, out)
 
     def test_reading_list_title_in_a_file_name_is_refused(self):
