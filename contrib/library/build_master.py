@@ -17,7 +17,7 @@ import settings as S  # noqa: E402
 
 OUT = S.CACHE / "build"  # where build_library.py writes (throwaway)
 M = json.load(open(OUT / "manifest.json"))
-LOCAL = S.tilde(S.REPO / "library")  # the search tools; they read the Drive files, not local copies
+LOCAL = S.tilde(S.REPO / "contrib" / "library")  # the search tools; they read the Drive files, not local copies
 MOUNT = S.tilde(S.DRIVE_LIBRARY)
 
 
@@ -135,7 +135,7 @@ top = (
     "read it before anything else (it says how to answer from the library). Then grep for what you need.\n\n"
     "- **Part A: Library Master** (the books, how to read them)\n- **Part B: Library Index** (concepts, people, studies → books and pages)\n"
     "- **Part C: Book Summaries: rules, project record and reports** (how the highlights and summaries were made)\n\n"
-    "Built by `library/build_master.py` (book-to-pdf-to-markdown); edit the sources, not this file.\n\n---\n\n"
+    "Built by `contrib/library/build_master.py` (book-to-pdf-to-markdown); edit the sources, not this file.\n\n---\n\n"
 )
 combined = (
     top

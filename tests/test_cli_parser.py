@@ -7,6 +7,7 @@ import io
 import unittest
 
 from bookcap import cli
+from bookcap_contrib import cli as contrib_cli
 
 ORDER = [
     "doctor",
@@ -29,13 +30,8 @@ ORDER = [
     "batch",
     "review",
     "summary",
-    "upload-plan",
     "meta",
     "structure",
-    "produce",
-    "approve",
-    "upload",
-    "index",
     "qa",
     "scorecard",
     "check-pdf",
@@ -81,7 +77,6 @@ class CliParser(unittest.TestCase):
             ("qa", "b"): {"sample": 8},
             ("scorecard", "--out", "o"): {"workers": 6},
             ("review", "export", "b"): {"size": 25},
-            ("produce", "b"): {"runner": "session", "until": "READY_FOR_APPROVAL", "note": ""},
             ("add-books", "--title", "t", "--authorized", "mine"): {"profile": "books", "start": "beginning"},
             ("batch", "run", "n"): {"until": "SUMMARY_PENDING", "approve": False},
         }
@@ -93,7 +88,6 @@ class CliParser(unittest.TestCase):
     def test_required_arguments_still_required(self):
         for argv in (
             ["accept", "b"],
-            ["approve", "b"],
             ["redo", "b"],
             ["add-pdf", "x.pdf"],
             ["add-books", "--title", "t"],
@@ -118,3 +112,26 @@ class CliParser(unittest.TestCase):
         finally:
             log.handlers[:], log.level = before[0], before[1]
         self.assertIn("DEBUG bookcap.qa: no QA notes", err.getvalue())
+
+
+class ContribParser(unittest.TestCase):
+    """The library workflow's commands live in contrib/; bin/bookcap forwards them there."""
+
+    def test_commands_defaults_and_the_core_pointer(self):
+        p = contrib_cli.build_parser()
+        self.assertEqual(list(subcommands(p).choices), list(cli.CONTRIB_COMMANDS))
+        a = p.parse_args(["produce", "b"])
+        self.assertEqual((a.runner, a.until, a.note), ("session", "READY_FOR_APPROVAL", ""))
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            p.parse_args(["approve", "b"])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(cli.main(["produce", "b"]), 2)
+        self.assertIn("contrib", err.getvalue())
+
+    def test_bin_bookcap_forwards_exactly_these_commands(self):
+        from pathlib import Path
+
+        script = (Path(cli.__file__).resolve().parent.parent / "bin" / "bookcap").read_text()
+        line = next(ln for ln in script.splitlines() if ") exec" in ln and "bookcap-contrib" in ln)
+        self.assertEqual(line.strip().split(")")[0].split("|"), list(cli.CONTRIB_COMMANDS))

@@ -25,7 +25,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Protocol
 
-from .util import BookcapError, append_jsonl, md5_file, now_iso, read_jsonl, sha256_file
+from bookcap.util import BookcapError, append_jsonl, md5_file, now_iso, read_jsonl, sha256_file
 
 # Labels for the two folders in plans and messages; config.toml [drive] can name the real paths.
 READ_BOOKS_PATH = "Read Books"
@@ -56,7 +56,7 @@ MIME = {".pdf": "application/pdf", ".epub": "application/epub+zip", ".md": "text
 def plan(book, cfg=None) -> list[dict]:
     """The two permanent files of an approved book, with their Drive names and destinations.
     Nothing else is ever planned: no source text, analysis, QC file, image or highlight note."""
-    from .config import load_config
+    from bookcap.config import load_config
 
     READ_BOOKS_FOLDER, SUMMARIES_FOLDER = folders(cfg or load_config())
     arts = book.m.get("artifacts", {})
@@ -156,7 +156,7 @@ def prepare_connector(book, cfg, authorized: bool) -> dict:
         )
         append_jsonl(ledger_path(book), {**it, "status": "planned", "at": now_iso()})
     out = {"book_id": book.book_id, "prepared": now_iso(), "requests": reqs}
-    from .util import atomic_write_json
+    from bookcap.util import atomic_write_json
 
     atomic_write_json(book.root / "production" / "upload-requests.json", out)
     return out

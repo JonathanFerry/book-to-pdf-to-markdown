@@ -1,5 +1,5 @@
 -r requirements.txt
-rapidfuzz==3.14.6   # pilot measurements only (tools/pilot.py)
+rapidfuzz==3.14.6   # pilot measurements only (contrib/tools/pilot.py)
 coverage==7.18.0
 mypy==2.5.0
 ruff==0.17.7

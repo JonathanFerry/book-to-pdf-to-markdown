@@ -11,7 +11,7 @@ chapter coverage in Level 3; the closing argument; citations (valid, inside thei
 against their cited pages; repetition across levels; proportion; the index; process words; figures;
 overall compression. WARN lines are for the validator to review.
 
-Canonical copy: book-to-pdf-to-markdown/bookcap/fwtools/ (Git); summary-framework/tools/ runs this file.
+Canonical copy: book-to-pdf-to-markdown/contrib/bookcap_contrib/fwtools/ (Git); summary-framework/tools/ runs this file.
 Standard library only; no book content.
 """
 

@@ -2,7 +2,7 @@
 # Apple Books backup. Only READS the originals; writes only into $BOOKS_BACKUP_DIR/<date>[-N]/
 # (default ~/Documents/book-backups).
 # Run in Terminal.app (not inside Claude) after quitting Books:
-#   bash highlights/ibooks_backup.sh
+#   bash contrib/highlights/ibooks_backup.sh
 set -u
 SRC="$HOME/Library/Containers/com.apple.iBooksX/Data/Documents"
 STORE="$HOME/Library/Containers/com.apple.BKAgentService/Data/Documents/iBooks/Books"

@@ -167,9 +167,11 @@ source ─► acquire ─► OCR ─► analyze ─► searchable PDF ─► val
 Each source route only has to produce page images or an existing PDF; OCR, analysis, PDF building
 and validation are shared. Details: [architecture](docs/ARCHITECTURE.md), [testing](docs/TESTING.md).
 
-Optional extras, off by default: a searchable library across all your books with your Apple Books
-highlights pinned to their pages ([docs/LIBRARY.md](docs/LIBRARY.md)), and an LLM summary stage with
-citation checks ([docs/PRODUCTION.md](docs/PRODUCTION.md)).
+Optional extras live in `contrib/`, apart from the converter (which never imports them): a searchable
+library across all your books with your Apple Books highlights pinned to their pages
+([docs/LIBRARY.md](docs/LIBRARY.md)), and an LLM summary stage with citation checks and Drive upload
+planning ([docs/PRODUCTION.md](docs/PRODUCTION.md)). `bin/bookcap produce|approve|upload|upload-plan|index`
+runs them.
 
 ## Limits
 

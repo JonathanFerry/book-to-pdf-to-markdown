@@ -6,6 +6,7 @@ import shlex
 import unittest
 
 from bookcap import cli, hints, library, native
+from bookcap_contrib import cli as contrib_cli
 from tests.helpers import TempWorkspace
 from tests.test_ocr_pdf import make_text_pdf
 
@@ -48,9 +49,10 @@ class NextSteps(TempWorkspace):
             lines = hints.next_steps(b, st, batch="b1")
             self.assertTrue(lines, st)
             self.assertLessEqual(set(self.commands(lines)), COMMANDS, st)
-        for cmd in COMMANDS:  # each is a real subcommand
+        for cmd in COMMANDS:  # each is a real subcommand (bin/bookcap forwards contrib's to contrib)
+            main = contrib_cli.main if cmd in cli.CONTRIB_COMMANDS else cli.main
             with self.assertRaises(SystemExit) as cm, contextlib.redirect_stdout(io.StringIO()):
-                cli.main([cmd, "--help"])
+                main([cmd, "--help"])
             self.assertEqual(cm.exception.code, 0, cmd)
 
     @unittest.skipUnless(native.is_macos(), "needs macOS PDFKit to validate the PDF")

@@ -9,9 +9,9 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from bookcap import produce
-from bookcap.agents import BRIEFS
-from bookcap.fwtools import check_summary as CS
+from bookcap_contrib import produce
+from bookcap_contrib.agents import BRIEFS
+from bookcap_contrib.fwtools import check_summary as CS
 from tests import prodfix
 
 

@@ -4,9 +4,9 @@ recorded with the outputs' digests, or the operator's explicit decision. Uses th
 import json
 import os
 
-from bookcap import agents
-from bookcap.cli import main
 from bookcap.util import BookcapError, read_jsonl
+from bookcap_contrib import agents
+from bookcap_contrib.cli import main
 from tests.test_production import ProdBase
 
 
@@ -35,7 +35,7 @@ class AgentAdoption(ProdBase):
 
     def test_outputs_edited_after_their_audit_are_not_adopted(self):
         self.assertEqual(self.produce(until="write"), "WRITTEN")
-        from bookcap.produce import Producer
+        from bookcap_contrib.produce import Producer
 
         pr = Producer(self.cfg, self.book, "cli")
         pr.st("write")["status"] = "interrupted"  # as if the process died after the agent's audit

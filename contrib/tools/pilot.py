@@ -2,9 +2,9 @@
 """Pilot harness: run the real pipeline on a book you own and measure it against a
 trusted transcription. Holds no book data; every output goes to --out (outside Git).
 
-  .venv/bin/python tools/pilot.py capture --pdf BOOK.pdf --truth "Full Text.md" --out DIR [--pages 1-208]
-  .venv/bin/python tools/pilot.py photos  --pdf BOOK.pdf --truth "Full Text.md" --out DIR --pages 15-54
-  .venv/bin/python tools/pilot.py pdfroute --book-id ID --truth "Full Text.md" --out DIR
+  .venv/bin/python contrib/tools/pilot.py capture --pdf BOOK.pdf --truth "Full Text.md" --out DIR [--pages 1-208]
+  .venv/bin/python contrib/tools/pilot.py photos  --pdf BOOK.pdf --truth "Full Text.md" --out DIR --pages 15-54
+  .venv/bin/python contrib/tools/pilot.py pdfroute --book-id ID --truth "Full Text.md" --out DIR
 
 capture: renders the PDF's pages (annotations hidden) to screen-sized images and
 drives the real CaptureEngine against a simulated reader with realistic faults
@@ -34,7 +34,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # the repository
 
 from rapidfuzz.distance import Levenshtein  # noqa: E402
 

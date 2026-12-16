@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bookcap import agents, upload
-from bookcap.produce import Producer
+from bookcap_contrib import agents, upload
+from bookcap_contrib.produce import Producer
 from tests.test_production import ProdBase
 
 

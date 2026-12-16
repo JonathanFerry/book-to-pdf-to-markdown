@@ -25,6 +25,14 @@ led up to v1.0.0 are in [docs/history/DEVELOPMENT_LOG.md](docs/history/DEVELOPME
   build of the same book in its metadata.
 - The credit line reads "Designed, directed and verified by Jonathan Ferry; implemented with AI pair
   programming in Claude Code." (README and NOTICE).
+- Moved the personal library workflow out of the converter into `contrib/`: `library/` →
+  `contrib/library/`, `highlights/` → `contrib/highlights/`, `tools/pilot.py` →
+  `contrib/tools/pilot.py`, and `bookcap/produce.py`, `agents.py`, `upload.py`, `briefs/` and the
+  summary checkers (`fwtools/check_summary.py`, `fwtools/library_index.py`) → the package
+  `contrib/bookcap_contrib/`. `bookcap/` never imports it (tested). `bin/bookcap produce`, `approve`,
+  `upload`, `upload-plan` and `index` keep working: the wrapper forwards them to
+  `contrib/bin/bookcap-contrib`. The summary handoff (`bookcap summary`) and the Markdown check
+  (`fwtools/check_fulltext.py`) stay in the converter.
 - Fixed: an Apple Books window title with a backslash broke the AppleScript that closes it.
 - Fixed: an EPUB member larger than the size cap is refused before it is read into memory.
 

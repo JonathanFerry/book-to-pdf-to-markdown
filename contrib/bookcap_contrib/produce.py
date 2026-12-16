@@ -27,8 +27,8 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from .agents import AgentFailed, AwaitingAgent, NeedsAudit, Task, run_task
-from .util import (
+import bookcap
+from bookcap.util import (
     BookcapError,
     atomic_write_json,
     atomic_write_text,
@@ -38,7 +38,10 @@ from .util import (
     sha256_file,
 )
 
-FW = Path(__file__).resolve().parent / "fwtools"
+from .agents import AgentFailed, AwaitingAgent, NeedsAudit, Task, run_task
+
+FW = Path(__file__).resolve().parent / "fwtools"  # the summary checkers
+CORE_FW = Path(bookcap.__file__).resolve().parent / "fwtools"  # check_fulltext (the Markdown text check)
 BLOCKING_ISSUES = ("missing-page", "order-uncertain", "unreadable", "figure-not-represented")
 MAX_ROUNDS = 2
 
@@ -46,7 +49,14 @@ MAX_ROUNDS = 2
 def run_tool(script: str, args: list[str], out_json: Path) -> dict:
     """Run a framework checker (stdlib only, isolated interpreter) and return its JSON report."""
     r = subprocess.run(
-        [sys.executable, "-I", str(FW / script), *map(str, args), "--json", str(out_json)],
+        [
+            sys.executable,
+            "-I",
+            str((CORE_FW if (CORE_FW / script).exists() else FW) / script),
+            *map(str, args),
+            "--json",
+            str(out_json),
+        ],
         capture_output=True,
         text=True,
         timeout=600,
@@ -109,7 +119,7 @@ FICTION_NOTE = (
 
 class Producer:
     def __init__(self, cfg, book, backend: str = "session", log=print):
-        from .pipeline import Pipeline
+        from bookcap.pipeline import Pipeline
 
         self.cfg, self.book, self.backend, self.log = cfg, book, backend, log
         self.pl = Pipeline(cfg, book, log=log)

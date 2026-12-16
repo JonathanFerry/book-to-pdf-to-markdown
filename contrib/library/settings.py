@@ -1,4 +1,4 @@
-"""Local settings shared by library/ and highlights/: where your notes, data and Drive folders are.
+"""Local settings shared by contrib/library/ and contrib/highlights/: where your notes, data and Drive folders are.
 
 Read from <workspace>/library.toml, which stays outside Git (it holds your paths, Drive ids and
 per-book lists). <workspace> is $BOOKCAP_HOME, else the folder next to this repository named
@@ -12,7 +12,7 @@ import pathlib
 import sys
 import tomllib
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
+REPO = pathlib.Path(__file__).resolve().parents[2]  # contrib/library/ -> the repository
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 from bookcap.config import workspace_root  # noqa: E402  (one definition of the workspace)

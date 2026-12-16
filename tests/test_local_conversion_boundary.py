@@ -10,8 +10,9 @@ import subprocess
 import unittest
 from unittest import mock
 
-from bookcap import agents, library, native, upload
+from bookcap import library, native
 from bookcap.pipeline import Pipeline
+from bookcap_contrib import agents, upload
 from tests.helpers import TempWorkspace
 from tests.test_ocr_pdf import make_text_pdf
 
@@ -53,3 +54,17 @@ class LocalConversionBoundary(TempWorkspace):
         state = Pipeline(self.cfg, book, log=lambda s: None).run(until="SUMMARY_PENDING")
         self.assertEqual(state, "SUMMARY_PENDING")
         self.assertFalse((book.root / "tasks").exists())  # no agent task folder was made
+
+    def test_the_converter_never_imports_contrib(self):
+        """bookcap/ is the converter; contrib/ may import it, never the other way round."""
+        import re
+        from pathlib import Path
+
+        root = Path(library.__file__).resolve().parent
+        hits = [
+            f"{p.relative_to(root)}:{i}"
+            for p in root.rglob("*.py")
+            for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+            if re.search(r"^\s*(from|import)\s+bookcap_contrib\b", line)
+        ]
+        self.assertEqual(hits, [])

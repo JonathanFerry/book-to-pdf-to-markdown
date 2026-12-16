@@ -33,7 +33,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from .util import BookcapError, append_jsonl, atomic_write_json, atomic_write_text, now_iso, read_jsonl
+from bookcap.util import BookcapError, append_jsonl, atomic_write_json, atomic_write_text, now_iso, read_jsonl
 
 BRIEFS = Path(__file__).resolve().parent / "briefs"
 PRE = (

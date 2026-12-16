@@ -1,4 +1,4 @@
-"""library/settings.py: defaults without a library.toml, and values read from one. Invented paths only."""
+"""contrib/library/settings.py: defaults without a library.toml, and values read from one. Invented paths only."""
 
 import importlib
 import os
@@ -12,7 +12,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 def load(home):
     os.environ["BOOKCAP_HOME"] = str(home)
-    sys.path.insert(0, str(REPO / "library"))
+    sys.path.insert(0, str(REPO / "contrib" / "library"))
     sys.modules.pop("settings", None)
     return importlib.import_module("settings")
 

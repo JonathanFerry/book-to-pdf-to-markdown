@@ -1,4 +1,4 @@
-"""Summary production (bookcap/produce.py, agents.py, upload.py) end to end on an invented book, with a fake
+"""Summary production (contrib/bookcap_contrib: produce.py, agents.py, upload.py) end to end on an invented book, with a fake
 `claude` CLI playing each agent. Covers: the full run, resuming without redoing finished stages, a failed agent
 retried within its bound, the session runner, the budget cap, an unauthenticated CLI, the source gate, an open
 significant issue, approval, and the upload gates and verification."""
@@ -8,9 +8,9 @@ import os
 import subprocess
 from pathlib import Path
 
-from bookcap import upload
-from bookcap.produce import Producer, produce
 from bookcap.util import md5_file, read_jsonl, sha256_file
+from bookcap_contrib import upload
+from bookcap_contrib.produce import Producer, produce
 from tests import prodfix
 from tests.helpers import TempWorkspace
 
@@ -81,7 +81,7 @@ class TestProduction(ProdBase):
         recovery = (self.book.root / "RECOVERY.md").read_text()
         self.assertIn("no transcript audit or operator decision", recovery)
         self.assertIn("--adopt-unaudited validate", recovery)
-        from bookcap.cli import main
+        from bookcap_contrib.cli import main
 
         self.assertEqual(
             main(
@@ -128,7 +128,7 @@ class TestProduction(ProdBase):
             )
             sid = json.loads(r.stdout.strip().splitlines()[-1])["session_id"]
             transcript = self.state / "projects" / "fake-project" / f"{sid}.jsonl"
-            from bookcap.agents import record_session_usage
+            from bookcap_contrib.agents import record_session_usage
 
             record_session_usage(
                 self.book.root / "production" / "costs.jsonl", task_root.name, 0, 0, "", transcript, task_root

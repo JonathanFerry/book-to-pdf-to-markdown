@@ -1,4 +1,4 @@
-"""The three-level summary checker (bookcap/fwtools/check_summary.py) on an invented book:
+"""The three-level summary checker (contrib/bookcap_contrib/fwtools/check_summary.py) on an invented book:
 a clean summary passes, and each injected defect is caught."""
 
 import io
@@ -8,7 +8,7 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from bookcap.fwtools import check_summary as CS
+from bookcap_contrib.fwtools import check_summary as CS
 from tests import prodfix
 
 
