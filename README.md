@@ -116,7 +116,8 @@ bin/bookcap doctor        # checks every prerequisite and permission
 `setup.sh` installs into `.venv`, and `bin/bookcap` runs from it. To put a `bookcap` command on your
 PATH instead, install the checkout in editable mode (`pip install -e .`, or `pip install -e ".[dev]"`
 for the linters and test tools). The native helper and workspace are found relative to the checkout,
-so a non-editable install isn't supported.
+so a non-editable install isn't supported. The package holds the converter only: the optional `contrib/`
+workflow runs from the checkout through `bin/bookcap` (or `contrib/bin/bookcap-contrib`).
 
 For Apple Books capture only: give **Accessibility** and **Screen Recording** permission to the app
 you run `bookcap` from (System Settings › Privacy & Security).

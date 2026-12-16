@@ -31,7 +31,7 @@ Machine-specific paths and personal rules go in `CLAUDE.local.md` (gitignored), 
 ## Development
 
 ```bash
-bash scripts/setup.sh
+bash scripts/setup.sh --dev
 .venv/bin/python -m unittest discover -b -s tests -t .
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 bin/bookcap doctor

@@ -54,7 +54,7 @@ The summary is a **rereadable synthesis of the book's most valuable knowledge**,
    - `genre`: one phrase.
 8. **Check.** Run:
 
-   `python3 -I {in_dir}/check_summary.py "{out_dir}/{summary_name}" "{in_dir}/{source_name}" --analysis "{out_dir}/analysis.md" --json "{out_dir}/check.json"`
+   `{check_cmd}`
 
    - Fix every FAIL.
    - Review every WARN and fix the real ones: uncited statements, a number not on its cited page, copied runs, repetition between levels, length.

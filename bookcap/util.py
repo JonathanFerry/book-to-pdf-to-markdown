@@ -337,6 +337,11 @@ def slugify(text: str, max_len: int = 48) -> str:
     return s[:max_len].rstrip("-") or "book"
 
 
+def applescript_string(s: str) -> str:
+    """The text of an AppleScript string literal: backslashes first, then double quotes."""
+    return s.replace("\\", "\\\\").replace('"', '\\"')
+
+
 def safe_filename(name: str, max_len: int = 120) -> str:
     bad = '/\\:*?"<>|\0'
     s = "".join("-" if c in bad else c for c in name).strip().strip(".")

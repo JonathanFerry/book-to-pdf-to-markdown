@@ -4,8 +4,9 @@ Run: `.venv/bin/python -m unittest discover -b -s tests -t .` (over 700 tests, a
 M-series Mac; `-b` hides the output of passing tests). CI runs every test on a macOS runner. On Linux it
 runs the same discovery: tests that need macOS (Vision, PDFKit, textutil) skip themselves with
 `skipUnless(native.is_macos())`, so a new portable test runs on both without being listed anywhere.
-The Linux job also runs the leak guard, Ruff (`ruff check`, `ruff format --check`), mypy on the modules
-listed in `pyproject.toml`, and a coverage report. Dependabot proposes pip and GitHub Actions updates
+The Linux job also runs the leak guard, Ruff (`ruff check`, `ruff format --check`), mypy over `bookcap` and
+`contrib/bookcap_contrib` (modules with known errors are listed as skipped in `pyproject.toml`), and a
+coverage report. Dependabot proposes pip and GitHub Actions updates
 weekly. Every fixture (page images, PDFs, photos) is generated at run time.
 
 ## The capture engine against a fault-injecting simulator
@@ -95,7 +96,10 @@ On real books, `contrib/tools/pilot.py text` compares the derived source text wi
 quarantined and is run again, never adopted; the recheck receives the findings and the chapters it must
 verify; a restored chapter verified under a differently punctuated name passes; a summary over 20% of the
 book blocks until a documented editorial exception is recorded, which a new `write` clears; Drive
-connector-style metadata (`parentId`, `title`, `fileSize`) verifies.
+connector-style metadata (`parentId`, `title`, `fileSize`) verifies. The transcript audit flags absolute,
+`~` and relative paths outside the task folder (Read, Glob, Grep, `ls`, `wc`), writes outside `out/` and
+`scratch/`, and any tool not on its allow-list; a backticked command in a book title never reaches the CLI's
+allow-list or the audit's; the CLI gets no bare Glob, Grep, `ls` or `wc` rule.
 
 ## Warnings and dependencies
 

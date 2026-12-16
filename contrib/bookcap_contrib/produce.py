@@ -38,7 +38,7 @@ from bookcap.util import (
     sha256_file,
 )
 
-from .agents import AgentFailed, AwaitingAgent, NeedsAudit, Task, run_task
+from .agents import AgentFailed, AwaitingAgent, NeedsAudit, Task, checker_command, run_task
 
 FW = Path(__file__).resolve().parent / "fwtools"  # the summary checkers
 CORE_FW = Path(bookcap.__file__).resolve().parent / "fwtools"  # check_fulltext (the Markdown text check)
@@ -457,6 +457,7 @@ class Producer:
             [self.summary_name, "analysis.md"],
             check,
             self.cfg.limits.agent_timeout_write_s,
+            commands=[checker_command(root, self.summary_name, self.source_name, analysis=True)],
         )
         self._agent(task, "write")
         out = task.out_dir
@@ -632,6 +633,7 @@ class Producer:
             check,
             self.cfg.limits.agent_timeout_review_s,
             seed={self.summary_name: self.summary},
+            commands=[checker_command(root, self.summary_name, self.source_name)],
         )
         # the working copy is seeded, so "done" means corrections.json exists too
         self._agent(task, name)

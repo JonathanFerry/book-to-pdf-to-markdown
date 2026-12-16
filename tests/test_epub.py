@@ -192,5 +192,59 @@ class EpubMemberCap(unittest.TestCase):
                 r.close()
 
 
+class EpubFolderContainment(unittest.TestCase):
+    """An unpacked EPUB folder is read only inside itself, whatever its container.xml or links say."""
+
+    def setUp(self):
+        import tempfile
+
+        self.base = Path(tempfile.mkdtemp())
+        (self.base / "outside.opf").write_text(
+            '<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            "<metadata><dc:title>Outside</dc:title></metadata><manifest/><spine/></package>"
+        )
+        self.ep = self.base / "book.epub"
+        (self.ep / "META-INF").mkdir(parents=True)
+        (self.ep / "mimetype").write_text("application/epub+zip")
+
+    def tearDown(self):
+        import shutil
+
+        shutil.rmtree(self.base, ignore_errors=True)
+
+    def test_rootfile_outside_the_folder_is_refused(self):
+        from bookcap.routes.epub_source import inspect_epub
+        from bookcap.util import BookcapError
+
+        (self.ep / "META-INF/container.xml").write_text(
+            '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+            '<rootfiles><rootfile full-path="../outside.opf"/></rootfiles></container>'
+        )
+        with self.assertRaises(BookcapError) as cm:
+            inspect_epub(self.ep)
+        self.assertIn("outside the EPUB folder", str(cm.exception))
+
+    def test_symlink_out_of_the_folder_is_refused(self):
+        from bookcap.routes import epub_source
+        from bookcap.util import BookcapError
+
+        (self.ep / "link.opf").symlink_to(self.base / "outside.opf")
+        r = epub_source.EpubReader(self.ep)
+        self.assertEqual(r.read("mimetype"), b"application/epub+zip")
+        with self.assertRaises(BookcapError):
+            r.read("link.opf")
+
+    def test_member_over_the_cap_is_refused(self):
+        from unittest import mock
+
+        from bookcap.routes import epub_source
+        from bookcap.util import BookcapError
+
+        (self.ep / "big.xhtml").write_text("x" * 2000)
+        r = epub_source.EpubReader(self.ep)
+        with mock.patch.object(epub_source, "MAX_MEMBER_BYTES", 1000), self.assertRaises(BookcapError):
+            r.read("big.xhtml")
+
+
 if __name__ == "__main__":
     unittest.main()

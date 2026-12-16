@@ -25,7 +25,7 @@ jobs:
         run: |
           ruff check .
           ruff format --check .
-      - name: Type check (mypy, the modules listed in pyproject.toml)
+      - name: Type check (mypy; modules still being cleaned up are skipped in pyproject.toml)
         run: mypy
       - name: Tests with coverage
         run: |

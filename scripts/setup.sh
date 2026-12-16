@@ -1,6 +1,9 @@
 #!/bin/bash
 # book-to-pdf-to-markdown setup: virtualenv, Python packages, native helper, git hooks, workspace.
+# --dev also installs the test and lint tools (requirements-dev.txt: ruff, mypy, coverage).
 set -euo pipefail
+DEV=0
+[[ "${1:-}" == "--dev" ]] && DEV=1
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 [[ "$(uname)" == "Darwin" ]] || { echo "macOS is required"; exit 1; }
@@ -20,6 +23,7 @@ else
 fi
 .venv/bin/pip install -q --upgrade pip
 .venv/bin/pip install -q -r requirements.txt
+if [[ "$DEV" == 1 ]]; then .venv/bin/pip install -q -r requirements-dev.txt; fi
 .venv/bin/python -c "from bookcap import native; print('native helper:', native.ensure_built())"
 # Leak-guard hooks. A hooks path you set yourself is kept: say so and stop rather than replace it.
 HOOKS="$(git config --get core.hooksPath || true)"

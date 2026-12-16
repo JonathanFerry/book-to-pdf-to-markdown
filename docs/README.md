@@ -11,7 +11,7 @@ Start with the [README](../README.md) for what the project does and how to insta
 | [PRODUCTION.md](PRODUCTION.md) | use the optional LLM summary stage |
 | [upstream-audit.md](upstream-audit.md) | see what was kept from and changed in the upstream project |
 
-[history/](history/) keeps two planning records from development: the plan for fitting the pipeline to
-a summary framework and Google Drive, and the first pilot's results with the criteria for scaling up.
-They describe decisions as they were made; where they differ from the docs above, the docs above are
-current.
+[history/](history/) keeps three records from development: the plan for fitting the pipeline to a
+summary framework and Google Drive, the first pilot's results with the criteria for scaling up, and the
+development log of the pull requests before v1.0.0. They describe decisions as they were made; where they
+differ from the docs above, the docs above are current.

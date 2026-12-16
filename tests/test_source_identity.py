@@ -55,3 +55,11 @@ class SourceIdentity(TempWorkspace):
         (d / "OEBPS" / "ch1.xhtml").write_text("<p>two</p>")
         with self.assertRaises(BookcapError):
             Pipeline(self.cfg, b)._source_unchanged("before reading")
+
+    def test_titles_with_backticks_or_control_characters_are_refused(self):
+        d = self.photos()
+        for title in ("A `python3 -I -c x` Book", "Two\nLines", "Tab\tTitle"):
+            with self.assertRaises(BookcapError):
+                library.register(self.cfg, {"type": "photos", "path": str(d), "title": title})
+        with self.assertRaises(BookcapError):
+            library.register(self.cfg, {"type": "photos", "path": str(d), "title": "T", "author": "A`B"})

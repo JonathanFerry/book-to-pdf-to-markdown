@@ -11,8 +11,8 @@ capture pipeline, closes the window through Books' File > Close menu, and record
 that doesn't open, pauses or fails is recorded and the queue moves on. A locked or sleeping Mac stops
 the queue: every later book would fail the same way. Nothing here sends a keyboard shortcut.
 
-Store ids come from Apple's public search (`lookup_asset_ids`); a book you don't own opens only its
-store page, which the runner never clicks, so it is recorded as "did not open".
+Asset ids come from your own Books library; a book you don't own opens only its store page, which the
+runner never clicks, so it is recorded as "did not open".
 """
 
 from __future__ import annotations
@@ -20,30 +20,15 @@ from __future__ import annotations
 import json
 import logging
 import time
-import urllib.parse
-import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
 from . import library
-from .util import atomic_write_json, atomic_write_text, now_iso, run
+from .util import applescript_string, atomic_write_json, atomic_write_text, now_iso, run
 
 logger = logging.getLogger(__name__)
 
 DONE_STATES = ("PDF_READY", "SUMMARY_PENDING", "READY_FOR_APPROVAL", "APPROVED", "COMPLETE")
-
-
-def lookup_asset_ids(title: str, author: str = "", limit: int = 3) -> list[dict]:
-    """Candidates from Apple's public book search (sends only the title and author)."""
-    q = urllib.parse.urlencode(
-        {"term": f"{title} {author}".strip(), "entity": "ebook", "limit": limit, "country": "us"}
-    )
-    with urllib.request.urlopen(f"https://itunes.apple.com/search?{q}", timeout=30) as r:
-        data = json.load(r)
-    return [
-        {"asset_id": str(x["trackId"]), "title": x.get("trackName", ""), "author": x.get("artistName", "")}
-        for x in data.get("results", [])
-    ]
 
 
 def open_book(asset_id: str) -> None:
@@ -87,11 +72,6 @@ def window_snapshot() -> dict:
         return {}
 
 
-def applescript_string(s: str) -> str:
-    """The text of an AppleScript string literal: backslashes first, then double quotes."""
-    return s.replace("\\", "\\\\").replace('"', '\\"')
-
-
 def close_book(window_title: str) -> bool:
     """Close a Books reading window through the File menu (never a keyboard shortcut)."""
     t = applescript_string(window_title)
@@ -132,7 +112,7 @@ def run_queue(
     note = q.get("authorized") or ""
     runner = runner or (lambda b: Pipeline(cfg, b, log=log).run(until="SUMMARY_PENDING"))
     rechecker = rechecker or (lambda b: Pipeline(cfg, b, log=log).recheck_end())
-    results = []
+    results: list[dict] = []
     # keep the Mac awake for the whole run, not only while a book is being captured: between captures (a
     # book's OCR takes 10-15 minutes) the display can sleep and lock, and the next capture can't run.
     # The heartbeat also counts as user activity, so no screen saver or lock comes up.
