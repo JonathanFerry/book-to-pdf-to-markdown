@@ -47,3 +47,11 @@ class FingerprintRoots(unittest.TestCase):
 
     def test_notes_root_from_library_toml(self):
         self.assertEqual(self.roots('notes_root = "/n/notes"\n'), ["<w>/books", "/n/notes"])
+
+
+class GeneratedBoilerplate(unittest.TestCase):
+    def test_drafts_under_either_tool_name_keep_only_the_book_text(self):
+        for name in ("book-to-pdf-to-markdown", "personal-book-capture"):
+            draft = f'---\nmethod: "{name} 1.1.0, pdf"\n---\nThe body text.\n## Transcription notes\nboilerplate\n'
+            self.assertEqual(guard.strip_generated(draft).strip(), "The body text.", name)
+        self.assertEqual(guard.strip_generated("plain text"), "plain text")

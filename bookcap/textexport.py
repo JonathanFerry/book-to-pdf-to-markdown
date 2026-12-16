@@ -131,7 +131,7 @@ def export_epub_text(pl, idx: dict) -> Path:
             "source_type: epub",
             f"location_scheme: {'printed_page' if page_marks else 'paragraph'}",
             f"extracted: {date.today().isoformat()}",
-            f'method: "personal-book-capture {__version__}, epub spine via html.parser"',
+            f'method: "book-to-pdf-to-markdown {__version__}, epub spine via html.parser"',
             "extraction_status: unverified",
             "open_issues: 0",
             'framework: "summary-framework 3.2"',
@@ -415,7 +415,7 @@ def export_full_text(pl) -> Path:
             "location_scheme: printed_page",
             f'structure: "{struct.get("method", "none")}, {len(struct.get("divisions", []))} divisions, {struct.get("confirmed", 0)} confirmed"',
             f"extracted: {date.today().isoformat()}",
-            f'method: "personal-book-capture {__version__}, {route}{"/" + idx.get("mode", "") if idx.get("mode") else ""}"',
+            f'method: "book-to-pdf-to-markdown {__version__}, {route}{"/" + idx.get("mode", "") if idx.get("mode") else ""}"',
             "extraction_status: unverified      # set by the source gate (bookcap produce)",
             f"open_issues: {len(issues)}",
             'framework: "summary-framework 3.2"',
@@ -424,7 +424,7 @@ def export_full_text(pl) -> Path:
     )
     conventions = (
         f"# {title} by {author}\n\n"
-        "*Conventions of this machine draft (personal-book-capture; extraction checks still to do): "
+        "*Conventions of this machine draft (book-to-pdf-to-markdown; extraction checks still to do): "
         "each `⟦PDF n · p. m⟧` opens page n of the permanent searchable PDF, with its printed number m when known. "
         "Margin furniture (running heads, folios) has been dropped. A word split by a hyphen at a line end is "
         "joined if the same book prints it unhyphenated somewhere, and keeps its hyphen if the book prints it "

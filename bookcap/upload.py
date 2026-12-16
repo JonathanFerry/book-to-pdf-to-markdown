@@ -3,7 +3,7 @@
 Nothing in this module talks to Google. It decides *what* would be uploaded
 *where*, and keeps a resumable, verifiable ledger, so that once the operator
 authorizes uploads a transport (the Google Drive connector driven from a
-Claude session, or another tool he chooses) can be plugged in without
+Claude session, or another tool you choose) can be plugged in without
 redesign:
 
 * destinations: two Drive folders set in <workspace>/config.toml [drive], one for the searchable

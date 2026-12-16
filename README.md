@@ -21,7 +21,7 @@ when a check it needs can't be passed. Summaries and Drive uploads are optional 
 | Photos of a print book | a searchable PDF + Markdown | `⟦PDF n · p. m⟧` | the photos; an expected page range is checked |
 | Apple Books | a searchable PDF + Markdown | `⟦PDF n · p. m⟧` | Accessibility and Screen Recording permission, and a recorded reason the capture is permitted |
 
-Specified and QA'd by Jonathan Ferry; built with [Claude Code](https://claude.com/claude-code).
+Designed, directed and verified by Jonathan Ferry; implemented with AI pair programming in [Claude Code](https://claude.com/claude-code).
 
 ## What you get
 

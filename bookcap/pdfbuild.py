@@ -2930,7 +2930,7 @@ def _finish(pdf, title, author, subject, keywords, page_labels, outline, extra_i
         pdf.docinfo["/Subject"] = subject
     if keywords:
         pdf.docinfo["/Keywords"] = keywords
-    pdf.docinfo["/Creator"] = "personal-book-capture"
+    pdf.docinfo["/Creator"] = "book-to-pdf-to-markdown"
     pdf.docinfo["/Producer"] = f"pikepdf {pikepdf.__version__}"
     pdf.docinfo["/CreationDate"] = now
     for k, v in (extra_info or {}).items():
@@ -2938,7 +2938,7 @@ def _finish(pdf, title, author, subject, keywords, page_labels, outline, extra_i
     with pdf.open_metadata(set_pikepdf_as_editor=False, update_docinfo=False) as meta:
         meta["dc:title"] = title
         meta["dc:creator"] = [author] if author else []
-        meta["xmp:CreatorTool"] = "personal-book-capture"
+        meta["xmp:CreatorTool"] = "book-to-pdf-to-markdown"
         meta["xmp:CreateDate"] = when.isoformat()
     pdf.Root.ViewerPreferences = pikepdf.Dictionary(DisplayDocTitle=True)
     if page_labels:

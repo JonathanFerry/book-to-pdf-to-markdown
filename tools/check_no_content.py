@@ -337,7 +337,9 @@ def check(files: list[tuple[str, bytes]]) -> list[str]:
 def strip_generated(text: str) -> str:
     """Drafts written by this tool (textexport) contain the tool's own boilerplate; keep only
     the book text so the code that writes the boilerplate is not flagged as a leak."""
-    if 'method: "personal-book-capture' not in text[:3000]:
+    head = text[:3000]
+    # drafts made before the rename say personal-book-capture
+    if 'method: "book-to-pdf-to-markdown' not in head and 'method: "personal-book-capture' not in head:
         return text
     text = re.sub(r"^---\n.*?\n---\n", "", text, flags=re.S)
     text = re.sub(r"^\*Conventions of this machine draft.*?\*\n", "", text, flags=re.S | re.M)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mechanical checks for a complete-text file (summary-framework 3.2; QUALITY_CONTROL.md part A1).
 
-Canonical copy: personal-book-capture/bookcap/fwtools/ (Git); summary-framework/tools/ runs this file.
+Canonical copy: book-to-pdf-to-markdown/bookcap/fwtools/ (Git); summary-framework/tools/ runs this file.
 
 Usage:  python3 -I check_fulltext.py "<Full Text>.md" [--json out.json]
 Exit:   0 = no FAIL, 1 = at least one FAIL, 2 = usage error.

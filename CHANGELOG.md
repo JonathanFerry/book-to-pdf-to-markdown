@@ -19,6 +19,12 @@ led up to v1.0.0 are in [docs/history/DEVELOPMENT_LOG.md](docs/history/DEVELOPME
 - `.gitignore`: workspace folder patterns are anchored at the repository root; build, coverage and
   tool caches are ignored; `docs/img/` may hold README screenshots (the leak guard allows images there,
   size-capped).
+- Renamed: the remaining `personal-book-capture` strings, including the PDF Creator and XMP
+  CreatorTool fields and the `method:` line of a Markdown draft, now say `book-to-pdf-to-markdown`.
+  The leak guard recognises drafts under either name. A rebuilt PDF therefore differs from an older
+  build of the same book in its metadata.
+- The credit line reads "Designed, directed and verified by Jonathan Ferry; implemented with AI pair
+  programming in Claude Code." (README and NOTICE).
 - Fixed: an Apple Books window title with a backslash broke the AppleScript that closes it.
 - Fixed: an EPUB member larger than the size cap is refused before it is read into memory.
 
