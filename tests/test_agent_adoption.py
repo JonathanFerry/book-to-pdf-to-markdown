@@ -49,13 +49,103 @@ class AgentAdoption(ProdBase):
         task = agents.Task("write", self.tmp / "t", "write", {}, {}, ["a.txt"])
         (task.out_dir).mkdir(parents=True)
         (task.out_dir / "a.txt").write_text("x")
-        empty = self.tmp / "empty.jsonl"
-        empty.write_text("")
+        empty = self.tmp / "empty.jsonl"  # the task's run (it ran in the task folder), but it did nothing
+        empty.write_text(json.dumps({"type": "user", "cwd": str(task.root), "message": {"content": "go"}}) + "\n")
         ledger = self.tmp / "costs.jsonl"
         agents.record_session_usage(ledger, "write", 0, 0, "", empty, task.root)
         ok, why = agents.adoption_evidence(ledger, task)
         self.assertFalse(ok)
         self.assertIn("no tool calls", why)
+
+    # --- the session runner's transcript must be this task's run --------------------------------------------
+    def session_task(self):
+        fields = dict.fromkeys(("title", "author", "source_name", "summary_name", "band", "form_note"), "x")
+        task = agents.Task("write", self.tmp / "tasks" / "write", "write", fields, {}, ["summary.md"])
+        task.prepare()
+        (task.out_dir / "summary.md").write_text("the summary\n")
+        return task
+
+    def transcript(self, name, *uses, cwd=None, prompt=None):
+        lines = []
+        if prompt is not None:
+            lines.append({"type": "user", "cwd": cwd or "/elsewhere", "message": {"role": "user", "content": prompt}})
+        for u in uses:
+            lines.append({"type": "assistant", "cwd": cwd or "/elsewhere", "message": {"content": [u]}})
+        tr = self.tmp / name
+        tr.write_text("".join(json.dumps(x) + "\n" for x in lines))
+        return tr
+
+    @staticmethod
+    def write(p):
+        return {"type": "tool_use", "name": "Write", "input": {"file_path": str(p)}}
+
+    def test_unrelated_session_transcript_is_refused(self):
+        task, ledger = self.session_task(), self.tmp / "costs.jsonl"
+        tr = self.transcript("other.jsonl", {"type": "tool_use", "name": "Bash", "input": {"command": "ls"}})
+        with self.assertRaisesRegex(BookcapError, "not this task's run"):
+            agents.record_session_usage(ledger, "write", 1, 1.0, transcript=tr, task_root=task.root)
+        self.assertFalse(agents.adoption_evidence(ledger, task)[0])
+
+    def test_session_transcript_that_never_wrote_the_outputs_is_not_evidence(self):
+        task, ledger = self.session_task(), self.tmp / "costs.jsonl"
+        tr = self.transcript(
+            "ls.jsonl", {"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}, cwd=str(task.root)
+        )
+        agents.record_session_usage(ledger, "write", 1, 1.0, transcript=tr, task_root=task.root)
+        ok, why = agents.adoption_evidence(ledger, task)
+        self.assertFalse(ok)
+        self.assertIn("never wrote summary.md", why)
+
+    def test_session_transcript_given_the_task_prompt_is_evidence(self):
+        task, ledger = self.session_task(), self.tmp / "costs.jsonl"
+        tr = self.transcript(
+            "agent.jsonl", self.write(task.out_dir / "summary.md"), prompt=task.prompt_file.read_text()
+        )
+        agents.record_session_usage(ledger, "write", 1, 1.0, transcript=tr, task_root=task.root)
+        self.assertEqual(agents.adoption_evidence(ledger, task), (True, "clean transcript audit"))
+
+    def test_task_id_read_from_a_file_does_not_bind(self):
+        task, ledger = self.session_task(), self.tmp / "costs.jsonl"
+        tid = agents.task_id(task.root)
+        tr = self.tmp / "read.jsonl"
+        tr.write_text(
+            json.dumps(
+                {
+                    "type": "user",
+                    "cwd": "/elsewhere",
+                    "message": {"role": "user", "content": [{"type": "tool_result", "content": f"Task id: {tid}."}]},
+                }
+            )
+            + "\n"
+            + json.dumps({"type": "assistant", "message": {"content": [self.write(task.out_dir / "summary.md")]}})
+            + "\n"
+        )
+        with self.assertRaisesRegex(BookcapError, "not this task's run"):
+            agents.record_session_usage(ledger, "write", 1, 1.0, transcript=tr, task_root=task.root)
+
+    def test_task_id_is_kept_across_prepares(self):
+        task = self.session_task()
+        first = task.prompt_file.read_text()
+        task.prepare()
+        self.assertEqual(task.prompt_file.read_text(), first)
+        self.assertIn(agents.task_id(task.root), first)
+
+    def test_one_transcript_cannot_serve_two_stages(self):
+        task, ledger = self.session_task(), self.tmp / "costs.jsonl"
+        tr = self.transcript("agent.jsonl", self.write(task.out_dir / "summary.md"), cwd=str(task.root))
+        agents.record_session_usage(ledger, "write", 1, 1.0, transcript=tr, task_root=task.root)
+        with self.assertRaisesRegex(BookcapError, "already recorded for stage write"):
+            agents.record_session_usage(ledger, "validate", 1, 1.0, transcript=tr, task_root=task.root)
+
+    def test_relaunched_session_agent_may_continue_from_a_stopped_one(self):
+        task, ledger = self.session_task(), self.tmp / "costs.jsonl"
+        task.required = ["summary.md", "analysis.md"]
+        (task.out_dir / "analysis.md").write_text("analysis\n")
+        first = self.transcript("a1.jsonl", self.write(task.out_dir / "analysis.md"), cwd=str(task.root))
+        agents.record_session_usage(ledger, "write", 1, 1.0, transcript=first, task_root=task.root)
+        second = self.transcript("a2.jsonl", self.write(task.out_dir / "summary.md"), cwd=str(task.root))
+        agents.record_session_usage(ledger, "write", 1, 1.0, transcript=second, task_root=task.root)
+        self.assertTrue(agents.adoption_evidence(ledger, task)[0])
 
     def test_operator_adoption_needs_a_reason_and_outputs(self):
         with self.assertRaises(BookcapError):
@@ -71,20 +161,13 @@ class AgentAdoption(ProdBase):
         task = self.book.root / "production" / "tasks" / "write"
         tr = self.tmp / "write.jsonl"
         tr.write_text(
-            json.dumps(
-                {
-                    "message": {
-                        "content": [
-                            {
-                                "type": "tool_use",
-                                "name": "Write",
-                                "input": {"file_path": str(task / "out" / "analysis.md")},
-                            }
-                        ]
-                    }
-                }
+            "".join(
+                json.dumps({"type": "assistant", "cwd": str(task), "message": {"content": [w]}}) + "\n"
+                for w in (
+                    {"type": "tool_use", "name": "Write", "input": {"file_path": str(f)}}
+                    for f in sorted((task / "out").iterdir())
+                )
             )
-            + "\n"
         )
         self.assertEqual(
             main(["produce", self.book.book_id, "--record-usage", "write", "10", "1", "--transcript", str(tr)]), 0

@@ -76,7 +76,9 @@ Each agent stage is a task folder, `tasks/<stage>/`, with:
   `permissions.blockReadsOutsideWorkingDirectories`), or run supervised (the `session` runner) and watch it.
 - **Audits.** Outputs are adopted only with evidence recorded for exactly those files: a clean transcript
   audit (the `cli` runner records one after every run; for a `session` run, `bookcap produce <book>
-  --record-usage STAGE TOKENS SECONDS --transcript PATH`) or your own decision, `bookcap produce <book>
+  --record-usage STAGE TOKENS SECONDS --transcript PATH`; the transcript must be the run of that task: it ran
+  in the task folder or was given the task's PROMPT.txt, which carries a task id, it wrote the stage's
+  required outputs, and it isn't already recorded for another stage) or your own decision, `bookcap produce <book>
   --adopt-unaudited STAGE --note "why"`. A flagged audit quarantines the outputs. A missing transcript, an
   audit with no tool calls, or outputs changed after their audit stop the book (NEEDS_REVIEW) with both
   options in RECOVERY.md. `tests/test_agent_adoption.py` covers each case with the fake CLI.
