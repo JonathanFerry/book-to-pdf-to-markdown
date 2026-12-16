@@ -26,7 +26,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import library
-from .util import atomic_write_json, atomic_write_text, now_iso, run
+from .util import applescript_string, atomic_write_json, atomic_write_text, now_iso, run
 
 logger = logging.getLogger(__name__)
 
@@ -85,11 +85,6 @@ def window_snapshot() -> dict:
     except Exception:
         logger.debug("could not list reader windows", exc_info=True)
         return {}
-
-
-def applescript_string(s: str) -> str:
-    """The text of an AppleScript string literal: backslashes first, then double quotes."""
-    return s.replace("\\", "\\\\").replace('"', '\\"')
 
 
 def close_book(window_title: str) -> bool:

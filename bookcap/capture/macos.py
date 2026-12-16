@@ -20,7 +20,7 @@ from pathlib import Path
 
 from .. import native
 from ..imaging import ImageInvalid
-from ..util import NeedsIntervention, run
+from ..util import NeedsIntervention, applescript_string, run
 from .driver import Clock, Context, Location, Preflight
 
 logger = logging.getLogger(__name__)
@@ -109,6 +109,32 @@ def parse_location(texts: list[str]) -> Location | None:
                 total = int(m.group(2)) if (m.lastindex or 0) >= 2 else None
                 return Location(int(m.group(1)), total, kind, raw=t)
     return None
+
+
+def overlay_script(app_name: str, title: str) -> str:
+    """AppleScript that finds the reader card holding a Close button in the named window and returns the
+    card's position and size as "x,y,w,h", or "" when there is none."""
+    return f'''
+on findClose(e)
+	tell application "System Events"
+		repeat with k in (UI elements of e)
+			try
+				if role of k is "AXButton" and description of k is "Close" then return k
+			end try
+			set f to my findClose(k)
+			if f is not missing value then return f
+		end repeat
+	end tell
+	return missing value
+end findClose
+tell application "System Events" to tell process "{applescript_string(app_name)}"
+	set b to my findClose(window "{applescript_string(title)}")
+	if b is missing value then return ""
+	set g to value of attribute "AXParent" of b
+	set p to position of g
+	set s to size of g
+	return ((item 1 of p) as text) & "," & ((item 2 of p) as text) & "," & ((item 1 of s) as text) & "," & ((item 2 of s) as text)
+end tell'''
 
 
 class MacReaderDriver:
@@ -304,28 +330,7 @@ class MacReaderDriver:
         w = self._win or self._target()
         if not w:
             return None
-        script = f'''
-on findClose(e)
-	tell application "System Events"
-		repeat with k in (UI elements of e)
-			try
-				if role of k is "AXButton" and description of k is "Close" then return k
-			end try
-			set f to my findClose(k)
-			if f is not missing value then return f
-		end repeat
-	end tell
-	return missing value
-end findClose
-tell application "System Events" to tell process "{self.p.app_name}"
-	set b to my findClose(window "{(w.get("title") or "").replace(chr(34), "")}")
-	if b is missing value then return ""
-	set g to value of attribute "AXParent" of b
-	set p to position of g
-	set s to size of g
-	return ((item 1 of p) as text) & "," & ((item 2 of p) as text) & "," & ((item 1 of s) as text) & "," & ((item 2 of s) as text)
-end tell'''
-        res = run(["osascript", "-e", script], timeout=60, check=False)
+        res = run(["osascript", "-e", overlay_script(self.p.app_name, w.get("title") or "")], timeout=60, check=False)
         try:
             x, y, cw, ch = (float(v) for v in res.stdout.strip().split(","))
         except ValueError:
@@ -375,7 +380,7 @@ end tell'''
                 continue
             if known is not None and w["id"] in known:
                 continue  # was already open when capture began (the library window)
-            esc = t.replace("\\", "\\\\").replace('"', '\\"')
+            esc = applescript_string(t)
             args = ["osascript"]
             # Close only if the pop-up really is the active window: File > Close acts on whichever window
             # is active, and that must never be the book.
@@ -399,7 +404,7 @@ end tell'''
             self.clock.sleep(1.0)
             book = self._target()
             if book:
-                esc = book["title"].replace("\\", "\\\\").replace('"', '\\"')
+                esc = applescript_string(book["title"])
                 run(
                     [
                         "osascript",
@@ -554,7 +559,7 @@ end tell'''
         name = (cur or {}).get("title") or ""
         if not name:
             return False
-        win = 'window "' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        win = 'window "' + applescript_string(name) + '"'
         tell = f'tell application "System Events" to tell process "{self.p.app_name}" to '
         # move first, then size, then place again: sized on a shorter display first (the Mac's own, when
         # Books opened there), the height is clipped before the window ever reaches the capture display
