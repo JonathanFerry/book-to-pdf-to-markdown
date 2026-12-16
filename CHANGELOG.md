@@ -43,6 +43,10 @@ led up to v1.0.0 are in [docs/history/DEVELOPMENT_LOG.md](docs/history/DEVELOPME
   desktop-app tools). The checker command is built in code and recorded in `commands.json`, not scraped
   from the brief, so a title can't add an allowed command; titles and authors with a backtick or a control
   character are refused at registration. The CLI no longer gets bare `Glob`, `Grep`, `ls` or `wc` rules.
+- Packaging: the package holds the converter only; `bookcap_contrib` and the `bookcap-contrib` script are
+  no longer installed (`bin/bookcap` and `contrib/bin/bookcap-contrib` run contrib from the checkout).
+  Without the checkout's Swift source, the native helper now says so. `scripts/setup.sh --dev` installs
+  the test and lint tools.
 - Session-runner cost estimates: a model with no known rate gets no estimate instead of another model's.
 - Fixed: an EPUB member larger than the size cap is refused before it is read into memory.
 

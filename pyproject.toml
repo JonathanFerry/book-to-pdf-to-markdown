@@ -39,7 +39,6 @@ dev = [
 
 [project.scripts]
 bookcap = "bookcap.cli:main"
-bookcap-contrib = "bookcap_contrib.cli:main"
 
 [project.urls]
 Repository = "https://github.com/JonathanFerry/book-to-pdf-to-markdown"
@@ -48,12 +47,12 @@ Repository = "https://github.com/JonathanFerry/book-to-pdf-to-markdown"
 version = { attr = "bookcap.__version__" }
 
 [tool.setuptools.packages.find]
-# bookcap is the converter; bookcap_contrib (contrib/) is the optional personal library workflow
-where = [".", "contrib"]
-include = ["bookcap*", "bookcap_contrib*"]
-
-[tool.setuptools.package-data]
-bookcap_contrib = ["briefs/*.md"]
+# Only the converter is packaged. Install the checkout in editable mode (pip install -e .): the native helper
+# (native/BookcapNative.swift) and the default workspace are found relative to it, so a built wheel can't run
+# on its own. contrib/ (the optional personal library workflow) is not packaged; bin/bookcap and
+# contrib/bin/bookcap-contrib put it on the path.
+where = ["."]
+include = ["bookcap*"]
 
 [tool.ruff]
 line-length = 120

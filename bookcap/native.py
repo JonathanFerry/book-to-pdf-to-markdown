@@ -32,6 +32,13 @@ def is_macos() -> bool:
 
 def ensure_built() -> Path:
     with _build_lock:
+        if not SRC.exists():
+            if BIN.exists():
+                return BIN
+            raise BookcapError(
+                f"the native helper's source is missing ({SRC}); bookcap runs from a checkout of the repository "
+                "(pip install -e .), not from a built wheel"
+            )
         if BIN.exists() and BIN.stat().st_mtime >= SRC.stat().st_mtime:
             return BIN
         if not is_macos():
