@@ -14,7 +14,10 @@ from bookcap import ocrfix
 
 
 def _font(size):
-    for p in ("/System/Library/Fonts/Supplemental/Georgia.ttf", "/System/Library/Fonts/Supplemental/Times New Roman.ttf"):
+    for p in (
+        "/System/Library/Fonts/Supplemental/Georgia.ttf",
+        "/System/Library/Fonts/Supplemental/Times New Roman.ttf",
+    ):
         try:
             return ImageFont.truetype(p, size)
         except OSError:
@@ -41,7 +44,7 @@ def _page(d, layer_last: str, printed_tail: str, sup: str = "", measured=True):
     hgt = font.getbbox("Hy", anchor="ls")[3] - font.getbbox("Hy", anchor="ls")[1]
     words, cur = [], X
     toks = LEAD.split() + layer_last.split()
-    for i, t in enumerate(toks):
+    for _i, t in enumerate(toks):
         w = font.getlength(t)
         words.append({"text": t, "box": [cur, top, w, hgt]})
         cur += w + font.getlength(" ")
@@ -50,16 +53,22 @@ def _page(d, layer_last: str, printed_tail: str, sup: str = "", measured=True):
     line = {"text": " ".join(toks), "words": words, "box": [X, top, cur - X, hgt]}
     if measured:
         line.update({"baseline": BASE, "x_height": xh})
-    filler = [{"text": "orsolya walked home along the quay", "box": [X, 10, 500, hgt],
-               "words": [{"text": "orsolya", "box": [X, 10, 100, hgt]}]}]
+    filler = [
+        {
+            "text": "orsolya walked home along the quay",
+            "box": [X, 10, 500, hgt],
+            "words": [{"text": "orsolya", "box": [X, 10, 100, hgt]}],
+        }
+    ]
     return {"width": im.width, "height": im.height, "lines": filler + [line]}, f
 
 
 def _run(layer_last, printed_tail, reader_tail, sup="", measured=True):
     with tempfile.TemporaryDirectory() as d:
         ocr, f = _page(d, layer_last, printed_tail, sup, measured)
-        n = ocrfix.outer_quote_from_ink(ocr, ["orsolya walked home along the quay " + LEAD + " " + reader_tail
-                                              + " Then the bells rang"], f)
+        n = ocrfix.outer_quote_from_ink(
+            ocr, ["orsolya walked home along the quay " + LEAD + " " + reader_tail + " Then the bells rang"], f
+        )
         return n, ocr["lines"][-1]["text"]
 
 
@@ -94,9 +103,9 @@ class OuterQuoteFromInk(unittest.TestCase):
         self.assertEqual(_run("dusk.’", "dusk.’ . . .", "dusk.’")[0], 0)
 
     def test_straight_double_in_layer_not_doubled(self):
-        n, t = _run("dusk.’ \"", "dusk.’ ”", "dusk.’")
+        n, t = _run('dusk.’ "', "dusk.’ ”", "dusk.’")
         self.assertEqual(n, 0)
-        self.assertEqual(t.count("”") + t.count("\""), 1)
+        self.assertEqual(t.count("”") + t.count('"'), 1)
 
     def test_reader_with_outer_quote_left_to_reconcile(self):
         self.assertEqual(_run("dusk.’", "dusk.’ ”", "dusk.’ ”")[0], 0)
@@ -118,8 +127,8 @@ class AfterReaderDashes(unittest.TestCase):
             self.assertTrue(ocr["lines"][-1]["text"].endswith("moor\u2014dusk.\u2019 \u201d"), ocr["lines"][-1]["text"])
 
     def test_pipeline_runs_it_after_reader_typography(self):
-        src = (Path(ocrfix.__file__).parent / "pipeline.py").read_text()
-        self.assertLess(src.index("ocrfix.reader_typography(data"), src.index("ocrfix.outer_quote_from_ink("))
+        src = (Path(ocrfix.__file__).parent.parent / "pipeline.py").read_text()
+        self.assertLess(src.index("ocrfix.reader_typography("), src.index("ocrfix.outer_quote_from_ink("))
 
 
 if __name__ == "__main__":

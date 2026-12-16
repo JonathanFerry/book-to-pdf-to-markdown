@@ -35,7 +35,7 @@ def text_page(w=800, h=1100, bow=0.0, tilt=0.0, x0=120, edge=False, grey=False):
 def first_line_rows(a, strips=(0.17, 0.5, 0.78)):
     rows = []
     for f in strips:
-        c = a[:, int(a.shape[1] * f) - 10:int(a.shape[1] * f) + 10] < 140
+        c = a[:, int(a.shape[1] * f) - 10 : int(a.shape[1] * f) + 10] < 140
         rows.append(int(np.argmax(c.any(1))))
     return rows
 
@@ -53,8 +53,8 @@ class Clean(unittest.TestCase):
         # a masthead: words, then a thick rule, inside the top 6% of the page
         a = text_page()
         a = a.copy()
-        a[20:32, 100:400] = 20          # masthead words
-        a[40:52, 30:770] = 20           # a thick rule across the page
+        a[20:32, 100:400] = 20  # masthead words
+        a[40:52, 30:770] = 20  # a thick rule across the page
         out = scanclean.clear_edges(a)
         self.assertTrue((out[20:32, 100:400] < 140).any())
         self.assertTrue((out[40:52, 30:770] < 140).any())
@@ -107,10 +107,9 @@ class Clean(unittest.TestCase):
                 a = np.asarray(Image.open(p))
                 self.assertEqual(a.shape, (1100, 800))
                 boxes.append(scanclean.content_box(a))
-            for x0, y0, x1, y1 in boxes:
+            for x0, _y0, x1, _y1 in boxes:
                 self.assertLessEqual(abs((x0 + x1) / 2 - 400), 3)
             self.assertLessEqual(max(b[1] for b in boxes) - min(b[1] for b in boxes), 3)
-
 
     def test_bitonal_book_stays_black_and_white(self):
         with tempfile.TemporaryDirectory() as d:
@@ -142,11 +141,10 @@ class Clean(unittest.TestCase):
             box = scanclean.content_box(np.asarray(Image.open(dsts[-1])))
             self.assertAlmostEqual(box[1], 600, delta=4)
 
-
     def test_colour_cover_kept_as_scanned(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
-            cover = Image.new("RGB", (800, 1100), (205, 225, 220))      # a pale teal cover
+            cover = Image.new("RGB", (800, 1100), (205, 225, 220))  # a pale teal cover
             ImageDraw.Draw(cover).rectangle([100, 300, 700, 900], fill=(40, 110, 100))
             c, t = d / "c.png", d / "t.png"
             cover.save(c)
@@ -157,31 +155,29 @@ class Clean(unittest.TestCase):
             with Image.open(dsts[0]) as im:
                 self.assertEqual(im.convert("RGB").getpixel((400, 600)), (40, 110, 100))
 
-
     def test_hairline_cleared_heading_at_edge_kept(self):
         a = np.full((1100, 800), 255, np.uint8)
-        a[2, :] = 0                       # the glass's hairline along the top
-        for x in range(300, 500, 14):     # a running head touching the top: letters, not a bar
-            a[4:20, x:x + 9] = 20
+        a[2, :] = 0  # the glass's hairline along the top
+        for x in range(300, 500, 14):  # a running head touching the top: letters, not a bar
+            a[4:20, x : x + 9] = 20
         out = scanclean.clear_hairlines(a)
         self.assertTrue((out[2] == 255).all())
         self.assertTrue((out[4:11, 300:500] < 140).any())
-
 
     def test_crooked_box_set_square(self):
         # a dashed box whose bottom border sinks 8 px across and whose left side leans 6 px
         a = np.full((1100, 900), 255, np.uint8)
         for x in range(100, 700, 6):
-            a[150:152, x:x + 4] = 0                                   # top: level
+            a[150:152, x : x + 4] = 0  # top: level
             y = 900 + int(8 * (x - 100) / 600)
-            a[y:y + 2, x:x + 4] = 0                                   # bottom: sinks to the right
+            a[y : y + 2, x : x + 4] = 0  # bottom: sinks to the right
         for y in range(150, 900, 6):
             x = 100 - int(6 * (y - 150) / 750)
-            a[y:y + 4, x:x + 2] = 0                                   # left: leans
-            a[y:y + 4, 700:702] = 0                                   # right: upright
-        for r in range(12):                                           # text inside the box
+            a[y : y + 4, x : x + 2] = 0  # left: leans
+            a[y : y + 4, 700:702] = 0  # right: upright
+        for r in range(12):  # text inside the box
             for x in range(140, 640, 30):
-                a[200 + r * 50:212 + r * 50, x:x + 20] = 30
+                a[200 + r * 50 : 212 + r * 50, x : x + 20] = 30
         out, moved = scanclean.straighten_rules(a)
         self.assertGreater(moved, 2)
         m = out < 140
@@ -195,14 +191,13 @@ class Clean(unittest.TestCase):
         self.assertEqual(moved, 0.0)
         self.assertTrue((out == a).all())
 
-
     def test_slanting_edge_line_cleared_page_number_kept(self):
         a = text_page()
         a = a.copy()
-        for x in range(30, 770):                    # a scanner's slanting edge line along the bottom
+        for x in range(30, 770):  # a scanner's slanting edge line along the bottom
             y = 1085 + int(10 * x / 770)
             a[min(y, 1099), x] = 0
-        a[1050:1062, 390:410] = 20                  # a page number above it, cut off by blank rows
+        a[1050:1062, 390:410] = 20  # a page number above it, cut off by blank rows
         out = scanclean.clear_edge_strays(a)
         self.assertTrue((out[1084:1100] == 255).all())
         self.assertTrue((out[1050:1062, 390:410] < 140).any())

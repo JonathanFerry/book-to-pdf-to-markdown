@@ -9,9 +9,9 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from bookcap import produce
-from bookcap.agents import BRIEFS
-from bookcap.fwtools import check_summary as CS
+from bookcap_contrib import produce
+from bookcap_contrib.agents import BRIEFS
+from bookcap_contrib.fwtools import check_summary as CS
 from tests import prodfix
 
 
@@ -33,10 +33,13 @@ class FictionChecker(unittest.TestCase):
         return json.loads(out.read_text())
 
     def fictional(self, text):
-        return (text.replace("validation_status:", "form: fiction\nvalidation_status:", 1)
-                    .replace("### Closing argument", "### The ending")
-                    .replace("**Argument.**", "**Events.**")
-                    .replace("**Thesis.**", "**Premise.**").replace("takeaways", "Themes"))
+        return (
+            text.replace("validation_status:", "form: fiction\nvalidation_status:", 1)
+            .replace("### Closing argument", "### The ending")
+            .replace("**Argument.**", "**Events.**")
+            .replace("**Thesis.**", "**Premise.**")
+            .replace("takeaways", "Themes")
+        )
 
     def test_fiction_layout_passes_and_is_reported(self):
         r = self.check(self.fictional(self.good))

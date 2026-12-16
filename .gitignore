@@ -16,6 +16,8 @@
 *.tiff
 *.gif
 *.bmp
+# README screenshots (tools/check_no_content.py allows images here, size-capped)
+!docs/img/**
 *.zip
 *.npz
 *.npy
@@ -29,13 +31,13 @@ status.md
 RECOVERY*.md
 book-captures/
 BookCapture/
-captures/
-output/
-work/
+/captures/
+/output/
+/work/
 /books/
 Full Text*
 AI Summary*
-Markdown*
+Markdown[:_]*
 # Private workspace files, if a workspace or one of its files lands at the repository root
 # (bookcap refuses a workspace inside the repository; these are the backstop).
 /workspace/
@@ -62,6 +64,15 @@ Markdown*
 # --- Local environment and secrets -------------------------------------------
 .venv
 __pycache__/
+# Build, coverage and tool caches
+dist/
+build/
+*.egg-info/
+.coverage
+.coverage.*
+htmlcov/
+.mypy_cache/
+.ruff_cache/
 *.pyc
 native/bookcap-native
 native/*.building

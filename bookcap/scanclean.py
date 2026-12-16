@@ -1,4 +1,4 @@
-"""Clean pages of a scanned book (decided 2026-12-03): a scan should read like a born-digital PDF
+"""Clean pages of a scanned book: a scan should read like a born-digital PDF
 (e.g. a scanned workbook or manual): white paper, straight lines of text, nothing of the scanner's edge or what
 lay under the page, the text block centred on pages of one size with running heads at one height.
 
@@ -80,7 +80,7 @@ def _line_period(prof: np.ndarray) -> float | None:
     p = prof - prof.mean()
     if not p.any():
         return None
-    ac = np.correlate(p, p, "full")[len(p) - 1:]
+    ac = np.correlate(p, p, "full")[len(p) - 1 :]
     ac = ac / (ac[0] or 1)
     for k in range(4, min(len(ac) - 1, 400)):
         if ac[k] > 0.2 and ac[k] >= ac[k - 1] and ac[k] >= ac[k + 1]:
@@ -95,8 +95,8 @@ def _rel_shift(p: np.ndarray, q: np.ndarray, lim: int) -> tuple[int, float]:
     q = q - q.mean()
     n = len(p)
     for k in range(-lim, lim + 1):
-        a = p[max(0, -k):n - max(0, k)]
-        b = q[max(0, k):n - max(0, -k)] if k >= 0 else q[0:n + k]
+        a = p[max(0, -k) : n - max(0, k)]
+        b = q[max(0, k) : n - max(0, -k)] if k >= 0 else q[0 : n + k]
         if len(a) != len(b) or not len(a):
             continue
         sc = float((a * b).sum())
@@ -118,7 +118,7 @@ def warp_shifts(a: np.ndarray, strips: int = 16, bands: int = 3):
     out, centres_y, curv = [], [], []
     for bi in range(bands):
         y0, y1 = bi * h // bands, (bi + 1) * h // bands
-        profs = [m[y0:y1, i * sw:(i + 1) * sw].sum(1) for i in range(strips)]
+        profs = [m[y0:y1, i * sw : (i + 1) * sw].sum(1) for i in range(strips)]
         inked = [p.sum() > 0.02 * sw * (y1 - y0) * 0.05 for p in profs]
         per = _line_period(sum(profs))
         shifts = np.full(strips, np.nan)
@@ -192,7 +192,7 @@ def _thin(m: np.ndarray, gap: int = 4) -> np.ndarray:
     """Ink at a row with paper `gap` rows above and below it: the trace of a printed rule, a box's border
     or a table line, not the body of a letter."""
     t = np.zeros_like(m)
-    t[gap:-gap] = m[gap:-gap] & ~m[:-2 * gap] & ~m[2 * gap:]
+    t[gap:-gap] = m[gap:-gap] & ~m[: -2 * gap] & ~m[2 * gap :]
     return t
 
 
@@ -205,7 +205,7 @@ def rule_tracks(m: np.ndarray, min_span: float = 0.3):
     bw = max(16, w // 40)
     peaks = []
     for x0 in range(0, w - bw + 1, bw):
-        sv = t[:, x0:x0 + bw].sum(1)
+        sv = t[:, x0 : x0 + bw].sum(1)
         on = np.flatnonzero(sv >= 0.45 * bw)
         groups, cur = [], []
         for y in on:
@@ -222,7 +222,11 @@ def rule_tracks(m: np.ndarray, min_span: float = 0.3):
             best = None
             for tr in tracks:
                 lx, ly = tr[-1]
-                if 0 < x - lx <= 2 * bw + 1 and abs(y - ly) <= 3 and (best is None or abs(y - ly) < abs(best[-1][1] - y)):
+                if (
+                    0 < x - lx <= 2 * bw + 1
+                    and abs(y - ly) <= 3
+                    and (best is None or abs(y - ly) < abs(best[-1][1] - y))
+                ):
                     best = tr
             if best is not None and best[-1][0] < x:
                 best.append((x, y))
@@ -232,12 +236,13 @@ def rule_tracks(m: np.ndarray, min_span: float = 0.3):
     for tr in tracks:
         if len(tr) < 6 or tr[-1][0] - tr[0][0] < min_span * w:
             continue
-        xs = np.array([p[0] for p in tr]); ys = np.array([p[1] for p in tr])
+        xs = np.array([p[0] for p in tr])
+        ys = np.array([p[1] for p in tr])
         slope = np.polyfit(xs, ys, 1)[0]
         if abs(np.degrees(np.arctan(slope))) > 1.2:
             continue
         if not (0.018 * h <= ys.mean() <= 0.982 * h):
-            continue                # the scan's own page edge, not something printed
+            continue  # the scan's own page edge, not something printed
         out.append(tr)
     return out
 
@@ -252,10 +257,15 @@ def _field(tracks, n_across: int, n_along: int, taper: float = 60.0, reach: floa
     along = np.arange(n_along, dtype=np.float32)
     across = np.arange(n_across, dtype=np.float32)
     for tr in tracks:
-        xs = np.array([p[0] for p in tr]); ys = np.array([p[1] for p in tr])
-        ys_s = np.convolve(np.pad(ys, 1, mode="edge"), np.ones(3) / 3, mode="valid")   # a dash's wobble is not the page's
+        xs = np.array([p[0] for p in tr])
+        ys = np.array([p[1] for p in tr])
+        ys_s = np.convolve(
+            np.pad(ys, 1, mode="edge"), np.ones(3) / 3, mode="valid"
+        )  # a dash's wobble is not the page's
         mu = float(ys_s.mean())
-        dev = np.interp(along, xs, ys_s - mu) * np.clip(1.0 - np.maximum(xs[0] - along, along - xs[-1]) / taper, 0.0, 1.0)
+        dev = np.interp(along, xs, ys_s - mu) * np.clip(
+            1.0 - np.maximum(xs[0] - along, along - xs[-1]) / taper, 0.0, 1.0
+        )
         w = np.clip(1.0 - np.abs(across - mu) / reach, 0.0, 1.0)
         # where two rules' reaches overlap, the nearer one wins
         near = w[:, None] * dev[None, :]
@@ -264,26 +274,34 @@ def _field(tracks, n_across: int, n_along: int, taper: float = 60.0, reach: floa
 
 
 def straighten_rules(a: np.ndarray):
-    """Printed rules, borders and table lines set straight (decided 2026-12-03: a box round a portrait
-    that wasn't a rectangle): horizontal ones by moving the pixels near them up or down, vertical ones
+    """Printed rules, borders and table lines set straight (a box round a portrait
+    should be a rectangle): horizontal ones by moving the pixels near them up or down, vertical ones
     sideways; the text between them stays where it is. Returns (image, largest move px)."""
     m = a < INK
     h, w = a.shape
     hz = rule_tracks(m)
-    vt = rule_tracks(m.T)                     # samples (row, column): along the rule, across it
+    vt = rule_tracks(m.T)  # samples (row, column): along the rule, across it
     big = max([max(abs(p[1] - np.mean([q[1] for q in tr])) for p in tr) for tr in hz + vt] or [0.0])
     if big < 1.5 or big > 25:
         return a, 0.0
-    dy = _field(hz, h, w)                     # rows x cols
-    dx = _field(vt, w, h).T                   # (cols x rows) -> rows x cols
+    dy = _field(hz, h, w)  # rows x cols
+    dx = _field(vt, w, h).T  # (cols x rows) -> rows x cols
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    sy = np.clip(yy + dy, 0, h - 1); sx = np.clip(xx + dx, 0, w - 1)
-    y0 = np.floor(sy).astype(int); x0 = np.floor(sx).astype(int)
-    y1 = np.minimum(y0 + 1, h - 1); x1 = np.minimum(x0 + 1, w - 1)
-    fy = sy - y0; fx = sx - x0
+    sy = np.clip(yy + dy, 0, h - 1)
+    sx = np.clip(xx + dx, 0, w - 1)
+    y0 = np.floor(sy).astype(int)
+    x0 = np.floor(sx).astype(int)
+    y1 = np.minimum(y0 + 1, h - 1)
+    x1 = np.minimum(x0 + 1, w - 1)
+    fy = sy - y0
+    fx = sx - x0
     af = a.astype(np.float32)
-    out = (af[y0, x0] * (1 - fx) * (1 - fy) + af[y0, x1] * fx * (1 - fy)
-           + af[y1, x0] * (1 - fx) * fy + af[y1, x1] * fx * fy)
+    out = (
+        af[y0, x0] * (1 - fx) * (1 - fy)
+        + af[y0, x1] * fx * (1 - fy)
+        + af[y1, x0] * (1 - fx) * fy
+        + af[y1, x1] * fx * fy
+    )
     return out.astype(np.uint8), float(big)
 
 
@@ -292,13 +310,13 @@ def _main_run(prof: np.ndarray, gap: int):
     if not len(on):
         return None
     runs, s = [], on[0]
-    for x, y in zip(on[:-1], on[1:]):
+    for x, y in zip(on[:-1], on[1:], strict=False):
         if y - x > gap:
             runs.append((s, x + 1))
             s = y
     runs.append((s, on[-1] + 1))
     tot = prof.sum()
-    keep = [r for r in runs if prof[r[0]:r[1]].sum() > 0.01 * tot]
+    keep = [r for r in runs if prof[r[0] : r[1]].sum() > 0.01 * tot]
     return (keep[0][0], keep[-1][1]) if keep else None
 
 
@@ -333,6 +351,7 @@ def clear_hairlines(a: np.ndarray, frac: float = 0.01, cover: float = 0.5) -> np
     h, w = a.shape
     m = a < INK
     bh, bw = max(1, h // 100), max(1, w // 100)
+
     def edge_like(v: np.ndarray) -> bool:
         # inked along most of the side, or in one unbroken stretch far longer than any letter (a broken
         # or partial edge line)
@@ -361,7 +380,7 @@ def clear_edge_strays(a: np.ndarray, frac: float = 0.03, gap: int = 10) -> np.nd
     h, w = a.shape
     m = a < INK
     inked = m.sum(1)
-    inked = np.where(inked <= 2, 0, inked)      # a pixel or two (the end of an edge line) is not a bridge
+    inked = np.where(inked <= 2, 0, inked)  # a pixel or two (the end of an edge line) is not a bridge
     lim = max(1, int(h * frac))
     for rows in (list(range(lim)), list(range(h - 1, h - 1 - lim, -1))):
         group, blank = [], 0
@@ -380,7 +399,7 @@ def clear_edge_strays(a: np.ndarray, frac: float = 0.03, gap: int = 10) -> np.nd
         beyond = range(min(group[-1], nxt), max(group[-1], nxt) + 1)
         if any(inked[r] for r in beyond if 0 <= r < h and abs(r - group[-1]) > 0 and abs(r - group[-1]) <= gap):
             continue
-        cols = np.flatnonzero(m[min(group):max(group) + 1].any(0))
+        cols = np.flatnonzero(m[min(group) : max(group) + 1].any(0))
         wide = len(cols) and (cols[-1] - cols[0]) > 0.5 * w
         thin = max(inked[r] for r in group) < 0.12 * w
         # made of long strokes, as a line is: even the clipped bottoms of a running head's letters break
@@ -391,7 +410,7 @@ def clear_edge_strays(a: np.ndarray, frac: float = 0.03, gap: int = 10) -> np.nd
             runs.extend((np.flatnonzero(d == -1) - np.flatnonzero(d == 1)).tolist())
         long_strokes = bool(runs) and float(np.median(runs)) >= 0.02 * w
         if wide and thin and long_strokes:
-            a[min(group):max(group) + 1, :] = 255
+            a[min(group) : max(group) + 1, :] = 255
     return a
 
 
@@ -425,7 +444,7 @@ def clean_book(srcs: list[Path], dsts: list[Path], bitonal: bool = False) -> dic
             rgb = np.asarray(im.convert("RGB").resize((max(1, im.width // 4), max(1, im.height // 4))), dtype=np.int16)
             gray = np.asarray(im.convert("L"))
         if is_colour(rgb):
-            kept.add(i)             # a colour page (a cover, a photo plate) stays exactly as scanned
+            kept.add(i)  # a colour page (a cover, a photo plate) stays exactly as scanned
             done.append((gray, 0.0, None))
             continue
         a, ang, box, warp = clean_page(gray)
@@ -434,15 +453,28 @@ def clean_book(srcs: list[Path], dsts: list[Path], bitonal: bool = False) -> dic
             warped.append(round(warp, 1))
     H = int(np.median([a.shape[0] for k, (a, _, _) in enumerate(done) if k not in kept] or [1]))
     W = int(np.median([a.shape[1] for k, (a, _, _) in enumerate(done) if k not in kept] or [1]))
+
     # the usual top margin: from pages whose block fills most of the page (body text, not a short page)
-    full = lambda a, b: b and (b[3] - b[1]) > 0.6 * a.shape[0]
+    def full(a, b):
+        return b and (b[3] - b[1]) > 0.6 * a.shape[0]
+
     tops = [b[1] for k, (a, _, b) in enumerate(done) if k not in kept and full(a, b)]
     top = int(np.median(tops)) if tops else None
-    report = {"pages": len(done), "size": [W, H], "top": top, "straightened": 0, "max_angle": 0.0,
-              "blank": 0, "centred_vertically": 0, "unwarped": len(warped), "colour_kept": 0,
-              "max_warp_px": max(warped, default=0.0), "bitonal": bitonal}
+    report = {
+        "pages": len(done),
+        "size": [W, H],
+        "top": top,
+        "straightened": 0,
+        "max_angle": 0.0,
+        "blank": 0,
+        "centred_vertically": 0,
+        "unwarped": len(warped),
+        "colour_kept": 0,
+        "max_warp_px": max(warped, default=0.0),
+        "bitonal": bitonal,
+    }
     report["colour_kept"] = len(kept)
-    for k, ((a, ang, box), d) in enumerate(zip(done, dsts)):
+    for k, ((a, ang, box), d) in enumerate(zip(done, dsts, strict=False)):
         if k in kept:
             d.parent.mkdir(parents=True, exist_ok=True)
             with Image.open(srcs[k]) as im:
@@ -455,12 +487,12 @@ def clean_book(srcs: list[Path], dsts: list[Path], bitonal: bool = False) -> dic
         if box:
             x0, y0, x1, y1 = box
             bw, bh = min(x1 - x0, W), min(y1 - y0, H)
-            blk = Image.fromarray(a[y0:y0 + bh, x0:x0 + bw])
+            blk = Image.fromarray(a[y0 : y0 + bh, x0 : x0 + bw])
             px = (W - bw) // 2
             if top is not None and full(a, box) and top + bh <= H:
                 py = top
             elif not full(a, box) and y0 + bh <= H:
-                py = y0             # a short page (a portrait, a part title) keeps its place on the page
+                py = y0  # a short page (a portrait, a part title) keeps its place on the page
             else:
                 py = (H - bh) // 2
                 report["centred_vertically"] += 1

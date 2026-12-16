@@ -1,6 +1,7 @@
-"""Figure text found from the figures on the page image (bookcap/figures.py, 2026-12-06): labels drawn
+"""Figure text found from the figures on the page image (bookcap/figures.py): labels drawn
 crisp in a chart or diagram leave the text layer; captions, body text and tables stay; corrections can
 put a line back ("keep")."""
+
 import unittest
 
 import numpy as np
@@ -22,30 +23,29 @@ def page_with_chart():
     d = ImageDraw.Draw(im)
     lines = []
     y = 80
-    for k in range(8):                                   # a paragraph of body text
+    for _k in range(8):  # a paragraph of body text
         lines.append(line("Body text of the page runs across the column here.", 100, y, 1000))
         d.rectangle([100, y + 8, 1100, y + 24], fill="black")
         y += 40
     # the chart: frame, axes and a dense zig-zag
     d.rectangle([250, 500, 950, 1000], outline="black", width=3)
     pts = [(260 + i * 14, 980 - (i * 37 % 420)) for i in range(49)]
-    d.polygon([(260, 990)] + pts + [(946, 990)], fill=(170, 170, 170))   # shaded area under the curve
+    d.polygon([(260, 990)] + pts + [(946, 990)], fill=(170, 170, 170))  # shaded area under the curve
     d.line(pts, fill="black", width=4)
     for gx in range(260, 950, 60):
         d.line([(gx, 990), (gx, 1000)], fill="black", width=2)
     # labels inside the chart (crisp), a soft one already moved by the softness test
     lab_in = line("Sales", 600, 560, 90)
     lab_beside = line("Profit", 950, 700, 100)
-    for l in (lab_in, lab_beside):
-        x, yy, w, h = l["box"]
+    for ln in (lab_in, lab_beside):
+        x, yy, w, h = ln["box"]
         d.rectangle([x, yy + 8, x + w, yy + 22], fill="black")
     soft = line("Costs", 400, 620, 90)
     caption = line("Figure 3. Sales and profit over ten years.", 250, 1030, 700)
     d.rectangle([250, 1038, 950, 1052], fill="black")
     after = line("More body text follows the figure on this page as usual.", 100, 1200, 1000)
     d.rectangle([100, 1208, 1100, 1224], fill="black")
-    ocr = {"width": W, "height": H, "lines": lines + [lab_in, lab_beside, caption, after],
-           "figure_lines": [soft]}
+    ocr = {"width": W, "height": H, "lines": lines + [lab_in, lab_beside, caption, after], "figure_lines": [soft]}
     return im, ocr, lab_in, lab_beside, caption
 
 
@@ -58,7 +58,7 @@ class FigureRegions(unittest.TestCase):
     def test_labels_move_caption_and_body_stay(self):
         im, ocr, lab_in, lab_beside, caption = page_with_chart()
         moved = figures.figure_lines_to_move(ocr, im)
-        texts = {l["text"] for l in moved}
+        texts = {ln["text"] for ln in moved}
         self.assertIn("Sales", texts)
         self.assertIn("Profit", texts)
         self.assertNotIn(caption["text"], texts)
@@ -83,19 +83,21 @@ class FigureRegions(unittest.TestCase):
         self.assertFalse(figures.caption_like("NUMBER OF INDIVIDUALS WITH", 4, 1.0))
 
     def test_separate_and_keep(self):
-        import tempfile, os
+        import os
+        import tempfile
+
         im, ocr, *_ = page_with_chart()
         with tempfile.TemporaryDirectory() as td:
             p = os.path.join(td, "p.png")
             im.save(p)
             n = ocrfix.separate_figure_regions(ocr, p)
             self.assertGreaterEqual(n, 2)
-            self.assertTrue(all(l.get("in_figure") for l in ocr["figure_lines"] if l["text"] in ("Sales", "Profit")))
-            self.assertNotIn("Sales", [l["text"] for l in ocr["lines"]])
+            self.assertTrue(all(ln.get("in_figure") for ln in ocr["figure_lines"] if ln["text"] in ("Sales", "Profit")))
+            self.assertNotIn("Sales", [ln["text"] for ln in ocr["lines"]])
             done = ocrfix.apply_corrections(ocr, p, 5, [{"page": 5, "keep": "Profit", "at": [940, 690, 120, 50]}])
             self.assertEqual(len(done), 1)
-            self.assertIn("Profit", [l["text"] for l in ocr["lines"]])
-            self.assertNotIn("Profit", [l["text"] for l in ocr["figure_lines"]])
+            self.assertIn("Profit", [ln["text"] for ln in ocr["lines"]])
+            self.assertNotIn("Profit", [ln["text"] for ln in ocr["figure_lines"]])
 
     def test_keep_validates(self):
         self.assertTrue(valid_corrections([{"page": 3, "keep": "Situation"}]))
@@ -133,19 +135,21 @@ if __name__ == "__main__":
 class KeepSurvivesWholePageRule(unittest.TestCase):
     """An ad page at the back of a book: a book-cover picture with its lettering
     dropped, and a short blurb set under it that is no running text. figure_text_out's whole-page rule
-    takes every line on such a page; a line a "keep" correction put back must stay (2026-12-06)."""
+    takes every line on such a page; a line a "keep" correction put back must stay."""
 
     def page(self, tmp):
         im = Image.new("RGB", (W, H), "white")
         d = ImageDraw.Draw(im)
-        d.rectangle([600, 200, 1000, 900], fill=(60, 60, 60))           # the cover picture
-        cover = [line(t, 650, 300 + 60 * k, 300) for k, t in enumerate(["COMPANION BOOKLET", "2ND EDITION", "A. Author"])]
-        for l in cover:
-            l["dropped"] = True
+        d.rectangle([600, 200, 1000, 900], fill=(60, 60, 60))  # the cover picture
+        cover = [
+            line(t, 650, 300 + 60 * k, 300) for k, t in enumerate(["COMPANION BOOKLET", "2ND EDITION", "A. Author"])
+        ]
+        for ln in cover:
+            ln["dropped"] = True
         blurb = line("A Companion Booklet walks members page by page", 150, 1000, 700)
         ad = line("AVAILABLE AT EXAMPLE.NET", 300, 1200, 450)
-        for l in (blurb, ad):
-            x, y, w, h = l["box"]
+        for ln in (blurb, ad):
+            x, y, w, h = ln["box"]
             d.rectangle([x, y + 8, x + w, y + 22], fill="black")
         path = f"{tmp}/p.png"
         im.save(path)
@@ -154,35 +158,46 @@ class KeepSurvivesWholePageRule(unittest.TestCase):
 
     def test_kept_line_stays_through_figure_text_out(self):
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             path, ocr = self.page(tmp)
-            done = ocrfix.apply_corrections(ocr, path, 243, [
-                {"page": 243, "keep": "A Companion Booklet walks members page by page", "at": [150, 990, 700, 50]}])
+            done = ocrfix.apply_corrections(
+                ocr,
+                path,
+                243,
+                [{"page": 243, "keep": "A Companion Booklet walks members page by page", "at": [150, 990, 700, 50]}],
+            )
             self.assertEqual(len(done), 1)
-            self.assertEqual([l["text"] for l in ocr["lines"]], ["A Companion Booklet walks members page by page"])
+            self.assertEqual([ln["text"] for ln in ocr["lines"]], ["A Companion Booklet walks members page by page"])
             ocrfix.figure_text_out(ocr, [], path, 1000.0, None)
-            self.assertEqual([l["text"] for l in ocr["lines"]], ["A Companion Booklet walks members page by page"])
+            self.assertEqual([ln["text"] for ln in ocr["lines"]], ["A Companion Booklet walks members page by page"])
 
     def test_without_keep_the_whole_page_goes(self):
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             path, ocr = self.page(tmp)
-            l = ocr["figure_lines"].pop()                       # the ad line, back in the text layer by hand
-            ocr["lines"].append(l)
+            ln = ocr["figure_lines"].pop()  # the ad line, back in the text layer by hand
+            ocr["lines"].append(ln)
             ocrfix.figure_text_out(ocr, [], path, 1000.0, None)
             self.assertEqual(ocr["lines"], [])
 
     def test_keep_on_a_line_still_in_the_text(self):
         """At correction time the blurb is still in the text layer; figure_text_out takes it out later."""
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             path, ocr = self.page(tmp)
             ocr["lines"] = [ocr["figure_lines"].pop(), ocr["figure_lines"].pop()]
-            done = ocrfix.apply_corrections(ocr, path, 243, [
-                {"page": 243, "keep": "A Companion Booklet walks members page by page", "at": [150, 990, 700, 50]}])
+            done = ocrfix.apply_corrections(
+                ocr,
+                path,
+                243,
+                [{"page": 243, "keep": "A Companion Booklet walks members page by page", "at": [150, 990, 700, 50]}],
+            )
             self.assertEqual(len(done), 1)
             ocrfix.figure_text_out(ocr, [], path, 1000.0, None)
-            self.assertEqual([l["text"] for l in ocr["lines"]], ["A Companion Booklet walks members page by page"])
+            self.assertEqual([ln["text"] for ln in ocr["lines"]], ["A Companion Booklet walks members page by page"])
 
     def test_reader_text_lines_counts_kept(self):
         a, b = line("one two three", 0, 0, 100), line("four five six", 0, 40, 100)

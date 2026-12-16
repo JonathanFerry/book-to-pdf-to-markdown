@@ -1,7 +1,7 @@
 book-to-pdf-to-markdown
 Copyright 2026 Jonathan Ferry
 
-Specified and QA'd by Jonathan Ferry; built with Claude Code.
+Designed, directed and verified by Jonathan Ferry; implemented with AI pair programming in Claude Code.
 https://github.com/JonathanFerry/book-to-pdf-to-markdown
 
 Licensed under the Apache License, Version 2.0 (see LICENSE). If you redistribute this
@@ -13,9 +13,12 @@ Upstream attribution
 --------------------
 
 This work is derived from book-capture by Yoichiro Hara
-(https://github.com/masterleopold/book-capture), used under the MIT licence. That
-licence and its copyright notice are kept in LICENSE-UPSTREAM-MIT and cover the code
-carried over from it.
+(https://github.com/masterleopold/book-capture), used under the MIT licence.
+
+  Portions derived from book-capture: Copyright (c) 2026 Yoichiro Hara (MIT).
+
+That licence and its copyright notice are kept in LICENSE-UPSTREAM-MIT and cover the
+code carried over from it.
 
 - Upstream commit this work starts from: ab057b8be306cb6a7ad509bfd5aa57d81e8dc410
   (2026-07-27). The upstream history is preserved in this repository's Git history.

@@ -1,4 +1,4 @@
-// bookcap-native — macOS helper for personal-book-capture.
+// bookcap-native — macOS helper for book-to-pdf-to-markdown.
 //
 // One compiled binary instead of upstream's per-call `swift -e` snippets
 // (each of which recompiled Swift, ~1–3 s per window lookup).
@@ -335,7 +335,7 @@ func cmdPDF(_ args: [String]) {
           let spec = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
           let output = spec["output"] as? String,
           let pages = spec["pages"] as? [[String: Any]] else { fail("usage: pdf <spec.json>") }
-    var aux: [CFString: Any] = [kCGPDFContextCreator: (spec["creator"] as? String) ?? "personal-book-capture"]
+    var aux: [CFString: Any] = [kCGPDFContextCreator: (spec["creator"] as? String) ?? "book-to-pdf-to-markdown"]
     if let t = spec["title"] as? String { aux[kCGPDFContextTitle] = t }
     if let a = spec["author"] as? String { aux[kCGPDFContextAuthor] = a }
     if let s = spec["subject"] as? String { aux[kCGPDFContextSubject] = s }

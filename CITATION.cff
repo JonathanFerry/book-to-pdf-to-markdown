@@ -4,7 +4,7 @@ title: "book-to-pdf-to-markdown"
 abstract: >-
   Turns authorized book sources (PDF, DRM-free EPUB, photos of a print book, or an
   Apple Books title you may capture) into validated, searchable PDFs, then page-cited
-  Markdown text. Specified and QA'd by Jonathan Ferry; built with Claude Code.
+  Markdown text.
 type: software
 authors:
   - family-names: Ferry

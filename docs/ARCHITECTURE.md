@@ -17,7 +17,12 @@ bookcap/
   capture/macos.py       real reader driver (Apple Books; Preview for harness tests; Kindle experimental)
   capture/sim.py         deterministic reader simulator with fault injection (tests, pilots)
   ocr.py            Vision OCR (cached by image sha256, bounded concurrency), PDF text layer → same JSON
-  ocrfix.py         recorded repairs of measured Vision failures (garbled quotes, misread page numbers)
+  ocrfix/           recorded repairs of measured Vision failures; every name is importable from bookcap.ocrfix
+    wordlist.py       the system word list (is this an English word?)
+    quotes.py         garbled closing quotes in the text, the book's vocabulary
+    quote_ink.py      punctuation before a closing quote, read from the ink
+    lines.py          folios, glyph confusions, line-level repairs (merged, missed, clipped lines; figures)
+    reader_text.py    words and lines corrected from the reader's own page text
   analysis.py       reading order, line roles, printed page numbers, quality flags, book-level checks
   pdfbuild.py       searchable PDF: page image + invisible text layer (glyphless Type0 font)
   pdfverify.py      independent PDF checks (3 extractors, search, positions, render, qpdf)
@@ -27,17 +32,25 @@ bookcap/
   structure.py      chapter divisions from the PDF outline or the printed contents page
   structure_text.py divisions from a contents page without page numbers: entries matched to their opener pages
   textexport.py     derived source text (summary-framework part A) with division headings and page markers
-  produce.py        summary production: source gate, write, check, validate, correct, recheck, decide, approve
-  agents.py         isolated agent tasks; cli (headless `claude -p`) and session runners; cost ledger; audit
-  briefs/           the writer, validator, corrector and recheck briefs (templates, invented examples)
-  fwtools/          summary-framework checkers: check_fulltext, check_summary (three-level), library_index
-  summary_iface.py  legacy handoff to / record from the summary framework
+  fwtools/check_fulltext.py  checks a Markdown draft (page markers, divisions, front matter)
+  summary_iface.py  handoff to an outside summary step (summary-handoff.json) and recording its result
   queue.py          batches: approval, sequential UI capture, concurrent processing, retries
   status.py         status.json / status.md
-  upload.py         Drive upload plan, approval gate, connector requests, verification ledger
 native/BookcapNative.swift   Vision OCR, PDFKit check, windows/focus/session, pid-addressed key events, EXIF
 tools/check_no_content.py    leak guard (hooks + CI)
-tools/pilot.py               pilot harness (measures against a trusted transcription)
+
+contrib/                     the optional personal library workflow; imports bookcap, never imported by it
+  bookcap_contrib/
+    cli.py            produce, approve, upload, upload-plan, index (bin/bookcap forwards these here)
+    produce.py        summary production: source gate, write, check, validate, correct, recheck, decide, approve
+    agents.py         isolated agent tasks; cli (headless `claude -p`) and session runners; cost ledger; audit
+    briefs/           the writer, validator, corrector and recheck briefs (templates, invented examples)
+    fwtools/          summary-framework checkers: check_summary (three-level), library_index
+    upload.py         Drive upload plan, approval gate, connector requests, verification ledger
+  library/            one searchable Markdown file per book, the master index, Drive comparison (docs/LIBRARY.md)
+  highlights/         Apple Books highlights into one note per book (docs/LIBRARY.md)
+  tools/pilot.py      pilot harness (measures against a trusted transcription)
+  bin/bookcap-contrib runs bookcap_contrib.cli with contrib/ on the path
 ```
 
 ## Workspace (outside Git)

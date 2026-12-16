@@ -32,7 +32,7 @@ metadata) and re-applies them after every agent stage. The writer fills only `to
 Each agent stage is a task folder, `tasks/<stage>/`, with:
 - `in/`: read-only copies of exactly the inputs allowed;
 - `out/`: its only writable folder;
-- `TASK.md`: the brief from `bookcap/briefs/`, filled in;
+- `TASK.md`: the brief from `contrib/bookcap_contrib/briefs/`, filled in;
 - `PROMPT.txt`: one line pointing to TASK.md.
 
 | Runner | How | Use |
@@ -113,7 +113,7 @@ batch well before the weekly limit.
 ## Quality gates
 
 - **Source gate:** see the `source` stage, and QUALITY_CONTROL.md part A.
-- **Mechanical checks** (`bookcap/fwtools/check_summary.py`, S1-S17):
+- **Mechanical checks** (`contrib/bookcap_contrib/fwtools/check_summary.py`, S1-S17):
   - FAIL:
     - front-matter keys or hashes;
     - a missing level or chapter;

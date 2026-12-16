@@ -1,7 +1,6 @@
-"""The three-level summary checker (bookcap/fwtools/check_summary.py) on an invented book:
+"""The three-level summary checker (contrib/bookcap_contrib/fwtools/check_summary.py) on an invented book:
 a clean summary passes, and each injected defect is caught."""
 
-import hashlib
 import io
 import json
 import tempfile
@@ -9,7 +8,7 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from bookcap.fwtools import check_summary as CS
+from bookcap_contrib.fwtools import check_summary as CS
 from tests import prodfix
 
 
@@ -45,10 +44,21 @@ class TestCheckSummary(unittest.TestCase):
         return r
 
     def test_fabricated_quotation(self):
-        self.assertFails(self.good().replace("(p. 3).\n\n**Evidence.**", '(p. 3). He says "every leap is secretly a step" (p. 3).\n\n**Evidence.**'), "S7")
+        self.assertFails(
+            self.good().replace(
+                "(p. 3).\n\n**Evidence.**", '(p. 3). He says "every leap is secretly a step" (p. 3).\n\n**Evidence.**'
+            ),
+            "S7",
+        )
 
     def test_quotation_on_the_wrong_page(self):
-        self.assertFails(self.good().replace("**Qualifications.** Some", 'The author speaks of "a bakery that added one new loaf" (p. 1).\n\n**Qualifications.** Some'), "S7")
+        self.assertFails(
+            self.good().replace(
+                "**Qualifications.** Some",
+                'The author speaks of "a bakery that added one new loaf" (p. 1).\n\n**Qualifications.** Some',
+            ),
+            "S7",
+        )
 
     def test_citation_to_a_page_that_does_not_exist(self):
         self.assertFails(self.good().replace("(p. 4): start today", "(p. 44): start today"), "S5")
@@ -59,9 +69,13 @@ class TestCheckSummary(unittest.TestCase):
         self.assertFails(t[:start] + t[end:], "S3")
 
     def test_verbatim_copying_without_quotation_marks(self):
-        copied = ("Volunteers who kept a written log of their watering were far more likely to keep going than those who did not. "
-                  "The author reads this as evidence that tiny visible records make a habit easier to sustain over time.")
-        r = self.assertFails(self.good().replace("**Qualifications.** A log", copied + " (p. 1)\n\n**Qualifications.** A log"), "S9")
+        copied = (
+            "Volunteers who kept a written log of their watering were far more likely to keep going than those who did not. "
+            "The author reads this as evidence that tiny visible records make a habit easier to sustain over time."
+        )
+        r = self.assertFails(
+            self.good().replace("**Qualifications.** A log", copied + " (p. 1)\n\n**Qualifications.** A log"), "S9"
+        )
         self.assertGreater(r["info"]["copied_unquoted_words"], 30)
 
     def test_changed_number_is_flagged(self):

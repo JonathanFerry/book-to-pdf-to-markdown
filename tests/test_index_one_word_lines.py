@@ -32,9 +32,19 @@ def page(d, rows):
 
 
 # an index column: headings at x=100, sub-entries at x=130; rows every STEP
-ENTRIES = [("Alder Vanta", 100, 160), ("ombril and", 130, 140), ("plinth", 130, 80), ("quaver", 130, 90),
-           ("Bramble Coss", 100, 170), ("tessil from", 130, 150), ("wombat", 130, 95), ("yarrow", 130, 85),
-           ("Corvid Lume", 100, 160), ("drennet of", 130, 140), ("Dunlin Moss", 100, 170)]
+ENTRIES = [
+    ("Alder Vanta", 100, 160),
+    ("ombril and", 130, 140),
+    ("plinth", 130, 80),
+    ("quaver", 130, 90),
+    ("Bramble Coss", 100, 170),
+    ("tessil from", 130, 150),
+    ("wombat", 130, 95),
+    ("yarrow", 130, 85),
+    ("Corvid Lume", 100, 160),
+    ("drennet of", 130, 140),
+    ("Dunlin Moss", 100, 170),
+]
 UNREAD = {"plinth", "quaver", "wombat"}
 READER = [t for t, _, _ in ENTRIES]
 
@@ -64,9 +74,9 @@ class IndexOneWordLines(unittest.TestCase):
             ocr = ocr_without()
             n = run(ocr, page(d, ink()))
         self.assertEqual(n, 3)
-        texts = [l["text"] for l in sorted(ocr["lines"], key=lambda l: l["box"][1])]
+        texts = [ln["text"] for ln in sorted(ocr["lines"], key=lambda ln: ln["box"][1])]
         self.assertEqual(texts, READER)
-        got = {l["text"]: l for l in ocr["lines"] if l.get("from_reader_text")}
+        got = {ln["text"]: ln for ln in ocr["lines"] if ln.get("from_reader_text")}
         for k, (t, x, w) in enumerate(ENTRIES):
             if t in UNREAD:
                 bx = got[t]["box"]
@@ -79,11 +89,11 @@ class IndexOneWordLines(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             ocr = ocr_without({"wombat"})
             ocrfix.correct_from_reader_text(ocr, READER, page(d, ink()))
-        self.assertNotIn("wombat", " ".join(l["text"] for l in ocr["lines"]))
+        self.assertNotIn("wombat", " ".join(ln["text"] for ln in ocr["lines"]))
 
     def test_no_ink_in_the_row_no_line(self):
         with tempfile.TemporaryDirectory() as d:
-            rows = [r for r, (t, _, _) in zip(ink(), ENTRIES) if t not in UNREAD]
+            rows = [r for r, (t, _, _) in zip(ink(), ENTRIES, strict=False) if t not in UNREAD]
             ocr = ocr_without()
             img = page(d, rows)
             n = ocrfix.fill_gap_lines(ocr, READER, img)
@@ -91,13 +101,13 @@ class IndexOneWordLines(unittest.TestCase):
 
     def test_a_speck_in_the_row_is_not_a_line(self):
         with tempfile.TemporaryDirectory() as d:
-            rows = [r for r, (t, _, _) in zip(ink(), ENTRIES) if t != "wombat"]
+            rows = [r for r, (t, _, _) in zip(ink(), ENTRIES, strict=False) if t != "wombat"]
             ocr = ocr_without({"wombat"})
             img = page(d, rows)
             with Image.open(img) as im:
                 dr = ImageDraw.Draw(im)
                 y = 100 + STEP * 6
-                dr.rectangle([140, y + 12, 143, y + 14], fill=0)     # a speck where the row would be
+                dr.rectangle([140, y + 12, 143, y + 14], fill=0)  # a speck where the row would be
                 im.save(img)
             n = ocrfix.fill_gap_lines(ocr, READER, img)
         self.assertEqual(n, 0)
@@ -108,49 +118,58 @@ class IndexOneWordLines(unittest.TestCase):
             ocr = ocr_without({"wombat"}, texts={"yarrow": "yarrow,"})
             n = ocrfix.fill_gap_lines(ocr, READER, page(d, ink()))
         self.assertEqual(n, 1)
-        self.assertIn("wombat", [l["text"] for l in ocr["lines"]])
+        self.assertIn("wombat", [ln["text"] for ln in ocr["lines"]])
 
     def test_a_short_last_line_in_a_paragraph_gap_is_set_where_its_ink_is(self):
         # a paragraph's last line ("plinthal.") above extra space before the next paragraph: two rows of room,
         # one line of ink; the word goes where the ink is
         texts = ["Alder Vanta ombril", "tessil from", "yarrow quill", "Corvid Lume drennet", "Dunlin Moss"]
         ys = [100, 140, 180, 300, 340]
-        ocr = {"width": 900, "height": 900, "lines": [line(t, y) for t, y in zip(texts, ys)]}
+        ocr = {"width": 900, "height": 900, "lines": [line(t, y) for t, y in zip(texts, ys, strict=False)]}
         reader = ["Alder Vanta ombril tessil from yarrow quill plinthal.", "Corvid Lume drennet Dunlin Moss"]
         with tempfile.TemporaryDirectory() as d:
             n = ocrfix.fill_gap_lines(ocr, reader, page(d, [(y, 100, 150) for y in ys] + [(220, 100, 70)]))
         self.assertEqual(n, 1)
-        got = [l for l in ocr["lines"] if l.get("from_reader_text")][0]
+        got = [ln for ln in ocr["lines"] if ln.get("from_reader_text")][0]
         self.assertEqual(got["text"], "plinthal.")
         self.assertAlmostEqual(got["box"][1], 220, delta=2)
 
     def test_a_drop_cap_under_a_title_still_goes_onto_its_line(self):
         # a chapter's first line with its drop cap "I" unread, a folio far above at the right and a title's
         # ink between: not a skipped line of its own, so the "I" still starts the line
-        lines = [line("Nine", 40, x=700, w=50), line("remember the zorbit quill vantage ombril", 300, w=600),
-                 line("tessil from yarrow plinth quaver drennet", 340, w=600)]
+        lines = [
+            line("Nine", 40, x=700, w=50),
+            line("remember the zorbit quill vantage ombril", 300, w=600),
+            line("tessil from yarrow plinth quaver drennet", 340, w=600),
+        ]
         ocr = {"width": 900, "height": 900, "lines": lines}
         reader = ["Nine", "I remember the zorbit quill vantage ombril tessil from yarrow plinth quaver drennet"]
         with tempfile.TemporaryDirectory() as d:
-            ocrfix.correct_from_reader_text(ocr, reader, page(d, [(40, 700, 50), (150, 200, 400), (300, 100, 600),
-                                                                  (340, 100, 600)]))
+            ocrfix.correct_from_reader_text(
+                ocr, reader, page(d, [(40, 700, 50), (150, 200, 400), (300, 100, 600), (340, 100, 600)])
+            )
         self.assertTrue(ocr["lines"][1]["text"].startswith("I remember"))
 
     def test_a_word_beside_a_drop_cap_still_goes_onto_its_line(self):
         # a paragraph's one-word second line beside a drop cap OCR read as a line of its own reaching into
         # the room: not a line fill_gap_lines can set, so the word stays beside its neighbour
-        lines = [line("Alder Vanta ombril quill", 100, w=600), line("tessil from yarrow plinth", 180, w=600),
-                 {"text": "Q", "box": [40, 100, 50, 100], "words": [{"text": "Q", "box": [40, 100, 50, 100]}]}]
+        lines = [
+            line("Alder Vanta ombril quill", 100, w=600),
+            line("tessil from yarrow plinth", 180, w=600),
+            {"text": "Q", "box": [40, 100, 50, 100], "words": [{"text": "Q", "box": [40, 100, 50, 100]}]},
+        ]
         ocr = {"width": 900, "height": 900, "lines": lines}
         reader = ["Alder Vanta ombril quill wombat tessil from yarrow plinth"]
         with tempfile.TemporaryDirectory() as d:
             ocrfix.correct_from_reader_text(ocr, reader, page(d, [(100, 100, 600), (140, 100, 90), (180, 100, 600)]))
-        self.assertIn("wombat", " ".join(l["text"] for l in ocr["lines"]))
+        self.assertIn("wombat", " ".join(ln["text"] for ln in ocr["lines"]))
 
     def test_ink_mid_page_is_not_a_skipped_word(self):
         # an ornament centred in the gap, not at the column's edge: nothing is set there
         with tempfile.TemporaryDirectory() as d:
-            rows = [r for r, (t, _, _) in zip(ink(), ENTRIES) if t != "wombat"] + [(100 + STEP * 6, 500, 60)]
+            rows = [r for r, (t, _, _) in zip(ink(), ENTRIES, strict=False) if t != "wombat"] + [
+                (100 + STEP * 6, 500, 60)
+            ]
             ocr = ocr_without({"wombat"})
             n = ocrfix.fill_gap_lines(ocr, READER, page(d, rows))
         self.assertEqual(n, 0)
@@ -158,26 +177,28 @@ class IndexOneWordLines(unittest.TestCase):
     def test_first_and_last_entries_ocr_skipped_are_set_at_the_page_edges(self):
         with tempfile.TemporaryDirectory() as d:
             ocr = ocr_without({"Alder Vanta", "Dunlin Moss"})
-            n = ocrfix.fill_gap_lines(ocr, READER, page(d, ink()))
-        texts = [l["text"] for l in sorted(ocr["lines"], key=lambda l: l["box"][1])]
+            ocrfix.fill_gap_lines(ocr, READER, page(d, ink()))
+        texts = [ln["text"] for ln in sorted(ocr["lines"], key=lambda ln: ln["box"][1])]
         self.assertEqual(texts[0], "Alder Vanta")
         self.assertEqual(texts[-1], "Dunlin Moss")
-        self.assertAlmostEqual(sorted(ocr["lines"], key=lambda l: l["box"][1])[-1]["box"][1], 100 + STEP * 10, delta=2)
+        self.assertAlmostEqual(
+            sorted(ocr["lines"], key=lambda ln: ln["box"][1])[-1]["box"][1], 100 + STEP * 10, delta=2
+        )
 
     def test_no_ink_below_the_last_line_no_edge_line(self):
         with tempfile.TemporaryDirectory() as d:
             ocr = ocr_without({"Dunlin Moss"})
             n = ocrfix.fill_gap_lines(ocr, READER, page(d, ink()[:-1]))
         self.assertEqual(n, 0)
-        self.assertNotIn("Dunlin Moss", [l["text"] for l in ocr["lines"]])
+        self.assertNotIn("Dunlin Moss", [ln["text"] for ln in ocr["lines"]])
 
     def test_short_heading_over_an_indented_entry_is_one_column(self):
         # a one-word heading barely overlapping the indented entry below it is still the same column
         with tempfile.TemporaryDirectory() as d:
             ocr = ocr_without({"ombril and"})
-            for l in ocr["lines"]:
-                if l["text"] == "Alder Vanta":
-                    l["box"][2] = 40
+            for ln in ocr["lines"]:
+                if ln["text"] == "Alder Vanta":
+                    ln["box"][2] = 40
             n = ocrfix.fill_gap_lines(ocr, READER, page(d, ink()))
         self.assertEqual(n, 1)
 

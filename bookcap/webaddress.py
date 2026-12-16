@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import re
 
-
 URL = re.compile(r"^(?:https?://|www\.)[^\s]+$|^(?:[a-z0-9-]+\.)+(?:com|org|net|edu|gov|io|co|uk)(?:/[^\s]*)?$", re.I)
 
 
@@ -21,7 +20,10 @@ EMAIL = re.compile(r"^[\w.+-]+@[\w-]+(?:\.[\w-]+)+$")
 def trim_address(t: str) -> str:
     """An address without the sentence's punctuation after it or a closing bracket it doesn't open
     ("www.rescuetime.com)" is www.rescuetime.com; "en.wikipedia.org/wiki/X_(film)" keeps its bracket)."""
-    while t and (t[-1] in ".,;:!?\u201d\u2019\"'" or (t[-1] in ")]}" and t.count(t[-1]) > t.count({")": "(", "]": "[", "}": "{"}[t[-1]]))):
+    while t and (
+        t[-1] in ".,;:!?\u201d\u2019\"'"
+        or (t[-1] in ")]}" and t.count(t[-1]) > t.count({")": "(", "]": "[", "}": "{"}[t[-1]]))
+    ):
         t = t[:-1]
     return t
 
@@ -40,9 +42,72 @@ def bare_address(text: str) -> str | None:
     return None
 
 
-TLDS = set("com org net edu gov mil int info biz name pro aero coop museum mobi asia tel travel jobs io co ai app "
-             "dev me tv fm ly gl to ws cc la am im is it xyz online site blog news tech store shop media live life "
-             "world today global email link club space website page cloud agency digital network solutions".split())
+TLDS = set(
+    [
+        "com",
+        "org",
+        "net",
+        "edu",
+        "gov",
+        "mil",
+        "int",
+        "info",
+        "biz",
+        "name",
+        "pro",
+        "aero",
+        "coop",
+        "museum",
+        "mobi",
+        "asia",
+        "tel",
+        "travel",
+        "jobs",
+        "io",
+        "co",
+        "ai",
+        "app",
+        "dev",
+        "me",
+        "tv",
+        "fm",
+        "ly",
+        "gl",
+        "to",
+        "ws",
+        "cc",
+        "la",
+        "am",
+        "im",
+        "is",
+        "it",
+        "xyz",
+        "online",
+        "site",
+        "blog",
+        "news",
+        "tech",
+        "store",
+        "shop",
+        "media",
+        "live",
+        "life",
+        "world",
+        "today",
+        "global",
+        "email",
+        "link",
+        "club",
+        "space",
+        "website",
+        "page",
+        "cloud",
+        "agency",
+        "digital",
+        "network",
+        "solutions",
+    ]
+)
 
 
 def real_tld(t: str) -> bool:
@@ -86,20 +151,29 @@ def join_address(head: str, tail: str, words: set | None = None) -> str:
     seg = re.split(r"[/_.=?&]", body)[-1]
     left = seg.split("-")[-1].lower()
     right = re.match(r"[A-Za-z]*", tail).group(0).lower()
-    def word(w):                 # the system list has few plurals: "polls", "companies", "functions"
-        return w in words or (w.endswith("s") and w[:-1] in words) or \
-            (w.endswith("es") and w[:-2] in words) or (w.endswith("ies") and w[:-3] + "y" in words)
+
+    def word(w):  # the system list has few plurals: "polls", "companies", "functions"
+        return (
+            w in words
+            or (w.endswith("s") and w[:-1] in words)
+            or (w.endswith("es") and w[:-2] in words)
+            or (w.endswith("ies") and w[:-3] + "y" in words)
+        )
+
     if left and right and word(left + right):
         return body + tail
     if "-" in seg or (left and right and word(left) and word(right)):
         return head + tail
     if left and right and len(left) <= 3 and not word(left) and word(right):
-        return head + tail      # a short prefix on a word: "wp-" + "content" is wp-content
+        return head + tail  # a short prefix on a word: "wp-" + "content" is wp-content
     return body + tail
 
 
-ADDR_IN = re.compile(r"(?:https?://|www\.)[^\s\u2014\u2013()\[\]{}<>\"\u201c\u201d]+|"
-                      r"\b(?:[a-z0-9-]+\.)+(?:com|org|net|edu|gov)/[^\s\u2014\u2013()\[\]{}<>\"\u201c\u201d]*", re.I)
+ADDR_IN = re.compile(
+    r"(?:https?://|www\.)[^\s\u2014\u2013()\[\]{}<>\"\u201c\u201d]+|"
+    r"\b(?:[a-z0-9-]+\.)+(?:com|org|net|edu|gov)/[^\s\u2014\u2013()\[\]{}<>\"\u201c\u201d]*",
+    re.I,
+)
 
 
 def printed_url(addr: str) -> str | None:
@@ -107,7 +181,7 @@ def printed_url(addr: str) -> str | None:
     top-level domain ("www.examplesite.comor", two words run together), or no host at all ("www.")."""
     a = trim_address(addr)
     if a.endswith(("-", "_")):
-        return None              # still broken (its end is on another page or already a link): not a whole address
+        return None  # still broken (its end is on another page or already a link): not a whole address
     m = re.match(r"^(?:(https?)://)?([^/?#]+)(.*)$", a, re.I)
     if not m:
         return None
@@ -131,14 +205,16 @@ def address_goes_on(addr: str, nxt: str) -> bool:
         return False
     a = addr.rstrip(",;:)")
     if a.endswith(".") and re.fullmatch(r"(?:html?|shtml|php|aspx?|pdf|jsp|cfm)", tail, re.I):
-        return True                           # a file name broken before its extension ("weightshock." / "htm.")
+        return True  # a file name broken before its extension ("weightshock." / "htm.")
     if not re.search(r"[/._=&?%-]|\d", tail):
         return False
     if a.rstrip(".").lower().endswith(tail.lower()):
-        return False                          # the address's end printed again
+        return False  # the address's end printed again
     body = re.sub(r"^[a-z]+://", "", a, flags=re.I)
     if re.search(r"\.(?:html?|shtml|php|aspx?|pdf|jsp|cfm)$", a, re.I):
         return False
-    if "/" not in body:                       # a host: only "org/..." after "hbr." or a path after "www.x.com"
-        return bool(a.endswith(".") and re.match(r"^(?:[a-z]{2,6})(?:\.[a-z]{2})?(?:/|$)", tail)) or tail.startswith("/")
+    if "/" not in body:  # a host: only "org/..." after "hbr." or a path after "www.x.com"
+        return bool(a.endswith(".") and re.match(r"^(?:[a-z]{2,6})(?:\.[a-z]{2})?(?:/|$)", tail)) or tail.startswith(
+            "/"
+        )
     return a[-1] in "/._=&?-~" or tail.startswith("/") or bool(re.search(r"[/_-]", tail)) and tail[0].islower()

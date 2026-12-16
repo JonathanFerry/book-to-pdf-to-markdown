@@ -36,10 +36,10 @@ class ImageInvalid(Exception):
 class ImageStats:
     width: int
     height: int
-    mean: float          # 0..255
+    mean: float  # 0..255
     std: float
     ink_fraction: float  # fraction of "dark on light" pixels in the content region
-    dark_fraction: float # fraction of near-black pixels (protected/black window detector)
+    dark_fraction: float  # fraction of near-black pixels (protected/black window detector)
     pixel_sha256: str
 
     @property
@@ -63,8 +63,8 @@ def load_gray(path: Path | str, crop: tuple[float, float, float, float] | None =
         raise ImageInvalid(f"{Path(path).name}: {type(e).__name__}: {e}") from e
     if crop:
         w, h = g.size
-        l, t, r, b = crop
-        g = g.crop((int(l * w), int(t * h), int(r * w), int(b * h)))
+        ln, t, r, b = crop
+        g = g.crop((int(ln * w), int(t * h), int(r * w), int(b * h)))
     return np.asarray(g, dtype=np.uint8)
 
 
@@ -76,12 +76,12 @@ def stats(arr: np.ndarray) -> ImageStats:
     bg = float(np.median(a))
     ink = float(((bg - a) > 60).mean()) if bg > 100 else float(((a - bg) > 60).mean())
     dark = float((a < 16).mean())
-    return ImageStats(arr.shape[1], arr.shape[0], mean, std, ink, dark,
-                      hashlib.sha256(arr.tobytes()).hexdigest())
+    return ImageStats(arr.shape[1], arr.shape[0], mean, std, ink, dark, hashlib.sha256(arr.tobytes()).hexdigest())
 
 
-def validate_image(path: Path | str, expect_size: tuple[int, int] | None = None,
-                   crop: tuple[float, float, float, float] | None = None) -> ImageStats:
+def validate_image(
+    path: Path | str, expect_size: tuple[int, int] | None = None, crop: tuple[float, float, float, float] | None = None
+) -> ImageStats:
     p = Path(path)
     if not p.exists():
         raise ImageInvalid(f"{p.name}: missing")
@@ -89,12 +89,14 @@ def validate_image(path: Path | str, expect_size: tuple[int, int] | None = None,
         raise ImageInvalid(f"{p.name}: file too small ({p.stat().st_size} bytes)")
     full = load_gray(p)
     if expect_size and (abs(full.shape[1] - expect_size[0]) > 4 or abs(full.shape[0] - expect_size[1]) > 4):
-        raise ImageInvalid(f"{p.name}: size {full.shape[1]}x{full.shape[0]} != expected {expect_size[0]}x{expect_size[1]}")
+        raise ImageInvalid(
+            f"{p.name}: size {full.shape[1]}x{full.shape[0]} != expected {expect_size[0]}x{expect_size[1]}"
+        )
     region = full
     if crop:
         h, w = full.shape
-        l, t, r, b = crop
-        region = full[int(t * h):int(b * h), int(l * w):int(r * w)]
+        ln, t, r, b = crop
+        region = full[int(t * h) : int(b * h), int(ln * w) : int(r * w)]
     return stats(region)
 
 
@@ -142,7 +144,9 @@ def save_page_from_capture(src, dst, crop=None, blank=True, aspect: float | None
     (the running title above the text becomes top padding, as in the reader). Written atomically."""
     import os
     from pathlib import Path
+
     from PIL import ImageDraw
+
     with Image.open(src) as im:
         im.load()
         rgba = im.convert("RGBA")
@@ -150,8 +154,8 @@ def save_page_from_capture(src, dst, crop=None, blank=True, aspect: float | None
         flat = Image.alpha_composite(bg, rgba).convert("RGB")
         if crop:
             w, h = flat.size
-            l, t, r, b = crop
-            box = (int(l * w), int(t * h), int(r * w), int(b * h))
+            ln, t, r, b = crop
+            box = (int(ln * w), int(t * h), int(r * w), int(b * h))
             if blank:
                 d = ImageDraw.Draw(flat)
                 for rect in ((0, 0, w, box[1]), (0, box[3], w, h), (0, 0, box[0], h), (box[2], 0, w, h)):
@@ -176,9 +180,11 @@ def save_page_from_capture(src, dst, crop=None, blank=True, aspect: float | None
 # Highlight fill colours as Apple Books draws them on a white page (measured from captures). Only these
 # are cleaned; any other tint is left in place and reported with its colour, so a publisher's own
 # coloured box is never repainted. Add a colour here once it has been seen in a real capture.
-BOOKS_HIGHLIGHTS = {"yellow": (249, 221, 74),
-                    # two yellow highlights over each other: the yellow multiplied by itself (seen as (244, 192, 22))
-                    "yellow twice": (243, 191, 21)}
+BOOKS_HIGHLIGHTS = {
+    "yellow": (249, 221, 74),
+    # two yellow highlights over each other: the yellow multiplied by itself (seen as (244, 192, 22))
+    "yellow twice": (243, 191, 21),
+}
 
 
 def _runs_longest(mask_rows: np.ndarray) -> list[int]:
@@ -215,7 +221,7 @@ def _undo_multiply(rgb, out, y0, y1, x0, x1, colours, white, stats) -> bool:
     return False
 
 
-def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tuple["Image.Image", dict]:
+def remove_highlight_tint(im: Image.Image, palette: dict | None = None) -> tuple[Image.Image, dict]:
     """Paint a reader's highlight fill behind text back to white, leaving the text itself.
 
     A band of rows is cleaned only when all of these hold; otherwise it is left as it is:
@@ -249,7 +255,7 @@ def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tup
         y0, y1 = max(0, y0 - 2), min(rgb.shape[0], y1 + 2)
         t = tint[y0:y1]
         cols = np.where(t.any(axis=0))[0]
-        x0, x1 = max(0, cols.min() - 2), min(rgb.shape[1], cols.max() + 3)   # + the fill's soft edge
+        x0, x1 = max(0, cols.min() - 2), min(rgb.shape[1], cols.max() + 3)  # + the fill's soft edge
         h = hue[y0:y1, x0:x1]
         tb = t[:, x0:x1]
         main = int(np.median(h[tb]))
@@ -262,15 +268,16 @@ def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tup
         if run75 < 40:
             # a highlight on one short word ("1.") is narrower than 40 px, but still a solid block: most of
             # its box is fill and its runs span most of the box (coloured text is thin strokes)
-            small = (x1 - x0 >= 12 and y1 - y0 >= 20 and run75 >= 0.6 * (x1 - x0)
-                     and float(fill.mean()) >= 0.5)
+            small = x1 - x0 >= 12 and y1 - y0 >= 20 and run75 >= 0.6 * (x1 - x0) and float(fill.mean()) >= 0.5
             if not small:
-                continue                                        # coloured text, not a fill: nothing to do
-                                                                # (a fill has full rows above and below its letters)
+                continue  # coloured text, not a fill: nothing to do
+                # (a fill has full rows above and below its letters)
         colour = tuple(int(c) for c in np.median(rgb[y0:y1, x0:x1][fill], axis=0))
-        name = next((k for k, c in palette.items() if max(abs(a - b) for a, b in zip(colour, c)) <= 14), None)
+        name = next(
+            (k for k, c in palette.items() if max(abs(a - b) for a, b in zip(colour, c, strict=False)) <= 14), None
+        )
         if small and not name:
-            continue                                            # a small block of another colour: design, left
+            continue  # a small block of another colour: design, left
         paper = 255.0
         if not name:
             # a highlight over a publisher's grey shaded box: the reader multiplies its colour by the box's
@@ -289,7 +296,7 @@ def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tup
             if _undo_multiply(rgb, out, y0, y1, x0, x1, list(palette.values()), (s < 0.10) & (v > 0.85), stats):
                 continue
             if y1 - y0 <= 12:
-                rims.append((y0, y1, x0, x1, main, colour, where))     # maybe a fill's thin rounded edge
+                rims.append((y0, y1, x0, x1, main, colour, where))  # maybe a fill's thin rounded edge
                 continue
             stats["left"].append({**where, "reason": "not a known highlight colour", "rgb": list(colour)})
             continue
@@ -300,8 +307,9 @@ def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tup
         if other.mean() > 0.15 or (other.mean() > 0.03 and np.percentile(_runs_longest(other) or [0], 90) > 25):
             if _undo_multiply(rgb, out, y0, y1, x0, x1, [palette[name]], white, stats):
                 continue
-            stats["left"].append({**where, "reason": "other colours in the band (table shading, image or figure)",
-                                  "rgb": list(colour)})
+            stats["left"].append(
+                {**where, "reason": "other colours in the band (table shading, image or figure)", "rgb": list(colour)}
+            )
             continue
         bg = np.median(lum[y0:y1, x0:x1][fill])
         reg = out[y0:y1, x0:x1]
@@ -316,8 +324,17 @@ def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tup
     for y0, y1, x0, x1, main, colour, where in rims:
         # the thin rounded edge of a fill just cleaned (a few rows under it, a paler mix of the fill and the
         # page): the same hue, cleaned the same way; otherwise left and reported
-        near = next((d for d in done if (abs(y0 - d[1]) <= 6 or abs(d[0] - y1) <= 6) and x0 < d[3] and d[2] < x1
-                     and abs(((main - d[4] + 128) % 256) - 128) <= 12), None)
+        near = next(
+            (
+                d
+                for d in done
+                if (abs(y0 - d[1]) <= 6 or abs(d[0] - y1) <= 6)
+                and x0 < d[3]
+                and d[2] < x1
+                and abs(((main - d[4] + 128) % 256) - 128) <= 12
+            ),
+            None,
+        )
         if near is None:
             stats["left"].append({**where, "reason": "not a known highlight colour", "rgb": list(colour)})
             continue
@@ -327,7 +344,7 @@ def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tup
         sel = (dh <= 12) & (sat[y0:y1, x0:x1] > 0.06)
         reg = out[y0:y1, x0:x1]
         g = np.clip(lum[y0:y1, x0:x1] * (paper / max(bg, 1.0)), 0, paper)
-        g = np.where(sel & (val[y0:y1, x0:x1] > 0.55), paper, g)   # the rim itself is fill over the page
+        g = np.where(sel & (val[y0:y1, x0:x1] > 0.55), paper, g)  # the rim itself is fill over the page
         for c in range(3):
             ch = reg[..., c]
             ch[sel] = g[sel]
@@ -338,7 +355,7 @@ def remove_highlight_tint(im: "Image.Image", palette: dict | None = None) -> tup
     return Image.fromarray(out.astype(np.uint8)), stats
 
 
-def ink_kept(before: "Image.Image", after: "Image.Image", dark: int = 140, new_share: float = 0.001) -> bool:
+def ink_kept(before: Image.Image, after: Image.Image, dark: int = 140, new_share: float = 0.001) -> bool:
     """True when cleaning kept every letter: no pixel inside a dark stroke of `before` (dark with dark
     pixels on all four sides, i.e. not a letter's anti-aliased edge, which lightens once the fill behind it
     is gone) turned light in `after`, and `after` has (almost) no dark pixels `before` lacked. A proof at
@@ -367,7 +384,7 @@ BOOKS_LINK_BLUE = (0, 0, 228)
 BOOKS_VISITED_PURPLE = (79, 31, 134)
 
 
-def recolor_visited_links(im: "Image.Image") -> tuple["Image.Image", int]:
+def recolor_visited_links(im: Image.Image) -> tuple[Image.Image, int]:
     """Repaint visited-link purple text (and its anti-aliased edges, which lie between white and the
     purple) in link blue. Only bands of text height are touched, so a purple picture is left alone.
     Returns (image, pixels changed)."""
@@ -386,21 +403,22 @@ def recolor_visited_links(im: "Image.Image") -> tuple["Image.Image", int]:
     bands, start, prev = [], rows[0], rows[0]
     for r in rows[1:]:
         if r - prev > 3:
-            bands.append((start, prev + 1)); start = r
+            bands.append((start, prev + 1))
+            start = r
         prev = r
     bands.append((start, prev + 1))
-    core = (t > 0.75) & (t < 1.15) & (resid < 20)          # solid purple: the body of the letters
+    core = (t > 0.75) & (t < 1.15) & (resid < 20)  # solid purple: the body of the letters
     keep = np.zeros_like(mask)
     for y0, y1 in bands:
-        if y1 - y0 > 90:                      # taller than a line of text: a picture, left alone
+        if y1 - y0 > 90:  # taller than a line of text: a picture, left alone
             continue
         c = core[y0:y1]
-        if c.sum() < 30:                      # only edge pixels that happen to sit on the purple line
+        if c.sum() < 30:  # only edge pixels that happen to sit on the purple line
             continue
         cols = np.where(c.any(axis=0))[0]
         near = np.zeros(mask.shape[1], dtype=bool)
         for x in cols:
-            near[max(0, x - 6):x + 7] = True  # around the purple letters only
+            near[max(0, x - 6) : x + 7] = True  # around the purple letters only
         keep[y0:y1] = mask[y0:y1] & near[None, :]
     n = int(keep.sum())
     if not n:
@@ -419,7 +437,7 @@ def mask_cuts_text(src, crop, band: int = 4) -> bool:
     h = arr.shape[0]
     ink = arr < 128
     for edge in (int(crop[1] * h), int(crop[3] * h)):
-        if band <= edge <= h - band and ink[edge - band:edge].any() and ink[edge:edge + band].any():
+        if band <= edge <= h - band and ink[edge - band : edge].any() and ink[edge : edge + band].any():
             return True
     return False
 
@@ -434,15 +452,15 @@ def spread_evidence(arr: np.ndarray) -> dict:
     if rows.sum() < 10:
         return {"two_pages": False, "reason": "too little text to judge"}
     cols = ink[rows].mean(axis=0)
-    mid = cols[int(w * 0.40):int(w * 0.60)]
+    mid = cols[int(w * 0.40) : int(w * 0.60)]
     empty = mid < 0.002
     # longest empty run in the middle band, as a share of the width
     best = run_len = 0
     for e in empty:
         run_len = run_len + 1 if e else 0
         best = max(best, run_len)
-    left = ink[:, :int(w * 0.40)].mean()
-    right = ink[:, int(w * 0.60):].mean()
+    left = ink[:, : int(w * 0.40)].mean()
+    right = ink[:, int(w * 0.60) :].mean()
     # Ink both sides of a gutter, or a wide empty centre band beside one inked side (a spread whose
     # left page is blank, such as a contents page facing an empty verso).
     # (only a blank LEFT page: a single page with a few short lines is inked on the left and empty to
@@ -451,10 +469,16 @@ def spread_evidence(arr: np.ndarray) -> dict:
     # right of centre (a half-title or part opener) has the same empty centre and blank left.
     edges = np.diff(np.concatenate([[0], rows.astype(np.int8), [0]]))
     lines = int((edges == 1).sum())
-    two = (best / w >= 0.03 and left > 0.002 and right > 0.002) or \
-          (best / w >= 0.10 and right > 0.002 and left <= 0.002 and lines >= 4)
-    return {"two_pages": bool(two), "gutter_share": round(best / w, 4), "text_lines": lines,
-            "ink_left": round(float(left), 4), "ink_right": round(float(right), 4)}
+    two = (best / w >= 0.03 and left > 0.002 and right > 0.002) or (
+        best / w >= 0.10 and right > 0.002 and left <= 0.002 and lines >= 4
+    )
+    return {
+        "two_pages": bool(two),
+        "gutter_share": round(best / w, 4),
+        "text_lines": lines,
+        "ink_left": round(float(left), 4),
+        "ink_right": round(float(right), 4),
+    }
 
 
 def page_region(arr: np.ndarray) -> tuple[int, int, int, int]:
@@ -468,7 +492,7 @@ def page_region(arr: np.ndarray) -> tuple[int, int, int, int]:
         return 0, 0, w, h
     x0, y0, x1, y1 = int(cols[0]), int(rows[0]), int(cols[-1]) + 1, int(rows[-1]) + 1
     if x0 == 0 and y0 == 0 and x1 == w and y1 == h:
-        return 0, 0, w, h                    # no surround: screenshot or scan
+        return 0, 0, w, h  # no surround: screenshot or scan
     # Inset 3 %: a tilted page leaves dark surface in the corners of its bounding box.
     m = int(min(x1 - x0, y1 - y0) * 0.03)
     return x0 + m, y0 + m, x1 - m, y1 - m
@@ -486,7 +510,7 @@ def blur_score(arr: np.ndarray) -> float:
         im = Image.fromarray(arr).resize((1000, max(1, int(h * 1000 / w))), Image.Resampling.BOX)
         arr = np.asarray(im)
     a = arr.astype(np.float32)
-    lap = (-4 * a[1:-1, 1:-1] + a[:-2, 1:-1] + a[2:, 1:-1] + a[1:-1, :-2] + a[1:-1, 2:])
+    lap = -4 * a[1:-1, 1:-1] + a[:-2, 1:-1] + a[2:, 1:-1] + a[1:-1, :-2] + a[1:-1, 2:]
     return float(lap.var())
 
 
@@ -511,7 +535,7 @@ def find_gutter(arr: np.ndarray, lo: float = 0.35, hi: float = 0.65) -> tuple[in
     h, w = arr.shape
     # Middle band of rows only: a dark table above/below a photographed spread would
     # otherwise count as ink in every column and hide the gutter.
-    cp = col_profile(arr[int(h * 0.2):int(h * 0.8), :])
+    cp = col_profile(arr[int(h * 0.2) : int(h * 0.8), :])
     a0, a1 = int(w * lo), int(w * hi)
     if a1 - a0 < 10:
         return None
@@ -519,8 +543,8 @@ def find_gutter(arr: np.ndarray, lo: float = 0.35, hi: float = 0.65) -> tuple[in
     smooth = np.convolve(cp, np.ones(window) / window, mode="same")
     mid = smooth[a0:a1]
     x = int(np.argmin(mid)) + a0
-    left = smooth[int(w * 0.08):int(w * 0.40)].mean()
-    right = smooth[int(w * 0.60):int(w * 0.92)].mean()
+    left = smooth[int(w * 0.08) : int(w * 0.40)].mean()
+    right = smooth[int(w * 0.60) : int(w * 0.92)].mean()
     if min(left, right) <= 0:
         return None
     strength = 1.0 - smooth[x] / (min(left, right) + 1e-6)

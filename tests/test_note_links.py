@@ -11,10 +11,12 @@ from tests.test_links_brackets_and_openers import page, run
 class NoteLinksAuditedAsNotes(unittest.TestCase):
     def test_note_kind_is_checked_as_a_note(self):
         pages = [page("body text here"), page("19.", "A note", "20.", "Another note")]
-        placed = [{"page": 2, "text": "19.", "target": 1, "kind": "note"},
-                  {"page": 2, "text": "20.", "target": 2, "kind": "note"}]
+        placed = [
+            {"page": 2, "text": "19.", "target": 1, "kind": "note"},
+            {"page": 2, "text": "20.", "target": 2, "kind": "note"},
+        ]
         problems = linkaudit.audit(placed, pages)["problems"]
-        self.assertEqual(len(problems), 1)                  # only the one that opens its own page
+        self.assertEqual(len(problems), 1)  # only the one that opens its own page
         self.assertIn("own page", problems[0])
 
 
@@ -23,8 +25,10 @@ class BackLinkText(unittest.TestCase):
         body = [page("thanks to a survey at the library the group learned")]
         notes = page("[>] Thanks to a survey: Paula Brennick et al., Field Notes 212 (1988).", x=138)
         notes["links"] = [{"text": "[>]", "url": "", "box": [138, 100, 30, 30]}]
-        notes["ocr"]["lines"][0]["words"] = [{"text": "[>]", "box": [138, 100, 30, 30]},
-                                            {"text": "Thanks", "box": [175, 100, 60, 30]}]
+        notes["ocr"]["lines"][0]["words"] = [
+            {"text": "[>]", "box": [138, 100, 30, 30]},
+            {"text": "Thanks", "box": [175, 100, 60, 30]},
+        ]
         rep = run(body + [notes])
         self.assertEqual(rep["phrase_notes"]["linked"], 1)
         self.assertEqual([e["text"] for e in rep["placed"] if e.get("kind") == "note"], ["[>]"])

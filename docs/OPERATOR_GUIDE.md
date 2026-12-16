@@ -141,10 +141,10 @@ Limits (concurrency, retries, timeouts, disk, batch size, AI token budget) are i
 ### Adding a finished book to the library
 
 Once a book is `PDF_READY`, its QA is done and `structure show` looks right, rebuild the library with
-the tools in `library/` and `highlights/` (commands in [LIBRARY.md](LIBRARY.md)). That writes the book's
+the tools in `contrib/library/` and `contrib/highlights/` (commands in [LIBRARY.md](LIBRARY.md)). That writes the book's
 library file (full text with page markers, your highlights at the top and marked ★ in the text) and
 the master index. Nothing is uploaded unless you authorize it. The book needs a row in the "Have Read" sheet of
-your Book List export (`notes_root` in LIBRARY.md) and, for highlights, a highlight note from `highlights/`.
+your Book List export (`notes_root` in LIBRARY.md) and, for highlights, a highlight note from `contrib/highlights/`.
 
 ### Summary production, approval and Drive (optional; details in PRODUCTION.md)
 

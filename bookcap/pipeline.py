@@ -9,17 +9,15 @@ resets that stage and the ones after it, never the capture.
 from __future__ import annotations
 
 import copy
+import json
+import logging
 import os
 import re
-import shutil
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
-import json
-
-from . import analysis, imaging, native, ocr as ocr_mod, ocrfix, pdfbuild, pdfverify
-from . import strip as strip_mod
+from . import analysis, imaging, native, ocr as ocr_mod, ocrfix, pdfbuild, strip as strip_mod
 from .config import Config
 from .manifest import NEEDS_HUMAN, Book
 from .routes import epub_source, pdf_source, photos as photos_route
@@ -30,16 +28,18 @@ from .util import (
     TransientError,
     atomic_copy,
     atomic_write_json,
-    run,
     dir_size,
     file_lock,
     free_disk_bytes,
     now_iso,
     read_json,
     read_jsonl,
+    run,
     safe_filename,
     sha256_file,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _garbled(line: str) -> bool:
@@ -49,15 +49,18 @@ def _garbled(line: str) -> bool:
         return False
     try:
         import subprocess
-        res = subprocess.run([str(native.ensure_built()), "spell"], input="\n".join(ws), capture_output=True,
-                             text=True, timeout=60)
+
+        res = subprocess.run(
+            [str(native.ensure_built()), "spell"], input="\n".join(ws), capture_output=True, text=True, timeout=60
+        )
         unknown = set(json.loads(res.stdout.strip().split("\n")[-1]).get("unknown", []))
     except Exception:
+        logger.debug("spell check unavailable", exc_info=True)
         return False
     return sum(1 for w in ws if w in unknown) >= 0.5 * len(ws)
 
 
-RESCAN_DPI = 200            # a rescanned PDF page: about the size of a Books capture
+RESCAN_DPI = 200  # a rescanned PDF page: about the size of a Books capture
 
 
 def rescan_page_order(n: int, swaps) -> list[int]:
@@ -71,8 +74,13 @@ def rescan_page_order(n: int, swaps) -> list[int]:
 
 
 class Pipeline:
-    def __init__(self, cfg: Config, book: Book, log: Callable[[str], None] | None = None,
-                 driver_factory: Callable[[Book], object] | None = None):
+    def __init__(
+        self,
+        cfg: Config,
+        book: Book,
+        log: Callable[[str], None] | None = None,
+        driver_factory: Callable[[Book], object] | None = None,
+    ):
         self.cfg = cfg
         self.book = book
         self.log = log or print
@@ -114,8 +122,11 @@ class Pipeline:
 
     def _disk_guard(self) -> None:
         if free_disk_bytes(self.cfg.home) < self.cfg.limits.min_free_disk_gb * 1e9:
-            raise NeedsIntervention("free disk space is below limits.min_free_disk_gb",
-                                    "Free some disk space (or lower the limit in config.toml), then resume.", code="disk")
+            raise NeedsIntervention(
+                "free disk space is below limits.min_free_disk_gb",
+                "Free some disk space (or lower the limit in config.toml), then resume.",
+                code="disk",
+            )
 
     # ------------------------------------------------------------------ run
     def run(self, until: str = "SUMMARY_PENDING") -> str:
@@ -127,10 +138,15 @@ class Pipeline:
                 self._disk_guard()
                 self._verify_done_artifacts()
                 self._check_ocr_settings()
-                order = [("acquire", "CAPTURING", self.stage_acquire), ("ocr", "OCR", self.stage_ocr),
-                         ("analyze", "OCR", self.stage_analyze), ("pdf", "VALIDATING", self.stage_pdf),
-                         ("validate", "VALIDATING", self.stage_validate), ("structure", "VALIDATING", self.stage_structure),
-                         ("text", "VALIDATING", self.stage_text)]
+                order = [
+                    ("acquire", "CAPTURING", self.stage_acquire),
+                    ("ocr", "OCR", self.stage_ocr),
+                    ("analyze", "OCR", self.stage_analyze),
+                    ("pdf", "VALIDATING", self.stage_pdf),
+                    ("validate", "VALIDATING", self.stage_validate),
+                    ("structure", "VALIDATING", self.stage_structure),
+                    ("text", "VALIDATING", self.stage_text),
+                ]
                 for name, state, fn in order:
                     if b.stage_done(name):
                         continue
@@ -171,19 +187,25 @@ class Pipeline:
                 b.transition("FAILED", f"{type(e).__name__}: {e}")
                 self.log(f"FAILED: {type(e).__name__}: {e}")
                 import traceback
-                b.event("traceback", text=traceback.format_exc()[-4000:])   # (where it failed, for the fix)
+
+                b.event("traceback", text=traceback.format_exc()[-4000:])  # (where it failed, for the fix)
                 return b.state
 
     def _check_ocr_settings(self) -> None:
         """A book read with other OCR languages than config.toml now names is not silently mixed: ask."""
         st = self.book.m["stages"].get("ocr") or {}
         rec = st.get("languages")
-        if self.book.stage_done("ocr") and rec is not None and \
-                ocr_mod.language_list(rec) != ocr_mod.language_list(self.cfg.ocr_languages):
+        if (
+            self.book.stage_done("ocr")
+            and rec is not None
+            and ocr_mod.language_list(rec) != ocr_mod.language_list(self.cfg.ocr_languages)
+        ):
             raise NeedsIntervention(
                 f"this book was read with OCR languages {rec}, but config.toml now says {self.cfg.ocr_languages}",
                 f"Run `bin/bookcap redo {self.book.book_id} --stage ocr` to read it again with the new languages, "
-                f"or set ocr_languages back in config.toml.", code="ocr_settings")
+                f"or set ocr_languages back in config.toml.",
+                code="ocr_settings",
+            )
 
     def _current_stage(self) -> str:
         for name, st in self.book.m["stages"].items():
@@ -206,14 +228,19 @@ class Pipeline:
 
     # ------------------------------------------------------------------ acquire
     def stage_acquire(self, st: dict) -> None:
-        fn = {"pdf": self._acquire_pdf, "photos": self._acquire_photos, "epub": self._acquire_epub,
-              "apple_books": self._acquire_capture, "sim": self._acquire_capture}.get(self.route)
+        fn = {
+            "pdf": self._acquire_pdf,
+            "photos": self._acquire_photos,
+            "epub": self._acquire_epub,
+            "apple_books": self._acquire_capture,
+            "sim": self._acquire_capture,
+        }.get(self.route)
         if fn is None:
             raise Skip(f"source type '{self.route}' is not supported yet")
         fn(st)
 
     def _acquire_pdf_rescan(self, st: dict, base: Path) -> None:
-        """Normalise a PDF through the same process as a captured book (decided 2026-11-29): every page
+        """Normalise a PDF through the same process as a captured book: every page
         is rendered as an image (reader markup already removed, annotations hidden) and goes through Vision
         OCR, figure handling and the even text layer, as if the reader had shown it. Completeness is the
         source's page count."""
@@ -222,7 +249,7 @@ class Pipeline:
         labels = pdf_source.page_labels(base) or {}
         out = b.d("pages")
         order = rescan_page_order(n, b.m.get("options", {}).get("swap_pages"))
-        made = out / "rendered_from.json"           # which source page each render holds (a swap changes it)
+        made = out / "rendered_from.json"  # which source page each render holds (a swap changes it)
         try:
             prev = {int(k): v for k, v in json.loads(made.read_text()).items()}
         except (OSError, ValueError):
@@ -233,24 +260,54 @@ class Pipeline:
             dst = out / f"page_{i:04d}.png"
             if not dst.exists() or prev.get(i, i) != srcp:
                 prefix = out / f"page_{i:04d}"
-                run(["pdftoppm", "-hide-annotations", "-r", str(RESCAN_DPI), "-f", str(srcp), "-l", str(srcp), "-png",
-                     "-singlefile", str(base), str(prefix)], timeout=600)
+                run(
+                    [
+                        "pdftoppm",
+                        "-hide-annotations",
+                        "-r",
+                        str(RESCAN_DPI),
+                        "-f",
+                        str(srcp),
+                        "-l",
+                        str(srcp),
+                        "-png",
+                        "-singlefile",
+                        str(base),
+                        str(prefix),
+                    ],
+                    timeout=600,
+                )
             # the printed label belongs to the position: the swapped pages were bound in the wrong order
             lab = labels.get(i) if isinstance(labels, dict) else (labels[i - 1] if i - 1 < len(labels) else None)
-            pages.append({"index": i, "image": self.rel(dst), "dpi": RESCAN_DPI, "ocr_kind": "vision",
-                          **({"print_label": str(lab)} if lab else {}),
-                          "source_ref": {"pdf_page": srcp, "verified": True}})
+            pages.append(
+                {
+                    "index": i,
+                    "image": self.rel(dst),
+                    "dpi": RESCAN_DPI,
+                    "ocr_kind": "vision",
+                    **({"print_label": str(lab)} if lab else {}),
+                    "source_ref": {"pdf_page": srcp, "verified": True},
+                }
+            )
         atomic_write_json(made, {str(i): order[i - 1] for i in range(1, n + 1)})
-        st["rescan"] = {"pages": n, "dpi": RESCAN_DPI, "labels": bool(labels),
-                        **({"swapped": [[a, b2] for a, b2 in b.m["options"]["swap_pages"]]}
-                           if b.m.get("options", {}).get("swap_pages") else {})}
+        st["rescan"] = {
+            "pages": n,
+            "dpi": RESCAN_DPI,
+            "labels": bool(labels),
+            **(
+                {"swapped": [[a, b2] for a, b2 in b.m["options"]["swap_pages"]]}
+                if b.m.get("options", {}).get("swap_pages")
+                else {}
+            ),
+        }
         if b.m.get("options", {}).get("clean_scan"):
             # a scanned book: white paper, straight text, centred on pages of one size; the renders stay
             from . import scanclean
+
             srcs = [self.absp(p["image"]) for p in pages]
             dsts = [out / "clean" / Path(p["image"]).name for p in pages]
             st["scan_clean"] = scanclean.clean_book(srcs, dsts, bitonal=pdf_source.is_bitonal(base))
-            for p, d in zip(pages, dsts):
+            for p, d in zip(pages, dsts, strict=False):
                 p["image"] = self.rel(d)
         atomic_write_json(b.root / "pages.json", {"route": "capture", "pages": pages})
 
@@ -270,10 +327,13 @@ class Pipeline:
             clean = b.d("source") / "clean.pdf"
             res = pdf_source.clean_copy(orig, clean)
             st["markup_removed"] = res
-            b.suspect("user_markup_removed", "info",
-                      f"removed {res['removed']} markup annotation(s) on {info['markup_pages']} page(s) "
-                      f"({', '.join(f'{k[1:]}: {v}' for k, v in info['markup'].items())}); page content unchanged",
-                      stage="acquire")
+            b.suspect(
+                "user_markup_removed",
+                "info",
+                f"removed {res['removed']} markup annotation(s) on {info['markup_pages']} page(s) "
+                f"({', '.join(f'{k[1:]}: {v}' for k, v in info['markup'].items())}); page content unchanged",
+                stage="acquire",
+            )
             base = clean
         if b.m.get("options", {}).get("rescan"):
             return self._acquire_pdf_rescan(st, base)
@@ -289,10 +349,15 @@ class Pipeline:
         # Sample the text layer against OCR of the rendered page.
         sample = sorted(set(textp[:: max(1, len(textp) // 8)][:8])) if textp else []
         renders = pdf_source.render_pages(base, sample + need_ocr, b.d("work") / "render300", dpi=300)
-        ocr_res = ocr_mod.ocr_images([renders[p] for p in sample + need_ocr], b.d("ocr") / "cache",
-                                     self.cfg.ocr_languages, self.cfg.limits.max_ocr_workers)
-        agree = pdf_source.text_layer_agreement([p["layer"] for p in per_page],
-                                                {p: ocr_res[renders[p]] for p in sample})
+        ocr_res = ocr_mod.ocr_images(
+            [renders[p] for p in sample + need_ocr],
+            b.d("ocr") / "cache",
+            self.cfg.ocr_languages,
+            self.cfg.limits.max_ocr_workers,
+        )
+        agree = pdf_source.text_layer_agreement(
+            [p["layer"] for p in per_page], {p: ocr_res[renders[p]] for p in sample}
+        )
         st["text_layer_agreement"] = agree
         med = sorted(agree.values())[len(agree) // 2] if agree else 1.0
         if agree and med < 0.85:
@@ -302,8 +367,11 @@ class Pipeline:
         else:
             mode = "preserve-clean" if info["markup"] else "preserve"
         st["mode"] = mode
-        analysis_imgs = pdf_source.render_pages(base, [p["page"] for p in per_page], b.d("work") / "render72", dpi=72) \
-            if mode != "rebuild" else {}
+        analysis_imgs = (
+            pdf_source.render_pages(base, [p["page"] for p in per_page], b.d("work") / "render72", dpi=72)
+            if mode != "rebuild"
+            else {}
+        )
         if mode == "rebuild":
             renders = pdf_source.render_pages(base, [p["page"] for p in per_page], b.d("work") / "render300", dpi=300)
         pages = []
@@ -311,8 +379,14 @@ class Pipeline:
             n = p["page"]
             lp = text_layers / f"page_{n:04d}.json"
             atomic_write_json(lp, p["layer"])
-            entry = {"index": n, "pdf_page": n, "source_ref": {"pdf_page": n}, "chars_text_layer": p["chars"],
-                     "ink": p["ink"], "label": labels[n - 1] if labels else None}
+            entry = {
+                "index": n,
+                "pdf_page": n,
+                "source_ref": {"pdf_page": n},
+                "chars_text_layer": p["chars"],
+                "ink": p["ink"],
+                "label": labels[n - 1] if labels else None,
+            }
             if mode == "rebuild" or n in need_ocr:
                 entry.update({"image": self.rel(renders[n]), "dpi": 300, "ocr_kind": "vision"})
             else:
@@ -322,28 +396,42 @@ class Pipeline:
             if n in blank:
                 entry["blank"] = True
             pages.append(entry)
-        atomic_write_json(b.root / "pages.json", {"route": "pdf", "mode": mode, "base_pdf": self.rel(base),
-                                                  "pages": pages, "need_ocr": need_ocr, "blank_pages": blank})
+        atomic_write_json(
+            b.root / "pages.json",
+            {
+                "route": "pdf",
+                "mode": mode,
+                "base_pdf": self.rel(base),
+                "pages": pages,
+                "need_ocr": need_ocr,
+                "blank_pages": blank,
+            },
+        )
         b.m["pdf"]["mode"] = mode
-        self.log(f"PDF route: {len(pages)} pages, mode {mode}, {len(need_ocr)} page(s) need OCR, "
-                 f"text-layer agreement median {med:.3f}")
+        self.log(
+            f"PDF route: {len(pages)} pages, mode {mode}, {len(need_ocr)} page(s) need OCR, "
+            f"text-layer agreement median {med:.3f}"
+        )
 
     def _source_unchanged(self, when: str) -> None:
         """The source still is what was registered (its fingerprint: the file's digest, or for an unpacked
         EPUB or a photo folder the digest over its file names and contents). Checked before and after
         reading it, so a folder changed mid-run cannot be recorded under the old identity."""
         from . import library
+
         now = library.fingerprint({"type": self.src["type"], "path": self.src["path"]})
         if now != self.src["fingerprint"]:
-            raise BookcapError(f"the source at {self.src['path']} changed since it was registered ({when}); nothing "
-                               f"was taken from it. Register it again as a new book (bookcap add-{self.src['type']} …); "
-                               f"this book's existing output is unchanged")
+            raise BookcapError(
+                f"the source at {self.src['path']} changed since it was registered ({when}); nothing "
+                f"was taken from it. Register it again as a new book (bookcap add-{self.src['type']} …); "
+                f"this book's existing output is unchanged"
+            )
 
     def _acquire_epub(self, st: dict) -> None:
         b = self.book
         src = Path(self.src["path"])
         self._source_unchanged("before reading")
-        info = epub_source.inspect_epub(src)          # raises Skip for DRM
+        info = epub_source.inspect_epub(src)  # raises Skip for DRM
         st["epub"] = {k: v for k, v in info.items() if k != "spine"} | {"spine_items": len(info["spine"])}
         if info["missing"]:
             raise BookcapError(f"EPUB spine references missing files: {info['missing'][:5]}")
@@ -356,20 +444,43 @@ class Pipeline:
             pmap["problems"].append(f"only {found} of {len(pmap['targets'])} page anchors were found in the text")
             pmap["complete"] = False
         st["print_page_map"] = {k: v for k, v in pmap.items() if k != "targets"} | {"anchors_found": found}
-        self.log("print page map: " + ("complete, printed pages " + "-".join(map(str, pmap["arabic"]))
-                                       if pmap["complete"] else
-                                       ("present but incomplete (" + "; ".join(pmap["problems"][:2]) + ")")
-                                       if pmap["present"] else "none; citations fall back to paragraphs"))
+        self.log(
+            "print page map: "
+            + (
+                "complete, printed pages " + "-".join(map(str, pmap["arabic"]))
+                if pmap["complete"]
+                else ("present but incomplete (" + "; ".join(pmap["problems"][:2]) + ")")
+                if pmap["present"]
+                else "none; citations fall back to paragraphs"
+            )
+        )
         second = epub_source.second_extraction(orig, info["spine"])
         pages = []
-        for i, (sp, bl, sec) in enumerate(zip(info["spine"], blocks, second), 1):
-            pages.append({"index": i, "href": sp["href"], "linear": sp["linear"], "blocks": len(bl),
-                          "letters": sum(len(re.sub(r"[^A-Za-z]", "", t)) for _, t in bl)})
-        atomic_write_json(b.root / "work" / "epub_text.json", {"blocks": blocks, "second": second,
-                                                               "page_marks": marks if pmap["complete"] else None})
-        atomic_write_json(b.root / "pages.json", {"route": "epub", "mode": "preserve-epub", "pages": pages,
-                                                  "toc_entries": info["toc_entries"], "toc_unresolved": info["toc_unresolved"],
-                                                  "epub": self.rel(orig)})
+        for i, (sp, bl, _sec) in enumerate(zip(info["spine"], blocks, second, strict=False), 1):
+            pages.append(
+                {
+                    "index": i,
+                    "href": sp["href"],
+                    "linear": sp["linear"],
+                    "blocks": len(bl),
+                    "letters": sum(len(re.sub(r"[^A-Za-z]", "", t)) for _, t in bl),
+                }
+            )
+        atomic_write_json(
+            b.root / "work" / "epub_text.json",
+            {"blocks": blocks, "second": second, "page_marks": marks if pmap["complete"] else None},
+        )
+        atomic_write_json(
+            b.root / "pages.json",
+            {
+                "route": "epub",
+                "mode": "preserve-epub",
+                "pages": pages,
+                "toc_entries": info["toc_entries"],
+                "toc_unresolved": info["toc_unresolved"],
+                "epub": self.rel(orig),
+            },
+        )
         for k in ("ocr", "analyze"):
             b.stage(k)["note"] = "not applicable: EPUB text is the source's own"
         self.log(f"EPUB route: {len(pages)} spine items, {info['toc_entries']} contents entries, DRM-free")
@@ -386,29 +497,46 @@ class Pipeline:
         self._source_unchanged("while the photos were read")
         cands = photos_route.split_spreads(items, work)
         imgs = [Path(c["image"]) for c in cands]
-        ocr_res = ocr_mod.ocr_images(imgs, b.d("ocr") / "cache", self.cfg.ocr_languages, self.cfg.limits.max_ocr_workers)
+        ocr_res = ocr_mod.ocr_images(
+            imgs, b.d("ocr") / "cache", self.cfg.ocr_languages, self.cfg.limits.max_ocr_workers
+        )
         ocr_by = {c["image"]: ocr_res[Path(c["image"])] for c in cands}
         tilted = photos_route.deskew_candidates(cands, ocr_by, work)
         if tilted:
-            res2 = ocr_mod.ocr_images([Path(c["image"]) for c in tilted], b.d("ocr") / "cache", self.cfg.ocr_languages,
-                                      self.cfg.limits.max_ocr_workers)
+            res2 = ocr_mod.ocr_images(
+                [Path(c["image"]) for c in tilted],
+                b.d("ocr") / "cache",
+                self.cfg.ocr_languages,
+                self.cfg.limits.max_ocr_workers,
+            )
             for c in tilted:
                 ocr_by[c["image"]] = res2[Path(c["image"])]
             b.event("deskewed", photos=len(tilted))
         order_file = None
         if b.m["options"].get("order_file"):
-            order_file = [ln.strip() for ln in Path(b.m["options"]["order_file"]).read_text().splitlines() if ln.strip()]
+            order_file = [
+                ln.strip() for ln in Path(b.m["options"]["order_file"]).read_text().splitlines() if ln.strip()
+            ]
         inf = photos_route.infer_order(cands, ocr_by, order_file, b.m["options"].get("expected_printed_range"))
         dups = photos_route.find_duplicates(cands, ocr_by, inf["analyses"])
         dropped = {d for _, d in dups}
         for i, j, dist in photos_route.visual_duplicates(cands, dropped, ocr_by):
-            b.suspect("possible_duplicate_photo", "review",
-                      f"{cands[i]['photo']} and {cands[j]['photo']} look alike (distance {dist}) but their text could not "
-                      "confirm it; both kept", stage="acquire", photo=cands[j]["photo"])
+            b.suspect(
+                "possible_duplicate_photo",
+                "review",
+                f"{cands[i]['photo']} and {cands[j]['photo']} look alike (distance {dist}) but their text could not "
+                "confirm it; both kept",
+                stage="acquire",
+                photo=cands[j]["photo"],
+            )
         for keep, drop in dups:
-            b.suspect("duplicate_photo_removed", "warn",
-                      f"{cands[drop]['photo']} shows the same page as {cands[keep]['photo']}; kept the sharper one",
-                      stage="acquire", photo=cands[drop]["photo"])
+            b.suspect(
+                "duplicate_photo_removed",
+                "warn",
+                f"{cands[drop]['photo']} shows the same page as {cands[keep]['photo']}; kept the sharper one",
+                stage="acquire",
+                photo=cands[drop]["photo"],
+            )
         used = [c for i, c in enumerate(cands) if i not in dropped]
         for f in inf["flags"] + photos_route.quality_flags(used, ocr_by):
             b.suspect(f["kind"], f["severity"], f["detail"], stage="acquire", photo=f.get("photo"))
@@ -420,31 +548,66 @@ class Pipeline:
             dst = pdir / f"page_{k:04d}.png"
             if not dst.exists() or sha256_file(dst) != sha256_file(c["image"]):
                 atomic_copy(Path(c["image"]), dst)
-            pages.append({"index": k, "image": self.rel(dst), "dpi": 300, "ocr_kind": "vision",
-                          "source_ref": {"photo": c["photo"], "half": c["half"], "sha256": c["sha256"],
-                                         "deskewed_deg": c.get("deskewed_deg")},
-                          "printed": c.get("printed"), "inferred_printed": c.get("inferred_printed")})
-        atomic_write_json(b.root / "pages.json", {"route": "photos", "pages": pages, "order_method": inf["method"],
-                                                  "disagreements": inf["disagreements"],
-                                                  "duplicates": [(cands[k]["photo"], cands[d]["photo"]) for k, d in dups]})
+            pages.append(
+                {
+                    "index": k,
+                    "image": self.rel(dst),
+                    "dpi": 300,
+                    "ocr_kind": "vision",
+                    "source_ref": {
+                        "photo": c["photo"],
+                        "half": c["half"],
+                        "sha256": c["sha256"],
+                        "deskewed_deg": c.get("deskewed_deg"),
+                    },
+                    "printed": c.get("printed"),
+                    "inferred_printed": c.get("inferred_printed"),
+                }
+            )
+        atomic_write_json(
+            b.root / "pages.json",
+            {
+                "route": "photos",
+                "pages": pages,
+                "order_method": inf["method"],
+                "disagreements": inf["disagreements"],
+                "duplicates": [(cands[k]["photo"], cands[d]["photo"]) for k, d in dups],
+            },
+        )
         photos_route.write_preview(b.output_dir / "order-preview.html", cands, inf["order"], dropped, inf["method"])
         with open(b.output_dir / "order.tsv", "w") as f:
             f.write("position\tphoto\thalf\tprinted\tdropped\n")
             for k, i in enumerate(inf["order"], 1):
                 c = cands[i]
-                f.write(f"{k}\t{c['photo']}\t{c['half'] or ''}\t{c.get('printed') or ''}\t{'yes' if i in dropped else ''}\n")
-        st.update({"photos": len(photos), "candidates": len(cands), "spreads": sum(1 for c in cands if c["spread"]) // 2,
-                   "order_method": inf["method"], "duplicates": len(dups), "pages": len(pages)})
-        self.log(f"photos route: {len(photos)} photos -> {len(pages)} pages (order by {inf['method']}, {len(dups)} duplicate(s))")
+                f.write(
+                    f"{k}\t{c['photo']}\t{c['half'] or ''}\t{c.get('printed') or ''}\t{'yes' if i in dropped else ''}\n"
+                )
+        st.update(
+            {
+                "photos": len(photos),
+                "candidates": len(cands),
+                "spreads": sum(1 for c in cands if c["spread"]) // 2,
+                "order_method": inf["method"],
+                "duplicates": len(dups),
+                "pages": len(pages),
+            }
+        )
+        self.log(
+            f"photos route: {len(photos)} photos -> {len(pages)} pages (order by {inf['method']}, {len(dups)} duplicate(s))"
+        )
 
     def _capture_driver(self):
         b = self.book
         if self.driver_factory:
             return self.driver_factory(b)
         from .capture.macos import PROFILES, MacReaderDriver
+
         prof = PROFILES[b.m["options"].get("profile", "books")]
-        return MacReaderDriver(prof, expected_title=self.src.get("window_title") or self.src.get("title"),
-                               rtl=bool(b.m["options"].get("rtl")))
+        return MacReaderDriver(
+            prof,
+            expected_title=self.src.get("window_title") or self.src.get("title"),
+            rtl=bool(b.m["options"].get("rtl")),
+        )
 
     def recheck_end(self) -> str:
         """Re-check a finished capture's end with the book open: jump to the last saved page and turn on
@@ -455,11 +618,15 @@ class Pipeline:
         "needs attention" the re-check could not tell (book state unchanged; reason recorded);
         "not applicable" not a finished reader capture."""
         from .capture.engine import CaptureEngine
+
         b = self.book
         with b.locked():
             cap = b.m.get("capture") or {}
-            if self.route not in ("apple_books", "sim") or cap.get("status") != "ended" \
-                    or not b.captures_journal.exists():
+            if (
+                self.route not in ("apple_books", "sim")
+                or cap.get("status") != "ended"
+                or not b.captures_journal.exists()
+            ):
                 return "not applicable"
             driver = self._capture_driver()
             pf = driver.preflight()
@@ -479,11 +646,13 @@ class Pipeline:
             awake = None
             if self.route == "apple_books":
                 from .capture.macos import keep_awake
+
                 awake = keep_awake(os.getpid())
             try:
                 with file_lock(self.cfg.gui_lock):
-                    CaptureEngine(b, driver, self.cfg.limits, log=self.log,
-                                  start_policy=b.m["options"].get("start", "beginning")).run()
+                    CaptureEngine(
+                        b, driver, self.cfg.limits, log=self.log, start_policy=b.m["options"].get("start", "beginning")
+                    ).run()
             except NeedsIntervention as e:
                 err = e
             finally:
@@ -515,8 +684,11 @@ class Pipeline:
             b.m["stages"]["acquire"].update(keep)
             b.m.pop("validation", None)
             if err is not None:
-                b.pause("end re-check: the book goes on past its recorded end; " + err.reason,
-                        "Resume (or run the queue again) to capture the rest; the book is then rebuilt.", code="false_end")
+                b.pause(
+                    "end re-check: the book goes on past its recorded end; " + err.reason,
+                    "Resume (or run the queue again) to capture the rest; the book is then rebuilt.",
+                    code="false_end",
+                )
                 b.m["recovery"]["resume_state"] = "CAPTURING"
                 b.save()
                 self.log(f"end re-check: more pages; paused ({err.reason})")
@@ -529,6 +701,7 @@ class Pipeline:
 
     def _acquire_capture(self, st: dict) -> None:
         from .capture.engine import CaptureEngine
+
         b = self.book
         if self.route == "apple_books" and not (b.m.get("authorization") or {}).get("note"):
             raise Skip("no authorization recorded for this title; capture not attempted")
@@ -540,28 +713,33 @@ class Pipeline:
         if not pf.ok:
             if any("does not allow screen capture" in p for p in pf.problems):
                 raise Skip("; ".join(pf.problems))
-            raise NeedsIntervention("preflight failed: " + "; ".join(pf.problems),
-                                    "Fix the listed conditions (open the book, unlock the Mac, grant permissions in System Settings › "
-                                    "Privacy & Security), then resume.", code="preflight")
+            raise NeedsIntervention(
+                "preflight failed: " + "; ".join(pf.problems),
+                "Fix the listed conditions (open the book, unlock the Mac, grant permissions in System Settings › "
+                "Privacy & Security), then resume.",
+                code="preflight",
+            )
         if hasattr(driver, "normalize_view") and not b.captures_journal.exists():
             self._normalize_view(driver, st)
         if (st.get("normalize") or {}).get("print_page_numbers") == "available" and hasattr(driver, "print_map"):
-            driver.print_map = True        # also on resume, where normalization doesn't run again
+            driver.print_map = True  # also on resume, where normalization doesn't run again
         awake = None
         if self.route == "apple_books":
             from .capture.macos import keep_awake
+
             awake = keep_awake(os.getpid())
         try:
             with file_lock(self.cfg.gui_lock):
-                engine = CaptureEngine(b, driver, self.cfg.limits, log=self.log,
-                                       start_policy=b.m["options"].get("start", "beginning"))
+                engine = CaptureEngine(
+                    b, driver, self.cfg.limits, log=self.log, start_policy=b.m["options"].get("start", "beginning")
+                )
                 result = engine.run()
         finally:
             if awake:
                 awake.terminate()
             before = (st.get("normalize") or {}).get("view_before")
             if before and hasattr(driver, "restore_view_settings") and b.m.get("capture", {}).get("status") == "ended":
-                driver.restore_view_settings(before)        # put the reader's theme back once the book is done
+                driver.restore_view_settings(before)  # put the reader's theme back once the book is done
         st["result"] = {"screens": result["screens"]}
         if getattr(driver, "pointer_moves", 0):
             st["pointer_moves"] = st.get("pointer_moves", 0) + driver.pointer_moves
@@ -576,7 +754,9 @@ class Pipeline:
         recs = read_jsonl(b.captures_journal)
         dpi = float(b.m["options"].get("capture_dpi", 144))
         crop = st.get("content_crop") or crop
-        size_in = st.get("page_size_in") or (list(prof.page_size_in) if prof and getattr(prof, "page_size_in", None) else None)
+        size_in = st.get("page_size_in") or (
+            list(prof.page_size_in) if prof and getattr(prof, "page_size_in", None) else None
+        )
         st["page_size_in"] = size_in
         aspect = size_in[0] / size_in[1] if size_in else None
         st["content_crop"] = list(crop) if crop else None
@@ -603,42 +783,71 @@ class Pipeline:
             with imaging.Image.open(dst) as im:
                 pw = im.width
                 if size_in:
-                    page_dpi = round(im.height / size_in[1], 3)   # the image maps onto the page exactly
+                    page_dpi = round(im.height / size_in[1], 3)  # the image maps onto the page exactly
             page_links = None
             win_w = ((b.m.get("capture") or {}).get("baseline") or {}).get("bounds") or [0, 0, 0, 0]
             if r.get("links") and win_w[2]:
                 with imaging.Image.open(src) as im:
                     cw, ch = im.size
-                k, offx = cw / win_w[2], max(0, (pw - cw) // 2)      # window points -> page pixels
+                k, offx = cw / win_w[2], max(0, (pw - cw) // 2)  # window points -> page pixels
                 chrome_px = (crop[1] if crop else 0) * ch
                 page_links = []
                 for ln in r["links"]:
                     x, y, w, h = ln["rect_pt"]
                     if (y + h) * k <= chrome_px:
-                        continue                                    # inside the masked reader chrome
-                    page_links.append({"text": ln["text"], "url": ln.get("url", ""),
-                                       "box": [round(x * k + offx, 1), round(y * k, 1), round(w * k, 1), round(h * k, 1)]})
-            pages.append({"index": r["seq"], "image": self.rel(dst), "dpi": page_dpi, "ocr_kind": "vision",
-                          **({"ocr_image": hl["ocr_image"][str(r["seq"])]} if str(r["seq"]) in hl.get("ocr_image", {}) else {}),
-                          **({"links": page_links} if page_links else {}),
-                          **({"page_text": r["page_text"]} if r.get("page_text") else {}),
-                          **({"print_label": r.get("print_label")} if "print_label" in r else
-                             {"print_label": str(r["location"]["current"])}
-                             if self.route == "apple_books" and (r.get("location") or {}).get("kind") == "page"
-                             and not (st.get("normalize") or {}).get("print_page_numbers") == "available" else {}),
-                          "source_ref": {"screen": r["file"], "verified": r["verified"],
-                                         "location": r.get("location")}})
+                        continue  # inside the masked reader chrome
+                    page_links.append(
+                        {
+                            "text": ln["text"],
+                            "url": ln.get("url", ""),
+                            "box": [round(x * k + offx, 1), round(y * k, 1), round(w * k, 1), round(h * k, 1)],
+                        }
+                    )
+            pages.append(
+                {
+                    "index": r["seq"],
+                    "image": self.rel(dst),
+                    "dpi": page_dpi,
+                    "ocr_kind": "vision",
+                    **(
+                        {"ocr_image": hl["ocr_image"][str(r["seq"])]}
+                        if str(r["seq"]) in hl.get("ocr_image", {})
+                        else {}
+                    ),
+                    **({"links": page_links} if page_links else {}),
+                    **({"page_text": r["page_text"]} if r.get("page_text") else {}),
+                    **(
+                        {"print_label": r.get("print_label")}
+                        if "print_label" in r
+                        else {"print_label": str(r["location"]["current"])}
+                        if self.route == "apple_books"
+                        and (r.get("location") or {}).get("kind") == "page"
+                        and (st.get("normalize") or {}).get("print_page_numbers") != "available"
+                        else {}
+                    ),
+                    "source_ref": {"screen": r["file"], "verified": r["verified"], "location": r.get("location")},
+                }
+            )
         if hl["cleaned"] or hl["left"] or hl["undone"]:
-            self.log(f"highlights: removed on {len(hl['cleaned'])} page(s); left in place on "
-                     f"{len({x['seq'] for x in hl['left']} | set(hl['undone']))} page(s)")
+            self.log(
+                f"highlights: removed on {len(hl['cleaned'])} page(s); left in place on "
+                f"{len({x['seq'] for x in hl['left']} | set(hl['undone']))} page(s)"
+            )
         if hl["left"] or hl["undone"]:
-            b.suspect("highlight_left_in_place", "info",
-                      f"reader highlights left in place (cleaning was unsafe) on pages "
-                      f"{sorted({x['seq'] for x in hl['left']} | set(hl['undone']))[:30]}", stage="acquire")
+            b.suspect(
+                "highlight_left_in_place",
+                "info",
+                f"reader highlights left in place (cleaning was unsafe) on pages "
+                f"{sorted({x['seq'] for x in hl['left']} | set(hl['undone']))[:30]}",
+                stage="acquire",
+            )
         if cut:
-            b.suspect("chrome_mask_cuts_text", "review",
-                      f"the reader-chrome mask crosses a line of text on {len(cut)} screen(s): {cut[:20]}",
-                      stage="acquire")
+            b.suspect(
+                "chrome_mask_cuts_text",
+                "review",
+                f"the reader-chrome mask crosses a line of text on {len(cut)} screen(s): {cut[:20]}",
+                stage="acquire",
+            )
         atomic_write_json(b.root / "pages.json", {"route": "capture", "pages": pages})
 
     def _clean_highlights(self, dst: Path, seq: int, hl: dict, reader_text: list[str] | None = None) -> None:
@@ -648,6 +857,7 @@ class Pipeline:
         reappear; text the cleaned page adds (once the yellow is gone) is fine. The searchable text is read from the original capture
         (kept in pages/highlighted/), so cleaning changes only the picture."""
         import difflib
+
         with imaging.Image.open(dst) as im:
             im.load()
             cleaned, stats = imaging.remove_highlight_tint(im)
@@ -663,13 +873,15 @@ class Pipeline:
         cleaned.save(tmp, format="PNG")
 
         def lines(path):
-            for attempt in range(2):             # Vision occasionally hangs on one call: one retry
+            for attempt in range(2):  # Vision occasionally hangs on one call: one retry
                 try:
                     r = native.call("ocr", str(path), timeout=90)
-                    return [" ".join(l["text"].split()) for l in r.get("lines", [])]
+                    return [" ".join(ln["text"].split()) for ln in r.get("lines", [])]
                 except Exception:
+                    logger.debug("Vision OCR call failed (attempt %s)", attempt, exc_info=True)
                     if attempt:
                         return None
+
         a, c = lines(orig), lines(tmp)
         if a is None or c is None:
             # the check couldn't run: keep the page as captured (highlight left in) rather than fail the book
@@ -677,23 +889,36 @@ class Pipeline:
             hl["undone"].append(seq)
             hl.setdefault("check_failed", []).append(seq)
             return
+
         # nothing lost, extra is fine (removing the yellow can let OCR read more), in any order: each line
         # of the original, letters and digits only, must be in the cleaned page's text (a line may have
         # merged with the next one)
         def letters(t):
             return re.sub(r"[^a-z0-9]", "", t.lower())
+
         whole = letters(" ".join(c))
         cl = [letters(x) for x in c]
 
         def found(line):
             k = letters(line)
-            if not k or k in whole or any(difflib.SequenceMatcher(None, k, y, autojunk=False).ratio() >= 0.8 for y in cl):
+            if (
+                not k
+                or k in whole
+                or any(difflib.SequenceMatcher(None, k, y, autojunk=False).ratio() >= 0.8 for y in cl)
+            ):
                 return True
             # the fill's edge read as a letter of its own ("I Let me give" for "Let me give"): the line without
             # its one-character words
             k2 = letters(" ".join(w for w in line.split() if len(letters(w)) > 1))
-            return bool(k2) and k2 != k and len(k2) >= 8 and (k2 in whole or any(
-                difflib.SequenceMatcher(None, k2, y, autojunk=False).ratio() >= 0.8 for y in cl))
+            return (
+                bool(k2)
+                and k2 != k
+                and len(k2) >= 8
+                and (
+                    k2 in whole or any(difflib.SequenceMatcher(None, k2, y, autojunk=False).ratio() >= 0.8 for y in cl)
+                )
+            )
+
         # a line the original misread into garble (the yellow can merge two lines into nonsense) is not
         # text the cleaning could lose
         a = [x for x in a if not _garbled(x)]
@@ -728,7 +953,7 @@ class Pipeline:
             tmp.unlink(missing_ok=True)
             hl["undone"].append(seq)
 
-    MIN_PAGE_PX = 1400   # page image height; Books at default size on a Retina display gives ~1900
+    MIN_PAGE_PX = 1400  # page image height; Books at default size on a Retina display gives ~1900
 
     def _normalize_view(self, driver, st: dict) -> None:
         """Fresh captures only: reset the text size, set a portrait window, then prove from one probe
@@ -755,14 +980,26 @@ class Pipeline:
         if arr.shape[0] < self.MIN_PAGE_PX:
             problems.append(f"page image is {arr.shape[0]} px tall, under {self.MIN_PAGE_PX}")
         if problems:
-            raise NeedsIntervention("view normalization failed: " + "; ".join(problems),
-                                    "Leave the book window out of full screen on the larger display, then resume.",
-                                    code="geometry")
-        b.event("view_normalized", **{k: facts[k] for k in ("font_reset", "print_page_numbers", "bounds", "target_bounds",
-                                                         "clamped_to", "display") if k in facts})
-        self.log("print page map: " + {"available": "the reader has one (capture verifies with digital page numbers)",
-                                       "unavailable": "none for this title; digital page numbers are used"}
-                 .get(facts.get("print_page_numbers"), "could not be checked"))
+            raise NeedsIntervention(
+                "view normalization failed: " + "; ".join(problems),
+                "Leave the book window out of full screen on the larger display, then resume.",
+                code="geometry",
+            )
+        b.event(
+            "view_normalized",
+            **{
+                k: facts[k]
+                for k in ("font_reset", "print_page_numbers", "bounds", "target_bounds", "clamped_to", "display")
+                if k in facts
+            },
+        )
+        self.log(
+            "print page map: "
+            + {
+                "available": "the reader has one (capture verifies with digital page numbers)",
+                "unavailable": "none for this title; digital page numbers are used",
+            }.get(facts.get("print_page_numbers"), "could not be checked")
+        )
 
     # ------------------------------------------------------------------ OCR
     def stage_ocr(self, st: dict) -> None:
@@ -782,6 +1019,7 @@ class Pipeline:
                 e.pop("ocr_image_for", None)
             if e["index"] in hand:
                 from . import handwriting
+
                 dst = b.d("work") / "ocr-no-handwriting" / f"page_{e['index']:04d}.png"
                 pen[e["index"]] = handwriting.erase_pen(self.absp(e.get("ocr_image") or e["image"]), dst)
                 e["ocr_image"] = self.rel(dst)
@@ -793,8 +1031,8 @@ class Pipeline:
         st["languages"] = self.cfg.ocr_languages
         st["ocr_cache_schema"] = ocr_mod.CACHE_SCHEMA
         datas = []
-        for e, img in zip(todo, imgs):
-            data = json.loads(json.dumps(res[img]))          # copy: the cache keeps the raw OCR
+        for e, img in zip(todo, imgs, strict=False):
+            data = json.loads(json.dumps(res[img]))  # copy: the cache keeps the raw OCR
             data["image_sha256"] = sha256_file(img)
             if e.get("ocr_image_for") == "handwriting":
                 data["read_from"] = "a copy with the reader's handwriting whited out (the page image keeps it)"
@@ -806,51 +1044,68 @@ class Pipeline:
             # an old scan misread differently from one picture of the page to the next: read every page a few
             # more times (enlarged, thickened, softened) and keep, word by word, what most readings agree on
             from . import ocrvote
+
             names = ocrvote.variant_names(passes)
-            extra = ocrvote.run_passes(imgs, b.d("work") / "ocr_passes", names,
-                                       lambda ps: ocr_mod.ocr_images(ps, b.d("ocr") / "cache", self.cfg.ocr_languages,
-                                                                     self.cfg.limits.max_ocr_workers))
-            allp = [[d] + [ocrvote.scaled(x, s) for s, x in ex] for d, ex in zip(datas, extra)]
+            extra = ocrvote.run_passes(
+                imgs,
+                b.d("work") / "ocr_passes",
+                names,
+                lambda ps: ocr_mod.ocr_images(
+                    ps, b.d("ocr") / "cache", self.cfg.ocr_languages, self.cfg.limits.max_ocr_workers
+                ),
+            )
+            allp = [[d] + [ocrvote.scaled(x, s) for s, x in ex] for d, ex in zip(datas, extra, strict=False)]
             unknown = native.spell_unknown(ocrvote.vocabulary(allp), self.cfg.ocr_languages.split(",")[0].split("-")[0])
             vs = [ocrvote.vote_page(ps, unknown) for ps in allp]
-            st["ocr_passes"] = {"passes": ["base"] + names, "words_replaced": sum(v["replaced"] for v in vs),
-                                "words_added": sum(v["added"] for v in vs),
-                                "pages_changed": [e["index"] for e, v in zip(todo, vs) if v["replaced"] or v["added"]],
-                                "samples": [[e["index"], o, n] for e, v in zip(todo, vs) for o, n in v["samples"]][:60]}
+            st["ocr_passes"] = {
+                "passes": ["base"] + names,
+                "words_replaced": sum(v["replaced"] for v in vs),
+                "words_added": sum(v["added"] for v in vs),
+                "pages_changed": [e["index"] for e, v in zip(todo, vs, strict=False) if v["replaced"] or v["added"]],
+                "samples": [[e["index"], o, n] for e, v in zip(todo, vs, strict=False) for o, n in v["samples"]][:60],
+            }
         # what OCR (and any voting) still read of the pen marks leaves the text
-        for e, data, img in zip(todo, datas, imgs):
+        for e, data, img in zip(todo, datas, imgs, strict=False):
             if e.get("ocr_image_for") == "handwriting":
-                from . import handwriting
                 from PIL import Image as _Image
+
+                from . import handwriting
+
                 with _Image.open(img) as im_:
                     iw = im_.width
                 pm = pen[e["index"]]
                 pm["words_dropped"] = handwriting.drop_pen_words(data, pm["marks"], pm["x_height_px"], iw)
         if hand:
-            st["handwriting"] = {"pages": sorted(pen), "pen_marks": sum(p["pen_marks"] for p in pen.values()),
-                                 "pixels_erased": sum(p["pixels_erased"] for p in pen.values()),
-                                 "words_dropped": sum(p.get("words_dropped", 0) for p in pen.values())}
+            st["handwriting"] = {
+                "pages": sorted(pen),
+                "pen_marks": sum(p["pen_marks"] for p in pen.values()),
+                "pixels_erased": sum(p["pixels_erased"] for p in pen.values()),
+                "words_dropped": sum(p.get("words_dropped", 0) for p in pen.values()),
+            }
         st["ornaments_dropped"] = sum(ocrfix.drop_ornaments(d) for d in datas)
         st["lookalikes_fixed"] = sum(ocrfix.fix_lookalikes(d) for d in datas)
         rec = 0
-        for e, d in zip(todo, datas):
+        for e, d in zip(todo, datas, strict=False):
             if e.get("page_text"):
                 rec += ocrfix.recover_standalone(d, e["page_text"], self.absp(e.get("ocr_image") or e["image"]))
         st["recovered_from_reader_text"] = rec
         # the book's usual line (height, width), for pages with too few lines to have one of their own
-        _hs = sorted(l["box"][3] for d in datas for l in d.get("lines", []) if l.get("box"))
-        _ws = sorted(l["box"][2] for d in datas for l in d.get("lines", []) if l.get("box"))
+        _hs = sorted(ln["box"][3] for d in datas for ln in d.get("lines", []) if ln.get("box"))
+        _ws = sorted(ln["box"][2] for d in datas for ln in d.get("lines", []) if ln.get("box"))
         book_line = (_hs[len(_hs) // 2], _ws[len(_ws) // 2]) if len(_hs) >= 50 else None
         # two printed lines OCR read as one garbled line: cut and re-read
-        st["merged_lines_split"] = sum(ocrfix.split_merged_lines(d, self.absp(e.get("ocr_image") or e["image"]),
-                                                                 book_line[0] if book_line else None)
-                                       for e, d in zip(todo, datas))
+        st["merged_lines_split"] = sum(
+            ocrfix.split_merged_lines(
+                d, self.absp(e.get("ocr_image") or e["image"]), book_line[0] if book_line else None
+            )
+            for e, d in zip(todo, datas, strict=False)
+        )
         # one printed line read twice (OCR's own reading and our re-read), one of them garbled
         st["reread_duplicates_dropped"] = sum(ocrfix.drop_reread_duplicates(d) for d in datas)
         # whole lines OCR skipped (re-read from the band of ink no OCR line covers)
         missed, unread, missed_pages = 0, 0, []
         labels = ocrfix.book_labels(datas)
-        for e, d in zip(todo, datas):
+        for e, d in zip(todo, datas, strict=False):
             a, u = ocrfix.recover_missed_lines(d, self.absp(e.get("ocr_image") or e["image"]), labels, book_line)
             missed += a
             unread += u
@@ -872,14 +1127,20 @@ class Pipeline:
         st["missed_lines_pages"] = missed_pages
         # a line OCR marked as unreadable in places (¿ for lost curly quotes), whether OCR's own reading or
         # a skipped line just re-read: read again on its own
-        st["marked_lines_reread"] = sum(ocrfix.reread_marked_lines(d, self.absp(e.get("ocr_image") or e["image"]))
-                                        for e, d in zip(todo, datas))
+        st["marked_lines_reread"] = sum(
+            ocrfix.reread_marked_lines(d, self.absp(e.get("ocr_image") or e["image"]))
+            for e, d in zip(todo, datas, strict=False)
+        )
         # the first letters of a line OCR left off ("inted" for "pointed"): read again with the word
-        st["clipped_starts_reread"] = sum(ocrfix.reread_clipped_starts(d, self.absp(e.get("ocr_image") or e["image"]))
-                                          for e, d in zip(todo, datas))
+        st["clipped_starts_reread"] = sum(
+            ocrfix.reread_clipped_starts(d, self.absp(e.get("ocr_image") or e["image"]))
+            for e, d in zip(todo, datas, strict=False)
+        )
         # list numbers, bullets and blanks OCR left off the start of a line
-        st["line_starts_attached"] = sum(ocrfix.attach_line_starts(d, self.absp(e.get("ocr_image") or e["image"]))
-                                         for e, d in zip(todo, datas))
+        st["line_starts_attached"] = sum(
+            ocrfix.attach_line_starts(d, self.absp(e.get("ocr_image") or e["image"]))
+            for e, d in zip(todo, datas, strict=False)
+        )
         st["ink_bands_unread"] = unread
         # words printed inside pictures (covers, diagram labels, logos) leave the searchable text; the
         # picture keeps them and its description (review queue) stands in for them in the source text
@@ -887,44 +1148,62 @@ class Pipeline:
         # only for reader captures: their own type is always crisp, so soft-edged words are a picture's
         # (a scanned or photographed page is soft everywhere)
         sep = [copy.deepcopy(d) for d in datas] if idx["route"] == "capture" else []
-        counts = [ocrfix.separate_figure_text(c, e.get("page_text"), self.absp(e.get("ocr_image") or e["image"]))
-                  for e, c in zip(todo, sep)]
+        counts = [
+            ocrfix.separate_figure_text(c, e.get("page_text"), self.absp(e.get("ocr_image") or e["image"]))
+            for e, c in zip(todo, sep, strict=False)
+        ]
         rescan = bool((b.m["stages"].get("acquire") or {}).get("rescan"))
-        texty = [c for d, c in zip(datas, sep) if d.get("lines")]
+        texty = [c for d, c in zip(datas, sep, strict=False) if d.get("lines")]
         # (a scan cleaned to crisp black and white, --clean-scan, no longer looks soft: it is a scan all the same)
         scanned = bool((b.m.get("options") or {}).get("clean_scan"))
-        if (rescan and texty and sum(1 for c in texty if c.get("picture_page")) > 0.5 * len(texty)) or (rescan and scanned):
+        if (rescan and texty and sum(1 for c in texty if c.get("picture_page")) > 0.5 * len(texty)) or (
+            rescan and scanned
+        ):
             # a rescanned PDF whose pages are photographs or scans: its words are soft everywhere, so the
             # rule can't tell a picture's words from the page's own; all of its text stays in the text layer
             st["figure_text_skipped"] = "photographed or scanned pages: soft type everywhere"
             sep, counts = [], []
-        for i, (e, k) in enumerate(zip(todo, counts)):
+        for i, (e, k) in enumerate(zip(todo, counts, strict=False)):
             datas[i] = sep[i]
             fig += k
             if k:
                 fig_pages.append(e["index"])
         st["figure_text_lines"] = fig
-        st["boxes_trimmed_to_ink"] = sum(ocrfix.trim_to_ink(d, self.absp(e.get("ocr_image") or e["image"]))
-                                          for e, d in zip(todo, datas))
+        st["boxes_trimmed_to_ink"] = sum(
+            ocrfix.trim_to_ink(d, self.absp(e.get("ocr_image") or e["image"]))
+            for e, d in zip(todo, datas, strict=False)
+        )
         # fill-in blanks along a line (and rating scales) that OCR left out or read short
-        st["blanks_attached"] = sum(ocrfix.attach_blanks(d, self.absp(e.get("ocr_image") or e["image"]))
-                                    for e, d in zip(todo, datas))
+        st["blanks_attached"] = sum(
+            ocrfix.attach_blanks(d, self.absp(e.get("ocr_image") or e["image"]))
+            for e, d in zip(todo, datas, strict=False)
+        )
         # a blank placed at a line's start can have a word and a bullet before it ("■ If ____ happens")
         for _ in range(2):
-            st["line_starts_attached"] += sum(ocrfix.attach_line_starts(d, self.absp(e.get("ocr_image") or e["image"]))
-                                              for e, d in zip(todo, datas))
+            st["line_starts_attached"] += sum(
+                ocrfix.attach_line_starts(d, self.absp(e.get("ocr_image") or e["image"]))
+                for e, d in zip(todo, datas, strict=False)
+            )
         # the dots of a printed upright rule that OCR read as bullets at the start of the lines beside it
-        st["rule_dots_dropped"] = sum(ocrfix.drop_rule_dots(d, self.absp(e.get("ocr_image") or e["image"]))
-                                      for e, d in zip(todo, datas))
+        st["rule_dots_dropped"] = sum(
+            ocrfix.drop_rule_dots(d, self.absp(e.get("ocr_image") or e["image"]))
+            for e, d in zip(todo, datas, strict=False)
+        )
         # each line's baseline from its ink: selection is centred on the text, not on OCR's box
-        st["baselines_measured"] = sum(ocrfix.measure_baselines(d, self.absp(e.get("ocr_image") or e["image"]))
-                                       for e, d in zip(todo, datas))
+        st["baselines_measured"] = sum(
+            ocrfix.measure_baselines(d, self.absp(e.get("ocr_image") or e["image"]))
+            for e, d in zip(todo, datas, strict=False)
+        )
         # marks at a line's ends that OCR drops or misreads (a tick read as "/", a comma at the margin, the
         # dash before a quotation's source)
-        st["line_edges_fixed"] = sum(ocrfix.fix_line_edges(d, self.absp(e.get("ocr_image") or e["image"]))
-                                     for e, d in zip(todo, datas))
+        st["line_edges_fixed"] = sum(
+            ocrfix.fix_line_edges(d, self.absp(e.get("ocr_image") or e["image"]))
+            for e, d in zip(todo, datas, strict=False)
+        )
         # the cover (first page, a picture with no reader text): title and author as printed on it
-        first = next(((e, d) for e, d in zip(todo, datas) if e["index"] == 1 and not e.get("page_text")), None)
+        first = next(
+            ((e, d) for e, d in zip(todo, datas, strict=False) if e["index"] == 1 and not e.get("page_text")), None
+        )
         if first:
             title, author = self.title_author()
             d1 = first[1]
@@ -935,59 +1214,95 @@ class Pipeline:
         st["figure_text_pages"] = fig_pages
         st["quote_repairs"] = ocrfix.repair_quotes(datas, self.cfg.ocr_languages)
         # the mark before each closing quote, read from the ink (OCR drops or misreads it: '."' -> '"')
-        st["quote_punct_restored"] = sum(ocrfix.restore_quote_punctuation(d, self.absp(e.get("ocr_image") or e["image"]))
-                                         for e, d in zip(todo, datas)) if self.cfg.ocr_languages.lower().startswith("en") else 0
+        st["quote_punct_restored"] = (
+            sum(
+                ocrfix.restore_quote_punctuation(d, self.absp(e.get("ocr_image") or e["image"]))
+                for e, d in zip(todo, datas, strict=False)
+            )
+            if self.cfg.ocr_languages.lower().startswith("en")
+            else 0
+        )
         st["glyph_repairs"] = ocrfix.repair_glyphs(datas)
         # pages with no reader text (pictures of pages, forms): a letter misread in rounded type
         # ("taced" / "faced"), where one usual confusion explains the word and the spell checker agrees
         if idx["route"] == "capture":
-            conf = ocrfix.correct_confusions([d for e, d in zip(todo, datas) if not e.get("page_text")],
-                                             ocrfix.book_vocabulary(datas), native.spell_unknown,
-                                             ocrfix.book_bigrams(datas))
+            conf = ocrfix.correct_confusions(
+                [d for e, d in zip(todo, datas, strict=False) if not e.get("page_text")],
+                ocrfix.book_vocabulary(datas),
+                native.spell_unknown,
+                ocrfix.book_bigrams(datas),
+            )
             st["confusion_repairs"] = len(conf)
             st["confusion_samples"] = conf[:40]
         # words OCR misread, corrected from the reader's own text of the screen ("Fabrenheit", "L" for "8")
         fixes = []
         st["reader_lines_set"] = 0
-        for e, data in zip(todo, datas):
+        for e, data in zip(todo, datas, strict=False):
             if e.get("page_text"):
                 # a slanted ghost line OCR read across several real ones first leaves
-                st["ghost_lines_dropped"] = st.get("ghost_lines_dropped", 0) + ocrfix.drop_ghost_lines(data, e["page_text"])
-                fixes += [{**f, "page": e["index"]} for f in ocrfix.correct_from_reader_text(
-                    data, e["page_text"], self.absp(e.get("ocr_image") or e["image"]) if (e.get("ocr_image") or e.get("image")) else None)]
+                st["ghost_lines_dropped"] = st.get("ghost_lines_dropped", 0) + ocrfix.drop_ghost_lines(
+                    data, e["page_text"]
+                )
+                fixes += [
+                    {**f, "page": e["index"]}
+                    for f in ocrfix.correct_from_reader_text(
+                        data,
+                        e["page_text"],
+                        self.absp(e.get("ocr_image") or e["image"]) if (e.get("ocr_image") or e.get("image")) else None,
+                    )
+                ]
                 # then each line set to the reader's words for it, where the two agree well enough
-                st["reader_lines_set"] = st.get("reader_lines_set", 0) + len(ocrfix.reconcile_lines(data, e["page_text"]))
+                st["reader_lines_set"] = st.get("reader_lines_set", 0) + len(
+                    ocrfix.reconcile_lines(data, e["page_text"])
+                )
                 # and lines OCR never read, set in the gap the page leaves for them
                 st["reader_lines_filled"] = st.get("reader_lines_filled", 0) + ocrfix.fill_gap_lines(
-                    data, e["page_text"], self.absp(e.get("ocr_image") or e["image"]))
+                    data, e["page_text"], self.absp(e.get("ocr_image") or e["image"])
+                )
                 # and what the gap rule leaves: a line beside a drop cap under a heading, a page's first or last line
                 st["reader_lost_runs_filled"] = st.get("reader_lost_runs_filled", 0) + ocrfix.fill_lost_runs(
-                    data, e["page_text"], self.absp(e.get("ocr_image") or e["image"]))
+                    data, e["page_text"], self.absp(e.get("ocr_image") or e["image"])
+                )
                 # last, the book's own dashes ("level\u2014listen") where OCR read hyphens
-                st["reader_typography"] = st.get("reader_typography", 0) + ocrfix.reader_typography(data, e["page_text"])
+                st["reader_typography"] = st.get("reader_typography", 0) + ocrfix.reader_typography(
+                    data, e["page_text"]
+                )
                 # then the outer quote of a nested close the reader's text left out ('said.\u2019' printed
                 # 'said.\u2019 \u201d'), read from the ink: after the dashes, which are set only on lines whose
                 # words still match the reader's one for one (an added quote the reader lacks breaks that)
                 st["outer_quotes_from_ink"] = st.get("outer_quotes_from_ink", 0) + ocrfix.outer_quote_from_ink(
-                    data, e["page_text"], self.absp(e.get("ocr_image") or e["image"]))
+                    data, e["page_text"], self.absp(e.get("ocr_image") or e["image"])
+                )
         st["reader_text_corrections"] = len(fixes)
         st["reader_text_samples"] = fixes[:40]
         # a book with misreads OCR repeats (named per book): its suspect words read again from the ink
         opts = b.m.get("options") or {}
         if opts.get("reread_suspects"):
             from collections import Counter
-            core = lambda t: re.sub(r"^[^\w&]+|[^\w&]+$", "", t or "")
-            cnt = Counter(core(w.get("text")).lower() for d in datas for l in d.get("lines", [])
-                          for w in (l.get("words") or []))
-            letters = sorted({core(w.get("text")) for d in datas for l in d.get("lines", [])
-                              for w in (l.get("words") or []) if re.search(r"[A-Za-z]", w.get("text") or "")})
+
+            def core(t):
+                return re.sub(r"^[^\w&]+|[^\w&]+$", "", t or "")
+
+            cnt = Counter(
+                core(w.get("text")).lower() for d in datas for ln in d.get("lines", []) for w in (ln.get("words") or [])
+            )
+            letters = sorted(
+                {
+                    core(w.get("text"))
+                    for d in datas
+                    for ln in d.get("lines", [])
+                    for w in (ln.get("words") or [])
+                    if re.search(r"[A-Za-z]", w.get("text") or "")
+                }
+            )
             unknown = native.spell_unknown(letters, self.cfg.ocr_languages.split(",")[0].split("-")[0])
             vocab = {w for w, c in cnt.items() if c >= 2}
             extra = set(opts.get("reread_words") or [])
             sus = []
-            for e, data in zip(todo, datas):
-                for c in ocrfix.reread_suspects(data, self.absp(e.get("ocr_image") or e["image"]), unknown, extra,
-                                                vocab=vocab):
+            for e, data in zip(todo, datas, strict=False):
+                for c in ocrfix.reread_suspects(
+                    data, self.absp(e.get("ocr_image") or e["image"]), unknown, extra, vocab=vocab
+                ):
                     sus.append({**c, "page": e["index"]})
             st["suspects_reread"] = len(sus)
             st["suspect_samples"] = sus[:80]
@@ -997,7 +1312,7 @@ class Pipeline:
         # with options.figure_regions = false, and put a single line right with an ocr_corrections entry
         if sep and opts.get("figure_regions", True):
             fr, fr_pages = 0, []
-            for e, data in zip(todo, datas):
+            for e, data in zip(todo, datas, strict=False):
                 k = ocrfix.separate_figure_regions(data, self.absp(e.get("ocr_image") or e["image"]))
                 fr += k
                 if k:
@@ -1006,33 +1321,42 @@ class Pipeline:
             st["figure_region_pages"] = fr_pages
         if opts.get("ocr_corrections"):
             fixed = []
-            for e, data in zip(todo, datas):
-                fixed += ocrfix.apply_corrections(data, self.absp(e.get("ocr_image") or e["image"]), e["index"],
-                                                  opts["ocr_corrections"])
+            for e, data in zip(todo, datas, strict=False):
+                fixed += ocrfix.apply_corrections(
+                    data, self.absp(e.get("ocr_image") or e["image"]), e["index"], opts["ocr_corrections"]
+                )
             st["corrections_applied"] = fixed
         if opts.get("labels_last"):
             st["labels_marked"] = sum(ocrfix.mark_labels(d) for d in datas)
         # last, each word's box snapped to its own ink, so a selection takes whole words and no more
-        st["word_boxes_fitted"] = sum(ocrfix.fit_word_boxes(data, self.absp(e.get("ocr_image") or e["image"]))
-                                      for e, data in zip(todo, datas) if e.get("image") or e.get("ocr_image"))
-        for e, data in zip(todo, datas):
+        st["word_boxes_fitted"] = sum(
+            ocrfix.fit_word_boxes(data, self.absp(e.get("ocr_image") or e["image"]))
+            for e, data in zip(todo, datas, strict=False)
+            if e.get("image") or e.get("ocr_image")
+        )
+        for e, data in zip(todo, datas, strict=False):
             out = b.ocr_dir / f"page_{e['index']:04d}.json"
             atomic_write_json(out, data)
             e["ocr"] = self.rel(out)
         atomic_write_json(b.root / "pages.json", idx)
         st["pages_ocrd"] = len(todo)
         st["engine"] = "apple-vision"
-        self.log(f"OCR: {len(todo)} page(s) via Vision, {len(idx['pages']) - len(todo)} from the text layer; "
-                 f"{st['quote_repairs']} garbled quote(s) repaired; {missed} skipped line(s) re-read"
-                 + (f" (pages {missed_pages[:10]})" if missed_pages else "") + (f"; {unread} band(s) of ink still unread" if unread else "")
-                 + (f"; {fig} line(s) of picture text left out of the text layer (pages {fig_pages[:10]})" if fig else ""))
+        self.log(
+            f"OCR: {len(todo)} page(s) via Vision, {len(idx['pages']) - len(todo)} from the text layer; "
+            f"{st['quote_repairs']} garbled quote(s) repaired; {missed} skipped line(s) re-read"
+            + (f" (pages {missed_pages[:10]})" if missed_pages else "")
+            + (f"; {unread} band(s) of ink still unread" if unread else "")
+            + (f"; {fig} line(s) of picture text left out of the text layer (pages {fig_pages[:10]})" if fig else "")
+        )
 
     # ------------------------------------------------------------------ analyze
     def stage_analyze(self, st: dict) -> None:
         b = self.book
         idx = self.pages_index()
         if idx["route"] == "epub":
-            atomic_write_json(b.output_dir / "analysis.json", {"pages": [], "book": {"flags": [], "printed_sequence": {}}})
+            atomic_write_json(
+                b.output_dir / "analysis.json", {"pages": [], "book": {"flags": [], "printed_sequence": {}}}
+            )
             st["note"] = "not applicable (EPUB)"
             return
         results, book_level = self._analyze_pages(idx)
@@ -1048,12 +1372,13 @@ class Pipeline:
             # photographed or scanned pages (found at OCR): their paper isn't flat white, so a figure's box
             # can take in the captions and running text around it; all their words stay in the text layer
             photographed = bool((b.m["stages"].get("ocr") or {}).get("figure_text_skipped"))
-            for i, (e, (o, pa)) in enumerate(zip(idx["pages"], results)):
+            for i, (e, (o, pa)) in enumerate(zip(idx["pages"], results, strict=False)):
                 if e.get("ocr_kind") == "vision" and e.get("image"):
                     k = 0
                     if not photographed:
-                        k += ocrfix.figure_text_out(o, [f["bbox"] for f in pa.figures], self.absp(e["image"]), bw,
-                                                   e.get("page_text"))
+                        k += ocrfix.figure_text_out(
+                            o, [f["bbox"] for f in pa.figures], self.absp(e["image"]), bw, e.get("page_text")
+                        )
                         if i + 1 < len(ocrs):
                             k += ocrfix.facing_figure_out(o, ocrs[i + 1], bw, e.get("page_text"))
                     if i == 0 and self.route == "pdf" and o.get("lines") and not ocrfix._body_lines(o["lines"], bw):
@@ -1073,13 +1398,23 @@ class Pipeline:
                 results, book_level = self._analyze_pages(idx)
         page_records = []
         for _, pa in results:
-            page_records.append({
-                "page": pa.page, "printed": pa.printed, "printed_num": pa.printed_num, "printed_kind": pa.printed_kind,
-                "printed_candidates": pa.printed_candidates,
-                "columns": pa.columns, "mean_conf": pa.mean_conf, "chars": pa.chars, "flags": pa.flags,
-                "figures": pa.figures, "order": pa.order, "roles": {str(k): v for k, v in pa.roles.items()},
-                "headings": pa.heading_lines,
-            })
+            page_records.append(
+                {
+                    "page": pa.page,
+                    "printed": pa.printed,
+                    "printed_num": pa.printed_num,
+                    "printed_kind": pa.printed_kind,
+                    "printed_candidates": pa.printed_candidates,
+                    "columns": pa.columns,
+                    "mean_conf": pa.mean_conf,
+                    "chars": pa.chars,
+                    "flags": pa.flags,
+                    "figures": pa.figures,
+                    "order": pa.order,
+                    "roles": {str(k): v for k, v in pa.roles.items()},
+                    "headings": pa.heading_lines,
+                }
+            )
         self._finish_analysis(st, page_records, book_level)
 
     def _repair_folios(self, idx: dict, results) -> dict:
@@ -1090,7 +1425,7 @@ class Pipeline:
         entries = idx["pages"]
         known = {i: pa.printed_num for i, pa in enumerate(pas) if pa.printed_kind == "arabic" and pa.printed_num}
         fixed = recovered = 0
-        for i, (e, (o, pa)) in enumerate(zip(entries, results)):
+        for i, (e, (o, pa)) in enumerate(zip(entries, results, strict=False)):
             if e.get("ocr_kind") != "vision" or not e.get("image"):
                 continue
             expected = known.get(i)
@@ -1103,7 +1438,11 @@ class Pipeline:
             margin = [k for k, r in pa.roles.items() if r in ("page_number", "page_number_top", "header", "footer")]
             path = self.absp(e["ocr"])
             n = ocrfix.repair_folio(o, expected, margin)
-            if not n and i not in known and ocrfix.recover_folio(o, self.absp(e["image"]), expected, native.ensure_built()):
+            if (
+                not n
+                and i not in known
+                and ocrfix.recover_folio(o, self.absp(e["image"]), expected, native.ensure_built())
+            ):
                 recovered += 1
                 n = 1
             elif n:
@@ -1123,8 +1462,7 @@ class Pipeline:
             if texts and img and o.get("lines"):
                 # checked as it will be in the PDF: without the lines the owner asked to leave out
                 img, o, _, _ = strip_mod.strip_page(img, o, texts, self.book.d("work") / "stripped")
-            pa = analysis.analyze_page(e["index"], o, img, None,
-                                       L.low_confidence_line, L.low_confidence_page)
+            pa = analysis.analyze_page(e["index"], o, img, None, L.low_confidence_line, L.low_confidence_page)
             if e.get("label"):
                 # The PDF's own page labels are the strongest page-number evidence.
                 pa.printed_candidates.insert(0, (e["label"], 5, "pdf-label"))
@@ -1155,22 +1493,30 @@ class Pipeline:
         try:
             return any(r.get("label_kind") == "print" for r in read_jsonl(self.book.captures_journal))
         except Exception:
+            logger.debug("could not read the capture journal", exc_info=True)
             return False
 
     def _pdf_pages(self) -> list[dict]:
         idx = self.pages_index()
         printed = self.has_print_edition() if idx["route"] == "capture" else True
         if printed and idx["route"] == "capture" and not any(e.get("print_label") for e in idx["pages"]):
-            printed = False         # the reader offers print numbers but shows none (an empty map): page numbers
+            printed = False  # the reader offers print numbers but shows none (an empty map): page numbers
         if (self.book.m["stages"].get("acquire") or {}).get("rescan", {}).get("labels"):
-            printed = True                                       # a rescanned PDF's own page labels
-        pages = [{"image": self.absp(e["image"]), "ocr": self.ocr_for(e), "dpi": e.get("dpi", 144), "links": e.get("links"),
-                  "page_text": e.get("page_text"),
-                  # no print edition: the PDF page number itself (page 53 in Preview shows 53)
-                  "print_label": e.get("print_label") if printed else str(n + 1),
-                  "print_edition": printed,
-                  "level": idx["route"] == "capture"}
-                 for n, e in enumerate(idx["pages"])]
+            printed = True  # a rescanned PDF's own page labels
+        pages = [
+            {
+                "image": self.absp(e["image"]),
+                "ocr": self.ocr_for(e),
+                "dpi": e.get("dpi", 144),
+                "links": e.get("links"),
+                "page_text": e.get("page_text"),
+                # no print edition: the PDF page number itself (page 53 in Preview shows 53)
+                "print_label": e.get("print_label") if printed else str(n + 1),
+                "print_edition": printed,
+                "level": idx["route"] == "capture",
+            }
+            for n, e in enumerate(idx["pages"])
+        ]
         texts = (self.book.m.get("strip_lines") or {}).get("texts") or []
         if texts:
             # lines the owner asked to leave out (bookcap strip-lines): painted over in a copy of the page
@@ -1221,8 +1567,15 @@ class Pipeline:
             built = stage_dir / self.artifact_name(".epub")
             atomic_copy(self.absp(idx["epub"]), built)
             final = self._place_artifact(built, "permanent_source")
-            b.m["pdf"].update({"status": "not_applicable", "path": str(final), "sha256": sha256_file(final),
-                               "bytes": final.stat().st_size, "mode": "preserve-epub"})
+            b.m["pdf"].update(
+                {
+                    "status": "not_applicable",
+                    "path": str(final),
+                    "sha256": sha256_file(final),
+                    "bytes": final.stat().st_size,
+                    "mode": "preserve-epub",
+                }
+            )
             b.save()
             st["mode"] = "preserve-epub"
             self.log(f"EPUB preserved: {final.name}")
@@ -1244,8 +1597,15 @@ class Pipeline:
             self._build_from_images(built, title, author, ana)
             st["mode"] = "searchable-from-images"
         final = self._place_artifact(built, "searchable_pdf")
-        b.m["pdf"].update({"status": "built", "path": str(final), "sha256": sha256_file(final),
-                           "bytes": final.stat().st_size, "mode": st["mode"]})
+        b.m["pdf"].update(
+            {
+                "status": "built",
+                "path": str(final),
+                "sha256": sha256_file(final),
+                "bytes": final.stat().st_size,
+                "mode": st["mode"],
+            }
+        )
         b.save()
         self.log(f"PDF: {final.name} ({final.stat().st_size / 1e6:.1f} MB)")
 
@@ -1257,42 +1617,66 @@ class Pipeline:
         else:
             printed = [(p.get("printed_num"), p.get("printed_kind")) for p in ana.get("pages", [])]
             labels = pdfbuild.page_labels_from_printed(printed) if any(n for n, _ in printed) else None
-        rep = pdfbuild.build_searchable_pdf(out, pages, title, author, jpeg_quality=self.cfg.limits.pdf_jpeg_quality,
-                                            page_labels=labels, created=self.book.m["created"],
-                                            extra_info={"BookcapSource": self.src.get("fingerprint", "")[:23]})
+        rep = pdfbuild.build_searchable_pdf(
+            out,
+            pages,
+            title,
+            author,
+            jpeg_quality=self.cfg.limits.pdf_jpeg_quality,
+            page_labels=labels,
+            created=self.book.m["created"],
+            extra_info={"BookcapSource": self.src.get("fingerprint", "")[:23]},
+        )
         if getattr(self, "_strip_report", None):
             self.book.stage("pdf")["stripped"] = {**self._strip_report, "kept": self._strip_report["kept"][:50]}
-            self.log(f"stripped: {self._strip_report['lines_removed']} line(s) removed"
-                     + (f"; {len(self._strip_report['kept'])} kept: {self._strip_report['kept'][:3]}"
-                        if self._strip_report["kept"] else ""))
+            self.log(
+                f"stripped: {self._strip_report['lines_removed']} line(s) removed"
+                + (
+                    f"; {len(self._strip_report['kept'])} kept: {self._strip_report['kept'][:3]}"
+                    if self._strip_report["kept"]
+                    else ""
+                )
+            )
         if rep.get("web_printed"):
             self.book.stage("pdf")["web_printed"] = rep["web_printed"]
             self.log(f"printed addresses linked: {rep['web_printed']}")
         else:
             self.book.stage("pdf").pop("web_printed", None)
         if rep.get("links"):
-            self.book.stage("pdf")["links"] = {**rep["links"], "unresolved": rep["links"]["unresolved"][:50],
-                                               "unplaced": rep["links"]["unplaced"][:50]}
+            self.book.stage("pdf")["links"] = {
+                **rep["links"],
+                "unresolved": rep["links"]["unresolved"][:50],
+                "unplaced": rep["links"]["unplaced"][:50],
+            }
             lk = rep["links"]
-            self.log(f"links: {lk['web']} web/email, {lk['internal']} internal kept; {len(lk['unresolved'])} without a "
-                     f"recoverable target; {len(lk['unplaced'])} not found on the page")
+            self.log(
+                f"links: {lk['web']} web/email, {lk['internal']} internal kept; {len(lk['unresolved'])} without a "
+                f"recoverable target; {len(lk['unplaced'])} not found on the page"
+            )
             if lk.get("notes", {}).get("found"):
                 nt = lk["notes"]
-                self.log(f"notes: {nt['linked']} of {nt['found']} linked to their in-text references"
-                         + (f"; unmatched: {nt['unmatched'][:10]}" if nt["unmatched"] else ""))
+                self.log(
+                    f"notes: {nt['linked']} of {nt['found']} linked to their in-text references"
+                    + (f"; unmatched: {nt['unmatched'][:10]}" if nt["unmatched"] else "")
+                )
 
     # ------------------------------------------------------------------ validate
     def stage_validate(self, st: dict) -> None:
         from .validate import evaluate
+
         report = evaluate(self)
         atomic_write_json(self.book.output_dir / "validation.json", report)
-        self.book.m["validation"] = {"status": report["decision"], "completeness": report["completeness"]["status"],
-                                     "blocking": report["blocking"][:30], "blocking_count": len(report["blocking"]),
-                                     "blocking_keys": report.get("blocking_keys", []),
-                                     "accepted_earlier": len(report.get("accepted_earlier", [])),
-                                     "cleared_by_reader_text": len(report.get("cleared_by_reader_text", [])),
-                                     "at": now_iso(),
-                                     "review_queue": report["review_queue"]["items"]}
+        self.book.m["validation"] = {
+            "status": report["decision"],
+            "completeness": report["completeness"]["status"],
+            "blocking": report["blocking"][:30],
+            "blocking_count": len(report["blocking"]),
+            "blocking_keys": report.get("blocking_keys", []),
+            "accepted_earlier": len(report.get("accepted_earlier", [])),
+            "cleared_by_reader_text": len(report.get("cleared_by_reader_text", [])),
+            "at": now_iso(),
+            "review_queue": report["review_queue"]["items"],
+        }
         self.book.m["pdf"]["verify"] = {"ok": report["pdf"]["ok"], "problems": report["pdf"]["problems"][:10]}
         self.book.save()
         st["decision"] = report["decision"]
@@ -1306,12 +1690,13 @@ class Pipeline:
         (`bookcap structure set`) wins. An unresolved structure is a flag, not a stop: the source gate in
         `bookcap produce` refuses to summarize until it is resolved."""
         from . import structure
+
         b = self.book
         override = b.root / "structure_override.json"
         res = structure.load_override(override) if override.exists() else structure.detect(self)
         if not override.exists() and res.get("divisions"):
             found = structure.doubts(res)
-            if found:     # matched entries can still be wrong; summaries wait until the operator confirms or corrects
+            if found:  # matched entries can still be wrong; summaries wait until the operator confirms or corrects
                 res["doubts"] = found
                 res["problems"] = res.get("problems", []) + [f"doubt: {x}" for x in found]
                 res["ok"] = False
@@ -1326,18 +1711,19 @@ class Pipeline:
 
     def run_text_only(self) -> None:
         """Regenerate the derived source text (after `bookcap meta`), without touching other stages."""
-        with self.book.locked():
-            with self.book.running_stage("text") as st:
-                self.stage_text(st)
+        with self.book.locked(), self.book.running_stage("text") as st:
+            self.stage_text(st)
 
     def stage_text(self, st: dict) -> None:
         from .textexport import export_full_text
+
         out = export_full_text(self)
         self.book.set_artifact("full_text_draft", out, sha256_file(out), derived=True)
         st["file"] = out.name
 
     def stage_summary_prepare(self, st: dict) -> None:
         from .summary_iface import prepare_handoff
+
         out = prepare_handoff(self)
         st["handoff"] = str(out)
 
@@ -1345,6 +1731,7 @@ class Pipeline:
 def _set_metadata(pdf_path: Path, title: str, author: str, source_fp: str) -> None:
     """Set Title/Author on a copied PDF without touching page content (verified)."""
     import pikepdf
+
     with pikepdf.open(pdf_path, allow_overwriting_input=True) as pdf:
         before = [pdf_source._content_hash(p) for p in pdf.pages]
         if title:
@@ -1358,7 +1745,7 @@ def _set_metadata(pdf_path: Path, title: str, author: str, source_fp: str) -> No
             if author:
                 meta["dc:creator"] = [author]
         tmp = pdf_path.with_name(f".{pdf_path.name}.tmp")
-        pdf.save(tmp, deterministic_id=True)   # same input -> same bytes (reruns reuse the artifact)
+        pdf.save(tmp, deterministic_id=True)  # same input -> same bytes (reruns reuse the artifact)
     with pikepdf.open(tmp) as chk:
         after = [pdf_source._content_hash(p) for p in chk.pages]
     if after != before:

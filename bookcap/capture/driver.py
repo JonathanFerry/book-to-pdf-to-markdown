@@ -30,10 +30,10 @@ class Context:
     window_id: int | None
     window_title: str
     bounds: tuple[float, float, float, float] | None  # x, y, w, h (points)
-    displays: str              # signature of the display configuration
+    displays: str  # signature of the display configuration
     screen_locked: bool = False
     display_asleep: bool = False
-    capture_allowed: bool = True   # False if the window opts out of capture (sharing state none)
+    capture_allowed: bool = True  # False if the window opts out of capture (sharing state none)
     notes: list[str] = field(default_factory=list)
 
 
@@ -41,6 +41,7 @@ class Context:
 class Location:
     """Reader-provided position, e.g. 'Page 12 of 300'. `kind` says how much it
     can be trusted: 'page' (fixed pagination) or 'screen' (reflowable index)."""
+
     current: int
     total: int | None
     kind: str
@@ -64,6 +65,6 @@ class ReaderDriver(Protocol):
     def context(self) -> Context: ...
     def ensure_focus(self) -> bool: ...
     def capture(self, path: Path) -> None: ...
-    def press(self, direction: str) -> None: ...          # "next" | "prev": exactly one key event
+    def press(self, direction: str) -> None: ...  # "next" | "prev": exactly one key event
     def location(self) -> Location | None: ...
     def restore_bounds(self, bounds: tuple[float, float, float, float]) -> bool: ...

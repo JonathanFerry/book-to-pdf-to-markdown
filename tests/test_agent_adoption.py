@@ -1,12 +1,12 @@
-"""Agent outputs are adopted only with evidence tied to them (review item 09): a clean transcript audit
+"""Agent outputs are adopted only with evidence tied to them: a clean transcript audit
 recorded with the outputs' digests, or the operator's explicit decision. Uses the fake CLI in prodfix."""
 
 import json
 import os
 
-from bookcap import agents
-from bookcap.cli import main
 from bookcap.util import BookcapError, read_jsonl
+from bookcap_contrib import agents
+from bookcap_contrib.cli import main
 from tests.test_production import ProdBase
 
 
@@ -24,7 +24,7 @@ class AgentAdoption(ProdBase):
         os.environ["FAKE_MODE"] = "no-transcript"
         self.assertEqual(self.produce(), "NEEDS_REVIEW")
         self.assertIn("transcript was not audited", (self.book.root / "RECOVERY.md").read_text())
-        self.assertEqual(self.calls(), ["write"])          # nothing after the unaudited stage ran
+        self.assertEqual(self.calls(), ["write"])  # nothing after the unaudited stage ran
 
     def test_out_of_scope_read_quarantines_and_never_adopts(self):
         os.environ["FAKE_MODE"] = "out-of-scope"
@@ -35,9 +35,10 @@ class AgentAdoption(ProdBase):
 
     def test_outputs_edited_after_their_audit_are_not_adopted(self):
         self.assertEqual(self.produce(until="write"), "WRITTEN")
-        from bookcap.produce import Producer
+        from bookcap_contrib.produce import Producer
+
         pr = Producer(self.cfg, self.book, "cli")
-        pr.st("write")["status"] = "interrupted"         # as if the process died after the agent's audit
+        pr.st("write")["status"] = "interrupted"  # as if the process died after the agent's audit
         self.book.save()
         out = self.book.root / "production" / "tasks" / "write" / "out" / "analysis.md"
         out.write_text(out.read_text() + "\nadded later\n")
@@ -69,10 +70,25 @@ class AgentAdoption(ProdBase):
         # the operator found the transcript of that run elsewhere; here: a clean one written for the test
         task = self.book.root / "production" / "tasks" / "write"
         tr = self.tmp / "write.jsonl"
-        tr.write_text(json.dumps({"message": {"content": [
-            {"type": "tool_use", "name": "Write", "input": {"file_path": str(task / "out" / "analysis.md")}}]}}) + "\n")
-        self.assertEqual(main(["produce", self.book.book_id, "--record-usage", "write", "10", "1",
-                               "--transcript", str(tr)]), 0)
+        tr.write_text(
+            json.dumps(
+                {
+                    "message": {
+                        "content": [
+                            {
+                                "type": "tool_use",
+                                "name": "Write",
+                                "input": {"file_path": str(task / "out" / "analysis.md")},
+                            }
+                        ]
+                    }
+                }
+            )
+            + "\n"
+        )
+        self.assertEqual(
+            main(["produce", self.book.book_id, "--record-usage", "write", "10", "1", "--transcript", str(tr)]), 0
+        )
         self.book.load()
         self.assertEqual(self.book.state, "SUMMARY_PENDING")
         self.assertEqual(self.produce(), "READY_FOR_APPROVAL")

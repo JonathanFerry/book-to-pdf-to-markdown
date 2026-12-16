@@ -13,8 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bookcap import readercheck as rc
-from bookcap import regress
+from bookcap import readercheck as rc, regress
 from bookcap.validate import _accepted_texts
 
 LINE1 = "The first line of the page runs on here with plenty of words"
@@ -43,7 +42,6 @@ class LostRuns(unittest.TestCase):
         runs = rc.lost_runs(reader, [pdf], 0, skip={"stem", "petal", "leaf", "root", "seed", "bud"})[1]
         self.assertEqual(runs, [])
 
-
     def test_table_read_across_is_not_lost(self):
         # PDFKit splices a two-column table mid-word; pdftotext reads it whole: the words are there
         reader = "Works with steady patient attention depends mostly on shared routines to progress"
@@ -63,21 +61,42 @@ class AzBar(unittest.TestCase):
 class TrimRun(unittest.TestCase):
     def test_trims(self):
         import re
+
         from bookcap import ocrfix
-        flat = lambda t: re.sub(r"[\W_]", "", t).lower()
+
+        def flat(t):
+            return re.sub(r"[\W_]", "", t).lower()
+
         run = ["47(9):", "p.", "2214-9.", "51.Halvorsen,"]
         self.assertEqual(ocrfix._trim_run(run, None, {"text": "51. Halvorsen, K., et al."}, flat), run[:3])
-        self.assertEqual(ocrfix._trim_run(["Studies,", "2011.", "33(4):"], {"text": "the evening routine. Rev Stud-"}, None, flat),
-                         ["ies,", "2011.", "33(4):"])
-        self.assertEqual(ocrfix._trim_run(["routine.", "Rev", "Studies"], {"text": "of the evening routine."}, None, flat), ["Rev", "Studies"])
+        self.assertEqual(
+            ocrfix._trim_run(["Studies,", "2011.", "33(4):"], {"text": "the evening routine. Rev Stud-"}, None, flat),
+            ["ies,", "2011.", "33(4):"],
+        )
+        self.assertEqual(
+            ocrfix._trim_run(["routine.", "Rev", "Studies"], {"text": "of the evening routine."}, None, flat),
+            ["Rev", "Studies"],
+        )
 
 
 class Clears(unittest.TestCase):
     def setUp(self):
-        self.rc = {"available": True, "failed_pages": [3],
-                   "pages": {1: {"words": 200, "letters": 1.0, "lost": []}, 2: {"words": 0, "letters": 1.0, "lost": []},
-                             3: {"words": 150, "letters": 1.0, "lost": ["x y z w v"]}, 4: {"words": 40, "letters": 1.0, "lost": []}}}
-        self.pages = [{"page_text": "a"}, {"page_text": ""}, {"page_text": "b"}, {"page_text": "Order form send cash now to the publisher"}]
+        self.rc = {
+            "available": True,
+            "failed_pages": [3],
+            "pages": {
+                1: {"words": 200, "letters": 1.0, "lost": []},
+                2: {"words": 0, "letters": 1.0, "lost": []},
+                3: {"words": 150, "letters": 1.0, "lost": ["x y z w v"]},
+                4: {"words": 40, "letters": 1.0, "lost": []},
+            },
+        }
+        self.pages = [
+            {"page_text": "a"},
+            {"page_text": ""},
+            {"page_text": "b"},
+            {"page_text": "Order form send cash now to the publisher"},
+        ]
 
     def test_low_confidence_cleared_when_text_matches(self):
         self.assertTrue(rc.clears({"kind": "low_confidence_page", "page": 1}, self.rc, self.pages))
@@ -91,7 +110,9 @@ class Clears(unittest.TestCase):
         self.rc["pages"][5] = {"words": 40, "letters": 1.0, "lost": []}
         why = rc.clears({"kind": "duplicate_page", "page": 5, "detail": "same text as page 4"}, self.rc, pages)
         self.assertIn("prints it twice", why)
-        self.assertIsNone(rc.clears({"kind": "duplicate_page", "page": 4, "detail": "same text as page 1"}, self.rc, pages))
+        self.assertIsNone(
+            rc.clears({"kind": "duplicate_page", "page": 4, "detail": "same text as page 1"}, self.rc, pages)
+        )
 
     def test_no_reader_text_clears_nothing(self):
         self.assertIsNone(rc.clears({"kind": "low_confidence_page", "page": 1}, {"available": False}, self.pages))
@@ -99,24 +120,34 @@ class Clears(unittest.TestCase):
 
 class AcceptedTexts(unittest.TestCase):
     def test_stop_followed_by_acceptance(self):
-        h = [{"state": "NEEDS_REVIEW", "reason": "9 page(s) with low OCR confidence (first: [232, 253])"},
-             {"state": "VALIDATING", "reason": "operator accepted: ok"},
-             {"state": "NEEDS_REVIEW", "reason": "duplicate_page (page 9): same text as page 3"},
-             {"state": "OCR", "reason": "operator redo from stage ocr"}]
+        h = [
+            {"state": "NEEDS_REVIEW", "reason": "9 page(s) with low OCR confidence (first: [232, 253])"},
+            {"state": "VALIDATING", "reason": "operator accepted: ok"},
+            {"state": "NEEDS_REVIEW", "reason": "duplicate_page (page 9): same text as page 3"},
+            {"state": "OCR", "reason": "operator redo from stage ocr"},
+        ]
         t = _accepted_texts(h)
         self.assertIn("9 page(s) with low OCR confidence (first: [232, 253])", t)
         self.assertNotIn("duplicate_page (page 9): same text as page 3", t)
 
     def test_joined_stop_split_into_its_problems(self):
         r = "near_empty_ocr (page 4): only 3 characters; duplicate_page (page 9): same text as page 3"
-        t = _accepted_texts([{"state": "NEEDS_REVIEW", "reason": r}, {"state": "VALIDATING", "reason": "operator accepted: x"}])
+        t = _accepted_texts(
+            [{"state": "NEEDS_REVIEW", "reason": r}, {"state": "VALIDATING", "reason": "operator accepted: x"}]
+        )
         self.assertIn("duplicate_page (page 9): same text as page 3", t)
 
 
 class PagesDiff(unittest.TestCase):
     def test_worse_better_same(self):
-        exp = {"page_text": ["a", "b", "c", "d"], "reader": {"pages": {"1": [0, 1.0], "2": [1, 0.99], "3": [0, 1.0], "4": [0, 1.0]}}}
-        got = {"page_text": ["a", "B", "C", "D"], "reader": {"pages": {"1": [0, 1.0], "2": [0, 1.0], "3": [1, 1.0], "4": [0, 1.0]}}}
+        exp = {
+            "page_text": ["a", "b", "c", "d"],
+            "reader": {"pages": {"1": [0, 1.0], "2": [1, 0.99], "3": [0, 1.0], "4": [0, 1.0]}},
+        }
+        got = {
+            "page_text": ["a", "B", "C", "D"],
+            "reader": {"pages": {"1": [0, 1.0], "2": [0, 1.0], "3": [1, 1.0], "4": [0, 1.0]}},
+        }
         diffs, changes = regress._pages_diff(exp, got)
         self.assertEqual(diffs, ["pages worse against Apple Books' text: [3]"])
         self.assertIn("pages better against Apple Books' text: [2]", changes)
@@ -129,10 +160,11 @@ class PagesDiff(unittest.TestCase):
 class FillLostRuns(unittest.TestCase):
     def _page(self, rows):
         from PIL import Image, ImageDraw
+
         im = Image.new("L", (1000, 700), 255)
         d = ImageDraw.Draw(im)
         for x0, y0, x1 in rows:
-            for x in range(x0, x1, 14):           # letters as small blocks of ink
+            for x in range(x0, x1, 14):  # letters as small blocks of ink
                 d.rectangle([x, y0, x + 9, y0 + 22], fill=0)
         f = Path(self.td.name) / "p.png"
         im.save(f)
@@ -155,28 +187,48 @@ class FillLostRuns(unittest.TestCase):
 
     def test_line_under_heading_beside_drop_cap(self):
         from bookcap import ocrfix
-        img = self._page([(450, 60, 560), (60, 160, 110), (130, 160, 900), (60, 190, 110), (130, 200, 900), (60, 240, 900)])
-        ocr = {"width": 1000, "height": 700, "lines": [
-            self._line("DEDICATION", 450, 60, 110), self._line(LINE1, 130, 200, 770), self._line(LINE3, 60, 240, 840)]}
+
+        img = self._page(
+            [(450, 60, 560), (60, 160, 110), (130, 160, 900), (60, 190, 110), (130, 200, 900), (60, 240, 900)]
+        )
+        ocr = {
+            "width": 1000,
+            "height": 700,
+            "lines": [
+                self._line("DEDICATION", 450, 60, 110),
+                self._line(LINE1, 130, 200, 770),
+                self._line(LINE3, 60, 240, 840),
+            ],
+        }
         n = ocrfix.fill_lost_runs(ocr, ["DEDICATION " + LINE2 + " " + LINE1 + " " + LINE3], img)
         self.assertEqual(n, 1)
-        new = [l for l in ocr["lines"] if l.get("lost_run")][0]
+        new = [ln for ln in ocr["lines"] if ln.get("lost_run")][0]
         self.assertEqual(new["text"], LINE2)
         self.assertAlmostEqual(new["box"][1], 160, delta=8)
-        self.assertGreaterEqual(new["box"][0], 125)          # beside the drop cap, not over it
+        self.assertGreaterEqual(new["box"][0], 125)  # beside the drop cap, not over it
 
     def test_last_line_of_page(self):
         from bookcap import ocrfix
+
         img = self._page([(60, 100, 900), (60, 140, 900), (60, 180, 500)])
-        ocr = {"width": 1000, "height": 700, "lines": [self._line(LINE1, 60, 100, 840), self._line(LINE3, 60, 140, 840)]}
+        ocr = {
+            "width": 1000,
+            "height": 700,
+            "lines": [self._line(LINE1, 60, 100, 840), self._line(LINE3, 60, 140, 840)],
+        }
         n = ocrfix.fill_lost_runs(ocr, [LINE1 + " " + LINE3 + " result under one would count as a miss."], img)
         self.assertEqual(n, 1)
         self.assertIn("count as a miss", ocr["lines"][-1]["text"])
 
     def test_no_free_ink_sets_nothing(self):
         from bookcap import ocrfix
+
         img = self._page([(60, 100, 900), (60, 140, 900)])
-        ocr = {"width": 1000, "height": 700, "lines": [self._line(LINE1, 60, 100, 840), self._line(LINE3, 60, 140, 840)]}
+        ocr = {
+            "width": 1000,
+            "height": 700,
+            "lines": [self._line(LINE1, 60, 100, 840), self._line(LINE3, 60, 140, 840)],
+        }
         self.assertEqual(ocrfix.fill_lost_runs(ocr, [LINE1 + " " + LINE2 + " " + LINE3], img), 0)
 
 

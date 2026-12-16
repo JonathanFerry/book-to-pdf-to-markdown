@@ -1,10 +1,12 @@
-"""Every outcome prints a valid next command and the real output paths (review item 10)."""
+"""Every outcome prints a valid next command and the real output paths."""
 
 import contextlib
 import io
 import shlex
+import unittest
 
-from bookcap import cli, hints, library
+from bookcap import cli, hints, library, native
+from bookcap_contrib import cli as contrib_cli
 from tests.helpers import TempWorkspace
 from tests.test_ocr_pdf import make_text_pdf
 
@@ -14,8 +16,9 @@ COMMANDS = {"resume", "run", "qa", "produce", "show", "redo", "redo-page", "acce
 class NextSteps(TempWorkspace):
     def book(self):
         pdf = self.tmp / "x.pdf"
-        make_text_pdf(pdf, [f"Page {i}. An ordinary page of text with enough words to count as text." * 3
-                            for i in range(3)])
+        make_text_pdf(
+            pdf, [f"Page {i}. An ordinary page of text with enough words to count as text." * 3 for i in range(3)]
+        )
         b, _ = library.register(self.cfg, {"type": "pdf", "path": str(pdf), "title": "Hints"})
         return b
 
@@ -30,16 +33,29 @@ class NextSteps(TempWorkspace):
 
     def test_every_state_names_a_real_command(self):
         b = self.book()
-        for st in ("PDF_READY", "SUMMARY_PENDING", "PAUSED", "FAILED", "NEEDS_REVIEW", "SKIPPED", "DEFERRED",
-                   "READY_FOR_APPROVAL", "APPROVED", "COMPLETE", "OCR"):
+        for st in (
+            "PDF_READY",
+            "SUMMARY_PENDING",
+            "PAUSED",
+            "FAILED",
+            "NEEDS_REVIEW",
+            "SKIPPED",
+            "DEFERRED",
+            "READY_FOR_APPROVAL",
+            "APPROVED",
+            "COMPLETE",
+            "OCR",
+        ):
             lines = hints.next_steps(b, st, batch="b1")
             self.assertTrue(lines, st)
             self.assertLessEqual(set(self.commands(lines)), COMMANDS, st)
-        for cmd in COMMANDS:                       # each is a real subcommand
+        for cmd in COMMANDS:  # each is a real subcommand (bin/bookcap forwards contrib's to contrib)
+            main = contrib_cli.main if cmd in cli.CONTRIB_COMMANDS else cli.main
             with self.assertRaises(SystemExit) as cm, contextlib.redirect_stdout(io.StringIO()):
-                cli.main([cmd, "--help"])
+                main([cmd, "--help"])
             self.assertEqual(cm.exception.code, 0, cmd)
 
+    @unittest.skipUnless(native.is_macos(), "needs macOS PDFKit to validate the PDF")
     def test_run_prints_the_real_outputs(self):
         b = self.book()
         out = io.StringIO()

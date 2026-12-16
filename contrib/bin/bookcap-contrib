@@ -1,0 +1,5 @@
+#!/bin/bash
+# The personal library workflow's commands (summary production, approval, Drive upload, the index).
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+export PYTHONPATH="$ROOT/contrib:$ROOT${PYTHONPATH:+:$PYTHONPATH}"
+exec "$ROOT/.venv/bin/python" -m bookcap_contrib.cli "$@"

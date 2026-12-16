@@ -30,9 +30,10 @@ from __future__ import annotations
 import os
 import resource
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from .util import (
     BookcapError,
@@ -47,11 +48,31 @@ from .util import (
 SCHEMA_VERSION = 1
 
 STATES = [
-    "PENDING", "CAPTURING", "OCR", "VALIDATING", "PDF_READY", "SUMMARY_PENDING", "READY_FOR_APPROVAL", "APPROVED", "COMPLETE",
-    "PAUSED", "NEEDS_REVIEW", "FAILED", "SKIPPED",
+    "PENDING",
+    "CAPTURING",
+    "OCR",
+    "VALIDATING",
+    "PDF_READY",
+    "SUMMARY_PENDING",
+    "READY_FOR_APPROVAL",
+    "APPROVED",
+    "COMPLETE",
+    "PAUSED",
+    "NEEDS_REVIEW",
+    "FAILED",
+    "SKIPPED",
 ]
-PIPELINE = ["PENDING", "CAPTURING", "OCR", "VALIDATING", "PDF_READY", "SUMMARY_PENDING", "READY_FOR_APPROVAL",
-            "APPROVED", "COMPLETE"]
+PIPELINE = [
+    "PENDING",
+    "CAPTURING",
+    "OCR",
+    "VALIDATING",
+    "PDF_READY",
+    "SUMMARY_PENDING",
+    "READY_FOR_APPROVAL",
+    "APPROVED",
+    "COMPLETE",
+]
 TERMINAL_OK = {"PDF_READY", "SUMMARY_PENDING", "READY_FOR_APPROVAL", "APPROVED", "COMPLETE"}
 NEEDS_HUMAN = {"PAUSED", "NEEDS_REVIEW", "FAILED"}
 
@@ -63,9 +84,9 @@ _FORWARD = {
     "OCR": {"VALIDATING"},
     "VALIDATING": {"PDF_READY"},
     "PDF_READY": {"SUMMARY_PENDING"},
-    "SUMMARY_PENDING": {"READY_FOR_APPROVAL", "COMPLETE"},   # COMPLETE: a summary recorded from outside (legacy)
+    "SUMMARY_PENDING": {"READY_FOR_APPROVAL", "COMPLETE"},  # COMPLETE: a summary recorded from outside (legacy)
     "READY_FOR_APPROVAL": {"APPROVED"},
-    "APPROVED": {"COMPLETE"},                                 # COMPLETE: both files uploaded and verified
+    "APPROVED": {"COMPLETE"},  # COMPLETE: both files uploaded and verified
     "COMPLETE": set(),
 }
 _ESCAPE = {"PAUSED", "FAILED", "SKIPPED", "NEEDS_REVIEW"}
@@ -124,8 +145,9 @@ class Book:
 
     # ---------- manifest io
     @classmethod
-    def create(cls, root: Path, book_id: str, source: dict, options: dict | None = None,
-               authorization: dict | None = None) -> "Book":
+    def create(
+        cls, root: Path, book_id: str, source: dict, options: dict | None = None, authorization: dict | None = None
+    ) -> Book:
         root = Path(root)
         if (root / "manifest.json").exists():
             raise BookcapError(f"book already exists: {root}")
@@ -157,7 +179,7 @@ class Book:
         return b
 
     @classmethod
-    def open(cls, root: Path) -> "Book":
+    def open(cls, root: Path) -> Book:
         b = cls(root)
         if b.load() is None:
             raise BookcapError(f"no manifest at {root}")
@@ -186,7 +208,7 @@ class Book:
         append_jsonl(self.events_path, rec)
 
     @contextmanager
-    def locked(self) -> Iterator["Book"]:
+    def locked(self) -> Iterator[Book]:
         with file_lock(self.lock_path):
             self.load()
             yield self
@@ -221,7 +243,7 @@ class Book:
             return
         if cur not in PIPELINE:
             raise BookcapError(f"cannot advance from {cur}; resume or accept first")
-        for st in PIPELINE[PIPELINE.index(cur) + 1: PIPELINE.index(target) + 1]:
+        for st in PIPELINE[PIPELINE.index(cur) + 1 : PIPELINE.index(target) + 1]:
             self.transition(st, reason)
 
     def pause(self, reason: str, instructions: str, code: str = "paused") -> None:
@@ -229,8 +251,13 @@ class Book:
         resume_state = self.state if self.state in PIPELINE else prev.get("resume_state", "PENDING")
         if self.state != "PAUSED":
             self.transition("PAUSED", reason)
-        self.m["recovery"] = {"reason": reason, "instructions": instructions, "code": code,
-                              "at": now_iso(), "resume_state": resume_state}
+        self.m["recovery"] = {
+            "reason": reason,
+            "instructions": instructions,
+            "code": code,
+            "at": now_iso(),
+            "resume_state": resume_state,
+        }
         self.save()
         atomic_write_text(self.root / "RECOVERY.md", _recovery_md(self, reason, instructions))
 
@@ -282,7 +309,8 @@ class Book:
             s1 = resource.getrusage(resource.RUSAGE_SELF)
             el = time.monotonic() - t0
             cpu = (r1.ru_utime + r1.ru_stime - r0.ru_utime - r0.ru_stime) + (
-                s1.ru_utime + s1.ru_stime - s0.ru_utime - s0.ru_stime)
+                s1.ru_utime + s1.ru_stime - s0.ru_utime - s0.ru_stime
+            )
             st["finished"] = now_iso()
             st["elapsed_s"] = round(st.get("elapsed_s_total", 0) + el, 2)
             st["elapsed_s_total"] = st["elapsed_s"]
@@ -297,7 +325,7 @@ class Book:
         return self.stage(name).get("status") == "done"
 
     def reset_stage(self, name: str, cascade: bool = True) -> None:
-        names = STAGES[STAGES.index(name):] if cascade else [name]
+        names = STAGES[STAGES.index(name) :] if cascade else [name]
         for n in names:
             self.m["stages"][n] = {"status": "pending", "attempts": 0}
         self.save()
@@ -313,9 +341,7 @@ class Book:
     def clear_suspects(self, kinds: set[str] | None = None, stage: str | None = None) -> None:
         keep = []
         for s in self.m["suspects"]:
-            if kinds is not None and s["kind"] not in kinds:
-                keep.append(s)
-            elif stage is not None and s.get("stage") != stage:
+            if kinds is not None and s["kind"] not in kinds or stage is not None and s.get("stage") != stage:
                 keep.append(s)
         self.m["suspects"] = keep
 

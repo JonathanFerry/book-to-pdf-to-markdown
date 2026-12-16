@@ -27,7 +27,7 @@ from PIL import Image
 
 from .. import analysis, imaging, native
 from ..library import PHOTO_EXT
-from ..util import atomic_write_json, atomic_write_text, sha256_file
+from ..util import atomic_write_text, sha256_file
 
 
 def natural_key(s: str):
@@ -49,8 +49,10 @@ def exif_time(info: dict) -> float | None:
 
 
 def list_photos(src: Path) -> list[Path]:
-    return sorted([p for p in src.iterdir() if p.is_file() and p.suffix.lower() in PHOTO_EXT and not p.name.startswith(".")],
-                  key=lambda p: natural_key(p.name))
+    return sorted(
+        [p for p in src.iterdir() if p.is_file() and p.suffix.lower() in PHOTO_EXT and not p.name.startswith(".")],
+        key=lambda p: natural_key(p.name),
+    )
 
 
 def normalize_all(photos: list[Path], work: Path, max_dim: int = 4000) -> list[dict]:
@@ -67,13 +69,21 @@ def normalize_all(photos: list[Path], work: Path, max_dim: int = 4000) -> list[d
             info = native.normalize(p, dst, max_dim=max_dim)
         g = imaging.load_gray(dst)
         st = imaging.stats(imaging.crop_page(g))
-        out.append({
-            "photo": p.name, "sha256": sha, "normalized": str(dst), "filename_rank": i,
-            "exif_time": exif_time(info), "orientation": info.get("orientation", 1),
-            "width": g.shape[1], "height": g.shape[0],
-            "blur": round(imaging.blur_score(imaging.crop_page(g)), 1), "mean": round(st.mean, 1),
-            "blank": bool(st.blank),
-        })
+        out.append(
+            {
+                "photo": p.name,
+                "sha256": sha,
+                "normalized": str(dst),
+                "filename_rank": i,
+                "exif_time": exif_time(info),
+                "orientation": info.get("orientation", 1),
+                "width": g.shape[1],
+                "height": g.shape[0],
+                "blur": round(imaging.blur_score(imaging.crop_page(g)), 1),
+                "mean": round(st.mean, 1),
+                "blank": bool(st.blank),
+            }
+        )
     return out
 
 
@@ -89,14 +99,17 @@ def split_spreads(items: list[dict], work: Path) -> list[dict]:
             with Image.open(it["normalized"]) as im:
                 im.load()
                 margin = int(im.width * 0.01)
-                halves = [("left", im.crop((0, 0, min(im.width, x + margin), im.height))),
-                          ("right", im.crop((max(0, x - margin), 0, im.width, im.height)))]
+                halves = [
+                    ("left", im.crop((0, 0, min(im.width, x + margin), im.height))),
+                    ("right", im.crop((max(0, x - margin), 0, im.width, im.height))),
+                ]
                 for side, part in halves:
                     dst = work / f"{it['sha256'][:16]}-{side}.png"
                     if not dst.exists():
                         part.save(dst)
-                    cands.append({**it, "half": side, "image": str(dst), "spread": True,
-                                  "gutter_strength": round(gut[1], 3)})
+                    cands.append(
+                        {**it, "half": side, "image": str(dst), "spread": True, "gutter_strength": round(gut[1], 3)}
+                    )
         else:
             cands.append({**it, "half": None, "image": it["normalized"], "spread": False})
     return cands
@@ -106,9 +119,9 @@ def text_angle(ocr: dict) -> float:
     """Median tilt of the text lines in degrees (image coordinates, y down; positive =
     lines fall to the right)."""
     angles = []
-    for l in ocr.get("lines", []):
-        q = l.get("quad")
-        if q and len(l.get("text", "")) > 15 and abs(q[2] - q[0]) > 1:
+    for ln in ocr.get("lines", []):
+        q = ln.get("quad")
+        if q and len(ln.get("text", "")) > 15 and abs(q[2] - q[0]) > 1:
             angles.append(float(np.degrees(np.arctan2(q[3] - q[1], q[2] - q[0]))))
     return float(np.median(angles)) if len(angles) >= 3 else 0.0
 
@@ -126,8 +139,12 @@ def deskew_candidates(cands: list[dict], ocr_by: dict[str, dict], work: Path, mi
                 with Image.open(c["image"]) as im:
                     im.load()
                     fill = int(np.median(np.asarray(im.convert("L"))))
-                    im.rotate(ang, resample=Image.Resampling.BICUBIC, expand=True,
-                              fillcolor=fill if im.mode == "L" else (fill, fill, fill)).save(dst)
+                    im.rotate(
+                        ang,
+                        resample=Image.Resampling.BICUBIC,
+                        expand=True,
+                        fillcolor=fill if im.mode == "L" else (fill, fill, fill),
+                    ).save(dst)
             c["original_image"] = c["image"]
             c["image"] = str(dst)
             c["deskewed_deg"] = round(ang, 2)
@@ -139,7 +156,9 @@ def visual_duplicates(cands: list[dict], already: set[int], ocr_by: dict[str, di
     """Pairs that look alike at thumbnail scale where at least one photo yielded (almost) no
     text, so text could not confirm or rule out a re-shot page. (All text pages look alike at
     thumbnail scale, so this is never used to compare two readable pages.)"""
-    letters = [sum(len(re.sub(r"[^A-Za-z]", "", l["text"])) for l in ocr_by[c["image"]].get("lines", [])) for c in cands]
+    letters = [
+        sum(len(re.sub(r"[^A-Za-z]", "", ln["text"])) for ln in ocr_by[c["image"]].get("lines", [])) for c in cands
+    ]
     sigs = []
     for c in cands:
         g = imaging.load_gray(c["image"])
@@ -175,10 +194,16 @@ def _place_unnumbered(cands: list[dict], capture_order: list[int], expected_rang
     # spread halves stay together: the right half follows the left one
     for i in unnumbered:
         r = pos[i]
-        before = next((cands[j]["printed_num"] for j in reversed(capture_order[:r]) if cands[j]["printed_num"] is not None), None)
-        after = next((cands[j]["printed_num"] for j in capture_order[r + 1:] if cands[j]["printed_num"] is not None), None)
+        before = next(
+            (cands[j]["printed_num"] for j in reversed(capture_order[:r]) if cands[j]["printed_num"] is not None), None
+        )
+        after = next(
+            (cands[j]["printed_num"] for j in capture_order[r + 1 :] if cands[j]["printed_num"] is not None), None
+        )
         if cands[i]["half"] == "right":
-            left = next((j for j in unnumbered if cands[j]["photo"] == cands[i]["photo"] and cands[j]["half"] == "left"), None)
+            left = next(
+                (j for j in unnumbered if cands[j]["photo"] == cands[i]["photo"] and cands[j]["half"] == "left"), None
+            )
             if left is not None and left in key and key[left][0] + 1 in missing:
                 n = key[left][0] + 1
                 missing.remove(n)
@@ -188,7 +213,11 @@ def _place_unnumbered(cands: list[dict], capture_order: list[int], expected_rang
         guess = (before + 1) if before is not None else ((after - 1) if after is not None else None)
         if missing:
             target = min(missing, key=lambda m: (abs(m - guess) if guess is not None else m, m))
-            if guess is None or abs(target - guess) <= 2 or (after is not None and before is not None and before < target < after):
+            if (
+                guess is None
+                or abs(target - guess) <= 2
+                or (after is not None and before is not None and before < target < after)
+            ):
                 missing.remove(target)
                 key[i] = (target, 1, r)
                 cands[i]["inferred_printed"] = target
@@ -197,24 +226,39 @@ def _place_unnumbered(cands: list[dict], capture_order: list[int], expected_rang
             missing.remove(target)
             key[i] = (target, 1, r)
             cands[i]["inferred_printed"] = target
-            flags.append({"kind": "order_uncertain", "severity": "review", "page": None, "photo": cands[i]["photo"],
-                          "detail": f"{cands[i]['photo']} has no readable page number; placed at missing page {target}"})
+            flags.append(
+                {
+                    "kind": "order_uncertain",
+                    "severity": "review",
+                    "page": None,
+                    "photo": cands[i]["photo"],
+                    "detail": f"{cands[i]['photo']} has no readable page number; placed at missing page {target}",
+                }
+            )
             continue
         key[i] = ((before if before is not None else hi) + 0.5, 1, r)
-        flags.append({"kind": "order_uncertain", "severity": "review", "page": None, "photo": cands[i]["photo"],
-                      "detail": f"{cands[i]['photo']} has no readable page number and no gap fits it; placed by capture order"})
+        flags.append(
+            {
+                "kind": "order_uncertain",
+                "severity": "review",
+                "page": None,
+                "photo": cands[i]["photo"],
+                "detail": f"{cands[i]['photo']} has no readable page number and no gap fits it; placed by capture order",
+            }
+        )
     return sorted(range(len(cands)), key=lambda i: key[i]), flags
 
 
-def infer_order(cands: list[dict], ocr: dict[str, dict], order_file: list[str] | None = None,
-                expected_range=None) -> dict:
+def infer_order(
+    cands: list[dict], ocr: dict[str, dict], order_file: list[str] | None = None, expected_range=None
+) -> dict:
     """Decide reading order. Returns {"order": [cand indices], "method", "disagreements", "flags"}."""
     flags: list[dict] = []
     pas = []
     for i, c in enumerate(cands):
         pas.append(analysis.analyze_page(i + 1, ocr[c["image"]]))
     analysis.filter_to_folio_class(pas)
-    for c, pa in zip(cands, pas):
+    for c, pa in zip(cands, pas, strict=False):
         c["printed"] = pa.printed
         c["printed_num"] = pa.printed_num if pa.printed_kind == "arabic" else None
     dated = all(c["exif_time"] is not None for c in cands)
@@ -231,10 +275,12 @@ def infer_order(cands: list[dict], ocr: dict[str, dict], order_file: list[str] |
         pos = {}
         for k, entry in enumerate(order_file):
             pos[entry] = k
+
         def key(i):
             c = cands[i]
             name = c["photo"] + (f"#{c['half']}" if c["half"] else "")
-            return (pos.get(name, pos.get(c["photo"], 10 ** 6)), 0 if c["half"] in (None, "left") else 1)
+            return (pos.get(name, pos.get(c["photo"], 10**6)), 0 if c["half"] in (None, "left") else 1)
+
         order = sorted(range(len(cands)), key=key)
         method = "order_file"
     else:
@@ -246,27 +292,51 @@ def infer_order(cands: list[dict], ocr: dict[str, dict], order_file: list[str] |
         else:
             method = "capture_time" if dated else "filename"
             order = capture_order
-            flags.append({"kind": "order_unverified", "severity": "review", "page": None,
-                          "detail": f"too few printed page numbers ({len(numbered)}/{len(cands)}) to verify order; used {method}"})
+            flags.append(
+                {
+                    "kind": "order_unverified",
+                    "severity": "review",
+                    "page": None,
+                    "detail": f"too few printed page numbers ({len(numbered)}/{len(cands)}) to verify order; used {method}",
+                }
+            )
     # Disagreements between the chosen order and the capture sequence
     pos_cap = {i: r for r, i in enumerate(capture_order)}
     disagreements = []
     for r, i in enumerate(order):
         if abs(pos_cap[i] - r) >= 1 and method != "filename":
-            disagreements.append({"photo": cands[i]["photo"], "half": cands[i]["half"],
-                                  "capture_position": pos_cap[i] + 1, "chosen_position": r + 1,
-                                  "printed": cands[i]["printed"]})
+            disagreements.append(
+                {
+                    "photo": cands[i]["photo"],
+                    "half": cands[i]["half"],
+                    "capture_position": pos_cap[i] + 1,
+                    "chosen_position": r + 1,
+                    "printed": cands[i]["printed"],
+                }
+            )
     if disagreements:
-        flags.append({"kind": "order_disagreement", "severity": "warn", "page": None,
-                      "detail": f"{len(disagreements)} photo(s) are placed differently from {'capture time' if dated else 'filename'} order; "
-                                "see order-preview.html"})
-    return {"order": order, "method": method, "capture_order": capture_order,
-            "disagreements": disagreements, "flags": flags, "analyses": pas}
+        flags.append(
+            {
+                "kind": "order_disagreement",
+                "severity": "warn",
+                "page": None,
+                "detail": f"{len(disagreements)} photo(s) are placed differently from {'capture time' if dated else 'filename'} order; "
+                "see order-preview.html",
+            }
+        )
+    return {
+        "order": order,
+        "method": method,
+        "capture_order": capture_order,
+        "disagreements": disagreements,
+        "flags": flags,
+        "analyses": pas,
+    }
 
 
 def find_duplicates(cands: list[dict], ocr: dict[str, dict], analyses) -> list[tuple[int, int]]:
     """Pairs (keep, drop) of candidates showing the same page."""
-    keys = [analysis.page_text_key(ocr[c["image"]], pa) for c, pa in zip(cands, analyses)]
+    keys = [analysis.page_text_key(ocr[c["image"]], pa) for c, pa in zip(cands, analyses, strict=False)]
     sh = [analysis.shingles(k) for k in keys]
     pairs = []
     dropped = set()
@@ -292,27 +362,52 @@ def quality_flags(cands: list[dict], ocr: dict[str, dict]) -> list[dict]:
     for c in cands:
         name = c["photo"] + (f" ({c['half']})" if c["half"] else "")
         lines = ocr[c["image"]].get("lines", [])
-        conf = np.mean([l["confidence"] for l in lines]) if lines else 0
+        conf = np.mean([ln["confidence"] for ln in lines]) if lines else 0
         if not lines and c.get("blank"):
-            continue          # a blank page has no edges to be sharp: not a blur problem
+            continue  # a blank page has no edges to be sharp: not a blur problem
         if med and c["blur"] < 0.35 * med:
             # Blur matters when it hurts recognition; a soft but well-read photo is a warning only.
-            flags.append({"kind": "blurred_photo", "severity": "review" if conf < 0.9 else "warn", "photo": name,
-                          "detail": f"sharpness {c['blur']:.0f} vs median {med:.0f}; OCR confidence {conf:.2f}"})
+            flags.append(
+                {
+                    "kind": "blurred_photo",
+                    "severity": "review" if conf < 0.9 else "warn",
+                    "photo": name,
+                    "detail": f"sharpness {c['blur']:.0f} vs median {med:.0f}; OCR confidence {conf:.2f}",
+                }
+            )
         if c["mean"] < 60:
-            flags.append({"kind": "dark_photo", "severity": "review", "photo": name, "detail": f"mean brightness {c['mean']:.0f}"})
+            flags.append(
+                {
+                    "kind": "dark_photo",
+                    "severity": "review",
+                    "photo": name,
+                    "detail": f"mean brightness {c['mean']:.0f}",
+                }
+            )
         if min(c["width"], c["height"]) < 900:
-            flags.append({"kind": "low_resolution", "severity": "warn", "photo": name,
-                          "detail": f"{c['width']}x{c['height']} px"})
+            flags.append(
+                {
+                    "kind": "low_resolution",
+                    "severity": "warn",
+                    "photo": name,
+                    "detail": f"{c['width']}x{c['height']} px",
+                }
+            )
         if lines:
             angles = []
-            for l in lines:
-                q = l.get("quad")
-                if q and len(l["text"]) > 15:
+            for ln in lines:
+                q = ln.get("quad")
+                if q and len(ln["text"]) > 15:
                     angles.append(np.degrees(np.arctan2(q[3] - q[1], q[2] - q[0])))
             if angles and abs(float(np.median(angles))) > 3:
-                flags.append({"kind": "skewed_photo", "severity": "info", "photo": name,
-                              "detail": f"text tilted {float(np.median(angles)):.1f}°; text layer follows the tilt"})
+                flags.append(
+                    {
+                        "kind": "skewed_photo",
+                        "severity": "info",
+                        "photo": name,
+                        "detail": f"text tilted {float(np.median(angles)):.1f}°; text layer follows the tilt",
+                    }
+                )
     return flags
 
 
@@ -326,11 +421,16 @@ def write_preview(path: Path, cands: list[dict], order: list[int], dropped: set[
             im.convert("L").save(buf, format="JPEG", quality=60)
         b64 = base64.b64encode(buf.getvalue()).decode()
         state = "dropped (duplicate)" if i in dropped else ""
-        rows.append(f"<figure><img src='data:image/jpeg;base64,{b64}'><figcaption>#{rank + 1} · {html.escape(c['photo'])}"
-                    f"{' · ' + c['half'] if c['half'] else ''}<br>printed p. {html.escape(str(c.get('printed') or '–'))} {state}</figcaption></figure>")
-    atomic_write_text(path, "<!doctype html><meta charset=utf-8><title>Order preview</title>"
-                      "<style>body{font:13px -apple-system,sans-serif;margin:16px}figure{display:inline-block;margin:6px;width:170px;vertical-align:top}"
-                      "img{border:1px solid #ccc;max-width:160px}</style>"
-                      f"<h1>Inferred page order ({html.escape(method)})</h1><p>Check the first and last pages and any flagged photo. "
-                      "To override, list photo names in reading order in an order file (one per line; add #left/#right for spread halves).</p>"
-                      + "".join(rows))
+        rows.append(
+            f"<figure><img src='data:image/jpeg;base64,{b64}'><figcaption>#{rank + 1} · {html.escape(c['photo'])}"
+            f"{' · ' + c['half'] if c['half'] else ''}<br>printed p. {html.escape(str(c.get('printed') or '–'))} {state}</figcaption></figure>"
+        )
+    atomic_write_text(
+        path,
+        "<!doctype html><meta charset=utf-8><title>Order preview</title>"
+        "<style>body{font:13px -apple-system,sans-serif;margin:16px}figure{display:inline-block;margin:6px;width:170px;vertical-align:top}"
+        "img{border:1px solid #ccc;max-width:160px}</style>"
+        f"<h1>Inferred page order ({html.escape(method)})</h1><p>Check the first and last pages and any flagged photo. "
+        "To override, list photo names in reading order in an order file (one per line; add #left/#right for spread halves).</p>"
+        + "".join(rows),
+    )

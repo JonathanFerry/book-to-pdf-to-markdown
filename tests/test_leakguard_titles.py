@@ -1,12 +1,14 @@
 """Leak guard: reading-list titles are caught in any spelling a commit is likely to use.
 Invented titles only."""
+
 import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location(
-    "guard", Path(__file__).resolve().parent.parent / "tools" / "check_no_content.py")
+    "guard", Path(__file__).resolve().parent.parent / "tools" / "check_no_content.py"
+)
 guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
 
@@ -45,3 +47,11 @@ class FingerprintRoots(unittest.TestCase):
 
     def test_notes_root_from_library_toml(self):
         self.assertEqual(self.roots('notes_root = "/n/notes"\n'), ["<w>/books", "/n/notes"])
+
+
+class GeneratedBoilerplate(unittest.TestCase):
+    def test_drafts_under_either_tool_name_keep_only_the_book_text(self):
+        for name in ("book-to-pdf-to-markdown", "personal-book-capture"):
+            draft = f'---\nmethod: "{name} 1.1.0, pdf"\n---\nThe body text.\n## Transcription notes\nboilerplate\n'
+            self.assertEqual(guard.strip_generated(draft).strip(), "The body text.", name)
+        self.assertEqual(guard.strip_generated("plain text"), "plain text")

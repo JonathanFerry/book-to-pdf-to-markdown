@@ -92,7 +92,9 @@ def _intent_conflicts(existing: Book, options: dict) -> list[str]:
     return out
 
 
-def register(cfg: Config, source: dict, options: dict | None = None, authorization: dict | None = None) -> tuple[Book, bool]:
+def register(
+    cfg: Config, source: dict, options: dict | None = None, authorization: dict | None = None
+) -> tuple[Book, bool]:
     """Create the book, or return the existing one for the same source and mode. Returns (book, created).
 
     A rescan of a PDF is its own job beside the preserved copy of the same file, in either order.
@@ -108,17 +110,27 @@ def register(cfg: Config, source: dict, options: dict | None = None, authorizati
     src["fingerprint"] = fp
     rescan = bool(options.get("rescan"))
     with file_lock(cfg.home / "locks" / "register.lock", blocking=True):
-        existing = next((b for b in all_books(cfg) if b.m["source"].get("fingerprint") == fp
-                         and bool((b.m.get("options") or {}).get("rescan")) == rescan), None)
+        existing = next(
+            (
+                b
+                for b in all_books(cfg)
+                if b.m["source"].get("fingerprint") == fp and bool((b.m.get("options") or {}).get("rescan")) == rescan
+            ),
+            None,
+        )
         if existing:
             clash = _intent_conflicts(existing, options)
             if clash:
-                raise BookcapError(f"{existing.book_id} is already registered for this source with different "
-                                   f"{', '.join(clash)}; change it with `bookcap redo` instead of registering again")
+                raise BookcapError(
+                    f"{existing.book_id} is already registered for this source with different "
+                    f"{', '.join(clash)}; change it with `bookcap redo` instead of registering again"
+                )
             return existing, False
         if src["type"] == "apple_books" and not (authorization and str(authorization.get("note") or "").strip()):
-            raise BookcapError("Apple Books capture needs an authorization note (--authorized \"...\"): "
-                               "say why capturing this title is permitted for your personal use")
+            raise BookcapError(
+                'Apple Books capture needs an authorization note (--authorized "..."): '
+                "say why capturing this title is permitted for your personal use"
+            )
         title = src.get("title") or Path(src.get("path", "book")).stem
         base = f"{slugify(title)}-{fp.split(':', 1)[1][:8]}" + ("-rescan" if rescan else "")
         book_id, n = base, 1

@@ -34,10 +34,10 @@ class InkProof(unittest.TestCase):
         a = Image.fromarray(highlighted())
         out, _ = imaging.remove_highlight_tint(a)
         lost = np.asarray(out.convert("RGB")).copy()
-        lost[106:126, 60:64] = 255                                  # one stroke gone
+        lost[106:126, 60:64] = 255  # one stroke gone
         self.assertFalse(imaging.ink_kept(a, Image.fromarray(lost)))
         extra = np.asarray(out.convert("RGB")).copy()
-        extra[300:340, 100:200] = 0                                 # a blot that wasn't there
+        extra[300:340, 100:200] = 0  # a blot that wasn't there
         self.assertFalse(imaging.ink_kept(a, Image.fromarray(extra)))
 
 
@@ -51,6 +51,7 @@ class CleanHighlights(unittest.TestCase):
 
         def ocr(_, path, timeout=None):
             return {"lines": orig_lines if "highlighted" in str(path) else read_cleaned}
+
         stub = object.__new__(pipeline.Pipeline)
         stub.book = SimpleNamespace(d=lambda n: td / n, root=td)
         hl = {"cleaned": [], "left": [], "undone": []}
@@ -63,10 +64,12 @@ class CleanHighlights(unittest.TestCase):
         self.assertEqual(hl["cleaned"], [1])
         self.assertEqual(hl["ocr_image"], {"1": "pages/highlighted/page_0001.png"})
         with Image.open(dst) as im:
-            self.assertGreater(np.asarray(im.convert("RGB"))[101, 63].min(), 240)   # the picture is cleaned
+            self.assertGreater(np.asarray(im.convert("RGB"))[101, 63].min(), 240)  # the picture is cleaned
 
     def test_good_read_uses_the_cleaned_page(self):
-        hl, _, _ = self.run_clean([{"text": "the first line of the page is here"}, {"text": "and this is the second line"}])
+        hl, _, _ = self.run_clean(
+            [{"text": "the first line of the page is here"}, {"text": "and this is the second line"}]
+        )
         self.assertEqual(hl["cleaned"], [1])
         self.assertNotIn("ocr_image", hl)
 

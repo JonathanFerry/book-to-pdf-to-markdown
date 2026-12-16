@@ -1,4 +1,4 @@
-"""Recorded OCR repairs and flags (bookcap/ocrfix.py, analysis.flag_suspect_words).
+"""Recorded OCR repairs and flags (bookcap/ocrfix/, analysis.flag_suspect_words).
 
 Each test reproduces a failure measured in the live 208-page pilot and proves the repair is
 conservative: it fixes the measured case and leaves the look-alike legitimate text alone."""
@@ -11,19 +11,24 @@ from unittest import mock
 
 from bookcap import analysis, ocrfix
 
-VOCAB_PAGE = {"lines": [{"text": "for the people said if journal fourth team around clerk said for if", "words": []}] * 3}
+VOCAB_PAGE = {
+    "lines": [{"text": "for the people said if journal fourth team around clerk said for if", "words": []}] * 3
+}
 
 
 def page(*texts):
-    return {"width": 1000, "height": 1500, "lines": [{"text": t, "words": [], "box": [100, 200 + 40 * k, 600, 30]}
-                                                    for k, t in enumerate(texts)]}
+    return {
+        "width": 1000,
+        "height": 1500,
+        "lines": [{"text": t, "words": [], "box": [100, 200 + 40 * k, 600, 30]} for k, t in enumerate(texts)],
+    }
 
 
 class TestQuoteRepair(unittest.TestCase):
     def run_fix(self, *texts):
         p = page(*texts)
         n = ocrfix.repair_quotes([p, VOCAB_PAGE])
-        return n, [l["text"] for l in p["lines"]], p
+        return n, [ln["text"] for ln in p["lines"]], p
 
     def test_garbage_becomes_closing_quote_only_when_open(self):
         n, out, p = self.run_fix('She wrote "The plan works wellẠại', "Then the bus leftại")
@@ -99,32 +104,45 @@ if __name__ == "__main__":
 class TestGlyphRepairs(unittest.TestCase):
     def test_digit_and_j_confusions_fixed_only_where_certain(self):
         from bookcap import ocrfix
-        ocrs = [{"lines": [{"text": "In 201I the Fournal reported I0 cases (pubI53)."},
-                           {"text": "The Journal was cited. I think Fred is right."},
-                           {"text": "The Journal again, Chapter II and I agree."}]}]
+
+        ocrs = [
+            {
+                "lines": [
+                    {"text": "In 201I the Fournal reported I0 cases (pubI53)."},
+                    {"text": "The Journal was cited. I think Fred is right."},
+                    {"text": "The Journal again, Chapter II and I agree."},
+                ]
+            }
+        ]
         n = ocrfix.repair_glyphs(ocrs)
         self.assertEqual(ocrs[0]["lines"][0]["text"], "In 2011 the Journal reported 10 cases (pub153).")
         self.assertEqual(ocrs[0]["lines"][1]["text"], "The Journal was cited. I think Fred is right.")
-        self.assertIn("Chapter II and I agree", ocrs[0]["lines"][2]["text"])   # roman numerals and the pronoun stay
+        self.assertIn("Chapter II and I agree", ocrs[0]["lines"][2]["text"])  # roman numerals and the pronoun stay
         self.assertGreaterEqual(n, 3)
 
 
 class TestSpreads(unittest.TestCase):
     def test_two_page_spreads_detected_from_the_printed_sequence(self):
         from bookcap.analysis import pages_per_screen
+
         spread = [(i, 2 * i) for i in range(5, 15)]
         self.assertEqual(pages_per_screen(spread), 2)
         single = [(i, i - 4) for i in range(5, 40)]
         self.assertEqual(pages_per_screen(single), 1)
         single_with_one_gap = single[:10] + [(p, n + 1) for p, n in single[10:]]
-        self.assertEqual(pages_per_screen(single_with_one_gap), 1)   # a real gap is not mistaken for spreads
+        self.assertEqual(pages_per_screen(single_with_one_gap), 1)  # a real gap is not mistaken for spreads
 
 
 class Lookalikes(unittest.TestCase):
     def test_latin_line_fixed_russian_left_alone(self):
         from bookcap import ocrfix
-        o = {"lines": [{"text": "З Мау 1905", "words": [{"text": "З"}, {"text": "Мау"}, {"text": "1905"}]},
-                       {"text": "Жизнь и судьба", "words": [{"text": "Жизнь"}]}]}
+
+        o = {
+            "lines": [
+                {"text": "З Мау 1905", "words": [{"text": "З"}, {"text": "Мау"}, {"text": "1905"}]},
+                {"text": "Жизнь и судьба", "words": [{"text": "Жизнь"}]},
+            ]
+        }
         self.assertEqual(ocrfix.fix_lookalikes(o), 2)
         self.assertEqual(o["lines"][0]["text"], "3 May 1905")
         self.assertEqual(o["lines"][1]["text"], "Жизнь и судьба")

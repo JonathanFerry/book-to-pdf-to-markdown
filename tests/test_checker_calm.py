@@ -14,20 +14,33 @@ def page(*lines):
 
 class ContentsHeadings(unittest.TestCase):
     def setUp(self):
-        self.pages = [page("Cover"),
-                      page("Contents", "Dedication", "Chapter 1: Alpha", "PART 2: FIND THE PATH",
-                           "Chapter 2: Beta", "The Garden Charter: Eleven Rules for Reaching Sustainability Fast"),
-                      page("For my brother,", "who taught me to swim."),
-                      page("CHAPTER 1", "Alpha", "body text here"),
-                      page("PART 2", "FIND THE PATH"),
-                      page("CHAPTER 2", "Beta", "body"),
-                      page("lots of body text", "THE GARDEN CHARTER", "Eleven Rules for Reaching Sustainabil-",
-                           "ity Fast"),
-                      page("Something else entirely", "body")]
+        self.pages = [
+            page("Cover"),
+            page(
+                "Contents",
+                "Dedication",
+                "Chapter 1: Alpha",
+                "PART 2: FIND THE PATH",
+                "Chapter 2: Beta",
+                "The Garden Charter: Eleven Rules for Reaching Sustainability Fast",
+            ),
+            page("For my brother,", "who taught me to swim."),
+            page("CHAPTER 1", "Alpha", "body text here"),
+            page("PART 2", "FIND THE PATH"),
+            page("CHAPTER 2", "Beta", "body"),
+            page("lots of body text", "THE GARDEN CHARTER", "Eleven Rules for Reaching Sustainabil-", "ity Fast"),
+            page("Something else entirely", "body"),
+        ]
 
     def placed(self, **wrong):
-        tg = {"Dedication": 3, "Chapter 1: Alpha": 4, "PART 2: FIND THE PATH": 5, "Chapter 2: Beta": 6,
-              "The Garden Charter: Eleven Rules for Reaching Sustainability Fast": 7, **wrong}
+        tg = {
+            "Dedication": 3,
+            "Chapter 1: Alpha": 4,
+            "PART 2: FIND THE PATH": 5,
+            "Chapter 2: Beta": 6,
+            "The Garden Charter: Eleven Rules for Reaching Sustainability Fast": 7,
+            **wrong,
+        }
         return [{"page": 2, "text": t, "target": p} for t, p in tg.items()]
 
     def test_split_and_wrapped_headings_and_a_dedication_pass(self):
@@ -46,12 +59,21 @@ def _pa(page, flags):
 
 class DisplayPages(unittest.TestCase):
     def results(self, big):
-        body = [({"width": 1000, "lines": [{"text": "x" * 60, "box": [100, 100 + 40 * i, 800, 30]} for i in range(30)]},
-                 _pa(p, [])) for p in range(2, 6)]
-        opener = ({"width": 1000, "lines": [{"text": "PART ONE", "box": [300, 300, 400, big]}]},
-                  _pa(6, [{"kind": "near_empty_ocr", "severity": "review", "detail": "only 8 characters"}]))
-        cover = ({"width": 1000, "lines": [{"text": "TITLE", "box": [300, 300, 400, 30]}]},
-                 _pa(1, [{"kind": "near_empty_ocr", "severity": "review", "detail": "only 5 characters"}]))
+        body = [
+            (
+                {"width": 1000, "lines": [{"text": "x" * 60, "box": [100, 100 + 40 * i, 800, 30]} for i in range(30)]},
+                _pa(p, []),
+            )
+            for p in range(2, 6)
+        ]
+        opener = (
+            {"width": 1000, "lines": [{"text": "PART ONE", "box": [300, 300, 400, big]}]},
+            _pa(6, [{"kind": "near_empty_ocr", "severity": "review", "detail": "only 8 characters"}]),
+        )
+        cover = (
+            {"width": 1000, "lines": [{"text": "TITLE", "box": [300, 300, 400, 30]}]},
+            _pa(1, [{"kind": "near_empty_ocr", "severity": "review", "detail": "only 5 characters"}]),
+        )
         return [cover] + body + [opener]
 
     def test_cover_and_display_opener_are_calmed(self):
@@ -62,20 +84,33 @@ class DisplayPages(unittest.TestCase):
 
     def test_body_size_few_words_keep_the_flag(self):
         res = self.results(big=30)
-        self.assertEqual(analysis.calm_display_pages(res), 1)          # only the cover
+        self.assertEqual(analysis.calm_display_pages(res), 1)  # only the cover
         self.assertEqual(res[-1][1].flags[0]["kind"], "near_empty_ocr")
 
 
 class BrokenOffAddress(unittest.TestCase):
     def test_address_the_book_prints_broken_off_stays_text(self):
         import pikepdf
+
         from bookcap import pdfbuild
+
         t1, t2 = "http://www.example.org/press/announce-publication-survey-.", "http://www.example.org/whole/page.html"
-        o = {"width": 850, "height": 1100, "lines": [{"text": t1, "box": [100, 100, 600, 30]},
-                                                     {"text": t2, "box": [100, 140, 600, 30]}]}
-        pages = [{"image": "/nonexistent.png", "dpi": 100, "ocr": o,
-                  "links": [{"text": t1, "url": "", "box": [100, 100, 600, 30]},
-                            {"text": t2, "url": "", "box": [100, 140, 600, 30]}]}]
+        o = {
+            "width": 850,
+            "height": 1100,
+            "lines": [{"text": t1, "box": [100, 100, 600, 30]}, {"text": t2, "box": [100, 140, 600, 30]}],
+        }
+        pages = [
+            {
+                "image": "/nonexistent.png",
+                "dpi": 100,
+                "ocr": o,
+                "links": [
+                    {"text": t1, "url": "", "box": [100, 100, 600, 30]},
+                    {"text": t2, "url": "", "box": [100, 140, 600, 30]},
+                ],
+            }
+        ]
         pdf = pikepdf.new()
         pdf.add_blank_page(page_size=(612, 792))
         rep = pdfbuild.add_links(pdf, pages)

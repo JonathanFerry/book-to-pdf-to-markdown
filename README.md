@@ -21,7 +21,7 @@ when a check it needs can't be passed. Summaries and Drive uploads are optional 
 | Photos of a print book | a searchable PDF + Markdown | `⟦PDF n · p. m⟧` | the photos; an expected page range is checked |
 | Apple Books | a searchable PDF + Markdown | `⟦PDF n · p. m⟧` | Accessibility and Screen Recording permission, and a recorded reason the capture is permitted |
 
-Specified and QA'd by Jonathan Ferry; built with [Claude Code](https://claude.com/claude-code).
+Designed, directed and verified by Jonathan Ferry; implemented with AI pair programming in [Claude Code](https://claude.com/claude-code).
 
 ## What you get
 
@@ -60,7 +60,7 @@ Nobody kept a ledger that winter. ⟦issue: ocr-uncertain: PDF 42, line reads �
   a page turn, a screenshot, a file rename and a journal write are simulated in the tests, each resumed
   with every screen kept exactly once. Captures that can't be matched are moved aside, never deleted.
 - **Over 700 automated tests**, all run by CI on macOS on every pull request (Vision OCR and PDFKit
-  included), plus the leak guard and core suites on Linux.
+  included), and every test that doesn't need macOS on Linux too, with lint, type and coverage checks.
 
 ## Why every page turn is proven
 
@@ -113,6 +113,11 @@ bash scripts/setup.sh
 bin/bookcap doctor        # checks every prerequisite and permission
 ```
 
+`setup.sh` installs into `.venv`, and `bin/bookcap` runs from it. To put a `bookcap` command on your
+PATH instead, install the checkout in editable mode (`pip install -e .`, or `pip install -e ".[dev]"`
+for the linters and test tools). The native helper and workspace are found relative to the checkout,
+so a non-editable install isn't supported.
+
 For Apple Books capture only: give **Accessibility** and **Screen Recording** permission to the app
 you run `bookcap` from (System Settings › Privacy & Security).
 
@@ -162,9 +167,11 @@ source ─► acquire ─► OCR ─► analyze ─► searchable PDF ─► val
 Each source route only has to produce page images or an existing PDF; OCR, analysis, PDF building
 and validation are shared. Details: [architecture](docs/ARCHITECTURE.md), [testing](docs/TESTING.md).
 
-Optional extras, off by default: a searchable library across all your books with your Apple Books
-highlights pinned to their pages ([docs/LIBRARY.md](docs/LIBRARY.md)), and an LLM summary stage with
-citation checks ([docs/PRODUCTION.md](docs/PRODUCTION.md)).
+Optional extras live in `contrib/`, apart from the converter (which never imports them): a searchable
+library across all your books with your Apple Books highlights pinned to their pages
+([docs/LIBRARY.md](docs/LIBRARY.md)), and an LLM summary stage with citation checks and Drive upload
+planning ([docs/PRODUCTION.md](docs/PRODUCTION.md)). `bin/bookcap produce|approve|upload|upload-plan|index`
+runs them.
 
 ## Limits
 

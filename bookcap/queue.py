@@ -33,9 +33,9 @@ import random
 import threading
 import time
 import tomllib
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Callable
 
 from . import library, ocr as ocr_mod
 from .config import Config, require_bool
@@ -70,13 +70,19 @@ def job_to_source(job: dict) -> tuple[dict, dict, dict | None]:
             raise BookcapError("apple_books job needs the title shown in the Books window")
         if job.get("window_title"):
             src["window_title"] = job["window_title"]
-    opts = {k: job[k] for k in ("profile", "rtl", "start", "expected_printed_range", "order_file", "capture_dpi") if k in job}
+    opts = {
+        k: job[k]
+        for k in ("profile", "rtl", "start", "expected_printed_range", "order_file", "capture_dpi")
+        if k in job
+    }
     auth = None
     if "authorized" in job:
         note = job["authorized"]
         if not isinstance(note, str) or not note.strip():
-            raise BookcapError(f"job '{src['title'] or src.get('path')}': authorized must be a quoted, non-empty "
-                               f"reason (for example: authorized = \"my own purchase, for personal study\")")
+            raise BookcapError(
+                f"job '{src['title'] or src.get('path')}': authorized must be a quoted, non-empty "
+                f'reason (for example: authorized = "my own purchase, for personal study")'
+            )
         auth = {"note": note.strip(), "recorded": now_iso()}
     rng = opts.get("expected_printed_range")
     if rng is not None:
@@ -86,10 +92,16 @@ def job_to_source(job: dict) -> tuple[dict, dict, dict | None]:
 
 def check_page_range(rng, name: str = "expected range") -> None:
     """A printed page range: two whole numbers, first >= 1, first <= last."""
-    ok = (isinstance(rng, (list, tuple)) and len(rng) == 2
-          and all(isinstance(x, int) and not isinstance(x, bool) for x in rng) and 1 <= rng[0] <= rng[1])
+    ok = (
+        isinstance(rng, (list, tuple))
+        and len(rng) == 2
+        and all(isinstance(x, int) and not isinstance(x, bool) for x in rng)
+        and 1 <= rng[0] <= rng[1]
+    )
     if not ok:
-        raise BookcapError(f"{name} must be two page numbers, first at least 1 and not after last (for example: [1, 240])")
+        raise BookcapError(
+            f"{name} must be two page numbers, first at least 1 and not after last (for example: [1, 240])"
+        )
 
 
 def add_batch(cfg: Config, path: Path) -> dict:
@@ -98,15 +110,19 @@ def add_batch(cfg: Config, path: Path) -> dict:
     name = data["batch"].get("name") or path.stem
     jobs = data["book"]
     if len(jobs) > cfg.limits.max_books_per_batch:
-        raise BookcapError(f"batch has {len(jobs)} books; limit is {cfg.limits.max_books_per_batch} (limits.max_books_per_batch)")
+        raise BookcapError(
+            f"batch has {len(jobs)} books; limit is {cfg.limits.max_books_per_batch} (limits.max_books_per_batch)"
+        )
     added, existing, seen = [], [], set()
     parsed = []
-    for job in jobs:                      # validate everything before registering anything
+    for job in jobs:  # validate everything before registering anything
         src, opts, auth = job_to_source(job)
         if "path" in src and not Path(src["path"]).exists():
             raise BookcapError(f"source not found: {src['path']}")
         if src["type"] == "apple_books" and not auth:
-            raise BookcapError(f"apple_books job '{src['title']}' needs authorized = \"<why this capture is permitted>\"")
+            raise BookcapError(
+                f"apple_books job '{src['title']}' needs authorized = \"<why this capture is permitted>\""
+            )
         fp = library.fingerprint({**src, "path": str(Path(src["path"]).resolve())} if "path" in src else src)
         if fp in seen:
             raise BookcapError(f"duplicate job in the batch file: {src.get('title') or src.get('path')}")
@@ -116,15 +132,25 @@ def add_batch(cfg: Config, path: Path) -> dict:
         b, created = library.register(cfg, src, opts, auth)
         (added if created else existing).append(b.book_id)
     q = read_json(cfg.queue_dir / "batches.json", {"batches": {}})
-    q["batches"][name] = {"file": str(path.resolve()), "books": added + existing,
-                          "approved": approved, "added": now_iso()}
+    q["batches"][name] = {
+        "file": str(path.resolve()),
+        "books": added + existing,
+        "approved": approved,
+        "added": now_iso(),
+    }
     atomic_write_json(cfg.queue_dir / "batches.json", q)
     return {"batch": name, "added": added, "already_registered": existing, "approved": q["batches"][name]["approved"]}
 
 
 class Runner:
-    def __init__(self, cfg: Config, log: Callable[[str], None] | None = None, driver_factory=None,
-                 sleep: Callable[[float], None] = time.sleep, until: str = "SUMMARY_PENDING"):
+    def __init__(
+        self,
+        cfg: Config,
+        log: Callable[[str], None] | None = None,
+        driver_factory=None,
+        sleep: Callable[[float], None] = time.sleep,
+        until: str = "SUMMARY_PENDING",
+    ):
         self.cfg = cfg
         self.log = log or print
         self.driver_factory = driver_factory
@@ -158,7 +184,7 @@ class Runner:
                 book.load()
                 book.record_retry("batch", attempt, str(e), backoff)
                 # Unstick the failed stage so the next attempt reruns it.
-                for name, s in book.m["stages"].items():
+                for _name, s in book.m["stages"].items():
                     if s.get("status") in ("running", "failed"):
                         s["status"] = "pending"
                 book.save()
@@ -167,8 +193,10 @@ class Runner:
 
     def run(self, book_ids: list[str], approved: bool) -> dict:
         if not approved:
-            raise BookcapError("this batch is not approved: set `approved = true` in its [batch] table "
-                               "(or pass --approve) once you have reviewed it")
+            raise BookcapError(
+                "this batch is not approved: set `approved = true` in its [batch] table "
+                "(or pass --approve) once you have reviewed it"
+            )
         if len(book_ids) > self.cfg.limits.max_books_per_batch:
             raise BookcapError(f"{len(book_ids)} books exceed limits.max_books_per_batch")
         t0 = time.monotonic()
@@ -199,7 +227,9 @@ class Runner:
                         deferred[later.book_id] = "not started: free disk space below limits.min_free_disk_gb"
                     break
                 self.log(f"[{b.book_id}] UI capture (foreground, one at a time)")
-                st = self._with_retries(b, lambda b=b: Pipeline(self.cfg, b, self.log, self.driver_factory).run(until="CAPTURED_ONLY"))
+                st = self._with_retries(
+                    b, lambda b=b: Pipeline(self.cfg, b, self.log, self.driver_factory).run(until="CAPTURED_ONLY")
+                )
                 if b.stage_done("acquire") and st not in HOLD_STATES:
                     futures[b.book_id] = pool.submit(self._process, b)
                 else:
@@ -220,10 +250,17 @@ class Runner:
             else:
                 outcome[bid] = b.state
         attention = sorted(bid for bid, st in outcome.items() if st in HOLD_STATES or st == "DEFERRED")
-        report = {"finished": now_iso(), "elapsed_s": round(time.monotonic() - t0, 1),
-                  "results": results, "skipped_already_done_or_held": skipped,
-                  "already_done": done_before, "held_before_run": held_before, "deferred": deferred,
-                  "outcome": outcome, "needs_attention": attention}
+        report = {
+            "finished": now_iso(),
+            "elapsed_s": round(time.monotonic() - t0, 1),
+            "results": results,
+            "skipped_already_done_or_held": skipped,
+            "already_done": done_before,
+            "held_before_run": held_before,
+            "deferred": deferred,
+            "outcome": outcome,
+            "needs_attention": attention,
+        }
         atomic_write_json(self.cfg.queue_dir / "last_run.json", report)
         return report
 
@@ -233,6 +270,7 @@ class Runner:
     @staticmethod
     def _artifacts_ok(b: Book) -> bool:
         from .util import sha256_file
+
         for a in b.m.get("artifacts", {}).values():
             p = Path(a["path"])
             if not p.exists() or sha256_file(p) != a["sha256"]:

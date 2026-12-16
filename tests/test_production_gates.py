@@ -9,22 +9,24 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bookcap import agents, upload
-from bookcap.produce import Producer
-from bookcap.util import read_jsonl
+from bookcap_contrib import agents, upload
+from bookcap_contrib.produce import Producer
 from tests.test_production import ProdBase
 
 
 class TestReviewProbes(ProdBase):
     def test_audit_flagged_outputs_are_not_adopted_on_retry(self):
         calls = {"n": 0}
-        real = agents.audit_transcript
 
         def flagged_once(session_id, task_root, allowed_extra=()):
             calls["n"] += 1
-            if calls["n"] == 2:          # the validator's first run touches a file outside its folder
-                return {"audited": True, "clean": False, "tool_calls": 2,
-                        "flags": [{"tool": "Read", "path": "/Users/x/other-book.md"}]}
+            if calls["n"] == 2:  # the validator's first run touches a file outside its folder
+                return {
+                    "audited": True,
+                    "clean": False,
+                    "tool_calls": 2,
+                    "flags": [{"tool": "Read", "path": "/Users/x/other-book.md"}],
+                }
             return {"audited": True, "clean": True, "tool_calls": 2, "flags": []}
 
         with mock.patch.object(agents, "audit_transcript", side_effect=flagged_once):
@@ -75,8 +77,21 @@ class TestReviewProbes(ProdBase):
     def test_operator_findings_round_runs_correct_recheck_and_decide(self):
         self.assertEqual(self.produce(), "READY_FOR_APPROVAL")
         f = self.tmp / "audit_findings.json"
-        f.write_text(json.dumps({"findings": [{"id": "A1", "severity": "minor", "category": "framework",
-                                               "location": "Chapter 2", "suggested_fix": "restore a conditional step"}]}))
+        f.write_text(
+            json.dumps(
+                {
+                    "findings": [
+                        {
+                            "id": "A1",
+                            "severity": "minor",
+                            "category": "framework",
+                            "location": "Chapter 2",
+                            "suggested_fix": "restore a conditional step",
+                        }
+                    ]
+                }
+            )
+        )
         r = Producer(self.cfg, self.book).add_findings(f, "external audit")
         self.assertEqual(r, 3)
         self.assertEqual(self.book.state, "SUMMARY_PENDING")
@@ -86,7 +101,7 @@ class TestReviewProbes(ProdBase):
         qc = self.book.root / "production" / "qc"
         self.assertTrue((qc / "round3.diff").read_text().strip())
         self.assertTrue((qc / "recheck_3.json").exists())
-        self.assertTrue((qc / "round1.diff").exists())          # earlier rounds kept
+        self.assertTrue((qc / "round1.diff").exists())  # earlier rounds kept
 
 
 class TestTranscriptAuditScope(unittest.TestCase):
@@ -96,8 +111,10 @@ class TestTranscriptAuditScope(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.task = self.tmp / "write"
         (self.task / "in").mkdir(parents=True)
-        self.check = (f'python3 -I {self.task}/in/check_summary.py "{self.task}/out/s.md" '
-                      f'"{self.task}/in/b.md" --json "{self.task}/out/check.json"')
+        self.check = (
+            f'python3 -I {self.task}/in/check_summary.py "{self.task}/out/s.md" '
+            f'"{self.task}/in/b.md" --json "{self.task}/out/check.json"'
+        )
         (self.task / "TASK.md").write_text(f"Run:\n   `{self.check}`\n", encoding="utf-8")
 
     def tearDown(self):
@@ -105,8 +122,12 @@ class TestTranscriptAuditScope(unittest.TestCase):
 
     def audit(self, *calls):
         t = self.tmp / "t.jsonl"
-        t.write_text("\n".join(json.dumps({"message": {"content": [
-            {"type": "tool_use", "name": n, "input": i}]}}) for n, i in calls), encoding="utf-8")
+        t.write_text(
+            "\n".join(
+                json.dumps({"message": {"content": [{"type": "tool_use", "name": n, "input": i}]}}) for n, i in calls
+            ),
+            encoding="utf-8",
+        )
         return agents.audit_transcript_file(t, self.task)
 
     def test_sibling_folder_with_shared_prefix_is_flagged(self):
@@ -114,16 +135,30 @@ class TestTranscriptAuditScope(unittest.TestCase):
         self.assertFalse(r["clean"])
 
     def test_python_reaching_home_is_flagged(self):
-        r = self.audit(("Bash", {"command": "python3 -I -c \"import os; print(open(os.path.expanduser('~') + '/.ssh/k').read())\""}))
+        r = self.audit(
+            (
+                "Bash",
+                {"command": "python3 -I -c \"import os; print(open(os.path.expanduser('~') + '/.ssh/k').read())\""},
+            )
+        )
         self.assertFalse(r["clean"])
 
     def test_network_command_is_flagged(self):
-        r = self.audit(("Bash", {"command": "python3 -I -c \"import urllib.request; urllib.request.urlopen('https://example.com')\""}))
+        r = self.audit(
+            (
+                "Bash",
+                {"command": "python3 -I -c \"import urllib.request; urllib.request.urlopen('https://example.com')\""},
+            )
+        )
         self.assertFalse(r["clean"])
 
     def test_brief_command_and_plain_helpers_in_the_folder_are_clean(self):
-        r = self.audit(("Bash", {"command": self.check}), ("Bash", {"command": f"wc -w {self.task}/out/s.md"}),
-                       ("Bash", {"command": "ls out"}), ("Read", {"file_path": f"{self.task}/in/b.md"}))
+        r = self.audit(
+            ("Bash", {"command": self.check}),
+            ("Bash", {"command": f"wc -w {self.task}/out/s.md"}),
+            ("Bash", {"command": "ls out"}),
+            ("Read", {"file_path": f"{self.task}/in/b.md"}),
+        )
         self.assertTrue(r["clean"], r["flags"])
 
     def test_helpers_with_shell_syntax_or_parent_paths_are_flagged(self):
@@ -132,6 +167,7 @@ class TestTranscriptAuditScope(unittest.TestCase):
 
     def test_cli_allows_only_the_brief_commands(self):
         from types import SimpleNamespace
+
         cfg = SimpleNamespace(agent_cli="claude", agent_model="m", agent_effort=None)
         cmd = agents.claude_command(cfg, "p", agents.task_commands(self.task))
         self.assertNotIn("Bash(python3 -I:*)", cmd)
@@ -143,14 +179,18 @@ class TestWorkspaceDefaults(unittest.TestCase):
 
     def test_framework_dir_defaults_to_the_workspace(self):
         from bookcap.config import Config
+
         self.assertEqual(Config(home=Path("/w")).summary_framework_dir, Path("/w/summary-framework"))
 
     def test_framework_dir_and_drive_paths_from_config(self):
         from bookcap.config import load_config
+
         with tempfile.TemporaryDirectory() as d:
             Path(d, "config.toml").write_text(
                 'summary_framework_dir = "/fw"\n[drive]\nread_books_folder_id = "a"\n'
-                'read_books_folder_path = "Drive/Books"\n', encoding="utf-8")
+                'read_books_folder_path = "Drive/Books"\n',
+                encoding="utf-8",
+            )
             cfg = load_config(Path(d))
         self.assertEqual(cfg.summary_framework_dir, Path("/fw"))
         books, summaries = upload.folders(cfg)

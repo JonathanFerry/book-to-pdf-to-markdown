@@ -7,7 +7,9 @@ serving a stale binary silently).
 
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
 import os
 import platform
 import subprocess
@@ -16,6 +18,8 @@ from pathlib import Path
 
 from .config import REPO_ROOT
 from .util import BookcapError, TransientError, run
+
+logger = logging.getLogger(__name__)
 
 SRC = REPO_ROOT / "native" / "BookcapNative.swift"
 BIN = REPO_ROOT / "native" / "bookcap-native"
@@ -42,10 +46,10 @@ class _OcrHelper:
     """One long-lived `bookcap-native ocr-batch` process that reads many single images.
 
     Every launch of the helper registers with the window server (it links AppKit for the capture
-    commands), and the re-read steps OCR thousands of small strips per book. Launched one process
-    per strip, two rebuild workers reached ~25 launches a second; WindowServer, answering a
-    permission check for each, stopped responding and was restarted, ending the login session
-    (2026-12-01 23:49). One helper per option set and Python process keeps that to a handful."""
+    commands), and the re-read steps OCR thousands of small strips per book. One process per strip
+    means ~25 launches a second with two rebuild workers, and WindowServer, answering a permission
+    check for each, can stop responding and end the login session. One helper per option set and
+    Python process keeps that to a handful."""
 
     def __init__(self, opts: tuple):
         self.opts = opts
@@ -53,8 +57,12 @@ class _OcrHelper:
         self.lock = threading.Lock()
 
     def _start(self):
-        self.p = subprocess.Popen([str(ensure_built()), "ocr-batch", *self.opts], stdin=subprocess.PIPE,
-                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.p = subprocess.Popen(
+            [str(ensure_built()), "ocr-batch", *self.opts],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
 
     def stop(self):
         if self.p is None:
@@ -63,19 +71,19 @@ class _OcrHelper:
             try:
                 self.p.stdin.close()
                 self.p.wait(timeout=5)
-            except Exception:
+            except (OSError, subprocess.TimeoutExpired):
+                logger.debug("helper did not stop cleanly; killing it", exc_info=True)
                 self.p.kill()
                 self.p.wait()
         for f in (self.p.stdin, self.p.stdout):
-            try:
+            with contextlib.suppress(Exception):
                 f.close()
-            except Exception:
-                pass
         self.p = None
 
     def read(self, image: str, lang: str | None, timeout: float) -> dict:
         import select
         import tempfile
+
         with self.lock:
             if self.p is None or self.p.poll() is not None:
                 self.stop()
@@ -89,7 +97,7 @@ class _OcrHelper:
                 ready, _, _ = select.select([self.p.stdout], [], [], timeout)
                 line = self.p.stdout.readline() if ready else b""
                 if not line:
-                    self.stop()                          # hung or died: the next read starts a fresh one
+                    self.stop()  # hung or died: the next read starts a fresh one
                     raise TransientError(f"bookcap-native ocr: no answer in {timeout:.0f}s")
                 reply = json.loads(line)
                 if not reply.get("ok"):
@@ -112,6 +120,7 @@ def _stop_helpers():
 
 
 import atexit  # noqa: E402
+
 atexit.register(_stop_helpers)
 
 
@@ -122,7 +131,7 @@ def _ocr_one(args: tuple, timeout: float) -> dict:
     if "--lang" in rest:
         i = rest.index("--lang")
         lang = rest[i + 1] if i + 1 < len(rest) else None
-        del rest[i:i + 2]
+        del rest[i : i + 2]
     key = tuple(rest)
     with _helpers_lock:
         h = _helpers.get(key) or _helpers.setdefault(key, _OcrHelper(key))
@@ -136,10 +145,8 @@ def call(*args: str, timeout: float = 120) -> dict:
     res = run([str(exe), *args], timeout=timeout, check=False)
     if res.returncode != 0:
         msg = res.stderr.strip()
-        try:
+        with contextlib.suppress(Exception):
             msg = json.loads(msg.splitlines()[-1]).get("error", msg)
-        except Exception:
-            pass
         if res.returncode == 3:
             raise BookcapError(f"permission missing: {msg}")
         raise BookcapError(f"bookcap-native {args[0]}: {msg}")
@@ -151,6 +158,7 @@ def call(*args: str, timeout: float = 120) -> dict:
 def ocr(image: Path, out: Path, languages: str = "en-US", timeout: float = 300) -> dict:
     res = call("ocr", str(image), "--lang", languages, timeout=timeout)
     from .util import atomic_write_json
+
     atomic_write_json(out, res)
     return res
 
@@ -162,8 +170,9 @@ def ocr_batch(jobs: list[tuple[Path, Path]], languages: str = "en-US", timeout: 
     exe = ensure_built()
     payload = "".join(json.dumps({"image": str(i), "out": str(o)}) + "\n" for i, o in jobs)
     try:
-        p = subprocess.run([str(exe), "ocr-batch", "--lang", languages], input=payload,
-                           capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(
+            [str(exe), "ocr-batch", "--lang", languages], input=payload, capture_output=True, text=True, timeout=timeout
+        )
     except subprocess.TimeoutExpired as e:
         raise TransientError(f"OCR batch timed out after {timeout}s") from e
     results = []
@@ -186,6 +195,7 @@ def pdfcheck(pdf: Path, finds: list[str] | None = None, timeout: float = 300) ->
 def pdftext(pdf: Path, timeout: float = 900) -> list[str]:
     """Every page's text as Preview copies it (PDFKit's page string)."""
     import tempfile
+
     with tempfile.TemporaryDirectory() as d:
         out = Path(d) / "pages.json"
         call("pdftext", str(pdf), str(out), timeout=timeout)
@@ -256,8 +266,9 @@ def spell_unknown(words: list[str], lang: str = "en") -> set[str]:
     if not words or not is_macos():
         return set()
     exe = ensure_built()
-    p = subprocess.run([str(exe), "spell", "--lang", lang], input="\n".join(words) + "\n",
-                       capture_output=True, text=True, timeout=300)
+    p = subprocess.run(
+        [str(exe), "spell", "--lang", lang], input="\n".join(words) + "\n", capture_output=True, text=True, timeout=300
+    )
     if p.returncode != 0:
         return set()
     out = [ln for ln in p.stdout.strip().split("\n") if ln.strip()]

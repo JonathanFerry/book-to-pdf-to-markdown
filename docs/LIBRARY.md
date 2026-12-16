@@ -5,8 +5,8 @@ highlight scripts and the Book List: `pip install -r requirements-optional.txt`)
 
 | Folder | What it does |
 |---|---|
-| `library/` | Builds one searchable Markdown file per captured book (full text, every page marked, your highlights pinned to their pages as ★ lines), a master file with an index, and a local search index. Then search, read pages and check quotes from the command line. |
-| `highlights/` | Pulls your highlights and notes out of an Apple Books backup into one Markdown note per book, with hand-approved fixes, and verifies every highlight against the Books database. |
+| `contrib/library/` | Builds one searchable Markdown file per captured book (full text, every page marked, your highlights pinned to their pages as ★ lines), a master file with an index, and a local search index. Then search, read pages and check quotes from the command line. |
+| `contrib/highlights/` | Pulls your highlights and notes out of an Apple Books backup into one Markdown note per book, with hand-approved fixes, and verifies every highlight against the Books database. |
 
 ## Your data stays outside the repo
 
@@ -33,23 +33,23 @@ outside_extractor = []                          # notes you made by hand (not by
 [structure_ok]  # exact CHECK line from build_library.py -> why it was checked and is fine (stops it repeating)
 ```
 
-`library/settings.py` reads this file; every script imports it.
+`contrib/library/settings.py` reads this file; every script imports it.
 
 ## Use
 
 ```bash
-bash highlights/ibooks_backup.sh                      # quit Books first; copies its database to $BOOKS_BACKUP_DIR/<date>
-python3 -I highlights/refresh_highlights.py <backup dir> --install none   # dry run: identical / new / changed
-python3 -I highlights/refresh_highlights.py <backup dir> --install new    # install notes for newly finished books
+bash contrib/highlights/ibooks_backup.sh                      # quit Books first; copies its database to $BOOKS_BACKUP_DIR/<date>
+python3 -I contrib/highlights/refresh_highlights.py <backup dir> --install none   # dry run: identical / new / changed
+python3 -I contrib/highlights/refresh_highlights.py <backup dir> --install new    # install notes for newly finished books
 
-python3 library/build_library.py      # one file per book -> ~/Library/Caches/book-library/build
-python3 library/build_master.py       # master + index
-python3 library/changed.py            # what differs from the Drive copies (via Drive for desktop)
-python3 library/changed.py --remote <dir>   # same, but against direct Drive downloads in <dir> (Drive for desktop can be stale)
-python3 library/search.py "habit loop" -k 5
-python3 library/page.py <book id> 51
-python3 library/check.py <book id> 51 "a quote to verify"
-python3 library/slim.py               # dry run: trim finished books down to what the build needs
+python3 contrib/library/build_library.py      # one file per book -> ~/Library/Caches/book-library/build
+python3 contrib/library/build_master.py       # master + index
+python3 contrib/library/changed.py            # what differs from the Drive copies (via Drive for desktop)
+python3 contrib/library/changed.py --remote <dir>   # same, but against direct Drive downloads in <dir> (Drive for desktop can be stale)
+python3 contrib/library/search.py "habit loop" -k 5
+python3 contrib/library/page.py <book id> 51
+python3 contrib/library/check.py <book id> 51 "a quote to verify"
+python3 contrib/library/slim.py               # dry run: trim finished books down to what the build needs
 ```
 
 ## Leak guard

@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import posixpath
 import re
-import shutil
 import tempfile
 import zipfile
 from html.parser import HTMLParser
@@ -24,12 +23,40 @@ from xml.etree import ElementTree as ET
 
 from ..util import BookcapError, Skip, run
 
+# Largest EPUB member read into memory. A real book's largest file (a full-page image, a long chapter)
+# is a few megabytes; a member past this is a damaged or hostile file, not a book.
+MAX_MEMBER_BYTES = 256 * 1024 * 1024
+
 FONT_OBFUSCATION = {"http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"}
-BLOCK = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "dt", "dd", "figcaption", "caption",
-         "td", "th", "pre", "div", "section", "aside"}
-NS = {"opf": "http://www.idpf.org/2007/opf", "c": "urn:oasis:names:tc:opendocument:xmlns:container",
-      "ncx": "http://www.daisy.org/z3986/2005/ncx/", "xhtml": "http://www.w3.org/1999/xhtml",
-      "dc": "http://purl.org/dc/elements/1.1/", "enc": "http://www.w3.org/2001/04/xmlenc#"}
+BLOCK = {
+    "p",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "li",
+    "blockquote",
+    "dt",
+    "dd",
+    "figcaption",
+    "caption",
+    "td",
+    "th",
+    "pre",
+    "div",
+    "section",
+    "aside",
+}
+NS = {
+    "opf": "http://www.idpf.org/2007/opf",
+    "c": "urn:oasis:names:tc:opendocument:xmlns:container",
+    "ncx": "http://www.daisy.org/z3986/2005/ncx/",
+    "xhtml": "http://www.w3.org/1999/xhtml",
+    "dc": "http://purl.org/dc/elements/1.1/",
+    "enc": "http://www.w3.org/2001/04/xmlenc#",
+}
 
 
 class EpubReader:
@@ -46,6 +73,9 @@ class EpubReader:
 
     def read(self, name: str) -> bytes:
         if self.zip:
+            size = self.zip.getinfo(name).file_size  # zipfile never reads past the size recorded here
+            if size > MAX_MEMBER_BYTES:
+                raise BookcapError(f"EPUB member {name} is {size:,} bytes (limit {MAX_MEMBER_BYTES:,})")
             return self.zip.read(name)
         return (self.path / name).read_bytes()
 
@@ -61,8 +91,8 @@ class _Text(HTMLParser):
         self.cur: list[str] = []
         self.tag_stack: list[str] = []
         self.skip = 0
-        self.anchors = anchors or {}          # element id -> print page labels (two for a blank page)
-        self.marks: list[list] = []           # [block index, char offset in that block, label]
+        self.anchors = anchors or {}  # element id -> print page labels (two for a blank page)
+        self.marks: list[list] = []  # [block index, char offset in that block, label]
         self._page_pending: list[tuple[int, str]] = []
         self.found: set[str] = set()
 
@@ -113,7 +143,7 @@ class _Text(HTMLParser):
     def close(self):
         super().close()
         self._flush()
-        for _, lab in self._page_pending:      # a page break after the last text of the file
+        for _, lab in self._page_pending:  # a page break after the last text of the file
             self.marks.append([max(0, len(self.blocks) - 1), len(self.blocks[-1][1]) if self.blocks else 0, lab])
         self._page_pending = []
 
@@ -153,8 +183,15 @@ def inspect_epub(path: Path) -> dict:
         toc = _toc_targets(r, opf, manifest, base, names)
         spine_hrefs = {s["href"] for s in spine}
         unresolved = [t for t in toc if t not in spine_hrefs]
-        return {"rootfile": rootfile, "spine": spine, "missing": missing, "title": title, "creator": creator,
-                "toc_entries": len(toc), "toc_unresolved": unresolved[:50]}
+        return {
+            "rootfile": rootfile,
+            "spine": spine,
+            "missing": missing,
+            "title": title,
+            "creator": creator,
+            "toc_entries": len(toc),
+            "toc_unresolved": unresolved[:50],
+        }
     except (KeyError, ET.ParseError, AttributeError) as e:
         raise BookcapError(f"EPUB structure is unreadable: {e}") from e
     finally:
@@ -229,9 +266,14 @@ def print_page_map(path: Path) -> dict:
             if m:
                 source = "nav page-list"
                 for a in re.finditer(r'<a\b[^>]*href="([^"]+)"[^>]*>(.*?)</a>', m.group(1), re.S):
-                    raw.append((posixpath.normpath(posixpath.join(posixpath.dirname(href), a.group(1).split("#")[0]))
-                                + "#" + (a.group(1).split("#", 1)[1] if "#" in a.group(1) else ""),
-                                re.sub(r"<[^>]+>|\s+", "", a.group(2))))
+                    raw.append(
+                        (
+                            posixpath.normpath(posixpath.join(posixpath.dirname(href), a.group(1).split("#")[0]))
+                            + "#"
+                            + (a.group(1).split("#", 1)[1] if "#" in a.group(1) else ""),
+                            re.sub(r"<[^>]+>|\s+", "", a.group(2)),
+                        )
+                    )
         if not raw:
             ncx_id = opf.find("opf:spine", NS).get("toc")
             if ncx_id and ncx_id in manifest:
@@ -241,8 +283,14 @@ def print_page_map(path: Path) -> dict:
                 for pt in ncx.iter(q + "pageTarget"):
                     src = (pt.find(q + "content").get("src") or "") if pt.find(q + "content") is not None else ""
                     lab = "".join((pt.findtext(f"{q}navLabel/{q}text") or "").split())
-                    raw.append((posixpath.normpath(posixpath.join(posixpath.dirname(href), src.split("#")[0]))
-                                + "#" + (src.split("#", 1)[1] if "#" in src else ""), lab))
+                    raw.append(
+                        (
+                            posixpath.normpath(posixpath.join(posixpath.dirname(href), src.split("#")[0]))
+                            + "#"
+                            + (src.split("#", 1)[1] if "#" in src else ""),
+                            lab,
+                        )
+                    )
                 if raw:
                     source = "ncx pageList"
     except (KeyError, ET.ParseError, AttributeError):
@@ -275,9 +323,16 @@ def print_page_map(path: Path) -> dict:
     if odd:
         problems.append(f"{len(odd)} label(s) are neither arabic nor roman, e.g. {odd[:3]}")
     complete = bool(len(arabic) >= 10 and not problems)
-    return {"present": bool(raw), "source": source, "complete": complete, "targets": targets,
-            "count": len(raw), "arabic": [arabic[0], arabic[-1]] if arabic else None, "blank_pages": blank,
-            "problems": problems[:20]}
+    return {
+        "present": bool(raw),
+        "source": source,
+        "complete": complete,
+        "targets": targets,
+        "count": len(raw),
+        "arabic": [arabic[0], arabic[-1]] if arabic else None,
+        "blank_pages": blank,
+        "problems": problems[:20],
+    }
 
 
 def second_extraction(path: Path, spine: list[dict]) -> list[str]:
@@ -300,6 +355,7 @@ def copy_epub(src: Path, dst: Path) -> Path:
     """Preserve the EPUB: a zipped file is copied byte for byte; an unpacked directory is
     packed in the standard order (mimetype first, stored)."""
     from ..util import atomic_copy
+
     if src.is_file():
         atomic_copy(src, dst)
         return dst

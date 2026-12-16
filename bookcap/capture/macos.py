@@ -10,7 +10,9 @@ nothing here works around content protection.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
 import re
 import subprocess
 from dataclasses import dataclass
@@ -21,13 +23,15 @@ from ..imaging import ImageInvalid
 from ..util import NeedsIntervention, run
 from .driver import Clock, Context, Location, Preflight
 
+logger = logging.getLogger(__name__)
+
 KEY_RIGHT, KEY_LEFT, KEY_DOWN, KEY_UP, KEY_PGDN, KEY_PGUP = 124, 123, 125, 126, 121, 116
 
 
 @dataclass
 class Profile:
     key: str
-    app_name: str             # CGWindowList owner name
+    app_name: str  # CGWindowList owner name
     bundle_id: str
     next_key: int
     prev_key: int
@@ -35,37 +39,65 @@ class Profile:
     experimental: bool = False
     note: str = ""
     # Start-of-capture normalization (None = leave the window as the user set it).
-    portrait_aspect: float | None = None          # window width / height that makes the reader show one page
+    portrait_aspect: float | None = None  # window width / height that makes the reader show one page
     font_reset_menu: tuple[str, str] | None = None  # (menu, item) that resets the text size to default
-    font_reset_key: int | None = None             # fallback: key code sent with Command (0 = code 29)
-    overlays: tuple = ()                          # reader pop-ups to close before a screenshot (button text)
-    popup_windows: tuple = ()                     # reader windows that pop up and take focus (title prefixes)
-    view_settings: tuple = ()                     # ((menu, submenu, item), ...) set before capture, e.g. Light theme
+    font_reset_key: int | None = None  # fallback: key code sent with Command (0 = code 29)
+    overlays: tuple = ()  # reader pop-ups to close before a screenshot (button text)
+    popup_windows: tuple = ()  # reader windows that pop up and take focus (title prefixes)
+    view_settings: tuple = ()  # ((menu, submenu, item), ...) set before capture, e.g. Light theme
     print_pages_menu: tuple[str, str] | None = None  # (menu, item) that switches to print-edition page numbers
     page_size_in: tuple[float, float] | None = None  # PDF page size for this reader's pages (letter for Books)
-    chrome_bottom_pt: float | None = None         # footer page number, masked when print labels replace it
-    chrome_top_pt: float | None = None            # reader chrome (running title) height in points; overrides
-                                                  # content_crop's top so a taller window doesn't eat text
+    chrome_bottom_pt: float | None = None  # footer page number, masked when print labels replace it
+    chrome_top_pt: float | None = None  # reader chrome (running title) height in points; overrides
+    # content_crop's top so a taller window doesn't eat text
 
 
 PROFILES = {
-    "books": Profile("books", "Books", "com.apple.iBooksX", KEY_RIGHT, KEY_LEFT, (0.0, 0.07, 1.0, 1.0),
-                     portrait_aspect=8.5 / 11, chrome_top_pt=44, chrome_bottom_pt=64, font_reset_menu=("View", "Reset Font Size to Default"), font_reset_key=29, page_size_in=(8.5, 11.0),
-                     print_pages_menu=("View", "Print Edition Page Numbers"),
-                     view_settings=(("View", "Theme", "Original"), ("View", "Appearance", "Light")),
-                     overlays=("Keep reading", "You finished this book", "Discover more books"), popup_windows=("You Might Like", "Books"),
-                     note="Apple Books. Right/left arrows turn pages in left-to-right books; use --rtl for right-to-left."),
-    "preview": Profile("preview", "Preview", "com.apple.Preview", KEY_RIGHT, KEY_LEFT, (0.0, 0.10, 1.0, 1.0),
-                       note="Preview in Single Page view; used for live harness tests with a PDF you own."),
-    "kindle": Profile("kindle", "Amazon Kindle", "com.amazon.Lassen", KEY_PGDN, KEY_PGUP, (0.0, 0.07, 1.0, 1.0),
-                      experimental=True, note="Untested on this Mac (Kindle app not installed)."),
+    "books": Profile(
+        "books",
+        "Books",
+        "com.apple.iBooksX",
+        KEY_RIGHT,
+        KEY_LEFT,
+        (0.0, 0.07, 1.0, 1.0),
+        portrait_aspect=8.5 / 11,
+        chrome_top_pt=44,
+        chrome_bottom_pt=64,
+        font_reset_menu=("View", "Reset Font Size to Default"),
+        font_reset_key=29,
+        page_size_in=(8.5, 11.0),
+        print_pages_menu=("View", "Print Edition Page Numbers"),
+        view_settings=(("View", "Theme", "Original"), ("View", "Appearance", "Light")),
+        overlays=("Keep reading", "You finished this book", "Discover more books"),
+        popup_windows=("You Might Like", "Books"),
+        note="Apple Books. Right/left arrows turn pages in left-to-right books; use --rtl for right-to-left.",
+    ),
+    "preview": Profile(
+        "preview",
+        "Preview",
+        "com.apple.Preview",
+        KEY_RIGHT,
+        KEY_LEFT,
+        (0.0, 0.10, 1.0, 1.0),
+        note="Preview in Single Page view; used for live harness tests with a PDF you own.",
+    ),
+    "kindle": Profile(
+        "kindle",
+        "Amazon Kindle",
+        "com.amazon.Lassen",
+        KEY_PGDN,
+        KEY_PGUP,
+        (0.0, 0.07, 1.0, 1.0),
+        experimental=True,
+        note="Untested on this Mac (Kindle app not installed).",
+    ),
 }
 
 _LOC_PATTERNS = [
     (re.compile(r"\bpage\s+(\d+)\s+of\s+(\d+)\b", re.I), "page"),
     (re.compile(r"\blocation\s+(\d+)\s+of\s+(\d+)\b", re.I), "screen"),
     (re.compile(r"^\s*(\d+)\s+of\s+(\d+)\s*$", re.I), "page"),
-    (re.compile(r"^\s*page\s+(\d+)\s*$", re.I), "page"),        # Apple Books: "Page 27" (no total)
+    (re.compile(r"^\s*page\s+(\d+)\s*$", re.I), "page"),  # Apple Books: "Page 27" (no total)
 ]
 
 
@@ -80,16 +112,19 @@ def parse_location(texts: list[str]) -> Location | None:
 
 
 class MacReaderDriver:
-    def __init__(self, profile: Profile, expected_title: str | None = None, rtl: bool = False,
-                 clock: Clock | None = None):
+    def __init__(
+        self, profile: Profile, expected_title: str | None = None, rtl: bool = False, clock: Clock | None = None
+    ):
         self.p = profile
         self.name = profile.key
         self.expected_title = expected_title
         self.clock = clock or Clock()
         self._crop = profile.content_crop
-        self.next_key, self.prev_key = (profile.prev_key, profile.next_key) if rtl else (profile.next_key, profile.prev_key)
+        self.next_key, self.prev_key = (
+            (profile.prev_key, profile.next_key) if rtl else (profile.next_key, profile.prev_key)
+        )
         self._win: dict | None = None
-        self.print_map = False          # set when the reader has a print page map: labels are read per screen
+        self.print_map = False  # set when the reader has a print page map: labels are read per screen
 
     @property
     def content_crop(self):
@@ -100,17 +135,20 @@ class MacReaderDriver:
         w = self._win or self._target()
         if not w or not w["bounds"][3]:
             return self._crop
-        l, _, r, b = self._crop
+        ln, _, r, b = self._crop
         if self.p.chrome_bottom_pt:
             # the reader's footer (its page number, "Go back to page N" badge): page numbers come from
             # the reader itself instead (print labels, or its own numbers when there is no print map)
             b = 1 - self.p.chrome_bottom_pt / w["bounds"][3]
-        return (l, self.p.chrome_top_pt / w["bounds"][3], r, b)
+        return (ln, self.p.chrome_top_pt / w["bounds"][3], r, b)
 
     # ------------------------------------------------------------ discovery
     def _target(self) -> dict | None:
-        wins = [w for w in native.windows(owner=self.p.app_name)
-                if w["layer"] == 0 and w["bounds"][2] * w["bounds"][3] > 40000 and w["alpha"] > 0]
+        wins = [
+            w
+            for w in native.windows(owner=self.p.app_name)
+            if w["layer"] == 0 and w["bounds"][2] * w["bounds"][3] > 40000 and w["alpha"] > 0
+        ]
         if not wins:
             return None
         if self.expected_title:
@@ -126,7 +164,10 @@ class MacReaderDriver:
     def _title_ok(self, title: str) -> bool:
         if not self.expected_title:
             return True
-        norm = lambda s: re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+
+        def norm(s):
+            return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+
         return norm(self.expected_title)[:40] in norm(title) or norm(title)[:40] in norm(self.expected_title)
 
     @staticmethod
@@ -139,6 +180,7 @@ class MacReaderDriver:
         try:
             self.known_window_ids = {w["id"] for w in native.windows(owner=self.p.app_name)}
         except Exception:
+            logger.debug("could not list windows at capture start", exc_info=True)
             self.known_window_ids = None
 
     def preflight(self) -> Preflight:
@@ -150,7 +192,9 @@ class MacReaderDriver:
         s = native.session()
         facts["session"] = s
         if s["screen_locked"] or self._screensaver_running():
-            problems.append("screen is locked or the screen saver is running (UI capture cannot run unattended while locked)")
+            problems.append(
+                "screen is locked or the screen saver is running (UI capture cannot run unattended while locked)"
+            )
         if not s["on_console"]:
             problems.append("this user session is not on the console (fast user switching)")
         if s["display_asleep"]:
@@ -168,7 +212,9 @@ class MacReaderDriver:
             else:
                 facts["window"] = {k: w[k] for k in ("id", "title", "bounds", "sharing_state")}
                 if w["sharing_state"] == 0:
-                    problems.append("the reader window does not allow screen capture (protected); this title will be skipped")
+                    problems.append(
+                        "the reader window does not allow screen capture (protected); this title will be skipped"
+                    )
                 if self.expected_title and not self._title_ok(w["title"]):
                     problems.append(f"the open window is '{w['title']}', not '{self.expected_title}'")
         return Preflight(not problems, problems, warnings, facts)
@@ -208,6 +254,7 @@ class MacReaderDriver:
         try:
             c = native.call("cursor", timeout=10)
         except Exception:
+            logger.debug("could not read the pointer position", exc_info=True)
             return False
         x0, y0, ww, hh = w["bounds"]
         m = 6
@@ -216,16 +263,19 @@ class MacReaderDriver:
         try:
             screens = native.screens()
         except Exception:
+            logger.debug("could not list screens", exc_info=True)
             screens = []
         primary_h = next((s["frame"][3] for s in screens if s["frame"][0] == 0 and s["frame"][1] == 0), 0)
-        rects = [(s["frame"][0], primary_h - (s["frame"][1] + s["frame"][3]), s["frame"][2], s["frame"][3]) for s in screens]
+        rects = [
+            (s["frame"][0], primary_h - (s["frame"][1] + s["frame"][3]), s["frame"][2], s["frame"][3]) for s in screens
+        ]
         cy = y0 + hh / 2
         spots = [(x0 - 40, cy), (x0 + ww + 40, cy), (x0 + ww / 2, y0 + hh + 40), (x0 + ww / 2, max(0, y0 - 40))]
         on_screen = [p for p in spots if any(rx <= p[0] < rx + rw and ry <= p[1] < ry + rh for rx, ry, rw, rh in rects)]
         tx, ty = (on_screen or spots)[0]
         native.call("move-cursor", "--x", str(int(tx)), "--y", str(int(ty)), timeout=10)
         self.pointer_moves = getattr(self, "pointer_moves", 0) + 1
-        self.clock.sleep(0.8)      # the toolbar fades after the pointer leaves
+        self.clock.sleep(0.8)  # the toolbar fades after the pointer leaves
         return True
 
     def capture(self, path: Path) -> None:
@@ -295,8 +345,11 @@ end tell'''
             raise NeedsIntervention("reader window disappeared", "Re-open the book, then resume.", code="app_gone")
         # Last-moment focus check: never post a key while another app is in front.
         if native.frontmost().get("pid") != w["pid"]:
-            raise NeedsIntervention("another app came to the front just before a page turn",
-                                    "Click the reader window, then resume.", code="focus")
+            raise NeedsIntervention(
+                "another app came to the front just before a page turn",
+                "Click the reader window, then resume.",
+                code="focus",
+            )
         native.key(w["pid"], self.next_key if direction == "next" else self.prev_key)
 
     def location(self) -> Location | None:
@@ -306,6 +359,7 @@ end tell'''
         try:
             ax = native.ax_texts(w["pid"], 300, window=(w.get("title") or "")[:40])
         except Exception:
+            logger.debug("could not read the window's accessibility text", exc_info=True)
             return None
         texts = [t.get("value") or t.get("description") or t.get("title") or "" for t in ax.get("texts", [])]
         return parse_location(texts)
@@ -320,17 +374,24 @@ end tell'''
             if w["layer"] != 0 or not any(t.startswith(pfx) for pfx in self.p.popup_windows):
                 continue
             if known is not None and w["id"] in known:
-                continue                        # was already open when capture began (the library window)
+                continue  # was already open when capture began (the library window)
             esc = t.replace("\\", "\\\\").replace('"', '\\"')
             args = ["osascript"]
             # Close only if the pop-up really is the active window: File > Close acts on whichever window
             # is active, and that must never be the book.
-            for line in [f'tell application "System Events" to tell process "{self.p.app_name}"',
-                         f'perform action "AXRaise" of window "{esc}"', "set frontmost to true", "delay 0.5",
-                         'set fw to value of attribute "AXFocusedWindow"',
-                         f'if (name of fw) is "{esc}" then',
-                         'click menu item "Close" of menu 1 of menu bar item "File" of menu bar 1',
-                         'else', 'error "pop-up is not the active window"', 'end if', "end tell"]:
+            for line in [
+                f'tell application "System Events" to tell process "{self.p.app_name}"',
+                f'perform action "AXRaise" of window "{esc}"',
+                "set frontmost to true",
+                "delay 0.5",
+                'set fw to value of attribute "AXFocusedWindow"',
+                f'if (name of fw) is "{esc}" then',
+                'click menu item "Close" of menu 1 of menu bar item "File" of menu bar 1',
+                "else",
+                'error "pop-up is not the active window"',
+                "end if",
+                "end tell",
+            ]:
                 args += ["-e", line]
             if run(args, timeout=30, check=False).returncode == 0:
                 n += 1
@@ -339,8 +400,16 @@ end tell'''
             book = self._target()
             if book:
                 esc = book["title"].replace("\\", "\\\\").replace('"', '\\"')
-                run(["osascript", "-e", f'tell application "System Events" to tell process "{self.p.app_name}" to '
-                     f'perform action "AXRaise" of window "{esc}"'], timeout=20, check=False)
+                run(
+                    [
+                        "osascript",
+                        "-e",
+                        f'tell application "System Events" to tell process "{self.p.app_name}" to '
+                        f'perform action "AXRaise" of window "{esc}"',
+                    ],
+                    timeout=20,
+                    check=False,
+                )
                 self.ensure_focus()
         return n
 
@@ -354,11 +423,17 @@ end tell'''
         if not w:
             return bool(n)
         for near in self.p.overlays:
-            try:
-                n += native.call("ax-dismiss", "--pid", str(w["pid"]), "--near", near,
-                                 "--window", (w.get("title") or "")[:40], timeout=30).get("pressed", 0)
-            except Exception:
-                pass
+            with contextlib.suppress(Exception):
+                n += native.call(
+                    "ax-dismiss",
+                    "--pid",
+                    str(w["pid"]),
+                    "--near",
+                    near,
+                    "--window",
+                    (w.get("title") or "")[:40],
+                    timeout=30,
+                ).get("pressed", 0)
         if n:
             self.clock.sleep(1.0)
         return bool(n)
@@ -367,25 +442,38 @@ end tell'''
         """The print-edition page label of the visible screen ("57" or "57-58"): switch the reader to
         print page numbers, read the label, switch back to its own numbers (which prove adjacency)."""
         if not (self.print_map and self.p.print_pages_menu):
-            loc = self.location()                    # no print map: the reader's own page number
+            loc = self.location()  # no print map: the reader's own page number
             return str(loc.current) if loc and loc.kind == "page" else None
         w = self._win or self._target()
         if not w:
             return None
         menu, item = self.p.print_pages_menu
         tell = f'tell application "System Events" to tell process "{self.p.app_name}" to '
-        click = lambda name: run(["osascript", "-e", tell + f'click menu item "{name}" of menu 1 of menu bar item '
-                                  f'"{menu}" of menu bar 1'], timeout=20, check=False)
+
+        def click(name):
+            return run(
+                [
+                    "osascript",
+                    "-e",
+                    tell + f'click menu item "{name}" of menu 1 of menu bar item "{menu}" of menu bar 1',
+                ],
+                timeout=20,
+                check=False,
+            )
+
         digital = self.location()
         click(item)
 
         def read() -> list[str]:
             out = []
             for t in native.ax_texts(w["pid"], 300, window=(w.get("title") or "")[:40]).get("texts", []):
-                m = re.match(r"^\s*pages?\s+([0-9ivxlcdm]+(?:\s*[-–]\s*[0-9ivxlcdm]+)?)\s*$", t.get("description") or "", re.I)
+                m = re.match(
+                    r"^\s*pages?\s+([0-9ivxlcdm]+(?:\s*[-–]\s*[0-9ivxlcdm]+)?)\s*$", t.get("description") or "", re.I
+                )
                 if m:
                     out.append(re.sub(r"\s*[-–]\s*", "-", m.group(1)))
             return out
+
         labels = []
         try:
             # Books switches numbering a moment after the click: until the label differs from the
@@ -403,7 +491,7 @@ end tell'''
                         break
                 if labels and (not digital or labels[0] != str(digital.current)):
                     break
-                click(item)                     # still the reader's own number: switch again, wait longer
+                click(item)  # still the reader's own number: switch again, wait longer
         finally:
             click("Digital Book Page Numbers")
             self.clock.sleep(0.4)
@@ -418,6 +506,7 @@ end tell'''
         try:
             ax = native.ax_texts(w["pid"], 400, window=(w.get("title") or "")[:40])
         except Exception:
+            logger.debug("could not read the window's accessibility text", exc_info=True)
             return None
         title = (ax.get("window_title") or "").strip()
         out = []
@@ -436,6 +525,7 @@ end tell'''
         try:
             res = native.call("ax-links", "--pid", str(w["pid"]), "--window", (w.get("title") or "")[:40], timeout=30)
         except Exception:
+            logger.debug("could not read the window's links", exc_info=True)
             return []
         x0, y0, ww, hh = w["bounds"]
         out = []
@@ -445,9 +535,14 @@ end tell'''
                 continue
             x, y = pos
             if x + size[0] <= x0 or x >= x0 + ww or y + size[1] <= y0 or y >= y0 + hh:
-                continue        # laid out off screen (an adjacent page in the reader's view)
-            out.append({"text": (ln.get("text") or "").strip(), "url": ln.get("url") or "",
-                        "rect_pt": [round(x - x0, 2), round(y - y0, 2), round(size[0], 2), round(size[1], 2)]})
+                continue  # laid out off screen (an adjacent page in the reader's view)
+            out.append(
+                {
+                    "text": (ln.get("text") or "").strip(),
+                    "url": ln.get("url") or "",
+                    "rect_pt": [round(x - x0, 2), round(y - y0, 2), round(size[0], 2), round(size[1], 2)],
+                }
+            )
         return out
 
     def restore_bounds(self, bounds) -> bool:
@@ -459,15 +554,25 @@ end tell'''
         name = (cur or {}).get("title") or ""
         if not name:
             return False
-        win = 'window "' + name.replace('\\', '\\\\').replace('"', '\\"') + '"' 
+        win = 'window "' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
         tell = f'tell application "System Events" to tell process "{self.p.app_name}" to '
         # move first, then size, then place again: sized on a shorter display first (the Mac's own, when
         # Books opened there), the height is clipped before the window ever reaches the capture display
-        res = run(["osascript", "-e", tell + f"set position of {win} to {{{int(x)}, {int(y)}}}",
-                   "-e", tell + f"set size of {win} to {{{int(wd)}, {int(ht)}}}",
-                   "-e", tell + f"set position of {win} to {{{int(x)}, {int(y)}}}"], timeout=20, check=False)
+        res = run(
+            [
+                "osascript",
+                "-e",
+                tell + f"set position of {win} to {{{int(x)}, {int(y)}}}",
+                "-e",
+                tell + f"set size of {win} to {{{int(wd)}, {int(ht)}}}",
+                "-e",
+                tell + f"set position of {win} to {{{int(x)}, {int(y)}}}",
+            ],
+            timeout=20,
+            check=False,
+        )
         w = None
-        for _ in range(3):                      # the window can be briefly missing while it redraws
+        for _ in range(3):  # the window can be briefly missing while it redraws
             self.clock.sleep(1.0)
             self._win = None
             w = self._target()
@@ -478,8 +583,10 @@ end tell'''
     def _reset_font(self, pid: int) -> str:
         if self.p.font_reset_menu:
             menu, item = self.p.font_reset_menu
-            script = (f'tell application "System Events" to tell process "{self.p.app_name}" to click menu item '
-                      f'"{item}" of menu 1 of menu bar item "{menu}" of menu bar 1')
+            script = (
+                f'tell application "System Events" to tell process "{self.p.app_name}" to click menu item '
+                f'"{item}" of menu 1 of menu bar item "{menu}" of menu bar 1'
+            )
             if run(["osascript", "-e", script], timeout=20, check=False).returncode == 0:
                 return f"menu: {menu} > {item}"
         if self.p.font_reset_key is not None:
@@ -512,11 +619,14 @@ end tell'''
         ref = f'menu 1 of menu item "{sub}" of menu 1 of menu bar item "{menu}" of menu bar 1'
         tell = f'tell application "System Events" to tell process "{self.p.app_name}" to '
         names = run(["osascript", "-e", tell + f"get name of every menu item of {ref}"], timeout=20, check=False)
-        marks = run(["osascript", "-e", tell + f'get value of attribute "AXMenuItemMarkChar" of every menu item of {ref}'],
-                    timeout=20, check=False)
+        marks = run(
+            ["osascript", "-e", tell + f'get value of attribute "AXMenuItemMarkChar" of every menu item of {ref}'],
+            timeout=20,
+            check=False,
+        )
         if names.returncode or marks.returncode:
             return None
-        for n, m in zip(names.stdout.strip().split(", "), marks.stdout.strip().split(", ")):
+        for n, m in zip(names.stdout.strip().split(", "), marks.stdout.strip().split(", "), strict=False):
             if m.strip() not in ("", "missing value"):
                 return n.strip()
         return None
@@ -550,14 +660,19 @@ end tell'''
         portrait window as tall as the display allows, so the reader lays out one page per screen.
         Returns the facts for the manifest; raises NeedsIntervention when the window can't be set."""
         facts: dict = {"profile": self.p.key}
-        if not (self.p.portrait_aspect or self.p.font_reset_menu or self.p.print_pages_menu) and self.p.font_reset_key is None:
+        if (
+            not (self.p.portrait_aspect or self.p.font_reset_menu or self.p.print_pages_menu)
+            and self.p.font_reset_key is None
+        ):
             facts["skipped"] = "profile has no normalization"
             return facts
         w = self._target()
         if not w:
             raise NeedsIntervention("reader window not found", "Open the book, then resume.", code="app_gone")
         if not self.ensure_focus():
-            raise NeedsIntervention("could not bring the reader to the front", "Click the reader window, then resume.", code="focus")
+            raise NeedsIntervention(
+                "could not bring the reader to the front", "Click the reader window, then resume.", code="focus"
+            )
         facts["view_before"] = self.apply_view_settings()
         facts["font_reset"] = self._reset_font(w["pid"])
         facts["print_page_numbers"] = self._print_page_numbers()
@@ -569,11 +684,14 @@ end tell'''
                 # pages come out the same size: the window moves there whatever display Books opened on
                 second = capture_display(screens)
                 if second is None:
-                    raise NeedsIntervention("the capture display (the iPad) is not connected",
-                                            "Connect the iPad as a display (Sidecar), then resume.", code="geometry")
+                    raise NeedsIntervention(
+                        "the capture display (the iPad) is not connected",
+                        "Connect the iPad as a display (Sidecar), then resume.",
+                        code="geometry",
+                    )
                 screens = [second] + [s_ for s_ in screens if s_ is not second]
                 fx, fy, fw, fh = _top_left_frame(second, screens)
-                w = dict(w, bounds=[fx + fw // 4, fy + fh // 4, fw // 4, fh // 4])   # aim at that display
+                w = dict(w, bounds=[fx + fw // 4, fy + fh // 4, fw // 4, fh // 4])  # aim at that display
             target, disp = portrait_rect(w["bounds"], screens, self.p.portrait_aspect)
             facts["display"] = disp
             # The display may not report its menu bar (an iPad display did not on 11-24), and macOS then
@@ -596,16 +714,20 @@ end tell'''
                 ok = self.restore_bounds(target)
                 got = (self._target() or {}).get("bounds")
             if not ok:
-                raise NeedsIntervention(f"could not set the reader window to {target[2]}x{target[3]} (got {got})",
-                                        "Make sure the window is not full screen, then resume.", code="geometry")
-            self.clock.sleep(2.0)   # let the reader reflow
+                raise NeedsIntervention(
+                    f"could not set the reader window to {target[2]}x{target[3]} (got {got})",
+                    "Make sure the window is not full screen, then resume.",
+                    code="geometry",
+                )
+            self.clock.sleep(2.0)  # let the reader reflow
         w = self._target()
         facts["bounds"] = list(w["bounds"]) if w else None
         return facts
 
 
-import os as _os
-CAPTURE_DISPLAY = _os.environ.get("BOOKCAP_CAPTURE_DISPLAY", "secondary")   # "secondary" | "any"
+import os as _os  # noqa: E402
+
+CAPTURE_DISPLAY = _os.environ.get("BOOKCAP_CAPTURE_DISPLAY", "secondary")  # "secondary" | "any"
 
 
 def capture_display(screens: list[dict]) -> dict | None:
@@ -665,6 +787,7 @@ def paint_mask(path: Path, box, pad: float = 0.03) -> None:
     the screenshot leaves transparent, stays transparent, so masked and unmasked screens still match."""
     import numpy as np
     from PIL import Image
+
     with Image.open(path) as im:
         im.load()
     a = np.asarray(im).copy()

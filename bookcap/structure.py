@@ -27,7 +27,8 @@ from pathlib import Path
 
 ROMAN = re.compile(r"^[ivxlcdm]{1,7}$", re.I)
 ENTRY = re.compile(
-    r"^(?P<title>.*?[^\s.…])\s*(?:\.{2,}|…+|(?:\s?\.\s?){3,}|\s{2,}|\s)\s*(?P<page>\d{1,4}|[ivxlcdm]{1,7})\s*$", re.I)
+    r"^(?P<title>.*?[^\s.…])\s*(?:\.{2,}|…+|(?:\s?\.\s?){3,}|\s{2,}|\s)\s*(?P<page>\d{1,4}|[ivxlcdm]{1,7})\s*$", re.I
+)
 LEADER = re.compile(r"\.{3,}|…|(?:\.\s){3,}")
 WORD = re.compile(r"[a-z0-9]+")
 STOP = {"the", "a", "an", "and", "of", "to", "in", "on", "for", "with", "how", "what", "why", "your", "you", "is"}
@@ -61,8 +62,8 @@ def infer_printed(labels: list) -> tuple[list, int]:
     and backwards from the first such pair down to page 1. Anything inconsistent stays unknown, so a real
     gap still shows as a gap. Returns (labels, number inferred)."""
     out, n = list(labels), 0
-    anchors = [(i, int(l)) for i, l in enumerate(labels) if l and str(l).isdigit()]
-    for (i1, v1), (i2, v2) in zip(anchors, anchors[1:]):
+    anchors = [(i, int(ln)) for i, ln in enumerate(labels) if ln and str(ln).isdigit()]
+    for (i1, v1), (i2, v2) in zip(anchors, anchors[1:], strict=False):
         if v2 - v1 == i2 - i1:
             for k in range(i1 + 1, i2):
                 if out[k] in (None, ""):
@@ -77,7 +78,7 @@ def infer_printed(labels: list) -> tuple[list, int]:
             out[k] = str(v)
             n += 1
     if len(anchors) >= 2 and anchors[-1][1] - anchors[-2][1] == anchors[-1][0] - anchors[-2][0]:
-        i2, v2 = anchors[-1]          # forwards from the last consistent pair: back matter keeps the numbering
+        i2, v2 = anchors[-1]  # forwards from the last consistent pair: back matter keeps the numbering
         for k in range(i2 + 1, len(out)):
             if out[k] not in (None, ""):
                 break
@@ -123,8 +124,11 @@ def canonical_title(raw: str) -> tuple[str, str]:
         return t, "front"
     if re.match(r"^(conclusion|epilogue|afterword|coda|final)", low):
         return t, "chapter"
-    if re.match(r"^(acknowledg|notes|endnotes|references|bibliography|index|about the author|also by|"
-                r"contact|further reading|permissions|credits|glossary|sources)", low):
+    if re.match(
+        r"^(acknowledg|notes|endnotes|references|bibliography|index|about the author|also by|"
+        r"contact|further reading|permissions|credits|glossary|sources)",
+        low,
+    ):
         return t, "back"
     return t, "chapter"
 
@@ -142,8 +146,9 @@ def parse_contents_lines(lines: list[str]) -> list[dict]:
         if m and (LEADER.search(s) or re.search(r"\d\s*$|[ivxlc]\s*$", s)):
             title = LEADER.sub(" ", m.group("title")).strip(" .")
             if title and not re.fullmatch(r"[\d\s.]+", title):
-                entries.append({"raw_title": title, "printed": m.group("page").lower(),
-                                "leader": bool(LEADER.search(s))})
+                entries.append(
+                    {"raw_title": title, "printed": m.group("page").lower(), "leader": bool(LEADER.search(s))}
+                )
             carry = ""
         else:
             carry = (carry + " " + s).strip() if len(carry) < 300 else s
@@ -152,8 +157,10 @@ def parse_contents_lines(lines: list[str]) -> list[dict]:
 
 def split_joined_entries(text: str) -> list[str]:
     """A contents page whose lines were joined into one paragraph: one entry per leader+number."""
-    return [f"{m.group(1).strip()} .... {m.group(2)}"
-            for m in re.finditer(r"(.+?)\s*(?:\.{3,}|…+)\s*(\d{1,4}|[ivxlcdm]{1,7})\b", text, re.I)]
+    return [
+        f"{m.group(1).strip()} .... {m.group(2)}"
+        for m in re.finditer(r"(.+?)\s*(?:\.{3,}|…+)\s*(\d{1,4}|[ivxlcdm]{1,7})\b", text, re.I)
+    ]
 
 
 def find_contents(pages: list[dict]) -> tuple[list[int], list[dict]]:
@@ -170,7 +177,7 @@ def find_contents(pages: list[dict]) -> tuple[list[int], list[dict]]:
             found.append(p["index"])
             entries += es
         elif found:
-            break      # contents pages are consecutive
+            break  # contents pages are consecutive
     return found, entries
 
 
@@ -202,19 +209,39 @@ def resolve(entries: list[dict], pages: list[dict]) -> list[dict]:
                         break
                 else:
                     conf = "page_only"
-        out.append({"title": title, "kind": kind, "printed": e["printed"], "pdf_page": idx, "confirmation": conf,
-                    "contents_title": e["raw_title"]})
+        out.append(
+            {
+                "title": title,
+                "kind": kind,
+                "printed": e["printed"],
+                "pdf_page": idx,
+                "confirmation": conf,
+                "contents_title": e["raw_title"],
+            }
+        )
     # An entry not confirmed at its page (a misread page number, say) is looked for by its title between the
     # neighbouring confirmed divisions; found there, it moves; otherwise it keeps its page and stays unconfirmed.
     for i, d in enumerate(out):
         if d["confirmation"] in ("page_only", "unresolved"):
-            lo = max([x["pdf_page"] for x in out[:i] if x["confirmation"].startswith("confirmed") and x["pdf_page"]] or [0])
-            hi = min([x["pdf_page"] for x in out[i + 1:] if x["confirmation"].startswith("confirmed") and x["pdf_page"]] or [10 ** 9])
+            lo = max(
+                [x["pdf_page"] for x in out[:i] if x["confirmation"].startswith("confirmed") and x["pdf_page"]] or [0]
+            )
+            hi = min(
+                [x["pdf_page"] for x in out[i + 1 :] if x["confirmation"].startswith("confirmed") and x["pdf_page"]]
+                or [10**9]
+            )
             want = sig(d["contents_title"])
-            best = max(((len(want & sig(tops[k])) / max(len(want), 1), k) for k in tops if lo < k < hi), default=(0, None))
+            best = max(
+                ((len(want & sig(tops[k])) / max(len(want), 1), k) for k in tops if lo < k < hi), default=(0, None)
+            )
             if best[0] >= 0.6:
-                d.update(pdf_page=best[1], confirmation="confirmed_by_title",
-                         printed=next((str(p["printed"]) for p in pages if p["index"] == best[1] and p.get("printed")), d["printed"]))
+                d.update(
+                    pdf_page=best[1],
+                    confirmation="confirmed_by_title",
+                    printed=next(
+                        (str(p["printed"]) for p in pages if p["index"] == best[1] and p.get("printed")), d["printed"]
+                    ),
+                )
     return out
 
 
@@ -226,12 +253,15 @@ def assemble(divisions: list[dict], n_pages: int, contents_pages: list[int]) -> 
     confirmed = sum(d["confirmation"].startswith("confirmed") for d in good)
     out = []
     if good and good[0]["pdf_page"] > 1:
-        out.append({"title": "Front matter", "kind": "front_matter", "printed": "", "pdf_page": 1,
-                    "confirmation": "implied"})
+        out.append(
+            {"title": "Front matter", "kind": "front_matter", "printed": "", "pdf_page": 1, "confirmation": "implied"}
+        )
     out += good
     problems = []
     if len(good) < len(divisions):
-        problems.append(f"{len(divisions) - len(good)} contents entr(y/ies) point to printed pages not found in the book")
+        problems.append(
+            f"{len(divisions) - len(good)} contents entr(y/ies) point to printed pages not found in the book"
+        )
     if not order_ok:
         problems.append("contents entries are out of page order")
     if good and confirmed < 0.8 * len(good):
@@ -239,8 +269,15 @@ def assemble(divisions: list[dict], n_pages: int, contents_pages: list[int]) -> 
     chapters = [d for d in good if d["kind"] in ("chapter", "front", "appendix", "part")]
     if not chapters:
         problems.append("no chapter-like division found")
-    return {"divisions": out, "contents_pages": contents_pages, "confirmed": confirmed, "entries": len(divisions),
-            "problems": problems, "ok": not problems, "pages": n_pages}
+    return {
+        "divisions": out,
+        "contents_pages": contents_pages,
+        "confirmed": confirmed,
+        "entries": len(divisions),
+        "problems": problems,
+        "ok": not problems,
+        "pages": n_pages,
+    }
 
 
 GARBLED = (re.compile(r"\bchapter\s+\S+:?\s+chapter\b", re.I), re.compile(r"\bCHAPTER$"))
@@ -259,10 +296,16 @@ def doubts(res: dict) -> list[str]:
         end = (divs[i + 1]["pdf_page"] - 1) if i + 1 < len(divs) else n
         span = end - d["pdf_page"] + 1
         if d["kind"] in BODY and span > max(60, 0.3 * n):
-            out.append(f"'{d['title']}' spans {span} of {n} pages (pp. {d['pdf_page']}-{end}): later chapters may be missing")
+            out.append(
+                f"'{d['title']}' spans {span} of {n} pages (pp. {d['pdf_page']}-{end}): later chapters may be missing"
+            )
         if any(g.search(d["title"]) for g in GARBLED):
             out.append(f"garbled title '{d['title']}': contents labels and titles may be paired wrongly")
-        if d["kind"] == "back" and d["title"].strip().lower() in ("index", "general index") and span > max(40, 0.15 * n):
+        if (
+            d["kind"] == "back"
+            and d["title"].strip().lower() in ("index", "general index")
+            and span > max(40, 0.15 * n)
+        ):
             out.append(f"index spans {span} pages (pp. {d['pdf_page']}-{end}): it may hold notes or other material")
     return out
 
@@ -270,8 +313,9 @@ def doubts(res: dict) -> list[str]:
 def pdf_outline(pdf: Path) -> list[dict]:
     """Top-level outline entries [{title, pdf_page}] via qpdf, or [] when the PDF has none."""
     try:
-        r = subprocess.run(["qpdf", "--json", "--json-key=outlines", str(pdf)], capture_output=True, text=True,
-                           timeout=120)
+        r = subprocess.run(
+            ["qpdf", "--json", "--json-key=outlines", str(pdf)], capture_output=True, text=True, timeout=120
+        )
         data = json.loads(r.stdout or "{}")
     except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
         return []
@@ -286,28 +330,40 @@ def pdf_outline(pdf: Path) -> list[dict]:
 def detect(pl) -> dict:
     """Structure for a non-EPUB book from its pages (PDF index, printed label, line texts by role)."""
     from .util import read_json
+
     b = pl.book
     idx = pl.pages_index()
     if idx["route"] == "epub":
-        return {"method": "epub_headings", "ok": True, "divisions": [], "problems": [],
-                "note": "EPUB books keep the publisher's h1-h3 headings; the EPUB route checks its table of contents"}
+        return {
+            "method": "epub_headings",
+            "ok": True,
+            "divisions": [],
+            "problems": [],
+            "note": "EPUB books keep the publisher's h1-h3 headings; the EPUB route checks its table of contents",
+        }
     ana = read_json(b.output_dir / "analysis.json")
     pages = []
     printed, inferred = infer_printed([p.get("printed") for p in ana["pages"]])
-    for e, p, pr in zip(idx["pages"], ana["pages"], printed):
+    for e, p, pr in zip(idx["pages"], ana["pages"], printed, strict=False):
         o = pl.ocr_for(e) or {"lines": []}
         roles = {int(k): v for k, v in p["roles"].items()}
         body = [i for i in p["order"] if roles.get(i) in ("body", "heading", "footnote")]
         lines = [o["lines"][i]["text"] for i in body if i < len(o["lines"])]
         heads = [o["lines"][i]["text"] for i in body if roles.get(i) == "heading" and i < len(o["lines"])]
-        if e["index"] <= max(40, len(idx["pages"]) // 5):   # contents pages: all lines, numbers paired by height
-            allb = [(l["text"], l["box"]) for l in o["lines"]]
+        if e["index"] <= max(40, len(idx["pages"]) // 5):  # contents pages: all lines, numbers paired by height
+            allb = [(ln["text"], ln["box"]) for ln in o["lines"]]
             lines_c = pair_number_column(allb) if allb else lines
         else:
             lines_c = lines
-        pages.append({"index": e["index"], "printed": pr, "lines": lines_c,
-                      "top": (heads[:6] + lines[:4]),
-                      "rows": [(l["text"], l["box"]) for l in o["lines"] if l.get("text") and l.get("box")]})
+        pages.append(
+            {
+                "index": e["index"],
+                "printed": pr,
+                "lines": lines_c,
+                "top": (heads[:6] + lines[:4]),
+                "rows": [(ln["text"], ln["box"]) for ln in o["lines"] if ln.get("text") and ln.get("box")],
+            }
+        )
     n = len(pages)
     src = Path(b.m["source"].get("path", ""))
     outline = pdf_outline(src) if src.suffix.lower() == ".pdf" and src.exists() else []
@@ -315,8 +371,16 @@ def detect(pl) -> dict:
         divs = []
         for o in outline:
             title, kind = canonical_title(o["raw_title"])
-            divs.append({"title": title, "kind": kind, "printed": next((p["printed"] for p in pages if p["index"] == o["pdf_page"]), ""),
-                         "pdf_page": o["pdf_page"], "confirmation": "outline", "contents_title": o["raw_title"]})
+            divs.append(
+                {
+                    "title": title,
+                    "kind": kind,
+                    "printed": next((p["printed"] for p in pages if p["index"] == o["pdf_page"]), ""),
+                    "pdf_page": o["pdf_page"],
+                    "confirmation": "outline",
+                    "contents_title": o["raw_title"],
+                }
+            )
         res = assemble(divs, n, [])
         res["method"] = "pdf_outline"
         res["confirmed"] = len(divs)
@@ -332,6 +396,7 @@ def detect(pl) -> dict:
         if printed_res["ok"]:
             return printed_res
     from .structure_text import match_contents
+
     tm = match_contents(pages)
     if tm is not None:
         res = from_contents_titles(tm, pages)
@@ -340,8 +405,14 @@ def detect(pl) -> dict:
         return res
     if printed_res is not None:
         return printed_res
-    return {"method": "none", "ok": False, "divisions": [], "contents_pages": [], "pages": n,
-            "problems": ["no PDF outline and no contents page was found"]}
+    return {
+        "method": "none",
+        "ok": False,
+        "divisions": [],
+        "contents_pages": [],
+        "pages": n,
+        "problems": ["no PDF outline and no contents page was found"],
+    }
 
 
 def from_contents_titles(tm: dict, pages: list[dict]) -> dict:
@@ -354,9 +425,15 @@ def from_contents_titles(tm: dict, pages: list[dict]) -> dict:
     for i, e in enumerate(tm["entries"]):
         if e["status"] == "resolved":
             title, kind = canonical_title(e["contents_title"])
-            d = {"title": title, "kind": kind, "printed": printed.get(e["pdf_page"], ""), "pdf_page": e["pdf_page"],
-                 "confirmation": "confirmed_by_opener_title", "contents_title": e["contents_title"],
-                 "evidence": {"contents_page": e["contents_page"], **e["evidence"]}}
+            d = {
+                "title": title,
+                "kind": kind,
+                "printed": printed.get(e["pdf_page"], ""),
+                "pdf_page": e["pdf_page"],
+                "confirmation": "confirmed_by_opener_title",
+                "contents_title": e["contents_title"],
+                "evidence": {"contents_page": e["contents_page"], **e["evidence"]},
+            }
             by_i[i] = d
             divs.append(d)
         elif e["status"] == "same_page" and e.get("joins") in by_i:
@@ -366,11 +443,15 @@ def from_contents_titles(tm: dict, pages: list[dict]) -> dict:
             d["contents_title"] += " / " + e["contents_title"]
             d["evidence"].setdefault("same_page_lines", []).append(e["evidence"])
         elif e.get("blocking"):
-            why = {"none": "no page after the contents prints it at the top",
-                   "ambiguous": f"more than one page fits (pages {e.get('candidates')})",
-                   "out_of_order": f"its only openers (pages {e.get('candidates')}) contradict the contents order",
-                   "repeated": f"printed at the top of many pages (a running head?): {e.get('candidates')}"}
-            problems.append(f"contents entry '{e['contents_title'][:60]}' not placed: {why.get(e['status'], e['status'])}")
+            why = {
+                "none": "no page after the contents prints it at the top",
+                "ambiguous": f"more than one page fits (pages {e.get('candidates')})",
+                "out_of_order": f"its only openers (pages {e.get('candidates')}) contradict the contents order",
+                "repeated": f"printed at the top of many pages (a running head?): {e.get('candidates')}",
+            }
+            problems.append(
+                f"contents entry '{e['contents_title'][:60]}' not placed: {why.get(e['status'], e['status'])}"
+            )
         else:
             notes.append(f"'{e['contents_title'][:60]}' left out: {e.get('note', e['status'])}")
     res = assemble(divs, len(pages), tm["contents_pages"])
@@ -388,9 +469,16 @@ def load_override(path: Path) -> dict | None:
     divs = []
     for d in data:
         title, kind = canonical_title(d["title"])
-        divs.append({"title": d.get("as_is") and d["title"] or title, "kind": d.get("kind", kind),
-                     "printed": d.get("printed", ""), "pdf_page": int(d["pdf_page"]), "confirmation": "operator"})
-    res = assemble(divs, 10 ** 6, [])
+        divs.append(
+            {
+                "title": d.get("as_is") and d["title"] or title,
+                "kind": d.get("kind", kind),
+                "printed": d.get("printed", ""),
+                "pdf_page": int(d["pdf_page"]),
+                "confirmation": "operator",
+            }
+        )
+    res = assemble(divs, 10**6, [])
     res["method"] = "operator"
     res["ok"] = True
     res["problems"] = []

@@ -1,8 +1,12 @@
 # Testing: what is proven and what stays heuristic
 
-Run: `.venv/bin/python -m unittest discover -s tests -t .` (648 tests, about two and a half minutes on an
-M-series Mac; the OCR/PDF tests need macOS Vision and PDFKit). CI runs every test on a macOS runner,
-and the leak guard plus the platform-independent tests on Linux. Every fixture (page images, PDFs, photos) is generated at run time.
+Run: `.venv/bin/python -m unittest discover -b -s tests -t .` (over 700 tests, about three minutes on an
+M-series Mac; `-b` hides the output of passing tests). CI runs every test on a macOS runner. On Linux it
+runs the same discovery: tests that need macOS (Vision, PDFKit, textutil) skip themselves with
+`skipUnless(native.is_macos())`, so a new portable test runs on both without being listed anywhere.
+The Linux job also runs the leak guard, Ruff (`ruff check`, `ruff format --check`), mypy on the modules
+listed in `pyproject.toml`, and a coverage report. Dependabot proposes pip and GitHub Actions updates
+weekly. Every fixture (page images, PDFs, photos) is generated at run time.
 
 ## The capture engine against a fault-injecting simulator
 
@@ -84,7 +88,7 @@ No test calls a model. `tests/prodfix.py` builds an invented two-chapter book (s
 | `test_check_summary.py` | a clean three-level summary passes; each injected defect is caught: an invented quotation, a quotation on the wrong page, a citation to a missing page, a missing chapter, a 35-word unquoted copy of the book, a changed number (WARN), process words, a missing level, a bloated Level 1, repetition across levels (WARN), a source-text hash mismatch |
 | `test_production.py` | the full run to READY_FOR_APPROVAL (4 agent stages, isolated task folders, no MCP or web tools, the read-only draft, the diff, REVIEW.md, the cost ledger); resuming without redoing a finished stage; adopting an interrupted agent's finished outputs; one bounded retry of a failed agent; the session runner end to end; the per-book budget cap; an unauthenticated CLI; the source gate blocking a missing page; an open significant finding blocking approval; `--redo`; approval voided by a later edit; upload refused without approval, enablement or per-run authorization; connector requests (new file, sha256 file reference, no conversion); md5/size verification; COMPLETE after both files verify; duplicate uploads skipped; highlight-note names refused |
 
-On real books, `tools/pilot.py text` compares the derived source text with a trusted transcription
+On real books, `contrib/tools/pilot.py text` compares the derived source text with a trusted transcription
 (page-level word and character error rates; agreement of the chapter starts).
 
 `test_production_gates.py` (review of PR #1): an agent whose transcript audit is unclean has its outputs

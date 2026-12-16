@@ -11,11 +11,10 @@ import numpy as np
 import pikepdf
 from PIL import Image, ImageDraw, ImageFilter
 
-from bookcap import analysis, native, pdfbuild, pdfverify
-from bookcap import ocr as ocr_mod
+from bookcap import analysis, native, ocr as ocr_mod, pdfbuild, pdfverify
 from bookcap.capture.sim import _font
 from bookcap.routes import pdf_source
-from bookcap.util import Skip, run
+from bookcap.util import Skip
 from tests.helpers import PARAGRAPHS, TempWorkspace, book_pages, cer, text_page, wrap
 
 MAC = native.is_macos()
@@ -49,8 +48,10 @@ class TestOCRQuality(TempWorkspace):
         o, p = self.ocr(Image.fromarray(arr), "degraded")
         pa = analysis.analyze_page(1, o, p)
         kinds = {f["kind"] for f in pa.flags}
-        self.assertTrue(kinds & {"low_confidence_page", "low_confidence_lines", "near_empty_ocr", "ink_without_text"},
-                        f"degraded page not flagged: {kinds}, mean conf {pa.mean_conf}")
+        self.assertTrue(
+            kinds & {"low_confidence_page", "low_confidence_lines", "near_empty_ocr", "ink_without_text"},
+            f"degraded page not flagged: {kinds}, mean conf {pa.mean_conf}",
+        )
 
     def test_14_table_and_diagram_are_flagged_for_image_review(self):
         """14. A table and a box-and-arrow diagram are detected as layout-dependent content and flagged
@@ -65,7 +66,9 @@ class TestOCRQuality(TempWorkspace):
             y = 160 + r * 60
             d.line((100, y - 8, 1140, y - 8), fill=60, width=2)
             for c, x in enumerate(cols):
-                txt = name if c == 0 else (["n", "mean", "sd"][c - 1] if r == 0 else f"{(r * 7 + c * 3) % 50 + 0.5:.1f}")
+                txt = (
+                    name if c == 0 else (["n", "mean", "sd"][c - 1] if r == 0 else f"{(r * 7 + c * 3) % 50 + 0.5:.1f}")
+                )
                 d.text((x, y), txt, fill=15, font=f)
         # causal diagram
         boxes = [(150, 800, 450, 950), (750, 800, 1050, 950), (450, 1200, 750, 1350)]
@@ -93,7 +96,7 @@ class TestOCRQuality(TempWorkspace):
         f = _font(26)
         left = [f"Left column line {i} about evidence" for i in range(1, 13)]
         right = [f"Right column line {i} about caveats" for i in range(1, 13)]
-        for i, (a, b) in enumerate(zip(left, right)):
+        for i, (a, b) in enumerate(zip(left, right, strict=False)):
             d.text((90, 150 + i * 60), a, fill=15, font=f)
             d.text((760, 150 + i * 60), b, fill=15, font=f)
         o, p = self.ocr(im, "twocol")
@@ -129,7 +132,7 @@ class TestSearchablePDF(TempWorkspace):
             self.assertGreaterEqual(rep["checks"][name]["min"], 0.97, name)
         # Copy/paste fidelity against the text that was drawn on the page
         got = pdfverify.pdftotext_pages(out)
-        for i, (t, g) in enumerate(zip(texts, got)):
+        for i, (t, g) in enumerate(zip(texts, got, strict=False)):
             self.assertLess(cer(f"TEST BOOK {t} {41 + i}", g), 0.02)
         with pikepdf.open(out) as pdf:
             self.assertEqual([str(p.label) for p in pdf.pages], [str(41 + i) for i in range(6)])
@@ -152,24 +155,42 @@ class TestSearchablePDF(TempWorkspace):
         self.assertTrue(rep["checks"]["page_order"]["misplaced"])
 
 
-def make_text_pdf(path: Path, pages: list[str], markup_on: set[int] = frozenset(), image_only: set[int] = frozenset(),
-                  tmp: Path | None = None, blur: float = 0.0) -> None:
+def make_text_pdf(
+    path: Path,
+    pages: list[str],
+    markup_on: set[int] = frozenset(),
+    image_only: set[int] = frozenset(),
+    tmp: Path | None = None,
+    blur: float = 0.0,
+) -> None:
     """A small PDF with a real text layer (Helvetica), optional reader markup annotations
     (Square + Highlight, as Apple's markup writes) and optional image-only pages."""
     pdf = pikepdf.new()
-    font = pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1,
-                                                BaseFont=pikepdf.Name.Helvetica, Encoding=pikepdf.Name.WinAnsiEncoding))
+    font = pdf.make_indirect(
+        pikepdf.Dictionary(
+            Type=pikepdf.Name.Font,
+            Subtype=pikepdf.Name.Type1,
+            BaseFont=pikepdf.Name.Helvetica,
+            Encoding=pikepdf.Name.WinAnsiEncoding,
+        )
+    )
     for i, text in enumerate(pages):
         lines = wrap(text, 70)
         if i in image_only:
             im = text_page(lines, size=(1240, 1754))
             if blur:
-                im = im.filter(ImageFilter.GaussianBlur(blur))      # a photographed page: soft type everywhere
+                im = im.filter(ImageFilter.GaussianBlur(blur))  # a photographed page: soft type everywhere
             ip = tmp / f"img{i}.jpg"
             im.save(ip, quality=85)
             st = pikepdf.Stream(pdf, ip.read_bytes())
             st.Type, st.Subtype = pikepdf.Name.XObject, pikepdf.Name.Image
-            st.Width, st.Height, st.ColorSpace, st.BitsPerComponent, st.Filter = 1240, 1754, pikepdf.Name.DeviceGray, 8, pikepdf.Name.DCTDecode
+            st.Width, st.Height, st.ColorSpace, st.BitsPerComponent, st.Filter = (
+                1240,
+                1754,
+                pikepdf.Name.DeviceGray,
+                8,
+                pikepdf.Name.DCTDecode,
+            )
             content = b"q 595 0 0 842 0 0 cm /Im0 Do Q"
             res = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Im0=st))
         else:
@@ -179,14 +200,21 @@ def make_text_pdf(path: Path, pages: list[str], markup_on: set[int] = frozenset(
             ops.append("ET")
             content = "\n".join(ops).encode("latin-1")
             res = pikepdf.Dictionary(Font=pikepdf.Dictionary(F1=font))
-        page = pikepdf.Dictionary(Type=pikepdf.Name.Page, MediaBox=[0, 0, 595, 842], Resources=res,
-                                  Contents=pikepdf.Stream(pdf, content))
+        page = pikepdf.Dictionary(
+            Type=pikepdf.Name.Page, MediaBox=[0, 0, 595, 842], Resources=res, Contents=pikepdf.Stream(pdf, content)
+        )
         if i in markup_on:
             sq = pikepdf.Dictionary(Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Square, Rect=[50, 700, 300, 760])
-            hl = pikepdf.Dictionary(Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Highlight, Rect=[50, 760, 400, 790],
-                                    QuadPoints=[50, 790, 400, 790, 50, 760, 400, 760])
+            hl = pikepdf.Dictionary(
+                Type=pikepdf.Name.Annot,
+                Subtype=pikepdf.Name.Highlight,
+                Rect=[50, 760, 400, 790],
+                QuadPoints=[50, 790, 400, 790, 50, 760, 400, 760],
+            )
             link = pikepdf.Dictionary(Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Link, Rect=[0, 0, 10, 10])
-            page.Annots = pdf.make_indirect(pikepdf.Array([pdf.make_indirect(sq), pdf.make_indirect(hl), pdf.make_indirect(link)]))
+            page.Annots = pdf.make_indirect(
+                pikepdf.Array([pdf.make_indirect(sq), pdf.make_indirect(hl), pdf.make_indirect(link)])
+            )
         pdf.pages.append(pikepdf.Page(page))
     pdf.save(path)
 
@@ -196,6 +224,7 @@ class TestPDFRoute(TempWorkspace):
     def register_and_run(self, path: Path):
         from bookcap import library
         from bookcap.pipeline import Pipeline
+
         b, _ = library.register(self.cfg, {"type": "pdf", "path": str(path), "title": "Synthetic", "author": "Tester"})
         st = Pipeline(self.cfg, b, log=lambda s: None).run()
         return b, st
@@ -204,7 +233,7 @@ class TestPDFRoute(TempWorkspace):
         """Route A: a PDF with a good text layer is preserved; reader markup (the owner's highlights)
         is removed from the artifact, links are kept, page content is byte-identical, the original
         file is untouched."""
-        texts = [f"Page {i + 1}. " + " ".join(PARAGRAPHS[i % 8:(i % 8) + 3]) for i in range(5)]
+        texts = [f"Page {i + 1}. " + " ".join(PARAGRAPHS[i % 8 : (i % 8) + 3]) for i in range(5)]
         src = self.tmp / "src.pdf"
         make_text_pdf(src, texts, markup_on={1, 3})
         before = src.read_bytes()
@@ -224,12 +253,16 @@ class TestPDFRoute(TempWorkspace):
         markup hidden), OCR'd like a capture, completeness by page count."""
         from bookcap import library
         from bookcap.pipeline import Pipeline
-        texts = [f"Page {i + 1}. " + " ".join(PARAGRAPHS[i:i + 3]) for i in range(3)]
+
+        texts = [f"Page {i + 1}. " + " ".join(PARAGRAPHS[i : i + 3]) for i in range(3)]
         src = self.tmp / "rescan.pdf"
         make_text_pdf(src, texts, markup_on={1})
         kept, _ = self.register_and_run(src)
-        b, created = library.register(self.cfg, {"type": "pdf", "path": str(src), "title": "Synthetic rescan",
-                                                 "author": "Tester"}, {"rescan": True})
+        b, created = library.register(
+            self.cfg,
+            {"type": "pdf", "path": str(src), "title": "Synthetic rescan", "author": "Tester"},
+            {"rescan": True},
+        )
         self.assertTrue(created)
         self.assertNotEqual(b.book_id, kept.book_id)
         st = Pipeline(self.cfg, b, log=lambda s: None).run()
@@ -245,14 +278,19 @@ class TestPDFRoute(TempWorkspace):
         reader capture marks a picture's words. Here the words are the book's, so they stay searchable."""
         from bookcap import library
         from bookcap.pipeline import Pipeline
-        texts = [f"Page {i + 1}. " + " ".join(PARAGRAPHS[i:i + 3]) for i in range(3)]
+
+        texts = [f"Page {i + 1}. " + " ".join(PARAGRAPHS[i : i + 3]) for i in range(3)]
         src = self.tmp / "photos.pdf"
         make_text_pdf(src, texts, image_only={0, 1, 2}, tmp=self.tmp, blur=1.6)
-        b, _ = library.register(self.cfg, {"type": "pdf", "path": str(src), "title": "Photographed rescan",
-                                           "author": "Tester"}, {"rescan": True})
+        b, _ = library.register(
+            self.cfg,
+            {"type": "pdf", "path": str(src), "title": "Photographed rescan", "author": "Tester"},
+            {"rescan": True},
+        )
         # on a photographed page a figure's box can take in the text around it (grey, uneven paper):
         # moving words out of figures is not done there at all
         from unittest import mock
+
         from bookcap import ocrfix
 
         def swallow(ocr, *a, **k):
@@ -260,6 +298,7 @@ class TestPDFRoute(TempWorkspace):
             ocr.setdefault("figure_lines", []).extend(ocr.get("lines", []))
             ocr["lines"] = []
             return n
+
         with mock.patch.object(ocrfix, "figure_text_out", swallow):
             Pipeline(self.cfg, b, log=lambda s: None).run()
         self.assertIn("figure_text_skipped", b.m["stages"]["ocr"])
@@ -271,7 +310,7 @@ class TestPDFRoute(TempWorkspace):
     def test_repair_image_only_pages(self):
         """Route A: pages that are images without text get an invisible OCR layer on a copy; text
         pages are not touched."""
-        texts = [f"Page {i + 1}. " + " ".join(PARAGRAPHS[i:i + 3]) for i in range(4)]
+        texts = [f"Page {i + 1}. " + " ".join(PARAGRAPHS[i : i + 3]) for i in range(4)]
         src = self.tmp / "mixed.pdf"
         make_text_pdf(src, texts, image_only={2}, tmp=self.tmp)
         b, st = self.register_and_run(src)

@@ -24,11 +24,20 @@ def L(t, x=0, y=0, w=1200, h=30):
 
 class EllipsisBeforeI(unittest.TestCase):
     def test_reader_ellipsis_and_i_taken(self):
-        o = {"lines": [L("late enough ... I", y=0),
-                       L("should check the boiler every month or I'm not being a careful tenant/owner ...1 should", y=40),
-                       L("lock the shed the way my aunt does", y=80)]}
-        reconcile_lines(o, ["late enough . . . I should check the boiler every month or I’m not being a careful "
-                            "tenant/owner . . . I should lock the shed the way my aunt does"])
+        o = {
+            "lines": [
+                L("late enough ... I", y=0),
+                L("should check the boiler every month or I'm not being a careful tenant/owner ...1 should", y=40),
+                L("lock the shed the way my aunt does", y=80),
+            ]
+        }
+        reconcile_lines(
+            o,
+            [
+                "late enough . . . I should check the boiler every month or I’m not being a careful "
+                "tenant/owner . . . I should lock the shed the way my aunt does"
+            ],
+        )
         self.assertNotIn("...1", o["lines"][1]["text"])
         self.assertIn("I should", o["lines"][1]["text"])
 
@@ -36,7 +45,6 @@ class EllipsisBeforeI(unittest.TestCase):
         o = {"lines": [L("28 80.4 Germany", y=0), L("29 Ezra Holden 79.3", y=40)]}
         reconcile_lines(o, ["29 80.4 Germany 30 Ezra Holden 79.3"])
         self.assertEqual(o["lines"][0]["words"][0]["text"], "28")
-
 
 
 class ShortSecondLineOfAFootnote(unittest.TestCase):
@@ -53,11 +61,22 @@ class ShortSecondLineOfAFootnote(unittest.TestCase):
     def test_split(self):
         def fake(band, td, tag):
             h, w = band.shape
-            return [("Tom had coached the club to its first trophy" if tag.endswith("t") else
-                     "later, he joined the town planning council", [0, 1, w, h - 2], [])]
-        o = {"width": 1000, "height": 1000,
-             "lines": [{"text": "By later, healed the bary etrue dile, in dile", "box": [100, 410, 800, 60]}]}
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", fake):
+            return [
+                (
+                    "Tom had coached the club to its first trophy"
+                    if tag.endswith("t")
+                    else "later, he joined the town planning council",
+                    [0, 1, w, h - 2],
+                    [],
+                )
+            ]
+
+        o = {
+            "width": 1000,
+            "height": 1000,
+            "lines": [{"text": "By later, healed the bary etrue dile, in dile", "box": [100, 410, 800, 60]}],
+        }
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix.lines, "_read_band", fake):
             self.assertEqual(ocrfix.split_merged_lines(o, self.page(d), book_h=34), 1)
         self.assertEqual(len(o["lines"]), 2)
 

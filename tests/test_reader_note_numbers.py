@@ -7,8 +7,7 @@ note numbers run into a note's first word ("45Wikiquote") doubling the one OCR r
 
 import unittest
 
-from bookcap.ocrfix import (_rows_left_to_right, _rt_benign, _rt_other_number, _rt_punctuated,
-                            reconcile_lines)
+from bookcap.ocrfix import _rows_left_to_right, _rt_benign, _rt_other_number, _rt_punctuated, reconcile_lines
 
 
 def L(t, x=0, y=0, w=800, h=30):
@@ -56,7 +55,7 @@ class NotTaken(unittest.TestCase):
 
     def test_margin_label_keeps_ocr_order(self):
         lines = [L("for you in many ways.", x=200, y=0), L("pist:", x=0, y=2, w=60)]
-        self.assertEqual([l["text"] for l in _rows_left_to_right(lines)], ["for you in many ways.", "pist:"])
+        self.assertEqual([ln["text"] for ln in _rows_left_to_right(lines)], ["for you in many ways.", "pist:"])
 
 
 if __name__ == "__main__":

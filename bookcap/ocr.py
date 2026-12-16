@@ -22,8 +22,7 @@ from pathlib import Path
 from . import native
 from .util import BookcapError, TransientError, atomic_write_json, read_json, run, sha256_file
 
-
-GLOBAL_OCR_SLOTS: "threading.BoundedSemaphore | None" = None   # set by the batch runner
+GLOBAL_OCR_SLOTS: threading.BoundedSemaphore | None = None  # set by the batch runner
 
 
 # Bump when the cached result's meaning changes (new fields the pipeline relies on, a different helper
@@ -58,12 +57,13 @@ def _legacy_entry(cache_dir: Path, image_sha: str, languages: str | list[str]) -
     return d if language_list(d["languages"]) == language_list(languages) else None
 
 
-def ocr_images(images: list[Path], cache_dir: Path, languages: str, workers: int = 3,
-               timeout_per_page: float = 120, progress=None) -> dict[Path, dict]:
+def ocr_images(
+    images: list[Path], cache_dir: Path, languages: str, workers: int = 3, timeout_per_page: float = 120, progress=None
+) -> dict[Path, dict]:
     """OCR every image (cached per request). Returns {image_path: ocr_json}."""
     cache_dir.mkdir(parents=True, exist_ok=True)
     shas = {p: sha256_file(p) for p in images}
-    for p in images:                       # adopt a matching result cached under the old name
+    for p in images:  # adopt a matching result cached under the old name
         path = cached_ocr_path(cache_dir, shas[p], languages)
         if not path.exists():
             old = _legacy_entry(cache_dir, shas[p], languages)
@@ -71,7 +71,7 @@ def ocr_images(images: list[Path], cache_dir: Path, languages: str, workers: int
                 atomic_write_json(path, old)
     todo = [p for p in images if not cached_ocr_path(cache_dir, shas[p], languages).exists()]
     if todo:
-        chunks = [todo[i::max(1, workers)] for i in range(max(1, workers))]
+        chunks = [todo[i :: max(1, workers)] for i in range(max(1, workers))]
         chunks = [c for c in chunks if c]
 
         def work(chunk: list[Path]) -> list[dict]:
@@ -116,7 +116,13 @@ def text_layer_pages(pdf: Path, timeout: float = 900) -> list[dict]:
             if not words:
                 continue
             lx0, ly0, lx1, ly1 = (float(lm.group(i)) for i in range(1, 5))
-            lines.append({"text": " ".join(w["text"] for w in words), "confidence": 1.0,
-                          "box": [lx0, ly0, lx1 - lx0, ly1 - ly0], "words": words})
+            lines.append(
+                {
+                    "text": " ".join(w["text"] for w in words),
+                    "confidence": 1.0,
+                    "box": [lx0, ly0, lx1 - lx0, ly1 - ly0],
+                    "words": words,
+                }
+            )
         pages.append({"engine": "pdf-text-layer", "width": w, "height": h, "lines": lines})
     return pages

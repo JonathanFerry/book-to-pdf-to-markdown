@@ -34,6 +34,7 @@ class TempWorkspace(unittest.TestCase):
         self._old = os.environ.get("BOOKCAP_HOME")
         os.environ["BOOKCAP_HOME"] = str(self.tmp / "ws")
         from bookcap.config import load_config
+
         self.cfg = load_config()
         self.cfg.limits.min_free_disk_gb = 0.5
 
@@ -45,8 +46,14 @@ class TempWorkspace(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
 
-def text_page(lines: list[str], size=(1240, 1754), number: str | None = None, header: str | None = None,
-              font_px: int = 34, margin: int = 110) -> Image.Image:
+def text_page(
+    lines: list[str],
+    size=(1240, 1754),
+    number: str | None = None,
+    header: str | None = None,
+    font_px: int = 34,
+    margin: int = 110,
+) -> Image.Image:
     """A printed-page-like image (≈150 dpi A5-ish) with known text."""
     im = Image.new("L", size, 252)
     d = ImageDraw.Draw(im)
@@ -90,6 +97,7 @@ def book_pages(n: int, first_number: int = 1, seed: int = 3) -> tuple[list[Image
 
 def letters(s: str) -> str:
     import re
+
     return re.sub(r"[^a-z0-9]", "", s.lower())
 
 

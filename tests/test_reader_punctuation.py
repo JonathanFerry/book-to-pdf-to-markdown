@@ -37,17 +37,22 @@ class ReaderMarks(unittest.TestCase):
         self.assertEqual(_rt_punctuated("prod-", "products."), "prod-")
 
     def test_guillemet_read_for_a_quote(self):
-        self.assertEqual(_rt_punctuated('"And?»', "“And?”"), "\"And?”")
+        self.assertEqual(_rt_punctuated('"And?»', "“And?”"), '"And?”')
 
     def test_reconcile_takes_the_stop(self):
-        o = {"lines": [L("Where should I put the boxes? She", y=0), L("can't get upstairs", y=40),
-                       L("Then I'd ask him to help", y=80)]}
+        o = {
+            "lines": [
+                L("Where should I put the boxes? She", y=0),
+                L("can't get upstairs", y=40),
+                L("Then I'd ask him to help", y=80),
+            ]
+        }
         reconcile_lines(o, ["Where should I put the boxes? She can’t get upstairs. Then I’d ask him to help"])
         self.assertEqual(o["lines"][1]["words"][-1]["text"], "upstairs.")
         self.assertEqual(len(o["lines"][1]["words"]), 3)
 
     def test_reconcile_question_before_quote(self):
-        o = {"lines": [L('minute. Walter, how are', y=0), L('you doing" Walter would say', y=40)]}
+        o = {"lines": [L("minute. Walter, how are", y=0), L('you doing" Walter would say', y=40)]}
         reconcile_lines(o, ["minute. Walter, how are you doing?” Walter would say"])
         self.assertEqual(o["lines"][1]["words"][1]["text"], "doing?”")
 
@@ -55,13 +60,22 @@ class ReaderMarks(unittest.TestCase):
 class TableRows(unittest.TestCase):
     def test_cells_matched_left_to_right(self):
         # one row of a roster, OCR listing its cells date, position, number, name; the name misread
-        o = {"lines": [L("Mar. 3, 1990", x=729, y=111, w=150), L("Defense", x=1064, y=112, w=90),
-                       L("5", x=156, y=114, w=12), L("Petr Malina", x=300, y=113, w=120),
-                       L("Apr. 9, 1991", x=729, y=161, w=150), L("Forward", x=1064, y=161, w=90),
-                       L("Tomas Brezik", x=301, y=164, w=140), L("6", x=157, y=165, w=12)]}
-        reconcile_lines(o, ["5", "Jan Novak", "Mar. 3, 1990", "Defense", "6", "Tomas Brezik",
-                            "Apr. 9, 1991", "Forward"])
-        texts = [l["text"] for l in o["lines"]]
+        o = {
+            "lines": [
+                L("Mar. 3, 1990", x=729, y=111, w=150),
+                L("Defense", x=1064, y=112, w=90),
+                L("5", x=156, y=114, w=12),
+                L("Petr Malina", x=300, y=113, w=120),
+                L("Apr. 9, 1991", x=729, y=161, w=150),
+                L("Forward", x=1064, y=161, w=90),
+                L("Tomas Brezik", x=301, y=164, w=140),
+                L("6", x=157, y=165, w=12),
+            ]
+        }
+        reconcile_lines(
+            o, ["5", "Jan Novak", "Mar. 3, 1990", "Defense", "6", "Tomas Brezik", "Apr. 9, 1991", "Forward"]
+        )
+        texts = [ln["text"] for ln in o["lines"]]
         self.assertIn("Jan Novak", texts)
         self.assertIn("Tomas Brezik", texts)
         self.assertEqual(texts.count("Tomas Brezik"), 1)
@@ -69,7 +83,7 @@ class TableRows(unittest.TestCase):
     def test_line_order_on_the_page_kept(self):
         o = {"lines": [L("Mar. 3, 1990", x=729, y=111, w=150), L("5", x=156, y=114, w=12)]}
         reconcile_lines(o, ["5", "Mar. 3, 1990"])
-        self.assertEqual([l["text"] for l in o["lines"]], ["Mar. 3, 1990", "5"])
+        self.assertEqual([ln["text"] for ln in o["lines"]], ["Mar. 3, 1990", "5"])
 
 
 class NumbersKept(unittest.TestCase):

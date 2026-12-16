@@ -13,7 +13,10 @@ from bookcap import ocrfix
 
 
 def _font(size):
-    for p in ("/System/Library/Fonts/Supplemental/Georgia.ttf", "/System/Library/Fonts/Supplemental/Times New Roman.ttf"):
+    for p in (
+        "/System/Library/Fonts/Supplemental/Georgia.ttf",
+        "/System/Library/Fonts/Supplemental/Times New Roman.ttf",
+    ):
         try:
             return ImageFont.truetype(p, size)
         except OSError:
@@ -25,7 +28,7 @@ def _footnote_page(d, photo=False):
     im = Image.new("L", (1000, 1300), 255)
     dr = ImageDraw.Draw(im)
     font = _font(16)
-    for k in range(3):                                   # three lines of small type
+    for k in range(3):  # three lines of small type
         dr.text((80, 80 + 24 * k), "* A footnote set in small type runs across the page here, " * 2, fill=0, font=font)
     if photo:
         dr.rectangle([100, 400, 900, 1000], fill=40)
@@ -41,18 +44,18 @@ def _fake_band(band, td, tag):
 
 class SparsePage(unittest.TestCase):
     def test_footnote_page_is_read_with_the_books_line_size(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", _fake_band):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix.lines, "_read_band", _fake_band):
             ocr = {"width": 1000, "height": 1300, "lines": []}
-            self.assertEqual(ocrfix.recover_missed_lines(ocr, _footnote_page(d)), (0, 0))   # no size to go by
+            self.assertEqual(ocrfix.recover_missed_lines(ocr, _footnote_page(d)), (0, 0))  # no size to go by
             added, _ = ocrfix.recover_missed_lines(ocr, _footnote_page(d), book_line=(28, 800))
             self.assertGreaterEqual(added, 1)
-            self.assertTrue(all(l.get("recovered_missed_line") for l in ocr["lines"]))
+            self.assertTrue(all(ln.get("recovered_missed_line") for ln in ocr["lines"]))
 
     def test_a_photograph_is_not_read_as_lines(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix, "_read_band", _fake_band):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix.lines, "_read_band", _fake_band):
             ocr = {"width": 1000, "height": 1300, "lines": []}
             ocrfix.recover_missed_lines(ocr, _footnote_page(d, photo=True), book_line=(28, 800))
-            self.assertTrue(all(l["box"][1] < 300 for l in ocr["lines"]))   # only the footnote's band
+            self.assertTrue(all(ln["box"][1] < 300 for ln in ocr["lines"]))  # only the footnote's band
 
 
 def _line(blur=0.0):
@@ -77,7 +80,7 @@ class InkSoftness(unittest.TestCase):
 
     def test_one_ink_measures_as_before(self):
         rgb = _line()
-        rgb[:, 320:] = 255                                # black only
+        rgb[:, 320:] = 255  # black only
         gray = np.asarray(Image.fromarray(rgb.astype(np.uint8)).convert("L")).astype(np.int32)
         self.assertAlmostEqual(ocrfix.ink_softness(rgb, [0, 0, 900, 70]), ocrfix.edge_softness(gray, [0, 0, 900, 70]))
 

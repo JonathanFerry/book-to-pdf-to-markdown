@@ -18,25 +18,32 @@ store page, which the runner never clicks, so it is recorded as "did not open".
 from __future__ import annotations
 
 import json
+import logging
 import time
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from . import library
 from .util import atomic_write_json, atomic_write_text, now_iso, run
+
+logger = logging.getLogger(__name__)
 
 DONE_STATES = ("PDF_READY", "SUMMARY_PENDING", "READY_FOR_APPROVAL", "APPROVED", "COMPLETE")
 
 
 def lookup_asset_ids(title: str, author: str = "", limit: int = 3) -> list[dict]:
     """Candidates from Apple's public book search (sends only the title and author)."""
-    q = urllib.parse.urlencode({"term": f"{title} {author}".strip(), "entity": "ebook", "limit": limit, "country": "us"})
+    q = urllib.parse.urlencode(
+        {"term": f"{title} {author}".strip(), "entity": "ebook", "limit": limit, "country": "us"}
+    )
     with urllib.request.urlopen(f"https://itunes.apple.com/search?{q}", timeout=30) as r:
         data = json.load(r)
-    return [{"asset_id": str(x["trackId"]), "title": x.get("trackName", ""), "author": x.get("artistName", "")}
-            for x in data.get("results", [])]
+    return [
+        {"asset_id": str(x["trackId"]), "title": x.get("trackName", ""), "author": x.get("artistName", "")}
+        for x in data.get("results", [])
+    ]
 
 
 def open_book(asset_id: str) -> None:
@@ -45,6 +52,7 @@ def open_book(asset_id: str) -> None:
 
 def _windows() -> list[dict]:
     from . import native
+
     return [w for w in native.windows(owner="Books") if w["layer"] == 0 and w["alpha"] > 0]
 
 
@@ -54,6 +62,7 @@ def wait_for_window(title: str, timeout: float = 120.0, sleep=time.sleep, before
     still has the title on the next look: Books' library window can show a book's title for a moment
     while the book opens."""
     from .capture.macos import PROFILES, MacReaderDriver
+
     d = MacReaderDriver(PROFILES["books"], expected_title=title)
     before = before or {}
     seen: dict[int, int] = {}
@@ -74,37 +83,59 @@ def window_snapshot() -> dict:
     try:
         return {w["id"]: w["title"] for w in _windows()}
     except Exception:
+        logger.debug("could not list reader windows", exc_info=True)
         return {}
+
+
+def applescript_string(s: str) -> str:
+    """The text of an AppleScript string literal: backslashes first, then double quotes."""
+    return s.replace("\\", "\\\\").replace('"', '\\"')
 
 
 def close_book(window_title: str) -> bool:
     """Close a Books reading window through the File menu (never a keyboard shortcut)."""
-    t = window_title.replace('"', '\\"')
-    script = ['tell application "System Events" to tell process "Books"',
-              f'perform action "AXRaise" of window "{t}"', "set frontmost to true", "delay 0.6",
-              'set fw to value of attribute "AXFocusedWindow"',
-              f'if (name of fw) is "{t}" then',
-              'click menu item "Close" of menu 1 of menu bar item "File" of menu bar 1',
-              'else', 'error "the book is not the active window"', 'end if', "end tell"]
+    t = applescript_string(window_title)
+    script = [
+        'tell application "System Events" to tell process "Books"',
+        f'perform action "AXRaise" of window "{t}"',
+        "set frontmost to true",
+        "delay 0.6",
+        'set fw to value of attribute "AXFocusedWindow"',
+        f'if (name of fw) is "{t}" then',
+        'click menu item "Close" of menu 1 of menu bar item "File" of menu bar 1',
+        "else",
+        'error "the book is not the active window"',
+        "end if",
+        "end tell",
+    ]
     args = ["osascript"]
     for line in script:
         args += ["-e", line]
     return run(args, timeout=30, check=False).returncode == 0
 
 
-def run_queue(cfg, queue_path: Path, *, log: Callable[[str], None] = print,
-              opener=open_book, waiter=wait_for_window, closer=close_book, runner=None, rechecker=None) -> dict:
+def run_queue(
+    cfg,
+    queue_path: Path,
+    *,
+    log: Callable[[str], None] = print,
+    opener=open_book,
+    waiter=wait_for_window,
+    closer=close_book,
+    runner=None,
+    rechecker=None,
+) -> dict:
     """Capture every book in the queue file; write <queue>-report.json and .md next to it."""
     from .pipeline import Pipeline
+
     q = json.loads(Path(queue_path).read_text())
     note = q.get("authorized") or ""
     runner = runner or (lambda b: Pipeline(cfg, b, log=log).run(until="SUMMARY_PENDING"))
     rechecker = rechecker or (lambda b: Pipeline(cfg, b, log=log).recheck_end())
     results = []
-    stop_reason = None
     # keep the Mac awake for the whole run, not only while a book is being captured: between captures (a
-    # book's OCR takes 10-15 minutes) the display slept and locked, and the next capture couldn't run
-    # (2026-11-29 03:29). The heartbeat also counts as user activity, so no screen saver or lock comes up.
+    # book's OCR takes 10-15 minutes) the display can sleep and lock, and the next capture can't run.
+    # The heartbeat also counts as user activity, so no screen saver or lock comes up.
     awake = _stay_awake() if runner_is_live(runner, opener) else None
     try:
         return _run_items(cfg, q, queue_path, note, runner, opener, waiter, closer, log, results, rechecker)
@@ -122,19 +153,22 @@ def _stay_awake():
     Event that stops the heartbeat."""
     import os
     import threading
+
     from .capture.macos import keep_awake
+
     keep_awake(os.getpid())
     stop = threading.Event()
 
     def beat():
         while not stop.wait(60):
             run(["caffeinate", "-u", "-t", "1"], timeout=10, check=False)
+
     threading.Thread(target=beat, daemon=True).start()
     return stop
 
 
 def bring_books_forward() -> None:
-    """Books in front before a capture starts (an app left in front paused the first title, 2026-11-29)."""
+    """Books in front before a capture starts (an app left in front would pause the first title)."""
     run(["osascript", "-e", 'tell application "Books" to activate'], timeout=15, check=False)
     time.sleep(1.5)
 
@@ -143,7 +177,7 @@ def _open(item, title, opener, waiter):
     before = window_snapshot() if opener is open_book else {}
     opener(item["asset_id"])
     win = waiter(item.get("window_title") or title, before=before)
-    if not win:                                 # e.g. the Mac had just woken: one more try
+    if not win:  # e.g. the Mac had just woken: one more try
         opener(item["asset_id"])
         win = waiter(item.get("window_title") or title, before=before)
     return win
@@ -196,10 +230,14 @@ def _run_items(cfg, q, queue_path, note, runner, opener, waiter, closer, log, re
         if item.get("window_title"):
             src["window_title"] = item["window_title"]
         if item.get("book_id"):
-            b = library.resolve(cfg, item["book_id"])          # a specific earlier capture
+            b = library.resolve(cfg, item["book_id"])  # a specific earlier capture
         else:
-            b, _ = library.register(cfg, src, {"profile": "books", "rtl": False, "start": "beginning"},
-                                    {"note": note, "recorded": now_iso()})
+            b, _ = library.register(
+                cfg,
+                src,
+                {"profile": "books", "rtl": False, "start": "beginning"},
+                {"note": note, "recorded": now_iso()},
+            )
         rec["book_id"] = b.book_id
         if item.get("recheck_end"):
             _recheck(b, item, title, rec, opener, waiter, closer, rechecker, log)
@@ -246,8 +284,10 @@ def _run_items(cfg, q, queue_path, note, runner, opener, waiter, closer, log, re
         log(f"{title}: opening")
         win = _open(item, title, opener, waiter)
         if not win:
-            rec.update(outcome="did not open",
-                       reason="no reading window appeared (not owned, not downloaded, or a different title)")
+            rec.update(
+                outcome="did not open",
+                reason="no reading window appeared (not owned, not downloaded, or a different title)",
+            )
             log(f"{title}: did not open")
             continue
         try:
@@ -266,7 +306,7 @@ def _run_items(cfg, q, queue_path, note, runner, opener, waiter, closer, log, re
                     b.leave_hold("queue resumed it after another app came to the front")
                 bring_books_forward()
                 state = runner(b)
-        except Exception as e:          # one book's failure must not stop the queue
+        except Exception as e:  # one book's failure must not stop the queue
             rec.update(outcome="needs attention", state=b.state, reason=f"{type(e).__name__}: {e}"[:300])
             log(f"{title}: failed ({type(e).__name__}: {e}); continuing with the next book")
             closer(win)
@@ -275,8 +315,15 @@ def _run_items(cfg, q, queue_path, note, runner, opener, waiter, closer, log, re
         why = ""
         if state not in DONE_STATES:
             why = (b.m.get("recovery") or {}).get("reason") or (b.m.get("state_history") or [{}])[-1].get("reason", "")
-        rec.update(state=state, reason=why, outcome="captured" if state in DONE_STATES else
-                   "captured, needs review" if state == "NEEDS_REVIEW" else "needs attention")
+        rec.update(
+            state=state,
+            reason=why,
+            outcome="captured"
+            if state in DONE_STATES
+            else "captured, needs review"
+            if state == "NEEDS_REVIEW"
+            else "needs attention",
+        )
         if state == "NEEDS_REVIEW":
             rec["reason"] = "; ".join((b.m.get("validation") or {}).get("blocking") or [])[:300]
         log(f"{title}: {state}" + (f" ({why})" if why else ""))
@@ -285,8 +332,12 @@ def _run_items(cfg, q, queue_path, note, runner, opener, waiter, closer, log, re
         if state in DONE_STATES or state == "NEEDS_REVIEW":
             closer(win)
         rec["ended"] = now_iso()
-    report = {"queue": q.get("name") or Path(queue_path).stem, "finished": now_iso(), "results": results,
-              "stopped": stop_reason}
+    report = {
+        "queue": q.get("name") or Path(queue_path).stem,
+        "finished": now_iso(),
+        "results": results,
+        "stopped": stop_reason,
+    }
     base = Path(queue_path).with_suffix("")
     atomic_write_json(Path(f"{base}-report.json"), report)
     lines = [f"# Queue {report['queue']}: report ({report['finished']})", ""]

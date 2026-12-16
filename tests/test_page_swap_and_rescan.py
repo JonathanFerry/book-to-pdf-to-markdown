@@ -1,4 +1,4 @@
-"""2026-12-05: a rescanned PDF can have two pages bound out of order put back (`redo --stage acquire
+"""A rescanned PDF can have two pages bound out of order put back (`redo --stage acquire
 --swap-pages A,B`); and redoing a stage after validation keeps a book that validation stopped at
 NEEDS_REVIEW instead of letting it through."""
 
@@ -34,11 +34,13 @@ class RescanSwapAndReviewTest(TempWorkspace):
     def _book(self):
         from bookcap import library
         from bookcap.pipeline import Pipeline
-        texts = [f"Leaf number {w}. " + " ".join(PARAGRAPHS[i:i + 2]) for i, w in enumerate(["one", "two", "three"])]
+
+        texts = [f"Leaf number {w}. " + " ".join(PARAGRAPHS[i : i + 2]) for i, w in enumerate(["one", "two", "three"])]
         src = self.tmp / "rescan.pdf"
         make_text_pdf(src, texts)
-        b, _ = library.register(self.cfg, {"type": "pdf", "path": str(src), "title": "Swap test", "author": "Tester"},
-                                {"rescan": True})
+        b, _ = library.register(
+            self.cfg, {"type": "pdf", "path": str(src), "title": "Swap test", "author": "Tester"}, {"rescan": True}
+        )
         self.assertEqual(Pipeline(self.cfg, b, log=lambda s: None).run(), "SUMMARY_PENDING")
         return b
 
@@ -48,6 +50,7 @@ class RescanSwapAndReviewTest(TempWorkspace):
 
     def _reload(self, b):
         from bookcap import library
+
         return library.resolve(self.cfg, b.book_id)
 
     def test_swap_pages_rerenders_and_reorders(self):
@@ -64,17 +67,21 @@ class RescanSwapAndReviewTest(TempWorkspace):
 
     def test_swap_refused_for_a_preserved_pdf(self):
         from bookcap import library
+
         src = self.tmp / "plain.pdf"
         make_text_pdf(src, ["Leaf one. " + PARAGRAPHS[0]])
         b, _ = library.register(self.cfg, {"type": "pdf", "path": str(src), "title": "Plain", "author": "Tester"})
         from contextlib import redirect_stderr
+
         with redirect_stderr(StringIO()):
             self.assertNotEqual(self._cli("redo", b.book_id, "--stage", "acquire", "--swap-pages", "1,1"), 0)
         self.assertNotIn("swap_pages", self._reload(b).m.get("options") or {})
 
     def test_review_stop_survives_a_later_stage_redo(self):
         b = self._book()
-        b.m["validation"].update({"status": "NEEDS_REVIEW", "blocking": ["duplicate_page (page 3): same text as page 1"]})
+        b.m["validation"].update(
+            {"status": "NEEDS_REVIEW", "blocking": ["duplicate_page (page 3): same text as page 1"]}
+        )
         b.save()
         b.transition("NEEDS_REVIEW", "test stop")
         self._cli("redo", b.book_id, "--stage", "structure")

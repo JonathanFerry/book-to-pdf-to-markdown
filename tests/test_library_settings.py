@@ -1,4 +1,5 @@
-"""library/settings.py: defaults without a library.toml, and values read from one. Invented paths only."""
+"""contrib/library/settings.py: defaults without a library.toml, and values read from one. Invented paths only."""
+
 import importlib
 import os
 import sys
@@ -11,7 +12,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 def load(home):
     os.environ["BOOKCAP_HOME"] = str(home)
-    sys.path.insert(0, str(REPO / "library"))
+    sys.path.insert(0, str(REPO / "contrib" / "library"))
     sys.modules.pop("settings", None)
     return importlib.import_module("settings")
 
@@ -33,7 +34,9 @@ class Settings(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "library.toml").write_text(
                 'owner = "Alex"\nnotes_root = "/x/notes"\n[exclude]\n"book-1" = "duplicate"\n'
-                '[sheet_title]\n"book-2" = "Book 2 by A. Author"\n', encoding="utf-8")
+                '[sheet_title]\n"book-2" = "Book 2 by A. Author"\n',
+                encoding="utf-8",
+            )
             s = load(d)
             self.assertEqual((s.OWNER, s.NOTES), ("Alex", Path("/x/notes")))
             self.assertEqual(s.HIGHLIGHT_NOTES, Path("/x/notes/highlight-notes"))
@@ -44,7 +47,8 @@ class Settings(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(load(d).STRUCTURE_OK, {})
             (Path(d) / "library.toml").write_text(
-                '[structure_ok]\n"book-1: no back matter after p. 30" = "the text ends there"\n', encoding="utf-8")
+                '[structure_ok]\n"book-1: no back matter after p. 30" = "the text ends there"\n', encoding="utf-8"
+            )
             self.assertEqual(load(d).STRUCTURE_OK, {"book-1: no back matter after p. 30": "the text ends there"})
 
 
@@ -54,22 +58,27 @@ class AcceptedChecks(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         (Path(self.tmp.name) / "library.toml").write_text(f'cache = "{self.tmp.name}/cache"\n', encoding="utf-8")
-        load(self.tmp.name)   # so build_library's import writes only inside the temp folder
+        load(self.tmp.name)  # so build_library's import writes only inside the temp folder
         sys.modules.pop("build_library", None)
         self.split = importlib.import_module("build_library").split_accepted
 
     def tearDown(self):
         os.environ.pop("BOOKCAP_HOME", None)
-        for m in ("settings", "build_library"): sys.modules.pop(m, None)
+        for m in ("settings", "build_library"):
+            sys.modules.pop(m, None)
         self.tmp.cleanup()
 
     def test_split(self):
-        checks = ["book-1: 'Chapter 3' spans 60 pages (pp. 41-100); chapters missing?",
-                  "book-2: no back matter after p. 30"]
-        ok = {checks[1]: "the text ends there",
-              "book-1: 'Chapter 3' spans 48 pages (pp. 41-88); chapters missing?": "old wording"}
+        checks = [
+            "book-1: 'Chapter 3' spans 60 pages (pp. 41-100); chapters missing?",
+            "book-2: no back matter after p. 30",
+        ]
+        ok = {
+            checks[1]: "the text ends there",
+            "book-1: 'Chapter 3' spans 48 pages (pp. 41-88); chapters missing?": "old wording",
+        }
         shown, accepted, stale = self.split(checks, ok)
-        self.assertEqual(shown, [checks[0]])       # a changed span is not accepted by an old entry
+        self.assertEqual(shown, [checks[0]])  # a changed span is not accepted by an old entry
         self.assertEqual(accepted, [checks[1]])
         self.assertEqual(stale, ["book-1: 'Chapter 3' spans 48 pages (pp. 41-88); chapters missing?"])
 

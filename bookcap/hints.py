@@ -8,8 +8,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-ARTIFACT_LABELS = (("searchable_pdf", "PDF"), ("permanent_source", "kept source"),
-                   ("full_text_draft", "page-cited text"))
+ARTIFACT_LABELS = (
+    ("searchable_pdf", "PDF"),
+    ("permanent_source", "kept source"),
+    ("full_text_draft", "page-cited text"),
+)
 
 
 def outputs(book) -> list[str]:
@@ -29,30 +32,52 @@ def next_steps(book, state: str | None = None, batch: str | None = None) -> list
     recovery = book.root / "RECOVERY.md"
     why = ((book.m.get("recovery") or {}).get("reason") or "").strip()
     if st in ("PDF_READY", "SUMMARY_PENDING"):
-        return (["converted: nothing more is needed"] + [f"  {x}" for x in outputs(book)]
-                + [f"optional: check every page with `bin/bookcap qa {bid}`"]
-                + ([f"(SUMMARY_PENDING only means the optional summary stage has not run; "
-                    f"`bin/bookcap produce {bid}` starts it)"] if st == "SUMMARY_PENDING" else []))
+        return (
+            ["converted: nothing more is needed"]
+            + [f"  {x}" for x in outputs(book)]
+            + [f"optional: check every page with `bin/bookcap qa {bid}`"]
+            + (
+                [
+                    f"(SUMMARY_PENDING only means the optional summary stage has not run; "
+                    f"`bin/bookcap produce {bid}` starts it)"
+                ]
+                if st == "SUMMARY_PENDING"
+                else []
+            )
+        )
     if st == "PAUSED":
-        return [f"paused{': ' + why if why else ''}",
-                f"read {recovery}, fix the cause it names, then `bin/bookcap resume {bid}`"]
+        return [
+            f"paused{': ' + why if why else ''}",
+            f"read {recovery}, fix the cause it names, then `bin/bookcap resume {bid}`",
+        ]
     if st == "FAILED":
-        return [f"failed{': ' + why if why else ''}",
-                f"read {recovery} and the event log {book.events_path}; once the cause is fixed, `bin/bookcap resume {bid}`"]
+        return [
+            f"failed{': ' + why if why else ''}",
+            f"read {recovery} and the event log {book.events_path}; once the cause is fixed, `bin/bookcap resume {bid}`",
+        ]
     if st == "NEEDS_REVIEW":
-        return [f"needs your review: the checks found problems listed in {book.output_dir / 'validation.json'}",
-                f"look at them (`bin/bookcap show {bid}`); fix one with `bin/bookcap redo {bid} --stage STAGE` "
-                f"or `bin/bookcap redo-page`, or accept what you checked with `bin/bookcap accept {bid} --note \"what you checked\"`"]
+        return [
+            f"needs your review: the checks found problems listed in {book.output_dir / 'validation.json'}",
+            f"look at them (`bin/bookcap show {bid}`); fix one with `bin/bookcap redo {bid} --stage STAGE` "
+            f'or `bin/bookcap redo-page`, or accept what you checked with `bin/bookcap accept {bid} --note "what you checked"`',
+        ]
     if st == "SKIPPED":
-        return [f"skipped{': ' + why if why else ''}",
-                "nothing will be done with this source; register another copy if you have one"]
+        return [
+            f"skipped{': ' + why if why else ''}",
+            "nothing will be done with this source; register another copy if you have one",
+        ]
     if st == "DEFERRED":
-        return ["not started: free disk space was below limits.min_free_disk_gb",
-                f"free some space, then `bin/bookcap batch run {batch}`" if batch else
-                f"free some space, then `bin/bookcap run {bid}`"]
+        return [
+            "not started: free disk space was below limits.min_free_disk_gb",
+            f"free some space, then `bin/bookcap batch run {batch}`"
+            if batch
+            else f"free some space, then `bin/bookcap run {bid}`",
+        ]
     if st == "READY_FOR_APPROVAL":
-        return [f"summary ready: read {book.root / 'production' / 'REVIEW.md'}",
-                f"approve with `bin/bookcap approve {bid} --note \"…\"`"]
+        return [
+            f"summary ready: read {book.root / 'production' / 'REVIEW.md'}",
+            f'approve with `bin/bookcap approve {bid} --note "…"`',
+        ]
     if st in ("APPROVED", "COMPLETE"):
         return ["approved" if st == "APPROVED" else "complete"] + [f"  {x}" for x in outputs(book)]
     return [f"in progress ({st}); `bin/bookcap run {bid}` continues it"]

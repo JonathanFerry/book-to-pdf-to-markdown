@@ -19,8 +19,10 @@ class CompoundAtBreak(unittest.TestCase):
     def test_hyphen_stays_with_first_half(self):
         o = {"lines": [L("finished during one long all-"), L("nighter and plenty of coffee to spare")]}
         correct_from_reader_text(o, ["finished during one long all-nighter and plenty of coffee to spare"])
-        self.assertEqual([l["text"] for l in o["lines"]],
-                         ["finished during one long all-", "nighter and plenty of coffee to spare"])
+        self.assertEqual(
+            [ln["text"] for ln in o["lines"]],
+            ["finished during one long all-", "nighter and plenty of coffee to spare"],
+        )
 
     def test_misread_across_break_still_fixed(self):
         o = {"lines": [L("we made a self-"), L("descrihed value investor here")]}
@@ -39,9 +41,9 @@ class Bracket(unittest.TestCase):
 class SmallHighlight(unittest.TestCase):
     def page(self, colour, w=30):
         a = np.full((200, 400, 3), 255, np.uint8)
-        a[60:118, 40:40 + w] = colour
-        a[75:105, 46:52] = 20             # the "1"
-        a[98:105, 58:63] = 20             # the "."
+        a[60:118, 40 : 40 + w] = colour
+        a[75:105, 46:52] = 20  # the "1"
+        a[98:105, 58:63] = 20  # the "."
         return Image.fromarray(a)
 
     def test_one_word_highlight_cleaned(self):
@@ -49,7 +51,7 @@ class SmallHighlight(unittest.TestCase):
         a = np.asarray(out).astype(int)
         self.assertEqual(st["bands"], 1)
         self.assertFalse(((a[..., 0] - a[..., 2] > 60) & (a[..., 1] - a[..., 2] > 40)).any())
-        self.assertLess(a[80, 48].mean(), 60)          # the letter stays dark
+        self.assertLess(a[80, 48].mean(), 60)  # the letter stays dark
 
     def test_small_block_of_other_colour_left(self):
         out, st = remove_highlight_tint(self.page((230, 120, 40)))
@@ -58,9 +60,10 @@ class SmallHighlight(unittest.TestCase):
     def test_thin_coloured_text_left(self):
         a = np.full((200, 400, 3), 255, np.uint8)
         for x in range(40, 200, 8):
-            a[60:118, x:x + 3] = (249, 221, 74)        # strokes, not a fill
+            a[60:118, x : x + 3] = (249, 221, 74)  # strokes, not a fill
         out, st = remove_highlight_tint(Image.fromarray(a))
         self.assertEqual(st["bands"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

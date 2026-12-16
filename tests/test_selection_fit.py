@@ -32,7 +32,7 @@ class WordsFillTheirBoxes(unittest.TestCase):
         self.assertEqual(n, 3)
         spans = [s for s in word_spans(ops) if s[0].strip()]
         self.assertEqual([s[0] for s in spans], ["is", "Indiana", "Jones"])
-        for (t, a, b), w in zip(spans, line["words"]):
+        for (t, a, b), w in zip(spans, line["words"], strict=False):
             self.assertAlmostEqual(a, w["box"][0], delta=0.5, msg=t)
             self.assertAlmostEqual(b, w["box"][0] + w["box"][2], delta=0.5, msg=t)
 

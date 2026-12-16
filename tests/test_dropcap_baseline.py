@@ -12,10 +12,10 @@ from bookcap.ocrfix import measure_baselines
 
 
 def row(a, top, x0=200, x1=1300, xh=18, asc=10):
-    for x in range(x0, x1, 22):           # letters: an x-height body with an ascender every few letters
-        a[top:top + xh, x:x + 14] = 0
+    for x in range(x0, x1, 22):  # letters: an x-height body with an ascender every few letters
+        a[top : top + xh, x : x + 14] = 0
         if (x // 22) % 4 == 0:
-            a[top - asc:top, x:x + 4] = 0
+            a[top - asc : top, x : x + 4] = 0
 
 
 class DropCapBaseline(unittest.TestCase):
@@ -24,10 +24,10 @@ class DropCapBaseline(unittest.TestCase):
         tops = [100, 140, 180, 220, 260, 300, 340]
         for t in tops:
             row(a, t)
-        a[300:372, 140:195] = 0               # a drop cap beside rows 6 and 7
+        a[300:372, 140:195] = 0  # a drop cap beside rows 6 and 7
         lines = [{"text": "row", "box": [200, t - 12, 1100, 36]} for t in tops[:5]]
         lines.append({"text": "first row", "box": [200, 288, 1100, 36]})
-        lines.append({"text": "second row", "box": [140, 296, 1160, 80]})     # takes in the drop cap
+        lines.append({"text": "second row", "box": [140, 296, 1160, 80]})  # takes in the drop cap
         ocr = {"width": 1482, "height": 1000, "lines": lines}
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "p.png"
@@ -36,6 +36,7 @@ class DropCapBaseline(unittest.TestCase):
         self.assertAlmostEqual(lines[5]["baseline"], 318, delta=2)
         self.assertAlmostEqual(lines[6]["baseline"], 358, delta=2)
         self.assertAlmostEqual(lines[0]["baseline"], 118, delta=2)
+
 
 if __name__ == "__main__":
     unittest.main()

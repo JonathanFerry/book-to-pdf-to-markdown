@@ -21,9 +21,9 @@ Machine-specific paths and personal rules go in `CLAUDE.local.md` (gitignored), 
 - **Never delete captures.** Quarantine (`captures/.orphans/`) instead.
 - **Summary framework.** The framework's documents live outside Git and change only with the operator's
   approval. Its checker code is canonical here, in `bookcap/fwtools/` (tested). Agent briefs are in
-  `bookcap/briefs/` and use invented examples only.
+  `contrib/bookcap_contrib/briefs/` and use invented examples only.
 - **No highlights in the pipeline.** No bookcap stage reads, requires or passes on a highlight note. The
-  separate, optional `highlights/` scripts make those notes from the reader's own data; keep the two apart.
+  separate, optional `contrib/highlights/` scripts make those notes from the reader's own data; keep the two apart.
 - **No model calls in tests.** Production tests use the fake CLI in `tests/prodfix.py`.
 - **Regression gate.** Before merging a change that can alter a book's PDF or text, run `bin/bookcap
   regress` (docs/OPERATOR_GUIDE.md) and merge only with no differences; quote its summary line in the PR.
@@ -32,7 +32,8 @@ Machine-specific paths and personal rules go in `CLAUDE.local.md` (gitignored), 
 
 ```bash
 bash scripts/setup.sh
-.venv/bin/python -m unittest discover -s tests -t .
+.venv/bin/python -m unittest discover -b -s tests -t .
+.venv/bin/ruff check . && .venv/bin/ruff format --check .
 bin/bookcap doctor
 ```
 

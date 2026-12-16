@@ -29,11 +29,12 @@ from __future__ import annotations
 
 import contextlib
 import itertools
+import logging
 import os
 import shutil
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Callable
 
 import numpy as np
 
@@ -44,8 +45,8 @@ from ..util import (
     NeedsIntervention,
     Skip,
     append_jsonl,
-    free_disk_bytes,
     dir_size,
+    free_disk_bytes,
     now_iso,
     read_jsonl,
     repair_jsonl_tail,
@@ -53,6 +54,8 @@ from ..util import (
     sha256_file,
 )
 from .driver import Context, Location, ReaderDriver
+
+logger = logging.getLogger(__name__)
 
 # Screenshots of an unchanged window are bit-identical on macOS (lossless PNG,
 # deterministic rendering), so "same screen" tolerates almost nothing: fewer than
@@ -63,7 +66,7 @@ from .driver import Context, Location, ReaderDriver
 SAME_FRACTION = 0.00002
 PIXEL_DELTA = 2
 # A screen saved in an earlier session can come back re-rendered: Books redraws the same page with a
-# scattering of pixels a few grey levels off (measured 2026-12-01: up to 0.9 % of pixels, never more than
+# scattering of pixels a few grey levels off (measured: up to 0.9 % of pixels, never more than
 # 30 levels). Matching a live screen to a SAVED one therefore also accepts a re-render: no pixel more than
 # RERENDER_DELTA levels off (any text or caption change moves pixels by far more; the closest pair of real
 # neighbouring pages measured had 2e-5 of pixels beyond it), the same mean brightness (a grey loading
@@ -72,21 +75,21 @@ PIXEL_DELTA = 2
 RERENDER_DELTA = 32
 RERENDER_FRACTION = 0.000002
 RERENDER_MEAN = 1.0
-MAX_GAP = 8                 # longest skip the engine will try to repair by walking back
+MAX_GAP = 8  # longest skip the engine will try to repair by walking back
 RESUME_BACKSEARCH = 8
 
 
 @dataclass
 class Frame:
     path: Path
-    arr: np.ndarray          # grayscale content region
+    arr: np.ndarray  # grayscale content region
     stats: imaging.ImageStats
     t: float
 
 
 @dataclass
 class Settle:
-    kind: str                # changed | unchanged | unstable | invalid
+    kind: str  # changed | unchanged | unstable | invalid
     frame: Frame | None
     elapsed: float
     frames: int
@@ -110,16 +113,24 @@ def rerendered(a: Frame, b: Frame) -> bool:
     if a.arr.shape != b.arr.shape:
         return False
     d = np.abs(a.arr.astype(np.int16) - b.arr.astype(np.int16))
-    return (float((d > RERENDER_DELTA).mean()) < RERENDER_FRACTION
-            and abs(float(a.arr.mean()) - float(b.arr.mean())) < RERENDER_MEAN)
+    return (
+        float((d > RERENDER_DELTA).mean()) < RERENDER_FRACTION
+        and abs(float(a.arr.mean()) - float(b.arr.mean())) < RERENDER_MEAN
+    )
 
 
 _ASK = object()
 
 
 class CaptureEngine:
-    def __init__(self, book: Book, driver: ReaderDriver, limits: Limits,
-                 log: Callable[[str], None] | None = None, start_policy: str = "beginning"):
+    def __init__(
+        self,
+        book: Book,
+        driver: ReaderDriver,
+        limits: Limits,
+        log: Callable[[str], None] | None = None,
+        start_policy: str = "beginning",
+    ):
         self.book = book
         self.d = driver
         self.L = limits
@@ -161,7 +172,7 @@ class CaptureEngine:
                     if not getattr(self, "_restoring", False):
                         self._restoring = True
                         try:
-                            self.check_context()      # restores the window size if it can
+                            self.check_context()  # restores the window size if it can
                         finally:
                             self._restoring = False
                         p = self._tmp_path()
@@ -171,7 +182,9 @@ class CaptureEngine:
                     if list(arr.shape) != list(base):
                         raise NeedsIntervention(
                             f"capture size changed from {base} to {list(arr.shape)} (window resized or moved to another display)",
-                            self._restore_size_instructions(), code="geometry")
+                            self._restore_size_instructions(),
+                            code="geometry",
+                        )
                 return Frame(p, arr, st, self.clock.now())
             except imaging.ImageInvalid as e:
                 last_err = str(e)
@@ -179,9 +192,11 @@ class CaptureEngine:
                 with contextlib.suppress(FileNotFoundError):
                     p.unlink()
                 self.clock.sleep(0.3)
-        raise NeedsIntervention(f"screenshots keep failing validation: {last_err}",
-                                "Check that the reader window is visible and that Screen Recording permission is granted.",
-                                code="capture_failed")
+        raise NeedsIntervention(
+            f"screenshots keep failing validation: {last_err}",
+            "Check that the reader window is visible and that Screen Recording permission is granted.",
+            code="capture_failed",
+        )
 
     def _discard(self, f: Frame | None) -> None:
         if f is not None:
@@ -243,42 +258,66 @@ class CaptureEngine:
                 continue
             self._discard(f)
             f = g
-        raise NeedsIntervention("the reader window never held still (animation, video or loading screen)",
-                                "Make sure a normal text page is showing, then resume.", code="unstable")
+        raise NeedsIntervention(
+            "the reader window never held still (animation, video or loading screen)",
+            "Make sure a normal text page is showing, then resume.",
+            code="unstable",
+        )
 
     # ------------------------------------------------------------------ guards
     def check_context(self) -> Context:
         ctx = self.d.context()
         if ctx.screen_locked or ctx.display_asleep or not ctx.app_running:
             if ctx.screen_locked:
-                raise NeedsIntervention("the screen is locked", "Unlock the Mac. UI capture cannot run while locked; it is not bypassed.", code="locked")
+                raise NeedsIntervention(
+                    "the screen is locked",
+                    "Unlock the Mac. UI capture cannot run while locked; it is not bypassed.",
+                    code="locked",
+                )
             if ctx.display_asleep:
-                raise NeedsIntervention("the display is asleep", "Wake the display. `bookcap` keeps it awake with caffeinate while it runs.", code="asleep")
-            raise NeedsIntervention("the reader app is not running or its window closed",
-                                    self._reopen_instructions(), code="app_gone")
+                raise NeedsIntervention(
+                    "the display is asleep",
+                    "Wake the display. `bookcap` keeps it awake with caffeinate while it runs.",
+                    code="asleep",
+                )
+            raise NeedsIntervention(
+                "the reader app is not running or its window closed", self._reopen_instructions(), code="app_gone"
+            )
         if not ctx.capture_allowed:
             raise Skip("the reader window does not permit screen capture (protected content); not circumvented")
         if not ctx.frontmost:
             self.book.suspect("focus_lost", "info", "reader lost focus; re-activating once", stage="acquire")
             if not self.d.ensure_focus():
-                raise NeedsIntervention("the reader app lost focus and could not be brought back",
-                                        "Click the reader window (and close any dialog), then resume.", code="focus")
+                raise NeedsIntervention(
+                    "the reader app lost focus and could not be brought back",
+                    "Click the reader window (and close any dialog), then resume.",
+                    code="focus",
+                )
             ctx = self.d.context()
             if not ctx.frontmost:
-                raise NeedsIntervention("the reader app lost focus and could not be brought back",
-                                        "Click the reader window (and close any dialog), then resume.", code="focus")
+                raise NeedsIntervention(
+                    "the reader app lost focus and could not be brought back",
+                    "Click the reader window (and close any dialog), then resume.",
+                    code="focus",
+                )
         base = self.cap.get("baseline")
         if base:
             if ctx.bounds and base.get("bounds"):
                 bw, bh = base["bounds"][2], base["bounds"][3]
                 if abs(ctx.bounds[2] - bw) > 1 or abs(ctx.bounds[3] - bh) > 1:
                     restored = self.d.restore_bounds(tuple(base["bounds"]))
-                    self.book.suspect("window_resized", "warn",
-                                      f"window size changed to {ctx.bounds[2]:.0f}x{ctx.bounds[3]:.0f}; restore {'ok' if restored else 'failed'}",
-                                      stage="acquire")
+                    self.book.suspect(
+                        "window_resized",
+                        "warn",
+                        f"window size changed to {ctx.bounds[2]:.0f}x{ctx.bounds[3]:.0f}; restore {'ok' if restored else 'failed'}",
+                        stage="acquire",
+                    )
                     if not restored:
-                        raise NeedsIntervention("the reader window was resized (reflow changes pagination)",
-                                                self._restore_size_instructions(), code="geometry")
+                        raise NeedsIntervention(
+                            "the reader window was resized (reflow changes pagination)",
+                            self._restore_size_instructions(),
+                            code="geometry",
+                        )
                     self.clock.sleep(1.0)
                     ctx = self.d.context()
                 elif abs(ctx.bounds[0] - base["bounds"][0]) > 1 or abs(ctx.bounds[1] - base["bounds"][1]) > 1:
@@ -287,26 +326,38 @@ class CaptureEngine:
                 self.book.suspect("display_changed", "warn", "display configuration changed", stage="acquire")
                 base["displays"] = ctx.displays
             if base.get("window_title") and ctx.window_title and ctx.window_title != base["window_title"]:
-                raise NeedsIntervention(f"the reader window now shows '{ctx.window_title}', not '{base['window_title']}'",
-                                        "Re-open the book being captured, then resume.", code="wrong_book")
+                raise NeedsIntervention(
+                    f"the reader window now shows '{ctx.window_title}', not '{base['window_title']}'",
+                    "Re-open the book being captured, then resume.",
+                    code="wrong_book",
+                )
         return ctx
 
     def check_limits(self) -> None:
         n = len(self.records)
         if n >= self.L.max_screens_per_book:
-            raise NeedsIntervention(f"screen limit reached ({n}); capture is NOT complete",
-                                    "Raise limits.max_screens_per_book in config.toml if the book is really this long, then resume.",
-                                    code="limit")
+            raise NeedsIntervention(
+                f"screen limit reached ({n}); capture is NOT complete",
+                "Raise limits.max_screens_per_book in config.toml if the book is really this long, then resume.",
+                code="limit",
+            )
         if (self.clock.now() - self.t_start) / 60 > self.L.max_capture_minutes:
-            raise NeedsIntervention("capture time limit reached; capture is NOT complete",
-                                    "Resume to continue from the last committed screen.", code="limit")
+            raise NeedsIntervention(
+                "capture time limit reached; capture is NOT complete",
+                "Resume to continue from the last committed screen.",
+                code="limit",
+            )
         if n % 25 == 0:
             if free_disk_bytes(self.book.root) < self.L.min_free_disk_gb * 1e9:
-                raise NeedsIntervention("free disk space below the configured minimum",
-                                        "Free disk space, then resume.", code="disk")
+                raise NeedsIntervention(
+                    "free disk space below the configured minimum", "Free disk space, then resume.", code="disk"
+                )
             if dir_size(self.book.captures_dir) > self.L.max_book_cache_gb * 1e9:
-                raise NeedsIntervention("this book's capture cache exceeded max_book_cache_gb",
-                                        "Raise the limit or free space, then resume.", code="disk")
+                raise NeedsIntervention(
+                    "this book's capture cache exceeded max_book_cache_gb",
+                    "Raise the limit or free space, then resume.",
+                    code="disk",
+                )
 
     def press(self, direction: str) -> None:
         self.cap["presses"] = self.cap.get("presses", 0) + 1
@@ -332,8 +383,13 @@ class CaptureEngine:
                 r = self._resolve_placeholder(r, reference)
                 r.note = f"attempts={k + 1}"
                 if k:
-                    self.book.suspect("turn_retried", "info", f"a '{direction}' press had to be repeated {k} time(s)",
-                                      stage="acquire", seq=len(self.records))
+                    self.book.suspect(
+                        "turn_retried",
+                        "info",
+                        f"a '{direction}' press had to be repeated {k} time(s)",
+                        stage="acquire",
+                        seq=len(self.records),
+                    )
                 return r
             if k < attempts - 1:
                 self._discard(r.frame)
@@ -368,19 +424,24 @@ class CaptureEngine:
         if y0 < 0.85 or not self.records:
             return False
         from PIL import Image
+
         for seq in range(max(1, len(self.records) - 19), len(self.records) + 1):
             with Image.open(self.frame_of(seq).path) as im:
                 g = np.asarray(im.convert("L"))
             h, w = g.shape
-            region = g[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
+            region = g[int(y0 * h) : int(y1 * h), int(x0 * w) : int(x1 * w)]
             if region.size == 0 or (region < 200).mean() > 0.002:
                 return False
         set_mask(box)
         self.book.event("overlay_masked", seq=len(self.records), box=[round(v, 4) for v in box])
-        self.book.suspect("overlay_masked", "warn",
-                          "a reader card that would not close was painted white in the bottom margin "
-                          f"from screen {len(self.records) + 1} on (the area was blank on the screens before it)",
-                          stage="acquire", seq=len(self.records))
+        self.book.suspect(
+            "overlay_masked",
+            "warn",
+            "a reader card that would not close was painted white in the bottom margin "
+            f"from screen {len(self.records) + 1} on (the area was blank on the screens before it)",
+            stage="acquire",
+            seq=len(self.records),
+        )
         return True
 
     def _past_overlay(self, r: Settle, expected: Frame) -> Settle:
@@ -403,8 +464,11 @@ class CaptureEngine:
         r = self.turn(direction, current)
         if r.kind == "unchanged":
             self._discard(r.frame)
-            raise NeedsIntervention(f"the '{direction}' key stopped working during verification",
-                                    "Click the reader window and close any dialog, then resume.", code="nav")
+            raise NeedsIntervention(
+                f"the '{direction}' key stopped working during verification",
+                "Click the reader window and close any dialog, then resume.",
+                code="nav",
+            )
         r = self._past_overlay(r, target)
         if same(r.frame, target):
             self._discard(r.frame)
@@ -416,12 +480,20 @@ class CaptureEngine:
         self._discard(r.frame)
         if r2.kind == "changed" and same(r2.frame, target):
             self._discard(r2.frame)
-            self.book.suspect("overshoot_corrected", "info", "a verification turn went one screen too far and was corrected",
-                              stage="acquire", seq=len(self.records))
+            self.book.suspect(
+                "overshoot_corrected",
+                "info",
+                "a verification turn went one screen too far and was corrected",
+                stage="acquire",
+                seq=len(self.records),
+            )
             return None
         self._discard(r2.frame)
-        raise NeedsIntervention("navigation is not reversible here (unexpected jump during verification)",
-                                self._position_instructions(), code="unexpected_navigation")
+        raise NeedsIntervention(
+            "navigation is not reversible here (unexpected jump during verification)",
+            self._position_instructions(),
+            code="unexpected_navigation",
+        )
 
     # ------------------------------------------------------------------ commit
     def _links(self) -> list[dict] | None:
@@ -432,10 +504,18 @@ class CaptureEngine:
         try:
             return fn()
         except Exception:
+            logger.debug("driver probe failed", exc_info=True)
             return None
 
-    def commit(self, f: Frame, verified: str, settle: Settle | None = None, flags: list[str] | None = None,
-               location: Location | None = None, links: list[dict] | None = None) -> dict:
+    def commit(
+        self,
+        f: Frame,
+        verified: str,
+        settle: Settle | None = None,
+        flags: list[str] | None = None,
+        location: Location | None = None,
+        links: list[dict] | None = None,
+    ) -> dict:
         seq = len(self.records) + 1
         name = f"screen_{seq:06d}.png"
         dst = self.book.captures_dir / name
@@ -464,6 +544,7 @@ class CaptureEngine:
                 try:
                     lab = pfn()
                 except Exception:
+                    logger.debug("could not read the reader's page label", exc_info=True)
                     lab = None
                 rec["print_label"] = lab
                 rec["label_kind"] = "print" if getattr(self.d, "print_map", False) else "reader"
@@ -472,6 +553,7 @@ class CaptureEngine:
                 try:
                     txt = fn()
                 except Exception:
+                    logger.debug("could not read the reader's page text", exc_info=True)
                     txt = None
                 if txt:
                     rec["page_text"] = txt
@@ -526,18 +608,25 @@ class CaptureEngine:
     def load_journal(self) -> None:
         fix = repair_jsonl_tail(self.book.captures_journal)
         if fix and fix["action"] == "quarantined":
-            self.book.suspect("journal_torn_tail", "warn",
-                              f"an interrupted journal write ({fix['bytes']} bytes) was moved to "
-                              f"{Path(fix['to']).name}; resuming from the last complete record",
-                              stage="acquire")
+            self.book.suspect(
+                "journal_torn_tail",
+                "warn",
+                f"an interrupted journal write ({fix['bytes']} bytes) was moved to "
+                f"{Path(fix['to']).name}; resuming from the last complete record",
+                stage="acquire",
+            )
         recs = read_jsonl(self.book.captures_journal)
         valid: list[dict] = []
         for r in recs:
             p = self.book.captures_dir / r["file"]
             if not p.exists() or sha256_file(p) != r["sha256"]:
-                self.book.suspect("journal_truncated", "warn",
-                                  f"{r['file']} missing or altered; resuming from the record before it",
-                                  stage="acquire", seq=r["seq"])
+                self.book.suspect(
+                    "journal_truncated",
+                    "warn",
+                    f"{r['file']} missing or altered; resuming from the record before it",
+                    stage="acquire",
+                    seq=r["seq"],
+                )
                 break
             valid.append(r)
         if len(valid) < len(recs):
@@ -612,7 +701,9 @@ class CaptureEngine:
                         self._discard(r.frame)
                         raise NeedsIntervention(
                             f"replay to the last committed screen diverged at screen {nxt}",
-                            self._position_instructions(), code="position")
+                            self._position_instructions(),
+                            code="position",
+                        )
                     self._discard(r.frame)
                     ref = self.frame_of(nxt)
                 return
@@ -636,8 +727,11 @@ class CaptureEngine:
                     r2 = self.turn("next", ref)
                     if r2.kind != "changed" or not same(r2.frame, f):
                         self._discard(r2.frame)
-                        raise NeedsIntervention("could not re-walk the uncommitted screens after resume",
-                                                self._position_instructions(), code="position")
+                        raise NeedsIntervention(
+                            "could not re-walk the uncommitted screens after resume",
+                            self._position_instructions(),
+                            code="position",
+                        )
                     self._discard(f)
                     self.commit(r2.frame, "backstep-resume", r2, flags=["committed_after_resume"])
                     ref = r2.frame
@@ -645,8 +739,11 @@ class CaptureEngine:
             stack.append(r.frame)
         for f in stack:
             self._discard(f)
-        raise NeedsIntervention("the reader is not showing any captured screen and the last one was not found nearby",
-                                self._position_instructions(), code="position")
+        raise NeedsIntervention(
+            "the reader is not showing any captured screen and the last one was not found nearby",
+            self._position_instructions(),
+            code="position",
+        )
 
     # ------------------------------------------------------------------ main
     def run(self) -> dict:
@@ -715,12 +812,16 @@ class CaptureEngine:
         while r.kind == "changed":
             if self.start_policy != "beginning":
                 self._discard(r.frame)
-                raise NeedsIntervention("the book is not open at its first screen",
-                                        "Open the book at its first page (cover), or re-run with --start current.",
-                                        code="start")
+                raise NeedsIntervention(
+                    "the book is not open at its first screen",
+                    "Open the book at its first page (cover), or re-run with --start current.",
+                    code="start",
+                )
             rewound += 1
             if rewound > self.L.max_screens_per_book:
-                raise NeedsIntervention("could not reach the beginning of the book", "Open the first page manually.", code="start")
+                raise NeedsIntervention(
+                    "could not reach the beginning of the book", "Open the first page manually.", code="start"
+                )
             self._discard(first)
             first = r.frame
             self.press("prev")
@@ -735,8 +836,10 @@ class CaptureEngine:
 
     def _check_blocked(self, f: Frame) -> None:
         if f.stats.black:
-            raise Skip("the reader window captures as black: protected rendering or missing Screen Recording "
-                       "permission; capture is not circumvented")
+            raise Skip(
+                "the reader window captures as black: protected rendering or missing Screen Recording "
+                "permission; capture is not circumvented"
+            )
 
     def step(self) -> dict | None:
         self.check_limits()
@@ -753,7 +856,7 @@ class CaptureEngine:
                 self._last_loc = loc
                 return None
             self._discard(r.frame)
-            r = self.settle(last, initial_delay=0)          # late render, not a missed press
+            r = self.settle(last, initial_delay=0)  # late render, not a missed press
             forced = r.kind != "unchanged"
             attempts = 1
             if r.kind == "unchanged":
@@ -779,9 +882,11 @@ class CaptureEngine:
             if dismiss() and not self._mask_stuck_card():
                 # still (or again) up after closing it: never keep a screen with a pop-up on it
                 self._discard(cand)
-                raise NeedsIntervention("a reader pop-up stays on the page after it is closed",
-                                        "Close the card or window over the book page by hand, then resume.",
-                                        code="overlay")
+                raise NeedsIntervention(
+                    "a reader pop-up stays on the page after it is closed",
+                    "Close the card or window over the book page by hand, then resume.",
+                    code="overlay",
+                )
             if getattr(self.d, "mask", None):
                 self._discard(cand)
                 cand = self.still()
@@ -789,10 +894,14 @@ class CaptureEngine:
         flags: list[str] = []
         if attempts > 1 or forced:
             flags.append(f"turn_retried_{max(1, attempts - 1)}")
-            self.book.suspect("unchanged_then_advanced", "info",
-                              f"the turn after screen {len(self.records)} needed more than one try: a dropped key press, "
-                              "a slow render, or an identical repeated screen (no distinct content can be lost either way)",
-                              stage="acquire", seq=len(self.records))
+            self.book.suspect(
+                "unchanged_then_advanced",
+                "info",
+                f"the turn after screen {len(self.records)} needed more than one try: a dropped key press, "
+                "a slow render, or an identical repeated screen (no distinct content can be lost either way)",
+                stage="acquire",
+                seq=len(self.records),
+            )
         loc = self.d.location()
         suspicious = self._location_suspicious(loc)
         if suspicious:
@@ -801,36 +910,57 @@ class CaptureEngine:
         mode = self.cap.get("verify_mode", "every")
         # "location": the reader's own page number advancing by exactly one is the adjacency proof;
         # a missing, repeated, skipped or backwards number falls back to the back-step proof.
-        located = bool(loc and self._last_loc and loc.kind == self._last_loc.kind == "page"
-                       and loc.current == self._last_loc.current + 1)
+        located = bool(
+            loc
+            and self._last_loc
+            and loc.kind == self._last_loc.kind == "page"
+            and loc.current == self._last_loc.current + 1
+        )
         if cand.stats.blank and located and mode == "location" and not forced and not suspicious:
             # The page number proves the turn: a blank screen here is a blank page. (Validation lists
             # every page accepted this way, so a mistaken one shows up in review.)
             self.commit(cand, "location", r, flags + ["blank_page"], location=loc, links=self._links())
             self._last_loc = loc
             return None
-        verify = (forced or suspicious or mode == "every" or cand.stats.blank
-                  or (mode == "location" and not located)
-                  or (mode == "sample" and n % max(1, self.L.verify_sample_every) == 0))
+        verify = (
+            forced
+            or suspicious
+            or mode == "every"
+            or cand.stats.blank
+            or (mode == "location" and not located)
+            or (mode == "sample" and n % max(1, self.L.verify_sample_every) == 0)
+        )
         if verify:
             for _ in range(3):
                 res = self.backstep(cand, last)
-                if isinstance(res, Frame):      # cand was a loading placeholder; res is the real screen
-                    self.book.suspect("loading_placeholder", "info", "a blank placeholder was replaced by the real screen",
-                                      stage="acquire", seq=len(self.records))
+                if isinstance(res, Frame):  # cand was a loading placeholder; res is the real screen
+                    self.book.suspect(
+                        "loading_placeholder",
+                        "info",
+                        "a blank placeholder was replaced by the real screen",
+                        stage="acquire",
+                        seq=len(self.records),
+                    )
                     self._discard(cand)
                     cand = res
                     continue
                 break
             else:
-                raise NeedsIntervention("the screen after a page turn kept changing during verification",
-                                        "Check the reader window, then resume.", code="unstable")
+                raise NeedsIntervention(
+                    "the screen after a page turn kept changing during verification",
+                    "Check the reader window, then resume.",
+                    code="unstable",
+                )
             for f in res:
                 self.commit(f, "backstep-recovered", flags=["skipped_screen_recovered"])
             if res:
-                self.book.suspect("multi_advance", "warn",
-                                  f"one turn advanced {len(res) + 1} screens; {len(res)} skipped screen(s) recovered",
-                                  stage="acquire", seq=len(self.records))
+                self.book.suspect(
+                    "multi_advance",
+                    "warn",
+                    f"one turn advanced {len(res) + 1} screens; {len(res)} skipped screen(s) recovered",
+                    stage="acquire",
+                    seq=len(self.records),
+                )
             loc = self.d.location() or loc
             self.commit(cand, "backstep", r, flags, location=loc, links=self._links())
         else:
@@ -845,12 +975,16 @@ class CaptureEngine:
             self._discard(r.frame)
             r = self.settle(last, timeout=self.L.settle_timeout_s * 2, initial_delay=0)
             if r.kind == "changed":
-                self.book.suspect("delayed_render", "info", "screen took long to settle", stage="acquire",
-                                  seq=len(self.records))
+                self.book.suspect(
+                    "delayed_render", "info", "screen took long to settle", stage="acquire", seq=len(self.records)
+                )
                 return r
         self._discard(r.frame)
-        raise NeedsIntervention("the screen after a page turn never held still (loading, animation or overlay)",
-                                "Check the reader window for a dialog or loading indicator, then resume.", code="unstable")
+        raise NeedsIntervention(
+            "the screen after a page turn never held still (loading, animation or overlay)",
+            "Check the reader window for a dialog or loading indicator, then resume.",
+            code="unstable",
+        )
 
     def _location_suspicious(self, loc: Location | None) -> str | None:
         prev = self._last_loc
@@ -871,8 +1005,11 @@ class CaptureEngine:
         r = self.turn("prev", cand)
         if r.kind == "unchanged":
             self._discard(r.frame)
-            raise NeedsIntervention("the 'previous page' key stopped working, so page turns cannot be verified",
-                                    "Click the reader window and close any dialog, then resume.", code="nav")
+            raise NeedsIntervention(
+                "the 'previous page' key stopped working, so page turns cannot be verified",
+                "Click the reader window and close any dialog, then resume.",
+                code="nav",
+            )
         r = self._past_overlay(r, last)
         y = r.frame
         if same(y, last):
@@ -900,8 +1037,11 @@ class CaptureEngine:
                     r2 = self.turn("next", ref)
                     if r2.kind != "changed" or not same(r2.frame, f):
                         self._discard(r2.frame)
-                        raise NeedsIntervention("could not re-walk skipped screens consistently",
-                                                self._position_instructions(), code="unexpected_navigation")
+                        raise NeedsIntervention(
+                            "could not re-walk skipped screens consistently",
+                            self._position_instructions(),
+                            code="unexpected_navigation",
+                        )
                     self._discard(f)
                     out.append(r2.frame)
                     ref = r2.frame
@@ -913,7 +1053,9 @@ class CaptureEngine:
         raise NeedsIntervention(
             f"after a page turn, the previous committed screen ({self.records[-1]['file']}) is not within {MAX_GAP} "
             "screens behind: the reader jumped (link, search, chapter menu or restart)",
-            self._position_instructions(), code="unexpected_navigation")
+            self._position_instructions(),
+            code="unexpected_navigation",
+        )
 
     def end_probe(self, attempts: int) -> dict:
         """'next' changed nothing after retries. Decide: end of book, or a stuck app."""
@@ -929,19 +1071,27 @@ class CaptureEngine:
             if ended:
                 return ended
             if len(self.records) == 1:
-                raise NeedsIntervention("on the first screen the reader ignores both 'next' and 'previous'",
-                                        "Click the reader window so it has keyboard focus (and check the book has more than one "
-                                        "page), then resume.", code="frozen")
-            raise NeedsIntervention("the reader ignores both 'next' and 'previous': frozen app, modal dialog or lost key focus",
-                                    "Bring the reader forward, close any dialog, make sure the book page is showing, then resume.",
-                                    code="frozen")
+                raise NeedsIntervention(
+                    "on the first screen the reader ignores both 'next' and 'previous'",
+                    "Click the reader window so it has keyboard focus (and check the book has more than one "
+                    "page), then resume.",
+                    code="frozen",
+                )
+            raise NeedsIntervention(
+                "the reader ignores both 'next' and 'previous': frozen app, modal dialog or lost key focus",
+                "Bring the reader forward, close any dialog, make sure the book page is showing, then resume.",
+                code="frozen",
+            )
         if len(self.records) >= 2 and not self._matches_saved(r.frame, len(self.records) - 1):
             r = self._past_overlay(r, self.frame_of(len(self.records) - 1))
         back = r.frame
         if len(self.records) >= 2 and not self._matches_saved(back, len(self.records) - 1):
             self._discard(back)
-            raise NeedsIntervention("'previous' from the last screen did not show the screen before it",
-                                    self._position_instructions(), code="unexpected_navigation")
+            raise NeedsIntervention(
+                "'previous' from the last screen did not show the screen before it",
+                self._position_instructions(),
+                code="unexpected_navigation",
+            )
         self.return_to(last, back, "next")
         self._discard(back)
         self._confirm_end(last)
@@ -956,7 +1106,8 @@ class CaptureEngine:
             raise NeedsIntervention(
                 f"'next' does nothing but the reader reports position {loc.current} of {loc.total}",
                 "The reader may be showing a menu or the end of a sample. Check the window, then resume.",
-                code="false_end")
+                code="false_end",
+            )
         return self._end(evidence)
 
     END_CONFIRM_PRESSES = 2
@@ -974,40 +1125,60 @@ class CaptureEngine:
             r = self.settle(last)
             self._discard(r.frame)
             now = self.d.location()
-            moved = (before and now and (now.kind, now.current) != (before.kind, before.current))
+            moved = before and now and (now.kind, now.current) != (before.kind, before.current)
             if r.kind != "unchanged" or moved:
                 raise NeedsIntervention(
                     "'next' worked again after the end-of-book check: the reader had ignored the earlier presses",
-                    "Nothing is lost. Resume; the capture continues from the last saved screen.", code="false_end")
+                    "Nothing is lost. Resume; the capture continues from the last saved screen.",
+                    code="false_end",
+                )
 
     def _end_on_identical_pages(self, last: Frame, attempts: int) -> dict | None:
         """'previous' changed no pixels, but the reader's page number went back: the pages before the
         last look identical (a book that ends in blank pages). Return to the last page by page number
         and end there. None when the page number gives no such proof (a frozen reader)."""
         before, loc = self._last_loc, self.d.location()
-        if not (before and loc and loc.kind == before.kind and loc.current < before.current
-                and before.current - loc.current <= self.L.nav_retries + 1):
+        if not (
+            before
+            and loc
+            and loc.kind == before.kind
+            and loc.current < before.current
+            and before.current - loc.current <= self.L.nav_retries + 1
+        ):
             return None
         for _ in range(before.current - loc.current):
             self.press("next")
             r = self.settle(last)
             self._discard(r.frame)
             if r.kind != "unchanged":
-                raise NeedsIntervention("returning to the last screen showed a different page",
-                                        self._position_instructions(), code="unexpected_navigation")
+                raise NeedsIntervention(
+                    "returning to the last screen showed a different page",
+                    self._position_instructions(),
+                    code="unexpected_navigation",
+                )
         back = self.d.location()
         if not back or back.current != before.current:
-            raise NeedsIntervention("could not return to the last page after checking 'previous'",
-                                    self._position_instructions(), code="unexpected_navigation")
+            raise NeedsIntervention(
+                "could not return to the last page after checking 'previous'",
+                self._position_instructions(),
+                code="unexpected_navigation",
+            )
         self._confirm_end(last)
         if back.total and back.current < back.total:
             raise NeedsIntervention(
                 f"'next' does nothing but the reader reports position {back.current} of {back.total}",
                 "The reader may be showing a menu or the end of a sample. Check the window, then resume.",
-                code="false_end")
-        return self._end({"next_noop_presses": attempts, "previous_works": True, "returned_to_last": True,
-                          "proof": "reader page number (the pages before the last look identical)",
-                          "location": vars(back)})
+                code="false_end",
+            )
+        return self._end(
+            {
+                "next_noop_presses": attempts,
+                "previous_works": True,
+                "returned_to_last": True,
+                "proof": "reader page number (the pages before the last look identical)",
+                "location": vars(back),
+            }
+        )
 
     def _end(self, evidence: dict) -> dict:
         self.cap["end"] = {"verified": True, "at": now_iso(), **evidence}
@@ -1023,16 +1194,21 @@ class CaptureEngine:
         if self.records:
             with contextlib.suppress(Exception):
                 shutil.copyfile(self.book.captures_dir / last, target)
-        return (f"Open the book in the reader at the screen shown in `{target}` (the last committed capture, {last}). "
-                "Any nearby screen also works: on resume the engine searches back and forth for it. "
-                "Do not resize the window.")
+        return (
+            f"Open the book in the reader at the screen shown in `{target}` (the last committed capture, {last}). "
+            "Any nearby screen also works: on resume the engine searches back and forth for it. "
+            "Do not resize the window."
+        )
 
     def _restore_size_instructions(self) -> str:
         b = (self.cap.get("baseline") or {}).get("bounds")
         size = f"{b[2]:.0f}x{b[3]:.0f} points" if b else "its original size"
-        return f"Restore the reader window to {size} (pagination depends on it), keep it on the same display, then resume."
+        return (
+            f"Restore the reader window to {size} (pagination depends on it), keep it on the same display, then resume."
+        )
 
     def _reopen_instructions(self) -> str:
-        return ("Re-open the reader and the same book, keep the window at its original size, "
-                "and navigate to (or near) the last captured screen. " + self._position_instructions())
-
+        return (
+            "Re-open the reader and the same book, keep the window at its original size, "
+            "and navigate to (or near) the last captured screen. " + self._position_instructions()
+        )

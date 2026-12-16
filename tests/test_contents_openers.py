@@ -10,8 +10,8 @@ from bookcap.pdfbuild import _earlier_opener, _under
 
 class Openers(unittest.TestCase):
     def test_grazing_title_is_not_the_second_half(self):
-        self.assertFalse(_under(135, 247, [373, 261, 903, 55]))     # "Before You Set Out ..."
-        self.assertTrue(_under(135, 247, [135, 294, 228, 45]))      # "TER 1"
+        self.assertFalse(_under(135, 247, [373, 261, 903, 55]))  # "Before You Set Out ..."
+        self.assertTrue(_under(135, 247, [135, 294, 228, 45]))  # "TER 1"
 
     def test_opener_before_answer_key(self):
         heads = [set() for _ in range(300)]
@@ -29,10 +29,10 @@ class Openers(unittest.TestCase):
         self.assertEqual(_earlier_opener("Chapter 4", ("page", 81), 7, {7}, heads), ("page", 81))
 
 
-
 class RomanChapters(unittest.TestCase):
     def test_chapter_ii_is_not_close_to_chapter_i(self):
         from bookcap.pdfbuild import _close
+
         self.assertFalse(_close("chapter ii", "chapter i"))
         self.assertFalse(_close("chapter viii", "chapter vii"))
         self.assertTrue(_close("if i were you", "if twere you"))

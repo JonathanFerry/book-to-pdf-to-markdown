@@ -37,46 +37,47 @@ def workspace_root() -> Path:
         raise WorkspaceInRepoError(
             f"the workspace {p} is inside this repository ({repo}). Everything in a workspace is book data "
             f"and must stay outside Git. Set BOOKCAP_HOME to a folder outside the repository (for example "
-            f"~/bookcap-workspace) and move any existing workspace there yourself; nothing was moved.")
+            f"~/bookcap-workspace) and move any existing workspace there yourself; nothing was moved."
+        )
     return p
 
 
 @dataclass
 class Limits:
     # Concurrency
-    max_ocr_workers: int = 3            # parallel Vision OCR processes
-    max_ai_concurrency: int = 2         # advice printed with `review export` (agents are dispatched by you)
+    max_ocr_workers: int = 3  # parallel Vision OCR processes
+    max_ai_concurrency: int = 2  # advice printed with `review export` (agents are dispatched by you)
     # Retries / timeouts
-    max_retries: int = 3                # transient-failure retries per stage
-    backoff_base_s: float = 5.0         # exponential backoff base (5, 10, 20 … capped)
+    max_retries: int = 3  # transient-failure retries per stage
+    backoff_base_s: float = 5.0  # exponential backoff base (5, 10, 20 … capped)
     backoff_max_s: float = 300.0
-    stage_timeout_s: float = 6 * 3600   # batch runs: no retry after a stage has run this long (checked between tries)
-    tool_timeout_s: float = 900         # NOT ENFORCED: accepted for old configs; each tool call has its own timeout
+    stage_timeout_s: float = 6 * 3600  # batch runs: no retry after a stage has run this long (checked between tries)
+    tool_timeout_s: float = 900  # NOT ENFORCED: accepted for old configs; each tool call has its own timeout
     # Capture safety
-    max_screens_per_book: int = 4000    # hard stop -> PAUSED, never "complete"
+    max_screens_per_book: int = 4000  # hard stop -> PAUSED, never "complete"
     max_capture_minutes: float = 600
-    settle_timeout_s: float = 8.0       # wait for a page transition to settle
+    settle_timeout_s: float = 8.0  # wait for a page transition to settle
     settle_poll_s: float = 0.25
-    settle_stable_frames: int = 2       # consecutive identical frames = settled
-    nav_retries: int = 2                # re-sends of a page turn that did not register
-    fast_rewind_gap_s: float = 0.15     # pause between "previous" presses when rewinding by page number
-    verify_mode: str = "location"       # location | every | sample | off. location: the reader's page number
-                                        # +1 proves adjacency; otherwise the back-step proof runs
+    settle_stable_frames: int = 2  # consecutive identical frames = settled
+    nav_retries: int = 2  # re-sends of a page turn that did not register
+    fast_rewind_gap_s: float = 0.15  # pause between "previous" presses when rewinding by page number
+    verify_mode: str = "location"  # location | every | sample | off. location: the reader's page number
+    # +1 proves adjacency; otherwise the back-step proof runs
     verify_sample_every: int = 10
-    same_pixel_delta: int = 2           # grey levels a pixel may change and still be "the same screen"
-    same_fraction: float = 0.00002      # share of pixels allowed beyond that (a caret)
+    same_pixel_delta: int = 2  # grey levels a pixel may change and still be "the same screen"
+    same_fraction: float = 0.00002  # share of pixels allowed beyond that (a caret)
     # Disk
-    min_free_disk_gb: float = 10.0      # refuse to start / pause below this
-    max_book_cache_gb: float = 8.0      # per-book processing cache
+    min_free_disk_gb: float = 10.0  # refuse to start / pause below this
+    max_book_cache_gb: float = 8.0  # per-book processing cache
     # Batch
     max_books_per_batch: int = 10
     # AI (multimodal review) budget; estimated tokens, see review.py
     ai_token_budget_per_book: int = 250_000
-    ai_token_budget_per_batch: int = 1_500_000   # NOT ENFORCED: accepted for old configs
+    ai_token_budget_per_batch: int = 1_500_000  # NOT ENFORCED: accepted for old configs
     # Production (summary) agents
-    max_agent_attempts: int = 2         # launches per agent stage before the book goes to NEEDS_REVIEW
-    max_agent_usd_per_book: float = 60.0      # API-rate estimate reported by the CLI (cli runner); 0 = no cap
-    max_agent_usd_per_batch: float = 400.0   # NOT ENFORCED: accepted for old configs
+    max_agent_attempts: int = 2  # launches per agent stage before the book goes to NEEDS_REVIEW
+    max_agent_usd_per_book: float = 60.0  # API-rate estimate reported by the CLI (cli runner); 0 = no cap
+    max_agent_usd_per_batch: float = 400.0  # NOT ENFORCED: accepted for old configs
     agent_timeout_write_s: float = 3 * 3600
     agent_timeout_review_s: float = 2 * 3600
     agent_timeout_recheck_s: float = 3600
@@ -91,12 +92,14 @@ class Config:
     home: Path = field(default_factory=workspace_root)
     limits: Limits = field(default_factory=Limits)
     ocr_languages: str = "en-US"
-    uploads_enabled: bool = False       # Drive uploads stay off until the operator authorizes them
-    agent_cli: str = "claude"           # Claude Code CLI for the cli runner
+    uploads_enabled: bool = False  # Drive uploads stay off until the operator authorizes them
+    agent_cli: str = "claude"  # Claude Code CLI for the cli runner
     agent_model: str = "claude-opus-5-5"  # the same capable model for writing, validation and correction
-    agent_effort: str = ""              # empty = the CLI's default effort
-    drive: dict = field(default_factory=dict)   # folder ids, from config.toml [drive]; never in Git
-    summary_framework_dir: Path | None = None   # config.toml summary_framework_dir; default <workspace>/summary-framework
+    agent_effort: str = ""  # empty = the CLI's default effort
+    drive: dict = field(default_factory=dict)  # folder ids, from config.toml [drive]; never in Git
+    summary_framework_dir: Path | None = (
+        None  # config.toml summary_framework_dir; default <workspace>/summary-framework
+    )
 
     def __post_init__(self):
         if self.summary_framework_dir is None:
@@ -121,10 +124,23 @@ class Config:
 
 # Limits that must be above zero (a zero worker count or timeout would stall or fail every run), and
 # shares that must lie between 0 and 1. Every other limit must be zero or more.
-_POSITIVE = {"max_ocr_workers", "max_ai_concurrency", "stage_timeout_s", "tool_timeout_s", "max_screens_per_book",
-             "max_capture_minutes", "settle_timeout_s", "settle_poll_s", "settle_stable_frames",
-             "max_books_per_batch", "max_agent_attempts", "agent_timeout_write_s", "agent_timeout_review_s",
-             "agent_timeout_recheck_s", "verify_sample_every"}
+_POSITIVE = {
+    "max_ocr_workers",
+    "max_ai_concurrency",
+    "stage_timeout_s",
+    "tool_timeout_s",
+    "max_screens_per_book",
+    "max_capture_minutes",
+    "settle_timeout_s",
+    "settle_poll_s",
+    "settle_stable_frames",
+    "max_books_per_batch",
+    "max_agent_attempts",
+    "agent_timeout_write_s",
+    "agent_timeout_review_s",
+    "agent_timeout_recheck_s",
+    "verify_sample_every",
+}
 _SHARE = {"low_confidence_line", "low_confidence_page", "pdf_jpeg_quality", "same_fraction"}
 
 
@@ -143,8 +159,9 @@ class ConfigError(BookcapError):
 
 def require_bool(path: Path | str, key: str, value) -> bool:
     if not isinstance(value, bool):
-        raise ConfigError(f"{path}: '{key}' must be true or false, a TOML boolean without quotes "
-                          f"(for example: {key} = false)")
+        raise ConfigError(
+            f"{path}: '{key}' must be true or false, a TOML boolean without quotes (for example: {key} = false)"
+        )
     return value
 
 
@@ -157,8 +174,10 @@ def _check_limit(path: Path, key: str, kind: str, value):
             raise ConfigError(f"{path}: limits.{key} must be one of {', '.join(_CHOICES[key])} (quoted)")
         return value
     if isinstance(value, bool) or not isinstance(value, (int, float)) or (kind == "int" and not isinstance(value, int)):
-        raise ConfigError(f"{path}: limits.{key} must be {'a whole number' if kind == 'int' else 'a number'}, "
-                          f"without quotes (for example: {key} = {getattr(Limits(), key)})")
+        raise ConfigError(
+            f"{path}: limits.{key} must be {'a whole number' if kind == 'int' else 'a number'}, "
+            f"without quotes (for example: {key} = {getattr(Limits(), key)})"
+        )
     if value < 0 or (key in _POSITIVE and value == 0) or (key in _SHARE and value > 1):
         rng = "between 0 and 1" if key in _SHARE else "above zero" if key in _POSITIVE else "zero or more"
         raise ConfigError(f"{path}: limits.{key} must be {rng} (default {getattr(Limits(), key)})")

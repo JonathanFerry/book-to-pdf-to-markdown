@@ -1,4 +1,4 @@
-# Optional: only for the library/ and highlights/ scripts (Book List spreadsheet).
+# Optional: only for the contrib/library/ and contrib/highlights/ scripts (Book List spreadsheet).
 # Core conversion does not need these. Install with:
 #   .venv/bin/pip install -r requirements-optional.txt
 et-xmlfile==2.0.0

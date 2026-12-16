@@ -34,32 +34,54 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-PHRASES = ["the lighthouse keeper counted nine herons", "a copper kettle sang beside the ferry ramp",
-           "seventeen lanterns drifted past the granary"]
+PHRASES = [
+    "the lighthouse keeper counted nine herons",
+    "a copper kettle sang beside the ferry ramp",
+    "seventeen lanterns drifted past the granary",
+]
 
 
 def font(size: int):
     from PIL import ImageFont
-    for f in ("/System/Library/Fonts/Supplemental/Georgia.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf",
-              "/System/Library/Fonts/Helvetica.ttc"):
+
+    for f in (
+        "/System/Library/Fonts/Supplemental/Georgia.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+    ):
         if Path(f).exists():
             return ImageFont.truetype(f, size)
     return ImageFont.load_default(size=size)
 
 
 def page_text(n: int) -> list[str]:
-    return [f"Chapter {n}", "", f"On this page {PHRASES[n - 1]}.",
+    return (
+        [
+            f"Chapter {n}",
+            "",
+            f"On this page {PHRASES[n - 1]}.",
             "The rest of the page is ordinary prose so that the page reads like a page of a book,",
-            "with sentences long enough to fill a few lines of type across the measure."] + [""] * 3 + [str(n)]
+            "with sentences long enough to fill a few lines of type across the measure.",
+        ]
+        + [""] * 3
+        + [str(n)]
+    )
 
 
 def make_pdf(path: Path, work: Path) -> None:
     """Page 1 with a real text layer; pages 2 and 3 as greyscale scans (JPEG, no text layer)."""
     import pikepdf
     from PIL import Image, ImageDraw
+
     pdf = pikepdf.new()
-    helv = pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1,
-                                                BaseFont=pikepdf.Name.Helvetica, Encoding=pikepdf.Name.WinAnsiEncoding))
+    helv = pdf.make_indirect(
+        pikepdf.Dictionary(
+            Type=pikepdf.Name.Font,
+            Subtype=pikepdf.Name.Type1,
+            BaseFont=pikepdf.Name.Helvetica,
+            Encoding=pikepdf.Name.WinAnsiEncoding,
+        )
+    )
     for n in (1, 2, 3):
         lines = page_text(n)
         if n == 1:
@@ -81,8 +103,16 @@ def make_pdf(path: Path, work: Path) -> None:
             st.Filter = pikepdf.Name.DCTDecode
             res = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Im0=st))
             content = b"q 595 0 0 842 0 0 cm /Im0 Do Q"
-        pdf.pages.append(pikepdf.Page(pikepdf.Dictionary(Type=pikepdf.Name.Page, MediaBox=[0, 0, 595, 842],
-                                                         Resources=res, Contents=pikepdf.Stream(pdf, content))))
+        pdf.pages.append(
+            pikepdf.Page(
+                pikepdf.Dictionary(
+                    Type=pikepdf.Name.Page,
+                    MediaBox=[0, 0, 595, 842],
+                    Resources=res,
+                    Contents=pikepdf.Stream(pdf, content),
+                )
+            )
+        )
     pdf.save(path)
 
 
@@ -126,8 +156,15 @@ def part1(tmp: Path) -> dict:
     bookcap(env, "run", book_id)
     again = time.monotonic() - t0
     print(f"\nfirst conversion {first:.1f} s; the same command again {again:.1f} s (finished stages are reused)")
-    return {"book": book_id, "pages": 3, "ocr_pages": 2, "phrase": want, "marker": marker,
-            "first_run_s": round(first, 1), "second_run_s": round(again, 1)}
+    return {
+        "book": book_id,
+        "pages": 3,
+        "ocr_pages": 2,
+        "phrase": want,
+        "marker": marker,
+        "first_run_s": round(first, 1),
+        "second_run_s": round(again, 1),
+    }
 
 
 def part2(tmp: Path) -> dict:
@@ -137,6 +174,7 @@ def part2(tmp: Path) -> dict:
     from bookcap.config import Limits
     from bookcap.manifest import Book
     from bookcap.util import NeedsIntervention, read_jsonl
+
     screens, _ = make_text_screens(12)
     sim = SimReader(screens, Faults(crash_at_press={6}))
     book = Book.create(tmp / "sim-crash", "sim-crash", {"type": "sim", "title": "Sim"})
@@ -170,11 +208,26 @@ def main() -> int:
     try:
         r1 = part1(tmp)
         r2 = part2(tmp)
-        commit = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"], capture_output=True,
-                                text=True).stdout.strip() or "unknown"
+        commit = (
+            subprocess.run(
+                ["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True
+            ).stdout.strip()
+            or "unknown"
+        )
         print("\n" + "=" * 72 + "\nSummary\n" + "=" * 72)
-        print(json.dumps({"commit": commit, "python": platform.python_version(), "macos": platform.mac_ver()[0],
-                          **r1, "capture": r2}, indent=1, ensure_ascii=False))
+        print(
+            json.dumps(
+                {
+                    "commit": commit,
+                    "python": platform.python_version(),
+                    "macos": platform.mac_ver()[0],
+                    **r1,
+                    "capture": r2,
+                },
+                indent=1,
+                ensure_ascii=False,
+            )
+        )
     finally:
         if keep:
             print(f"\nkept {tmp}")

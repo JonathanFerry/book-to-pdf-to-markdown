@@ -17,27 +17,32 @@ class ReaderWord(unittest.TestCase):
         self.assertEqual(ocrfix.reader_word("Fabrenheit", "Fahrenheit"), "Fahrenheit")
         self.assertEqual(ocrfix.reader_word("18-80,", "78–80,"), "78–80,")
         self.assertEqual(ocrfix.reader_word("life-Philosophy.", "life—Philosophy."), "life—Philosophy.")
-        self.assertEqual(ocrfix.reader_word("It", "“It"), "“It")             # a dropped quote
+        self.assertEqual(ocrfix.reader_word("It", "“It"), "“It")  # a dropped quote
 
     def test_leaves_what_ocr_read_right_or_the_page_sets_apart(self):
-        self.assertIsNone(ocrfix.reader_word("love.", "love"))                  # never drops a stop
-        self.assertIsNone(ocrfix.reader_word("Roy", "6Roy"))                    # a note number glued on
+        self.assertIsNone(ocrfix.reader_word("love.", "love"))  # never drops a stop
+        self.assertIsNone(ocrfix.reader_word("Roy", "6Roy"))  # a note number glued on
         self.assertIsNone(ocrfix.reader_word("nature.", "nature.3"))
-        self.assertIsNone(ocrfix.reader_word("1.", "1.I"))                      # the next word glued on
-        self.assertIsNone(ocrfix.reader_word("a", "e"))                         # one letter for another
-        self.assertIsNone(ocrfix.reader_word("cat", "elephant"))                # another word altogether
-        self.assertIsNone(ocrfix.reader_word("“He", '"He'))               # quote style only
+        self.assertIsNone(ocrfix.reader_word("1.", "1.I"))  # the next word glued on
+        self.assertIsNone(ocrfix.reader_word("a", "e"))  # one letter for another
+        self.assertIsNone(ocrfix.reader_word("cat", "elephant"))  # another word altogether
+        self.assertIsNone(ocrfix.reader_word("“He", '"He'))  # quote style only
 
 
 class CorrectFromReaderText(unittest.TestCase):
     def test_index_number_at_the_end_of_the_page(self):
-        ocr = {"lines": [line("Yellow Rooms at Dusk (Marlow), 5", 100), line("Z", 140),
-                         line("Zander, Peter, L", 180), line("ABCDEFGHIIKLMNOPQRSTUVWXYZ", 220)]}
-        made = ocrfix.correct_from_reader_text(ocr, ["Y", "Yellow Rooms at Dusk (Marlow), 5", "Z",
-                                                     "Zander, Peter, 8"])
+        ocr = {
+            "lines": [
+                line("Yellow Rooms at Dusk (Marlow), 5", 100),
+                line("Z", 140),
+                line("Zander, Peter, L", 180),
+                line("ABCDEFGHIIKLMNOPQRSTUVWXYZ", 220),
+            ]
+        }
+        made = ocrfix.correct_from_reader_text(ocr, ["Y", "Yellow Rooms at Dusk (Marlow), 5", "Z", "Zander, Peter, 8"])
         self.assertEqual(made, [{"from": "L", "to": "8"}])
         self.assertEqual(ocr["lines"][2]["text"], "Zander, Peter, 8")
-        self.assertEqual(ocr["lines"][2]["words"][2]["box"], [220, 180, 50, 30])     # the box is kept
+        self.assertEqual(ocr["lines"][2]["words"][2]["box"], [220, 180, 50, 30])  # the box is kept
 
     def test_only_where_the_text_either_side_matches(self):
         ocr = {"lines": [line("the tound cat sat on the mat")]}
@@ -63,7 +68,7 @@ class Round2(unittest.TestCase):
         self.assertEqual(ocrfix.reader_word("9.", "19.", True), "19.")
         self.assertEqual(ocrfix.reader_word("talki", "talk.”", True), "talk.”")
         self.assertEqual(ocrfix.reader_word("Tve", "I’ve", True), "I’ve")
-        self.assertEqual(ocrfix.reader_word("o", "a", True), "a")              # anchored either side
+        self.assertEqual(ocrfix.reader_word("o", "a", True), "a")  # anchored either side
         self.assertIsNone(ocrfix.reader_word("o", "a"))
 
     def test_skipped_word_goes_back_in(self):
@@ -89,40 +94,61 @@ class TableTextKept(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from unittest import mock
+
         from PIL import Image
+
         with tempfile.TemporaryDirectory() as d:
             f = Path(d, "p.png")
             Image.new("RGB", (1000, 400), "white").save(f)
-            ocr = {"width": 1000, "height": 400,
-                   "lines": [{"text": "18 Daniel Corder 6'3\" Mar. 4, 1990", "box": [100, 100, 600, 30]},
-                             {"text": "SAMPLE PANEL LABEL", "box": [100, 200, 600, 30]}]}
-            with mock.patch.object(ocrfix, "ink_softness", lambda *a: 99):
+            ocr = {
+                "width": 1000,
+                "height": 400,
+                "lines": [
+                    {"text": "18 Daniel Corder 6'3\" Mar. 4, 1990", "box": [100, 100, 600, 30]},
+                    {"text": "SAMPLE PANEL LABEL", "box": [100, 200, 600, 30]},
+                ],
+            }
+            with mock.patch.object(ocrfix.lines, "ink_softness", lambda *a: 99):
                 moved = ocrfix.separate_figure_text(ocr, ["18 Daniel Corder 6’3” Mar. 4, 1990"], f)
         self.assertEqual(moved, 1)
-        self.assertEqual([l["text"] for l in ocr["lines"]], ["18 Daniel Corder 6'3\" Mar. 4, 1990"])
+        self.assertEqual([ln["text"] for ln in ocr["lines"]], ["18 Daniel Corder 6'3\" Mar. 4, 1990"])
 
 
 class ReconcileLines(unittest.TestCase):
     """12-02 night: each line set to the reader's words for it, prose measured at about 0.01% wrong."""
 
     def test_garbled_quotes_line(self):
-        ocr = {"lines": [line("the words were", 100), line('"considerat!," "appreciat ," and kind', 140),
-                         line("said the report", 180)]}
+        ocr = {
+            "lines": [
+                line("the words were", 100),
+                line('"considerat!," "appreciat ," and kind', 140),
+                line("said the report", 180),
+            ]
+        }
         F = ocrfix
         F.correct_from_reader_text(ocr, ["the words were “considerate,” “appreciate,” and kind said the report"])
         F.reconcile_lines(ocr, ["the words were “considerate,” “appreciate,” and kind said the report"])
         self.assertEqual(ocr["lines"][1]["text"], "“considerate,” “appreciate,” and kind")
 
     def test_page_start_word(self):
-        ocr = {"lines": [line("Thauled the entire twelve-pound pack up to the ridge", 100), line("and the rain started", 140)]}
+        ocr = {
+            "lines": [
+                line("Thauled the entire twelve-pound pack up to the ridge", 100),
+                line("and the rain started", 140),
+            ]
+        }
         rt = ["I hauled the entire twelve-pound pack up to the ridge and the rain started"]
         ocrfix.correct_from_reader_text(ocr, rt)
         ocrfix.reconcile_lines(ocr, rt)
         self.assertEqual(ocr["lines"][0]["text"], "I hauled the entire twelve-pound pack up to the ridge")
 
     def test_neighbouring_lines_words_stay_put(self):
-        ocr = {"lines": [line("• Quiet Field Notes, by Harold Penn", 100),
-                         line("• Harold Penn: The Long Years Ahead, by Dorsey", 140)]}
+        ocr = {
+            "lines": [
+                line("• Quiet Field Notes, by Harold Penn", 100),
+                line("• Harold Penn: The Long Years Ahead, by Dorsey", 140),
+            ]
+        }
         rt = ["• Quiet Field Notes , by Harold J. Penn • Harold Penn: The Long Years Ahead , by Walter T. Dorsey"]
         ocrfix.correct_from_reader_text(ocr, rt)
         ocrfix.reconcile_lines(ocr, rt)
@@ -155,7 +181,12 @@ class WordsStayInPlace(unittest.TestCase):
         self.assertLess(ln["words"][0]["box"][2], ln["words"][1]["box"][2])
 
     def test_reader_word_that_does_not_fit_is_not_put_in_the_box(self):
-        ocr = {"lines": [line("see the site http://www.sampleforum.com/cam", 100), line("pus/showthread and more words", 140)]}
+        ocr = {
+            "lines": [
+                line("see the site http://www.sampleforum.com/cam", 100),
+                line("pus/showthread and more words", 140),
+            ]
+        }
         rt = ["see the site http://www.sampleforum.com/campus/showthread.php?t=4321 and more words"]
         ocrfix.correct_from_reader_text(ocr, rt)
         ocrfix.reconcile_lines(ocr, rt)
@@ -163,7 +194,7 @@ class WordsStayInPlace(unittest.TestCase):
 
     def test_text_that_says_something_else_does_not_overwrite_the_words(self):
         ln = line("the kettle would whistle on the stove", 140)
-        ln["text"] = "a note we left behind it"         # a slip of an earlier step, same word count
+        ln["text"] = "a note we left behind it"  # a slip of an earlier step, same word count
         ocr = {"lines": [ln]}
         ocrfix.correct_from_reader_text(ocr, ["the kettle would whistle on the stove"])
         self.assertEqual(ocr["lines"][0]["text"], "the kettle would whistle on the stove")
