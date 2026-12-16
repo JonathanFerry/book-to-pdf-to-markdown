@@ -55,13 +55,25 @@ Each agent stage is a task folder, `tasks/<stage>/`, with:
   the book's full source text, the framework documents, the checker and, for the later stages, the draft
   summary and its check results. With the `cli` runner, what an agent sends to the model is whatever it
   reads, so the book's text leaves this Mac for the model provider.
-- **Permission rules, not a sandbox.** The `cli` runner limits the Claude CLI with its own permission rules
-  (`--allowedTools` reads in the task folder and writes in `out/`; the only shell commands are the exact
-  checker command its brief gives and plain `ls`/`wc`/`mkdir -p`; no web tools, no sub-agents, no MCP
-  servers) and audits the transcript afterwards: a path outside the task folder or any other shell command
-  is flagged. Those are the CLI's controls, not an operating-system
-  boundary: the process runs as you, with your file and network access. For confinement enforced by the
-  OS, use the CLI's own sandboxing, or run supervised (the `session` runner) and watch it.
+- **Permission rules, not a sandbox.** The `cli` runner limits the Claude CLI with its own permission rules:
+  `--allowedTools` reads in the task folder and writes in `out/`; the only shell command it pre-approves is
+  the exact checker command, which the code builds from the task's own paths (it is never read back from
+  the brief, so a book title can't add one); no web tools, no sub-agents, no MCP servers. Glob, Grep, `ls`
+  and `wc` get no rule of their own: the CLI ignores path limits on Glob/Grep rules and a bare rule would
+  approve any path, so they run only where the CLI allows them without asking, the working directory
+  (the task folder). Afterwards the transcript is audited. It flags:
+  - any tool other than Read, Write, Edit, MultiEdit, NotebookEdit, Glob, Grep, LS, Bash and TodoWrite;
+  - a file or search path that resolves outside the task folder, whether absolute, `~` or relative (taken
+    from the task folder), including Glob patterns that start with `/`, `~` or `..`;
+  - a write outside `out/` and `scratch/`;
+  - a shell command that isn't the exact checker command or a plain `ls`, `wc` or `mkdir -p` (no shell
+    syntax) whose paths all resolve inside the task folder (`mkdir -p` inside `out/` or `scratch/`).
+
+  The audit reads paths from tool arguments; it can't see what a program the agent ran opened by
+  itself. Those are the CLI's controls, not an operating-system boundary: the process runs as you, with
+  your file and network access. For confinement enforced by the OS, run the CLI with its sandbox enabled
+  (Claude Code's `sandbox` settings, and, on Claude Code 2.1.314 or later,
+  `permissions.blockReadsOutsideWorkingDirectories`), or run supervised (the `session` runner) and watch it.
 - **Audits.** Outputs are adopted only with evidence recorded for exactly those files: a clean transcript
   audit (the `cli` runner records one after every run; for a `session` run, `bookcap produce <book>
   --record-usage STAGE TOKENS SECONDS --transcript PATH`) or your own decision, `bookcap produce <book>
@@ -129,7 +141,7 @@ batch well before the weekly limit.
 - **Documented exception:** `bookcap produce <book> --length-exception "why"` records your editorial reason (at least a sentence), writes it to the summary's front matter as `length_exception`, and re-runs `decide`. Redoing `write` or an earlier stage clears it.
 - **Recheck inputs:** each recheck receives the round's `findings.json` and `chapters_to_verify.json` (chapters still marked thin or missing). Chapter names are matched ignoring case and punctuation.
 - **Audited agents:** an agent whose transcript audit is unclean has its outputs moved to `out.rejected-<time>/` and the stage runs again; such outputs are never adopted.
-- **Policy synchronization:** the framework documents (`summary-framework/`, outside Git) are at 3.1 and agree with this code: the same bands, gates and version (`summary_policy: "3.2"`).
+- **Policy version:** summaries are written under `summary_policy: "3.2"`. The framework documents live outside Git (`summary_framework_dir`); keep their bands and gates in step with this code.
 
 ## Approval and upload
 

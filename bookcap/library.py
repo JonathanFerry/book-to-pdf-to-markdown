@@ -102,6 +102,10 @@ def register(
     a folder name already taken (a rescan, or another file whose digest starts the same) gets a suffix."""
     src = dict(source)
     options = options or {}
+    for k in ("title", "author", "window_title"):
+        v = src.get(k)
+        if isinstance(v, str) and ("`" in v or any(ord(c) < 32 or ord(c) == 127 for c in v)):
+            raise BookcapError(f"the {k.replace('_', ' ')} contains a backtick or a control character: {v!r}")
     if src["type"] in ("pdf", "epub", "photos"):
         src["path"] = str(Path(os.path.expanduser(src["path"])).resolve())
         if not Path(src["path"]).exists():

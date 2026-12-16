@@ -29,7 +29,7 @@ An independent reviewer checked this summary against the complete book. You veri
 3. **Fix** every FAIL in `check.json`. Fix a WARN where it points to a real problem.
 4. **Re-run the checker** and fix any new FAIL:
 
-   `python3 -I {in_dir}/check_summary.py "{out_dir}/{summary_name}" "{in_dir}/{source_name}" --json "{out_dir}/check.json"`
+   `{check_cmd}`
 5. **Record** every decision in `{out_dir}/corrections.json`:
 
    `{{"round": {round}, "decisions": [{{"finding": "V3", "decision": "fixed|rejected|accepted", "reason": "…", "correction": "what changed (before → after, short)", "book_evidence": "short exact quote, p. n"}}]}}`

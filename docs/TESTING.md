@@ -95,7 +95,10 @@ On real books, `contrib/tools/pilot.py text` compares the derived source text wi
 quarantined and is run again, never adopted; the recheck receives the findings and the chapters it must
 verify; a restored chapter verified under a differently punctuated name passes; a summary over 20% of the
 book blocks until a documented editorial exception is recorded, which a new `write` clears; Drive
-connector-style metadata (`parentId`, `title`, `fileSize`) verifies.
+connector-style metadata (`parentId`, `title`, `fileSize`) verifies. The transcript audit flags absolute,
+`~` and relative paths outside the task folder (Read, Glob, Grep, `ls`, `wc`), writes outside `out/` and
+`scratch/`, and any tool not on its allow-list; a backticked command in a book title never reaches the CLI's
+allow-list or the audit's; the CLI gets no bare Glob, Grep, `ls` or `wc` rule.
 
 ## Warnings and dependencies
 

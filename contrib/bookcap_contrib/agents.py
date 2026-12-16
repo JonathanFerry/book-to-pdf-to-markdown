@@ -26,11 +26,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from bookcap.util import BookcapError, append_jsonl, atomic_write_json, atomic_write_text, now_iso, read_jsonl
@@ -75,6 +76,8 @@ class Task:
     check: Callable[[Path], list[str]] | None = None  # extra output check -> problems
     timeout_s: float = 3 * 3600
     seed: dict | None = None  # name in out/ -> source path, copied in when absent (e.g. the corrector's working copy)
+    # Exact shell commands the agent may run (built in code by checker_command, never read back from the brief)
+    commands: list[str] = field(default_factory=list)
 
     @property
     def in_dir(self) -> Path:
@@ -111,9 +114,15 @@ class Task:
         text = (
             (BRIEFS / f"{self.brief}.md")
             .read_text(encoding="utf-8")
-            .format(in_dir=self.in_dir, out_dir=self.out_dir, **self.fields)
+            .format(
+                in_dir=self.in_dir,
+                out_dir=self.out_dir,
+                check_cmd=self.commands[0] if self.commands else "",
+                **self.fields,
+            )
         )
         atomic_write_text(self.task_file, text)
+        write_task_commands(self.root, self.commands)
         prompt = PRE.format(task=self.task_file, scratch=self.root / "scratch")
         atomic_write_text(self.prompt_file, prompt)
         return prompt
@@ -140,19 +149,52 @@ class Task:
         return self.check(self.out_dir) if self.check else []
 
 
-# Commands a brief tells its agent to run, quoted in backticks (the checker invocation).
-_BRIEF_CMD = re.compile(r"`(python3 -I [^`\n]+)`")
-# Read-only helpers the agent may run with plain arguments; anything else on a Bash line is flagged.
+# Read-only helpers the audit accepts with plain path arguments inside the task folder; anything else on a Bash
+# line is flagged. The CLI allows none of them explicitly: its built-in read-only set already lets `ls`/`wc` run
+# inside the working directory (the task folder) and asks, so denies in -p mode, for paths outside it.
 _SIMPLE_CMDS = ("ls", "wc", "mkdir -p")
 _SHELL_META = re.compile(r"[;&|`$<>(){}\\*?!~\n]")
+# Tools an agent may use; any other tool (web, connectors, subagents, desktop-app tools) is flagged.
+ALLOWED_TOOLS = frozenset(
+    {"Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "LS", "Bash", "TodoWrite"}
+)
+_WRITE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
+_PATH_KEYS = ("file_path", "path", "notebook_path")
+COMMANDS_FILE = "commands.json"
+
+
+def checker_command(task_root: Path, summary_name: str, source_name: str, analysis: bool = False) -> str:
+    """The exact checker invocation for a task, built from paths constructed here and quoted for the shell, so
+    a title (which ends up in the file names) can't add words, commands or shell syntax to it."""
+    root = Path(task_root)
+    for name in (summary_name, source_name):
+        if "/" in name or "\x00" in name or "\n" in name or name in ("", ".", ".."):
+            raise BookcapError(f"unsafe file name for the checker command: {name!r}")
+    argv = ["python3", "-I", str(root / "in" / "check_summary.py"), str(root / "out" / summary_name)]
+    argv.append(str(root / "in" / source_name))
+    if analysis:
+        argv += ["--analysis", str(root / "out" / "analysis.md")]
+    argv += ["--json", str(root / "out" / "check.json")]
+    return shlex.join(argv)
+
+
+def write_task_commands(task_root: Path, commands: list[str]) -> None:
+    """Record the task's exact commands next to TASK.md, where the audit reads them (read-only to the agent)."""
+    f = Path(task_root) / COMMANDS_FILE
+    if f.exists():
+        f.chmod(0o644)
+    atomic_write_json(f, {"commands": list(commands)})
+    f.chmod(0o444)
 
 
 def task_commands(task_root: Path) -> list[str]:
-    """The exact commands the task's brief (its TASK.md) tells the agent to run."""
-    f = Path(task_root) / "TASK.md"
-    if not f.exists():
+    """The exact commands recorded for the task when it was prepared (none if it has no record)."""
+    f = Path(task_root) / COMMANDS_FILE
+    try:
+        cmds = json.loads(f.read_text(encoding="utf-8")).get("commands", [])
+    except (OSError, json.JSONDecodeError, AttributeError):
         return []
-    return sorted(set(_BRIEF_CMD.findall(f.read_text(encoding="utf-8"))))
+    return [c for c in cmds if isinstance(c, str)]
 
 
 def claude_command(cfg, prompt: str, commands: list[str] = ()) -> list[str]:
@@ -170,11 +212,10 @@ def claude_command(cfg, prompt: str, commands: list[str] = ()) -> list[str]:
         "Write(./out/**)",
         "Edit(./out/**)",
         "MultiEdit(./out/**)",
-        "Glob",
-        "Grep",
+        # No bare Glob/Grep/ls/wc rules: a bare rule pre-approves the tool for any path, and the CLI ignores path
+        # specifiers on Glob/Grep. Unlisted, they still run without approval inside the working directory (the task
+        # folder), and calls outside it need an approval that -p mode can't give.
         *[f"Bash({c})" for c in commands],
-        "Bash(ls:*)",
-        "Bash(wc:*)",
         "Bash(mkdir -p ./out:*)",
         "--disallowedTools",
         "WebFetch",
@@ -197,7 +238,7 @@ def run_cli(task: Task, cfg, log: Callable[[str], None]) -> dict:
     logf = task.root / f"agent-{int(time.time())}.log"
     try:
         r = subprocess.run(
-            claude_command(cfg, prompt, task_commands(task.root)),
+            claude_command(cfg, prompt, task.commands),
             cwd=task.root,
             capture_output=True,
             text=True,
@@ -307,40 +348,75 @@ def record_operator_adoption(ledger: Path, stage: str, task_root: Path, note: st
     return rec
 
 
-def audit_transcript(session_id: str, task_root: Path, allowed_extra: list[Path] = ()) -> dict:
+def audit_transcript(
+    session_id: str, task_root: Path, allowed_extra: list[Path] = (), commands: list[str] | None = None
+) -> dict:
     """Audit a cli agent's transcript, found by its session id in the CLI's projects folder."""
     projects = projects_dir()
     hits = list(projects.glob(f"*/{session_id}.jsonl")) if session_id else []
     if not hits:
         return {"audited": False, "note": "transcript not found"}
-    return audit_transcript_file(hits[0], task_root, allowed_extra)
+    return audit_transcript_file(hits[0], task_root, allowed_extra, commands)
 
 
-def _inside(p: str, allowed: list[Path]) -> bool:
+def _resolve(p: str, base: Path) -> Path | None:
+    """A path as the agent's tool would see it: ~ expanded, relative paths taken from the task folder."""
     try:
-        rp = Path(p).resolve()
-    except (OSError, RuntimeError):
-        return False
-    return any(rp.is_relative_to(a) for a in allowed)
+        q = Path(os.path.expanduser(p))
+        return (q if q.is_absolute() else base / q).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
 
 
-def _bash_ok(command: str, exact: list[str]) -> bool:
-    """A Bash command is allowed only if it is one of the brief's exact commands, or a plain ls/wc/mkdir -p
-    with no shell syntax (paths are checked separately)."""
+def _inside(p: str, allowed: list[Path], base: Path | None = None) -> bool:
+    rp = _resolve(p, base or allowed[0])
+    return rp is not None and any(rp.is_relative_to(a) for a in allowed)
+
+
+def _glob_root(pattern: str) -> str | None:
+    """The fixed leading directory of a glob pattern when it could leave the search root (absolute, ~ or ..)."""
+    if not (pattern.startswith(("/", "~")) or ".." in Path(pattern).parts):
+        return None
+    parts = []
+    for part in Path(pattern).parts:
+        if any(ch in part for ch in "*?[{"):
+            break
+        parts.append(part)
+    return str(Path(*parts)) if parts else pattern
+
+
+def _bash_ok(command: str, exact: list[str], allowed: list[Path], writable: list[Path]) -> bool:
+    """A Bash command is allowed only if it is one of the task's exact commands, or a plain ls/wc/mkdir -p with
+    no shell syntax whose path arguments all resolve inside the task folder (mkdir: inside out/ or scratch/)."""
     command = command.strip()
     if command in exact:
         return True
-    if _SHELL_META.search(command) or ".." in command:
+    if _SHELL_META.search(command):
         return False
-    return any(command == c or command.startswith(c + " ") for c in _SIMPLE_CMDS)
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return False
+    for c in _SIMPLE_CMDS:
+        words = c.split()
+        if argv[: len(words)] == words:
+            args = [a for a in argv[len(words) :] if not a.startswith("-")]
+            scope = writable if c == "mkdir -p" else allowed
+            return all(_inside(a, scope, allowed[0]) for a in args)
+    return False
 
 
-def audit_transcript_file(path: Path, task_root: Path, allowed_extra: list[Path] = ()) -> dict:
-    """Flag tool calls in an agent transcript that name files outside its task folder, run a Bash command
-    that is not on the task's allow-list, or use a tool it was not meant to have (web, connectors,
-    subagents). Works for cli transcripts and session-runner agents (Workflow/Agent transcripts) alike."""
-    allowed = [Path(task_root).resolve()] + [Path(p).resolve() for p in allowed_extra]
-    exact = task_commands(task_root)
+def audit_transcript_file(
+    path: Path, task_root: Path, allowed_extra: list[Path] = (), commands: list[str] | None = None
+) -> dict:
+    """Flag tool calls in an agent transcript that name a path outside its task folder (absolute, ~ or relative,
+    resolved from the task folder), write outside its out/ and scratch/ folders, run a Bash command that is not
+    one of the task's exact commands or a plain in-folder ls/wc/mkdir -p, or use any tool not in ALLOWED_TOOLS.
+    Works for cli transcripts and session-runner agents (Workflow/Agent transcripts) alike."""
+    root = Path(task_root).resolve()
+    allowed = [root] + [Path(p).resolve() for p in allowed_extra]
+    writable = [root / "out", root / "scratch"]
+    exact = task_commands(task_root) if commands is None else list(commands)
     flags, calls = [], 0
     for line in Path(path).read_text(encoding="utf-8", errors="ignore").splitlines():
         try:
@@ -352,21 +428,30 @@ def audit_transcript_file(path: Path, task_root: Path, allowed_extra: list[Path]
                 continue
             calls += 1
             name, inp = c.get("name"), c.get("input") or {}
-            if (
-                name in ("WebFetch", "WebSearch", "Task", "Agent")
-                or str(name).startswith("mcp__")
-                and "ccd_" not in str(name)
-            ):
+            if not isinstance(inp, dict):
+                inp = {}
+            if name not in ALLOWED_TOOLS:
                 flags.append({"tool": name, "detail": "tool not allowed"})
                 continue
-            if name == "Bash" and not _bash_ok(str(inp.get("command", "")), exact):
-                flags.append(
-                    {"tool": name, "detail": "command not allowed", "command": str(inp.get("command", ""))[:200]}
-                )
+            if name == "Bash":
+                cmd = str(inp.get("command", ""))
+                if not _bash_ok(cmd, exact, allowed, writable):
+                    flags.append({"tool": name, "detail": "command not allowed", "command": cmd[:200]})
                 continue
+            paths = [str(inp[k]) for k in _PATH_KEYS if isinstance(inp.get(k), str) and inp[k]]
+            if name in ("Glob", "Grep"):
+                for k in ("pattern", "glob") if name == "Glob" else ("glob",):
+                    g = inp.get(k)
+                    if isinstance(g, str) and (r := _glob_root(g)) is not None:
+                        paths.append(r)
+            scope = writable if name in _WRITE_TOOLS else allowed
+            for p in paths:
+                if not _inside(p, scope, root):
+                    flags.append({"tool": name, "path": p[:200]})
+            # absolute paths mentioned anywhere else in the input (kept from the first audit; content is not parsed)
             text = json.dumps(inp)
             for p in re.findall(r"(?<![\w.])(/(?:Users|private|tmp|Volumes|var)/[^\s\"'\\]+)", text):
-                if not _inside(p, allowed) and "/.claude/projects/" not in p:
+                if p not in paths and not _inside(p, allowed) and "/.claude/projects/" not in p:
                     flags.append({"tool": name, "path": p[:200]})
     return {"audited": True, "transcript": str(path), "tool_calls": calls, "flags": flags[:50], "clean": not flags}
 
@@ -397,7 +482,7 @@ def run_task(book, task: Task, cfg, backend: str, ledger: Path, log: Callable[[s
     log(f"{book.book_id}: running agent stage {task.stage} (cli, model {cfg.agent_model})")
     res = run_cli(task, cfg, log)
     rec = cost_record(task.stage, res, "cli")
-    rec["audit"] = audit_transcript(res.get("session_id", ""), task.root)
+    rec["audit"] = audit_transcript(res.get("session_id", ""), task.root, commands=task.commands)
     rec["outputs"] = output_digests(task.out_dir)
     append_jsonl(ledger, rec)
     if rec["audit"].get("audited") and not rec["audit"].get("clean", True):
@@ -467,7 +552,7 @@ def transcript_cost(path: Path) -> dict:
             continue
         seen.add(m.get("id"))
         u = m["usage"]
-        price = PRICES.get(m.get("model", ""), PRICES["claude-opus-5-5"])
+        price = PRICES.get(m.get("model", ""))
         w1 = (u.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0
         w5 = (u.get("cache_creation_input_tokens") or 0) - w1
         vals = {
@@ -480,14 +565,18 @@ def transcript_cost(path: Path) -> dict:
         t["requests"] += 1
         for k, v in vals.items():
             t[k] += v
-        t["usd"] += (
-            vals["input"] * price["in"]
-            + vals["output"] * price["out"]
-            + vals["cache_read"] * price["cache_read"]
-            + w5 * price["cache_write_5m"]
-            + w1 * price["cache_write_1h"]
-        )
-    t["usd"] = round(t["usd"], 2)
+        if price is None:  # no rate known for this model: no estimate rather than another model's rate
+            t["usd"] = None
+        elif t["usd"] is not None:
+            t["usd"] += (
+                vals["input"] * price["in"]
+                + vals["output"] * price["out"]
+                + vals["cache_read"] * price["cache_read"]
+                + w5 * price["cache_write_5m"]
+                + w1 * price["cache_write_1h"]
+            )
+    if t["usd"] is not None:
+        t["usd"] = round(t["usd"], 2)
     return t
 
 
