@@ -64,3 +64,6 @@ python3 -I tools/check_no_content.py --build-titles "<notes_root>/source/booklis
 
 Short forms and nicknames go in `<workspace>/leakguard/titles-extra.txt`, one per line. Use a neutral
 label such as "Book 12" in code, tests and commit messages.
+
+Commit messages are checked like files for titles, for the strings in
+`<workspace>/leakguard/denylist.txt` and for secrets (API keys and tokens by pattern).

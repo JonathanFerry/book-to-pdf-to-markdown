@@ -22,12 +22,14 @@ Checks, in order:
 6. book titles (optional): every title on your reading list, in
    <workspace>/leakguard/titles.txt (built with --build-titles from an export of the
    Book List .xlsx) plus hand-added short forms in titles-extra.txt. Matched without
-   regard to case, line breaks or comment markers. Also applied to commit messages
-   (--message for the commit-msg hook; --all checks every message on the branch);
+   regard to case, line breaks or comment markers.
 7. book text (optional): sampled 10-word shingles of your local book texts, built with
    --build-fingerprints into <workspace>/leakguard/shingles.txt. A passage of more
    than ~150 words from any fingerprinted text is caught with near certainty; a short
    quotation may not be (documented limitation).
+
+Commit messages get checks 4-6 (secrets, denylist, titles): --message for the commit-msg hook,
+--pre-push for the messages being pushed, --all for every message on the branch.
 
 Standard library only. Exit 1 if anything is found.
 """
@@ -118,16 +120,24 @@ FORBIDDEN_NAME = [
     re.compile(r"\.(sqlite3?|db)(-[a-z]+)?$"),
 ]
 SECRET = [
-    re.compile(r"gh[opsu]_[A-Za-z0-9]{30,}"),
-    re.compile(r"github_pat_[A-Za-z0-9_]{40,}"),
-    re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}"),
-    re.compile(r"\bsk-[A-Za-z0-9]{32,}"),
-    re.compile(r"AKIA[0-9A-Z]{16}"),
+    re.compile(r"gh[oprsu]_[A-Za-z0-9]{30,}"),  # GitHub OAuth, refresh, server, user and personal tokens
+    re.compile(r"github_pat_[A-Za-z0-9_]{40,}"),  # GitHub fine-grained token
+    re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}"),  # Anthropic
+    re.compile(r"\bsk-[A-Za-z0-9]{32,}"),  # OpenAI (legacy)
+    re.compile(r"\bsk-(?:proj|svcacct|admin|or-v1)-[A-Za-z0-9_-]{20,}"),  # OpenAI project/service, OpenRouter
+    re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),  # AWS access key id
+    re.compile(r"(?i)aws_secret_access_key\s*[=:]\s*[\"']?[A-Za-z0-9/+]{40}"),  # AWS secret key
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
-    re.compile(r"xox[abprs]-[A-Za-z0-9-]{10,}"),
-    re.compile(r"ya29\.[A-Za-z0-9_-]{20,}"),
+    re.compile(r"xox[abeprs]-[A-Za-z0-9-]{10,}"),  # Slack tokens
+    re.compile(r"xapp-\d-[A-Za-z0-9-]{10,}"),  # Slack app-level token
+    re.compile(r"hooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9_/-]{20,}"),  # Slack webhook URL
+    re.compile(r"ya29\.[A-Za-z0-9_-]{20,}"),  # Google OAuth access token
+    re.compile(r"GOCSPX-[A-Za-z0-9_-]{20,}"),  # Google OAuth client secret
     re.compile(r'"refresh_token"\s*:\s*"[^"]{10,}"'),
-    re.compile(r"AIza[0-9A-Za-z_-]{35}"),
+    re.compile(r"AIza[0-9A-Za-z_-]{35}"),  # Google API key
+    re.compile(r"\b[rs]k_live_[A-Za-z0-9]{20,}"),  # Stripe live secret or restricted key
+    re.compile(r"\bnpm_[A-Za-z0-9]{36}\b"),  # npm
+    re.compile(r"\bhf_[A-Za-z0-9]{34,}\b"),  # Hugging Face
 ]
 MAX_BYTES = 300_000
 SHINGLE_K = 10
@@ -290,6 +300,22 @@ def tracked_files() -> list[tuple[str, bytes]]:
     return out
 
 
+def message_problems(label: str, text: str, deny: set, titles: list[str]) -> list[str]:
+    """What a commit message must not carry: a reading-list title, a denylisted string or a secret."""
+    out = []
+    hits = title_hits(text, titles) if titles else []
+    if hits:
+        out.append(f'{label} names a book from your reading list (e.g. "{hits[0].strip()}")')
+    low = text.lower()
+    if any(lit and lit.lower() in low for lit in deny):
+        out.append(f"{label} contains a denylisted string (see {GUARD_DIR / 'denylist.txt'})")
+    for pat in SECRET:
+        if pat.search(text):
+            out.append(f"{label} looks like it contains a secret ({pat.pattern[:30]}…)")
+            break
+    return out
+
+
 def check(files: list[tuple[str, bytes]]) -> list[str]:
     problems: list[str] = []
     deny = load_set("denylist.txt")
@@ -390,26 +416,22 @@ def main(argv: list[str]) -> int:
     if "--message" in argv:
         msg = Path(argv[argv.index("--message") + 1]).read_text(encoding="utf-8", errors="replace")
         msg = "\n".join(ln for ln in msg.splitlines() if not ln.startswith("#"))
-        hits = title_hits(msg, load_titles())
-        if hits:
-            print(
-                f"leak guard: refusing commit message — names {len(hits)} book(s) from your reading "
-                f'list (e.g. "{hits[0].strip()}"); use a neutral label such as "Book 12".',
-                file=sys.stderr,
-            )
+        problems = message_problems("commit message", msg, load_set("denylist.txt"), load_titles())
+        if problems:
+            print("leak guard: refusing commit message:", file=sys.stderr)
+            for p in problems:
+                print("  - " + p, file=sys.stderr)
+            if any("reading list" in p for p in problems):
+                print('Use a neutral label such as "Book 12" for a book.', file=sys.stderr)
             return 1
         return 0
     if "--pre-push" in argv:
         commits = outgoing_commits(sys.stdin.read())
         files = outgoing_files(commits)
         problems = check(files)
-        titles = load_titles()
+        titles, deny = load_titles(), load_set("denylist.txt")
         for c in commits:
-            hits = title_hits(git("show", "-s", "--format=%B", c), titles) if titles else []
-            if hits:
-                problems.append(
-                    f'commit {c[:7]} message names a book from your reading list (e.g. "{hits[0].strip()}")'
-                )
+            problems += message_problems(f"commit {c[:7]} message", git("show", "-s", "--format=%B", c), deny, titles)
         if problems:
             print(
                 f"leak guard: refusing push — {len(problems)} problem(s) in {len(commits)} outgoing commit(s):",
@@ -428,17 +450,12 @@ def main(argv: list[str]) -> int:
         files = tracked_files()
     problems = check(files)
     if "--all" in argv:
-        titles = load_titles()
-        if titles:
-            log = git("log", "--format=%H%x00%B%x01")
-            for entry in log.split("\x01"):
-                if "\x00" in entry:
-                    sha, body = entry.strip().split("\x00", 1)
-                    hits = title_hits(body, titles)
-                    if hits:
-                        problems.append(
-                            f'commit {sha[:7]} message names a book from your reading list (e.g. "{hits[0].strip()}")'
-                        )
+        titles, deny = load_titles(), load_set("denylist.txt")
+        log = git("log", "--format=%H%x00%B%x01")
+        for entry in log.split("\x01"):
+            if "\x00" in entry:
+                sha, body = entry.strip().split("\x00", 1)
+                problems += message_problems(f"commit {sha[:7]} message", body, deny, titles)
     if problems:
         print("leak guard: refusing — " + str(len(problems)) + " problem(s):", file=sys.stderr)
         for p in problems:
