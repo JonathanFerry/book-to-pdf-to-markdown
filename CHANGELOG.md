@@ -33,7 +33,17 @@ led up to v1.0.0 are in [docs/history/DEVELOPMENT_LOG.md](docs/history/DEVELOPME
   `upload`, `upload-plan` and `index` keep working: the wrapper forwards them to
   `contrib/bin/bookcap-contrib`. The summary handoff (`bookcap summary`) and the Markdown check
   (`fwtools/check_fulltext.py`) stay in the converter.
-- Fixed: an Apple Books window title with a backslash broke the AppleScript that closes it.
+- Fixed: an Apple Books window title with a backslash or a double quote broke the AppleScripts that close
+  pop-ups, find the end-of-book card and move the window. All of them now use one escaper,
+  `bookcap.util.applescript_string`.
+- Fixed: an unpacked EPUB folder could point outside itself (`container.xml`, a link, a symlink); such a
+  member is refused, and the member size cap applies to folders too.
+- Agent stage: the transcript audit now flags `~`, relative and any absolute path outside the task folder,
+  writes outside `out/` and `scratch/`, and every tool not on an explicit allow-list (no exemption for
+  desktop-app tools). The checker command is built in code and recorded in `commands.json`, not scraped
+  from the brief, so a title can't add an allowed command; titles and authors with a backtick or a control
+  character are refused at registration. The CLI no longer gets bare `Glob`, `Grep`, `ls` or `wc` rules.
+- Session-runner cost estimates: a model with no known rate gets no estimate instead of another model's.
 - Fixed: an EPUB member larger than the size cap is refused before it is read into memory.
 
 ## v1.1.0 — 2026-12-15
