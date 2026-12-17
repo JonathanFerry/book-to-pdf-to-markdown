@@ -190,13 +190,16 @@ def load_set(name: str) -> set:
     return {ln.strip() for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")}
 
 
-NORM = re.compile(r"(?:\s|#|\*|//|_|-)+")
+NORM = re.compile(r"(?:\s|#|\*|//|_|-|\.)+")
+APOSTROPHES = re.compile(r"['\u2018\u2019\u02bc`\u00b4]")  # straight, curly, modifier letter, backtick, acute
+CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")  # orchardLedger, HTMLLedger -> word starts
 
 
 def norm(text: str) -> str:
-    """Lowercase, with runs of whitespace, comment markers, underscores and hyphens as one
-    space, so a title split across lines or written as a slug still matches."""
-    return " " + NORM.sub(" ", text.lower()) + " "
+    """Lowercase, apostrophes dropped (straight or curly alike), and runs of whitespace, comment markers,
+    underscores, hyphens and dots as one space, so a title split across lines or written as a slug or a
+    dotted name still matches."""
+    return " " + NORM.sub(" ", APOSTROPHES.sub("", text).lower()) + " "
 
 
 def load_titles() -> list[str]:
@@ -210,8 +213,12 @@ def load_titles() -> list[str]:
 
 
 def title_hits(text: str, titles: list[str]) -> list[str]:
-    n = norm(text)
-    return [t for t in titles if re.search(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])", n)]
+    """The titles `text` names, as written or in CamelCase (TheOrchardLedger, theOrchardLedger)."""
+    forms = [norm(text)]
+    split = CAMEL.sub(" ", text)
+    if split != text:
+        forms.append(norm(split))
+    return [t for t in titles if any(re.search(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])", n) for n in forms)]
 
 
 def build_titles(xlsx: Path) -> int:

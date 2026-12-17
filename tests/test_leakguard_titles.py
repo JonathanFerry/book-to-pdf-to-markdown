@@ -12,7 +12,11 @@ spec = importlib.util.spec_from_file_location(
 guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
 
-TITLES = sorted({guard.norm(t).strip() for t in ["The Orchard Ledger", "Salt and Lanterns"]}, key=len, reverse=True)
+TITLES = sorted(
+    {guard.norm(t).strip() for t in ["The Orchard Ledger", "Salt and Lanterns", "The Wren\u2019s Almanac"]},
+    key=len,
+    reverse=True,
+)
 
 
 class TitleMatching(unittest.TestCase):
@@ -24,9 +28,30 @@ class TitleMatching(unittest.TestCase):
         self.assertTrue(guard.title_hits("redo the-orchard-ledger --stage ocr", TITLES))
         self.assertTrue(guard.title_hits("def test_salt_and_lanterns_links():", TITLES))
 
+    def test_camel_case(self):
+        self.assertTrue(guard.title_hits("class TheOrchardLedger:", TITLES))
+        self.assertTrue(guard.title_hits("def theOrchardLedger():", TITLES))
+        self.assertTrue(guard.title_hits("SaltAndLanterns.md", TITLES))
+
+    def test_dotted(self):
+        self.assertTrue(guard.title_hits("path = 'the.orchard.ledger'", TITLES))
+        self.assertTrue(guard.title_hits("Salt.And.Lanterns", TITLES))
+
+    def test_straight_and_curly_apostrophes(self):
+        self.assertTrue(guard.title_hits("The Wren's Almanac", TITLES))  # straight, the list has a curly one
+        self.assertTrue(guard.title_hits("The Wren\u2019s Almanac", TITLES))
+        self.assertTrue(guard.title_hits("the-wrens-almanac", TITLES))
+        straight = sorted({guard.norm("The Wren's Almanac").strip()})
+        self.assertTrue(guard.title_hits("The Wren\u2019s Almanac", straight))  # and the other way round
+
+    def test_camel_case_file_name_is_refused(self):
+        self.assertTrue(guard.path_problems("name", "notes/TheOrchardLedger.md", set(), TITLES))
+
     def test_no_partial_word_match(self):
         self.assertEqual(guard.title_hits("the orchard ledgers were saltier", TITLES), [])
         self.assertEqual(guard.title_hits("Book 12 p. 40", TITLES), [])
+        self.assertEqual(guard.title_hits("TheOrchardLedgers", TITLES), [])
+        self.assertEqual(guard.title_hits("the wren almanac", TITLES), [])
 
 
 class FingerprintRoots(unittest.TestCase):
