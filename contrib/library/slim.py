@@ -9,7 +9,8 @@ drive_pdf.json naming the Drive PDF. Everything else (page images, OCR, review r
 QA files, work files, source copies, local PDFs) goes to the Mac trash with /usr/bin/trash, never deleted.
 
   python3 slim.py                       # dry run: what would go, per book, and the total
-  python3 slim.py --book <record> --apply   # one book (add-book uses this after its upload)
+  python3 slim.py --book <record> --apply   # one book (add-book uses this after its upload); a record name,
+                                            # or a prefix that fits only one record
   python3 slim.py --all --apply         # every finished book
   also: books/.archive (old superseded records) with --archive --apply
 
@@ -103,6 +104,23 @@ def victims(rec):
     return out
 
 
+def select(recs, wanted):
+    """The records --book names: each argument is a record name, or a prefix of exactly one record name. Any
+    argument that fits no record, or several, stops the run before anything is touched."""
+    out, problems = [], []
+    for b in wanted:
+        hit = [b] if b in recs else [r for r in recs if r.startswith(b)]
+        if len(hit) == 1:
+            out.append(hit[0])
+        elif not hit:
+            problems.append(f"no record matches {b}")
+        else:
+            problems.append(f"{b} fits {len(hit)} records ({', '.join(hit)}); give the full record name")
+    if problems:
+        sys.exit("\n".join(problems) + "\nnothing was trashed")
+    return sorted(set(out))
+
+
 def plan(rec, by_size, verify):
     man = json.load(open(W / rec / "manifest.json"))
     if (man.get("options") or {}).get("drive_hold"):
@@ -124,7 +142,9 @@ def plan(rec, by_size, verify):
 
 def main():
     ap = argparse.ArgumentParser(description="Trim finished books whose PDF is on Drive (dry run unless --apply).")
-    ap.add_argument("--book", nargs="*", default=[], help="records to slim (a prefix of the record name is enough)")
+    ap.add_argument(
+        "--book", nargs="*", default=[], help="records to slim (a prefix is enough when it fits only one record)"
+    )
     ap.add_argument("--all", action="store_true", help="every finished book")
     ap.add_argument("--archive", action="store_true", help="also books/.archive")
     ap.add_argument(
@@ -141,7 +161,7 @@ def main():
         sys.exit(f"bookcap books folder not found: {W} (library.toml books, or BOOKCAP_HOME)")
     recs = sorted(r for r in os.listdir(W) if (W / r / "manifest.json").exists())
     if a.book:
-        recs = [r for r in recs if any(r.startswith(b) for b in a.book)] or sys.exit(f"no record matches {a.book}")
+        recs = select(recs, a.book)
     by_size = drive_by_size()
     total, trashed, done, skipped, log = 0, 0, 0, [], []
     for rec in recs:

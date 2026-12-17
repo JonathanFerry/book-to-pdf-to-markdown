@@ -1,5 +1,7 @@
-"""contrib/library/slim.py (dry runs only): a book is slimmed only when it is finished and the Drive copy has
-the same SHA-256, not merely the same size; --apply with nothing selected refuses instead of claiming to trash."""
+"""contrib/library/slim.py: a book is slimmed only when it is finished and the Drive copy has the same SHA-256,
+not merely the same size; --apply with nothing selected refuses instead of claiming to trash; --book slims only
+the book it names. Runs with --apply replace /usr/bin/trash (tests.test_slimmed_books.SLIM_WRAPPER): the Mac
+Trash is never used."""
 
 import contextlib
 import importlib
@@ -80,6 +82,59 @@ class Slim(unittest.TestCase):
         r = self.slim()
         self.assertNotIn("Traceback", r.stderr)
         self.assertIn("bookcap books folder not found", r.stderr)
+
+
+class SlimApply(unittest.TestCase):
+    """slim.py --apply, with "trashed" paths moved into a folder of the test's own."""
+
+    tearDown = Slim.tearDown
+    book = Slim.book
+
+    def setUp(self):
+        Slim.setUp(self)
+        from tests.test_slimmed_books import SLIM_WRAPPER
+
+        self.trash = Path(self.tmp.name) / "trash"
+        self.trash.mkdir()
+        self.wrapper = Path(self.tmp.name) / "slimwrap.py"
+        self.wrapper.write_text(SLIM_WRAPPER)
+        self.rescan = self.book("glass-orchard-0000aaaa-rescan", "PDF_READY")
+        for pdf, name in ((self.pdf, "The Glass Orchard"), (self.rescan, "The Glass Orchard rescan")):
+            (self.drive / f"{name}.pdf").write_bytes(pdf.read_bytes())
+
+    def apply(self, *args):
+        return subprocess.run(
+            [sys.executable, str(self.wrapper), str(self.trash), str(SLIM), *args, "--apply"],
+            capture_output=True,
+            text=True,
+            env=self.env,
+            timeout=60,
+        )
+
+    def slimmed(self):
+        return sorted(p.parent.name for p in self.books.glob("*/drive_pdf.json"))
+
+    def test_book_slims_only_the_record_it_names(self):
+        """--book <record> also slimmed every record whose name starts with it (here its rescan), the path
+        add-book takes after each upload."""
+        r = self.apply("--book", "glass-orchard-0000aaaa")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.slimmed(), ["glass-orchard-0000aaaa"])
+        self.assertTrue(self.rescan.is_file())
+        self.assertFalse(self.pdf.exists())
+
+    def test_a_prefix_must_fit_one_record(self):
+        r = self.apply("--book", "glass-orchard")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(
+            "glass-orchard fits 2 records (glass-orchard-0000aaaa, glass-orchard-0000aaaa-rescan); give the full",
+            r.stderr,
+        )
+        self.assertIn("nothing was trashed", r.stderr)
+        self.assertEqual((self.slimmed(), list(self.trash.iterdir())), ([], []))
+        r = self.apply("--book", "glass-orchard-0000aaaa-res")  # fits one: still enough
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.slimmed(), ["glass-orchard-0000aaaa-rescan"])
 
 
 class SlimKeepsLibraryInputs(unittest.TestCase):
