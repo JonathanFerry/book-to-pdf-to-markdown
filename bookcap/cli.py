@@ -614,6 +614,7 @@ def cmd_review_import(cfg, a):
 def cmd_summary(cfg, a):
     b = library.resolve(cfg, a.book)
     if a.action == "prepare":
+        refuse_if_slimmed(b)  # its handoff would point at the PDF and text in the Trash
         pl = Pipeline(cfg, b)
         print(summary_iface.prepare_handoff(pl))
     else:

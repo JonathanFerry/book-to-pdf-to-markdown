@@ -41,7 +41,8 @@ moves the book's working files (source copy, page images, OCR, local PDF) to the
 build still reads it. bookcap leaves a slimmed book as it is: `bin/bookcap run`, `resume` and `batch run`
 print that it was slimmed and change nothing, and the commands that would rebuild part of it (`redo`,
 `redo-page`, `rebuild-pages`, `recapture`, `accept`, `strip-lines`, `meta`, `structure set|accept`,
-`produce`) refuse. To work on it again, put its files back from the Trash (Finder: Put Back) and delete its
+`produce`, `summary prepare`, `regress`) refuse; `summary record` still records a summary (SUMMARY_PENDING →
+COMPLETE), changing only the manifest. To work on it again, put its files back from the Trash (Finder: Put Back) and delete its
 `drive_pdf.json`, or move its folder out of the books folder and add the source again.
 
 See [docs/LIBRARY.md](../docs/LIBRARY.md) and [docs/PRODUCTION.md](../docs/PRODUCTION.md).

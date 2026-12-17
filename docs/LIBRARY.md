@@ -92,8 +92,9 @@ A PDF and its rescan already have different ids. Ids that no other book shares a
 folder, then moves its working files (source copy, page images, OCR, review files, local PDF) to the Mac
 Trash. The library build reads such a book from its kept JSON files and the Drive PDF. bookcap leaves a
 slimmed book as it is: `bin/bookcap run` (or `resume`, `batch run`) says it was slimmed and changes nothing,
-and `redo`, `redo-page`, `rebuild-pages`, `recapture`, `accept`, `strip-lines`, `meta`, `structure set|accept`
-and `produce` refuse. To convert it again, put its files back from the Trash (Finder: Put Back) and delete
+and `redo`, `redo-page`, `rebuild-pages`, `recapture`, `accept`, `strip-lines`, `meta`, `structure set|accept`,
+`produce`, `summary prepare` and `regress` refuse (`summary record` still records a summary, changing only
+the manifest: SUMMARY_PENDING → COMPLETE). To convert it again, put its files back from the Trash (Finder: Put Back) and delete
 its `drive_pdf.json`, or move its folder out of the books folder and add the source again.
 
 ## Leak guard

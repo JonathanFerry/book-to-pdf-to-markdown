@@ -109,8 +109,9 @@ registered twice gets two registration dates, so its two PDFs differ in that dat
 
 A book slimmed by `contrib/library/slim.py` (it has a `drive_pdf.json`; its source copy, page images, OCR and
 local PDF are in the Mac Trash) is left as it is: `run`, `resume` and `batch run` say so and change nothing,
-and `redo`, `redo-page`, `rebuild-pages`, `recapture`, `accept`, `strip-lines`, `meta`, `structure set|accept`
-and `produce` refuse (`Book.slimmed`, `manifest.slimmed_notice`).
+and `redo`, `redo-page`, `rebuild-pages`, `recapture`, `accept`, `strip-lines`, `meta`, `structure set|accept`,
+`produce`, `summary prepare` and `regress` refuse (`Book.slimmed`, `manifest.slimmed_notice`). `summary record`
+still records a summary; it changes only the manifest (SUMMARY_PENDING → COMPLETE).
 
 ## Capture algorithm (route C)
 

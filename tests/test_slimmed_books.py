@@ -181,6 +181,25 @@ class SlimmedBooks(TempWorkspace):
                 self.assertNotIn("Traceback", out)
         self.assertFalse((reg / "expected").exists())
 
+    def test_summary_prepare_refuses_and_summary_record_only_records(self):
+        """`summary prepare` recreated the handoff files of a slimmed book, pointing at its trashed PDF and text.
+        `summary record` is still allowed: it records the summary in the manifest and moves the book from
+        SUMMARY_PENDING to COMPLETE, the state a book with a recorded summary is in; no file is rebuilt."""
+        b = self.finished()
+        self.slim(b)
+        files = sorted(p.relative_to(b.root) for p in b.root.rglob("*"))
+        before = (b.root / "manifest.json").read_bytes()
+        code, out = self.cli("summary", "prepare", b.book_id)
+        self.assertEqual(code, 2, out)
+        self.assertIn("was slimmed", out)
+        self.assertEqual((b.root / "manifest.json").read_bytes(), before)
+        summary = self.tmp / "summary.md"
+        summary.write_text("---\ndoc_type: book_summary\n---\nAn invented summary.\n")
+        code, out = self.cli("summary", "record", b.book_id, "--summary", str(summary))
+        self.assertEqual(code, 0, out)
+        self.assertIn("recorded; book is COMPLETE", out)
+        self.assertEqual(sorted(p.relative_to(b.root) for p in b.root.rglob("*")), files)
+
     def test_a_held_slimmed_book_is_not_resumed(self):
         b = self.finished()
         (b.root / "drive_pdf.json").write_text("{}")
