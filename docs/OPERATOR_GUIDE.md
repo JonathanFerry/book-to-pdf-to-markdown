@@ -49,7 +49,7 @@ bin/bookcap show <book>       # one book's stages, flags and artifacts
 bin/bookcap resume <book>     # after you fixed the cause of a PAUSED (or FAILED) book
 ```
 
-A paused book has `<workspace>/books/<book>/RECOVERY.md` saying exactly what to do. For a capture
+A paused or failed book has `<workspace>/books/<book>/RECOVERY.md` saying what happened and what to do. For a capture
 that lost its place it also has `RECOVERY_TARGET.png`: open the book at (or near) that screen and
 resume; the engine finds its position by itself.
 
@@ -177,7 +177,7 @@ compatibility.
 APPROVED → COMPLETE` (COMPLETE = both permanent files uploaded and verified). Since summaries closed,
 `PDF_READY` is where a book normally stops; the library build takes it from there. Also
 `PAUSED` (needs you; see RECOVERY.md), `NEEDS_REVIEW` (validation could not prove completeness or
-quality; see `show`), `FAILED` (permanent error; `resume` retries), `SKIPPED` (not processable:
+quality; see `show`), `FAILED` (permanent error; RECOVERY.md gives the reason; `resume` retries), `SKIPPED` (not processable:
 encrypted, capture blocked, no authorization).
 
 ## Where files are

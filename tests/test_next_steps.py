@@ -68,3 +68,30 @@ class NextSteps(TempWorkspace):
         pdf = b.m["artifacts"]["searchable_pdf"]["path"]
         self.assertIn(f"PDF: {pdf}", text)
         self.assertIn(f"`bin/bookcap qa {b.book_id}`", text)
+
+
+class FailedBook(TempWorkspace):
+    """A book that fails gets a RECOVERY.md with the reason, and the hint gives the reason and points there."""
+
+    def test_failure_writes_recovery_with_reason(self):
+        from unittest import mock
+
+        from bookcap.pipeline import Pipeline
+
+        pdf = self.tmp / "x.pdf"
+        make_text_pdf(pdf, ["An ordinary page of text with enough words to count as text." * 3])
+        b, _ = library.register(self.cfg, {"type": "pdf", "path": str(pdf), "title": "Failing"})
+        with mock.patch.object(Pipeline, "stage_acquire", side_effect=OSError("image file is truncated")):
+            state = Pipeline(self.cfg, b).run()
+        self.assertEqual(state, "FAILED")
+        b.load()
+        rec = (b.root / "RECOVERY.md").read_text()
+        self.assertIn("Reason: OSError: image file is truncated", rec)
+        self.assertIn("Stage: acquire", rec)
+        self.assertIn(f"bookcap resume {b.book_id}", rec)
+        lines = hints.next_steps(b)
+        self.assertEqual(lines[0], "failed: OSError: image file is truncated")
+        self.assertIn(str(b.root / "RECOVERY.md"), lines[1])
+        b.leave_hold("operator retry after failure")  # what `resume` does: the note is filed as resolved
+        self.assertFalse((b.root / "RECOVERY.md").exists())
+        self.assertTrue(list(b.root.glob("RECOVERY.resolved-*.md")))

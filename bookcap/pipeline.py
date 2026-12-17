@@ -182,8 +182,7 @@ class Pipeline:
             except TransientError:
                 raise
             except Exception as e:  # permanent failure of this book; the batch continues
-                b.record_failure(self._current_stage(), f"{type(e).__name__}: {e}")
-                b.transition("FAILED", f"{type(e).__name__}: {e}")
+                b.fail(self._current_stage(), f"{type(e).__name__}: {e}")
                 self.log(f"FAILED: {type(e).__name__}: {e}")
                 import traceback
 

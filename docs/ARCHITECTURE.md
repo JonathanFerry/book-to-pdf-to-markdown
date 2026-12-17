@@ -71,7 +71,7 @@ contrib/                     the optional personal library workflow; imports boo
     review/              crops, tasks.json, results.jsonl
     output/              <Title by Author>.pdf, validation.json, analysis.json,
                          Full Text draft - ….md, uncertain.json, summary-handoff.json, order-preview.html
-    RECOVERY.md          when paused: what happened and what to do
+    RECOVERY.md          when paused or failed: what happened and what to do
 ```
 
 `book_id` = slug of the title + 8 hex of the source fingerprint (sha256 of the PDF bytes; of the
