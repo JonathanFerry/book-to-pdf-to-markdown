@@ -354,3 +354,7 @@ class TestPlanNotesAndExitCodes(ProdBase):
             self.produce()
         self.assertIn("summary_framework_dir", str(cm.exception))
         self.assertIn("SUMMARY_POLICY.md", str(cm.exception))
+        # the stage that could not start is not left "running" (status showed it as still working)
+        self.book.load()
+        stages = self.book.m["production"]["stages"]
+        self.assertNotIn("running", [st.get("status") for st in stages.values()], stages)

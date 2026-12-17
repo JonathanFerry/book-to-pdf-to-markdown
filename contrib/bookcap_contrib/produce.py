@@ -400,6 +400,12 @@ class Producer:
                     f'{self.book.book_id} --adopt-unaudited {name} --note "why"`. Then rerun `bin/bookcap produce '
                     f"{self.book.book_id}`.",
                 ) from e
+            except BookcapError as e:
+                # the task could not start (its input files are missing): the stage did not run, so it is
+                # not left "running"
+                s.update(status="failed", error=str(e))
+                self.book.save()
+                raise
             except AgentFailed as e:
                 s.update(status="failed", error=str(e))
                 self.book.save()

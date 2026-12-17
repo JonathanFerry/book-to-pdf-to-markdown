@@ -269,6 +269,31 @@ author = "B"
         with mock.patch.object(cli_mod, "Runner", runner), mock.patch.object(cli_mod, "_print"):
             self.assertEqual(cli_mod.cmd_batch_run(self.cfg, args), 0)
 
+    def test_a_book_another_process_is_converting_is_reported_busy(self):
+        """Two overlapping `batch run`s: the second found a book locked by the first, stopped with exit 2
+        and wrote no report. Now that book's outcome is BUSY (needs attention, exit 1) and the rest run."""
+        import argparse
+
+        busy, free = self.sim_book("Busy"), self.sim_book("Free")
+        ids = [busy.book_id, free.book_id]
+        fac = SimFactory()
+        atomic_write_json(self.cfg.queue_dir / "batches.json", {"batches": {"b": {"books": ids, "approved": True}}})
+
+        def runner(cfg, until):
+            return Runner(cfg, until=until, log=lambda s: None, driver_factory=fac, sleep=lambda s: None)
+
+        with (
+            Book(busy.root).locked(),
+            mock.patch.object(cli_mod, "Runner", runner),
+            mock.patch.object(cli_mod, "_print"),
+        ):
+            code = cli_mod.cmd_batch_run(self.cfg, argparse.Namespace(name="b", until=None, approve=False))
+        self.assertEqual(code, 1)
+        rep = json.loads((self.cfg.queue_dir / "last_run.json").read_text())
+        self.assertEqual(rep["outcome"], {busy.book_id: "BUSY", free.book_id: "PDF_READY"})
+        self.assertEqual(rep["needs_attention"], [busy.book_id])
+        self.assertEqual(library.resolve(self.cfg, busy.book_id).state, "PENDING")  # untouched
+
     def test_regression_check_without_books_is_an_error_not_a_pass(self):
         from bookcap import regress
 

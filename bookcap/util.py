@@ -39,6 +39,10 @@ class TransientError(BookcapError):
     transient = True
 
 
+class LockBusy(BookcapError):
+    """Another bookcap process holds the lock (a book's, or the workspace's)."""
+
+
 class NeedsIntervention(BookcapError):
     """The job must pause; `instructions` tell the operator what to do."""
 
@@ -302,7 +306,7 @@ def file_lock(path: Path | str, blocking: bool = False) -> Iterator[None]:
             fcntl.flock(f.fileno(), flags)
         except OSError as e:
             if e.errno in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
-                raise BookcapError(f"another bookcap process holds {path}") from e
+                raise LockBusy(f"another bookcap process holds {path}") from e
             raise
         f.seek(0)
         f.truncate()
