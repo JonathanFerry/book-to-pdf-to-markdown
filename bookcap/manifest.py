@@ -343,6 +343,14 @@ class Book:
     def stage_done(self, name: str) -> bool:
         return self.stage(name).get("status") == "done"
 
+    def unstick_stages(self, statuses: tuple[str, ...] = ("running", "failed")) -> None:
+        """Stages left `running` (a run that was stopped) or `failed` go back to pending, so the next run
+        does them again. Saves the manifest."""
+        for s in self.m["stages"].values():
+            if s.get("status") in statuses:
+                s["status"] = "pending"
+        self.save()
+
     def reset_stage(self, name: str, cascade: bool = True) -> None:
         names = STAGES[STAGES.index(name) :] if cascade else [name]
         for n in names:

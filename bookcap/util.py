@@ -249,10 +249,6 @@ def sha256_file(path: Path | str, chunk: int = 1024 * 1024) -> str:
     return h.hexdigest()
 
 
-def sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def md5_file(path: Path | str) -> str:
     h = hashlib.md5()
     with open(path, "rb") as f:

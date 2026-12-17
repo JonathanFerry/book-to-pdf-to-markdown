@@ -15,7 +15,7 @@ import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
-from .util import BookcapError
+from .util import BookcapError, free_disk_bytes
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -104,6 +104,15 @@ class Config:
     def __post_init__(self):
         if self.summary_framework_dir is None:
             self.summary_framework_dir = self.home / "summary-framework"
+
+    def disk_low(self) -> bool:
+        """Free space in the workspace is below limits.min_free_disk_gb: no new work is started."""
+        return free_disk_bytes(self.home) < self.limits.min_free_disk_gb * 1e9
+
+    @property
+    def end_state(self) -> str:
+        """Where `run` takes a book by default: SUMMARY_PENDING with the summary hand-off on, else PDF_READY."""
+        return "SUMMARY_PENDING" if self.summary_handoff else "PDF_READY"
 
     @property
     def books_dir(self) -> Path:

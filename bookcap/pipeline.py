@@ -30,7 +30,6 @@ from .util import (
     atomic_write_json,
     dir_size,
     file_lock,
-    free_disk_bytes,
     now_iso,
     read_json,
     read_jsonl,
@@ -120,7 +119,7 @@ class Pipeline:
         return safe_filename(name.replace(": ", " - ").replace(":", " -")) + ext
 
     def _disk_guard(self) -> None:
-        if free_disk_bytes(self.cfg.home) < self.cfg.limits.min_free_disk_gb * 1e9:
+        if self.cfg.disk_low():
             raise NeedsIntervention(
                 "free disk space is below limits.min_free_disk_gb",
                 "Free some disk space (or lower the limit in config.toml), then resume.",

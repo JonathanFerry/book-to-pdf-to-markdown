@@ -186,17 +186,12 @@ def cmd_resume(cfg, a):
     with b.locked():
         if b.slimmed:
             pass  # left as it is: `run` says why
-        elif b.state == "PAUSED":
-            for _name, s in b.m["stages"].items():
-                if s.get("status") in ("running", "failed"):
-                    s["status"] = "pending"
-            target = b.leave_hold("operator resumed")
-            print(f"resuming from {target}")
-        elif b.state == "FAILED":
-            for _name, s in b.m["stages"].items():
-                if s.get("status") in ("running", "failed"):
-                    s["status"] = "pending"
-            b.leave_hold("operator retry after failure")
+        elif b.state in ("PAUSED", "FAILED"):
+            paused = b.state == "PAUSED"
+            b.unstick_stages()
+            target = b.leave_hold("operator resumed" if paused else "operator retry after failure")
+            if paused:
+                print(f"resuming from {target}")
     return cmd_run(cfg, a)
 
 

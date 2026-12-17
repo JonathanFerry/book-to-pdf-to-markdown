@@ -248,7 +248,7 @@ author = "B"
         sims = [self.sim_book(f"Sim {i}") for i in range(2)]
         ids = [s.book_id for s in sims]
         fac = SimFactory()
-        with mock.patch("bookcap.queue.free_disk_bytes", return_value=0):
+        with mock.patch("bookcap.config.free_disk_bytes", return_value=0):
             rep = Runner(self.cfg, log=lambda s: None, driver_factory=fac, sleep=lambda s: None).run(ids, approved=True)
         self.assertEqual(rep["outcome"], {i: "DEFERRED" for i in ids})
         self.assertEqual(rep["needs_attention"], sorted(ids))
@@ -260,7 +260,7 @@ author = "B"
 
         args = argparse.Namespace(name="b", until="SUMMARY_PENDING", approve=False)
         with (
-            mock.patch("bookcap.queue.free_disk_bytes", return_value=0),
+            mock.patch("bookcap.config.free_disk_bytes", return_value=0),
             mock.patch.object(cli_mod, "Runner", runner),
             mock.patch.object(cli_mod, "_print"),
             mock.patch("sys.stderr"),

@@ -112,27 +112,6 @@ def stats(arr: np.ndarray) -> ImageStats:
     return ImageStats(arr.shape[1], arr.shape[0], mean, std, ink, dark, hashlib.sha256(arr.tobytes()).hexdigest())
 
 
-def validate_image(
-    path: Path | str, expect_size: tuple[int, int] | None = None, crop: tuple[float, float, float, float] | None = None
-) -> ImageStats:
-    p = Path(path)
-    if not p.exists():
-        raise ImageInvalid(f"{p.name}: missing")
-    if p.stat().st_size < 64:
-        raise ImageInvalid(f"{p.name}: file too small ({p.stat().st_size} bytes)")
-    full = load_gray(p)
-    if expect_size and (abs(full.shape[1] - expect_size[0]) > 4 or abs(full.shape[0] - expect_size[1]) > 4):
-        raise ImageInvalid(
-            f"{p.name}: size {full.shape[1]}x{full.shape[0]} != expected {expect_size[0]}x{expect_size[1]}"
-        )
-    region = full
-    if crop:
-        h, w = full.shape
-        ln, t, r, b = crop
-        region = full[int(t * h) : int(b * h), int(ln * w) : int(r * w)]
-    return stats(region)
-
-
 def signature(arr: np.ndarray, size: int = 64) -> np.ndarray:
     im = Image.fromarray(arr).resize((size, size), Image.Resampling.BOX)
     return np.asarray(im, dtype=np.float32)

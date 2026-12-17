@@ -185,11 +185,7 @@ class Runner:
                 backoff = min(L.backoff_max_s, L.backoff_base_s * 2 ** (attempt - 1)) * random.uniform(0.5, 1.0)
                 book.load()
                 book.record_retry("batch", attempt, str(e), backoff)
-                # Unstick the failed stage so the next attempt reruns it.
-                for _name, s in book.m["stages"].items():
-                    if s.get("status") in ("running", "failed"):
-                        s["status"] = "pending"
-                book.save()
+                book.unstick_stages()  # the failed stage runs again on the next attempt
                 self.log(f"[{book.book_id}] transient error, retry {attempt}/{L.max_retries} in {backoff:.0f}s: {e}")
                 self.sleep(backoff)
 
@@ -223,7 +219,7 @@ class Runner:
             for b in rest:
                 futures[b.book_id] = pool.submit(self._process, b)
             for i, b in enumerate(gui):
-                if free_disk_bytes(self.cfg.home) < self.cfg.limits.min_free_disk_gb * 1e9:
+                if self.cfg.disk_low():
                     self.log("disk space below minimum: not starting further captures")
                     for later in gui[i:]:
                         deferred[later.book_id] = "not started: free disk space below limits.min_free_disk_gb"
