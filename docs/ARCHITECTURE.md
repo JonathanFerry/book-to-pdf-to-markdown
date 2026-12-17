@@ -122,8 +122,8 @@ Per screen:
 2. **One key event**, posted to the reader's process id (never to "whatever is frontmost"), after a
    last-moment frontmost check.
 3. **Adaptive settle**: poll the window (`screencapture -l`) every 0.25 s; the turn is complete when
-   three consecutive frames are identical and differ from the previous page. A blank frame after a
-   page with content waits once more (loading placeholder). Nothing changed after 8 s → wait again
+   two consecutive frames (`limits.settle_stable_frames`) are identical and differ from the previous
+   page. A blank frame after a page with content needs four more identical frames (loading placeholder). Nothing changed after 8 s → wait again
    without pressing (late render), then re-check focus and press again (bounded).
 4. **Back-step proof**: "previous" must show the last committed screen bit-for-bit, then "next" must
    return to the candidate (one overshoot is corrected). If "previous" shows something else, the
