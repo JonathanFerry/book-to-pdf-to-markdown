@@ -35,6 +35,7 @@ from .util import (
     read_jsonl,
     safe_filename,
     sha256_file,
+    word_chars,
 )
 
 logger = logging.getLogger(__name__)
@@ -395,10 +396,9 @@ class Pipeline:
             },
         )
         b.m["pdf"]["mode"] = mode
-        self.log(
-            f"PDF route: {len(pages)} pages, mode {mode}, {len(need_ocr)} page(s) need OCR, "
-            f"text-layer agreement median {med:.3f}"
-        )
+        # no sampled page had enough letters on both sides: nothing was compared, which is not agreement
+        agreement = f"text-layer agreement median {med:.3f}" if agree else "text-layer agreement not compared"
+        self.log(f"PDF route: {len(pages)} pages, mode {mode}, {len(need_ocr)} page(s) need OCR, {agreement}")
 
     def _source_unchanged(self, when: str) -> None:
         """The source still is what was registered (its fingerprint: the file's digest, or for an unpacked
@@ -450,7 +450,7 @@ class Pipeline:
                     "href": sp["href"],
                     "linear": sp["linear"],
                     "blocks": len(bl),
-                    "letters": sum(len(re.sub(r"[^A-Za-z]", "", t)) for _, t in bl),
+                    "letters": sum(len(word_chars(t, digits=False)) for _, t in bl),
                 }
             )
         atomic_write_json(
@@ -889,8 +889,7 @@ class Pipeline:
         # nothing lost, extra is fine (removing the yellow can let OCR read more), in any order: each line
         # of the original, letters and digits only, must be in the cleaned page's text (a line may have
         # merged with the next one)
-        def letters(t):
-            return re.sub(r"[^a-z0-9]", "", t.lower())
+        letters = word_chars
 
         whole = letters(" ".join(c))
         cl = [letters(x) for x in c]
@@ -1079,7 +1078,8 @@ class Pipeline:
                 "words_dropped": sum(p.get("words_dropped", 0) for p in pen.values()),
             }
         st["ornaments_dropped"] = sum(ocrfix.drop_ornaments(d) for d in datas)
-        st["lookalikes_fixed"] = sum(ocrfix.fix_lookalikes(d) for d in datas)
+        cyrillic = ocr_mod.cyrillic_expected(self.cfg.ocr_languages)
+        st["lookalikes_fixed"] = sum(ocrfix.fix_lookalikes(d, cyrillic) for d in datas)
         rec = 0
         for e, d in zip(todo, datas, strict=False):
             if e.get("page_text"):

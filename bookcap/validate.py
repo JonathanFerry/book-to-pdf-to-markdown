@@ -30,7 +30,7 @@ from typing import Any
 
 from . import pdfverify
 from .review import build_review_queue
-from .util import read_json, read_jsonl
+from .util import read_json, read_jsonl, rtl_letters, sha256_file
 
 logger = logging.getLogger(__name__)
 
@@ -181,6 +181,25 @@ def photo_completeness(pl, ana: dict) -> dict:
     return {"status": status, "evidence": evidence, "problems": problems}
 
 
+RTL_PAGE_LETTERS = 20  # right-to-left letters that make a page an RTL page (a passage, not a stray symbol)
+
+
+def rtl_pages(pl, idx: dict) -> list[int]:
+    """Pages (1-based) whose text holds a right-to-left passage. The text layer and OCR give such text in
+    an order the page-cited Markdown can't rely on, so these books stop for review (not supported)."""
+    out = []
+    for e in idx["pages"]:
+        try:
+            o = pl.ocr_for(e)
+        except Exception:
+            logger.debug("could not load OCR for a page", exc_info=True)
+            continue
+        text = " ".join(ln.get("text", "") for ln in (o or {}).get("lines", []))
+        if rtl_letters(text) >= RTL_PAGE_LETTERS:
+            out.append(e["index"])
+    return out
+
+
 def evaluate(pl) -> dict:  # noqa: C901
     b = pl.book
     idx = pl.pages_index()
@@ -304,6 +323,13 @@ def evaluate(pl) -> dict:  # noqa: C901
                         f"book {k} {rc['rates'][k]:.2%} against Apple Books' own text (bar {v:.0%})",
                     ),
                 )
+    rtl = rtl_pages(pl, idx)
+    if rtl:
+        t = (
+            f"right-to-left text is not supported: {len(rtl)} page(s) hold Arabic or Hebrew script "
+            f"(first: {rtl[:5]}), which the Markdown would give in the wrong order"
+        )
+        items.insert(0, ("rtl_text:", t))
     if comp["status"] != "verified":
         t = f"completeness {comp['status']}: " + "; ".join(comp["problems"])
         items.insert(0, ("completeness:" + t, t))
@@ -426,6 +452,7 @@ def verify_preserved_pdf(pl, pdf_path: Path, title: str, author: str) -> dict:
         if len(pdfverify.letters(x)) > 40
     ]
     checks["second_extraction"] = {
+        **({} if content else {"status": "not compared"}),
         "pages_compared": len(content),
         "content_min": round(min(c for _, c, _ in content), 4) if content else None,
         "content_mean": round(sum(c for _, c, _ in content) / len(content), 4) if content else None,
@@ -512,6 +539,9 @@ def evaluate_epub(pl, idx: dict) -> dict:
     low = [(i, c) for i, c in per if c < 0.97]
     if low:
         problems.append(f"second extraction disagrees on {len(low)} spine item(s): {low[:5]}")
+    elif not per:
+        # nothing to compare is no evidence (a book of pictures, or text neither extractor could read)
+        problems.append("second extraction not compared: no spine item has enough text to compare")
     else:
         evidence.append(f"second extraction agrees on all {len(per)} text-bearing spine items")
     if idx.get("toc_unresolved"):
@@ -522,7 +552,7 @@ def evaluate_epub(pl, idx: dict) -> dict:
     if (
         art
         and art.get("sha256")
-        and art["sha256"] == __import__("bookcap.util", fromlist=["sha256_file"]).sha256_file(art["path"])
+        and art["sha256"] == sha256_file(art["path"])
     ):
         evidence.append("EPUB preserved; artifact hash recorded")
     comp = {"status": "verified" if not problems else "failed", "evidence": evidence, "problems": problems}

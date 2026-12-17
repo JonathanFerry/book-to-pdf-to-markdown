@@ -19,6 +19,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter
 
+from .util import word_chars
+
 INK = 140
 
 
@@ -165,7 +167,7 @@ def drop_pen_words(ocr: dict, marks: list, xh: float, img_w: float | None = None
     def wordlike(t: str, first: bool) -> bool:
         if first and re.fullmatch(r"\d{1,3}\.", t or ""):
             return True  # the question's own number
-        letters = re.sub(r"[^A-Za-z]", "", t or "")
+        letters = word_chars(t, digits=False, lower=False)
         if letters in ("a", "A", "I") and len(t) <= 2:
             return True  # the one-letter words
         return len(letters) >= 2 and known_word(letters)
