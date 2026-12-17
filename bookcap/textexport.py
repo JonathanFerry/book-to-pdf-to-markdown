@@ -25,6 +25,10 @@ WORD = re.compile(r"[a-z0-9]+")
 STOPW = {"the", "a", "an", "and", "of", "to", "in", "on", "for", "with", "how", "what", "why", "your", "you", "is"}
 
 
+# a list item's opening: a bullet or dash, or a number or letter with a point or bracket ("1.", "(a)", "iv)")
+_LIST_ITEM = re.compile(r"^(?:[•·▪◦‣*–—-]|\(?(?:\d{1,3}|[a-z]|[ivxlc]{1,5})[.)])\s", re.I)
+
+
 def sig(s: str) -> set[str]:
     return {w for w in WORD.findall(s.lower().replace("’", "'")) if w not in STOPW and len(w) > 1}
 
@@ -281,6 +285,10 @@ def export_full_text(pl) -> Path:  # noqa: C901
         cur = pending
         pending = ""
         prev_bottom = None
+        # the line before (its left and right edge), and the run of indented lines it belongs to (a block
+        # quotation, a list, the right-hand column of the page): how many lines, and its right edge
+        prev_x = prev_right = None
+        run_n, run_right = 0, 0.0
         footnotes = []
         starts = divs_at.get(n, [])
         title_words = set()
@@ -316,6 +324,8 @@ def export_full_text(pl) -> Path:  # noqa: C901
                     cur = ""
                 display.append(text)
                 prev_bottom = ln["box"][1] + ln["box"][3]
+                prev_x = prev_right = None
+                run_n = 0
                 continue
             dropping = False
             if display:
@@ -329,10 +339,26 @@ def export_full_text(pl) -> Path:  # noqa: C901
                 continue
             x, y, w, h = ln["box"]
             new_para = False
-            if prev_bottom is not None and (y - prev_bottom) > 0.9 * lh:
+            gap = prev_bottom is not None and (y - prev_bottom) > 0.9 * lh
+            if gap:
                 new_para = True
-            if x > left + 1.5 * lh and cur:
-                new_para = True
+            indent = 1.5 * lh
+            if not gap and prev_x is not None and prev_x > left + indent and abs(x - prev_x) <= indent:
+                # the next line of an indented run (a block quotation, the right-hand column): it goes on with
+                # the paragraph when the line before ran to the run's right edge, as in a column of text; a
+                # short line before it (a paragraph's last line, a line of verse) or a list item starts anew
+                run_n += 1
+                run_right = max(run_right, x + w)
+                if prev_right < run_right - 2 * lh or _LIST_ITEM.match(text):
+                    new_para = True
+            elif x > left + indent:
+                new_para = True  # an indented line after the margin: a quotation, a list or a column begins
+                run_n, run_right = 1, x + w
+            else:
+                if run_n >= 2 and not gap and prev_x is not None and prev_x > left + indent:
+                    new_para = True  # back at the margin after an indented block: the text after it
+                run_n = 0
+            prev_x, prev_right = x, x + w
             if new_para and cur:
                 paras.append(cur)
                 cur = ""
