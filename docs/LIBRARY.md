@@ -67,7 +67,7 @@ python3 contrib/library/changed.py --remote <dir>   # same, but against direct D
 python3 contrib/library/search.py "habit loop" -k 5
 python3 contrib/library/page.py <book id> 51
 python3 contrib/library/check.py <book id> 51 "a quote to verify"
-python3 contrib/library/slim.py               # dry run: trim finished books down to what the build needs
+python3 contrib/library/slim.py               # dry run: trim finished books whose PDF is on Drive (same SHA-256)
 ```
 
 ## Leak guard
