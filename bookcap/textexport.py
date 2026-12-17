@@ -298,6 +298,14 @@ def export_full_text(pl) -> Path:  # noqa: C901
         lh = statistics.median(heights)
         lefts = [lines[i]["box"][0] for i in body if roles.get(i) == "body"] or [0]
         left = statistics.median(lefts)
+        # A page that is mostly block quotation: most lines are indented, so the median is the quotation's
+        # edge, not the margin. When a tenth of the lines (three or more) start well left of it, and they are
+        # not the numbers of a list with a hanging indent, the margin is theirs.
+        low = sorted(lefts)[len(lefts) // 10]
+        if left - low > 1.5 * lh:
+            at_low = [lines[i]["text"] for i in body if roles.get(i) == "body" and abs(lines[i]["box"][0] - low) <= lh]
+            if len(at_low) >= 3 and sum(1 for t in at_low if _LIST_ITEM.match(t.strip())) < len(at_low) / 2:
+                left = low
         paras: list[str] = []
         cur = pending
         pending = ""
@@ -305,7 +313,7 @@ def export_full_text(pl) -> Path:  # noqa: C901
         # the line before (its left and right edge), and the run of indented lines it belongs to (a block
         # quotation, a list, the right-hand column of the page): how many lines, and its right edge
         prev_x = prev_right = None
-        run_n, run_right = 0, 0.0
+        run_n, run_right, run_chars, prev_len = 0, 0.0, 0, 0
         footnotes = []
         starts = divs_at.get(n, [])
         title_words = set()
@@ -363,19 +371,26 @@ def export_full_text(pl) -> Path:  # noqa: C901
             if not gap and prev_x is not None and prev_x > left + indent and abs(x - prev_x) <= indent:
                 # the next line of an indented run (a block quotation, the right-hand column): it goes on with
                 # the paragraph when the line before ran to the run's right edge, as in a column of text; a
-                # short line before it (a paragraph's last line, a line of verse) or a list item starts anew
+                # short line before it (a paragraph's last line, a line of verse) or a list item starts anew.
+                # Short: this line's first word would have fitted after it, both in width and in characters
+                # (so a ragged right edge is not a break), and 2 line heights short of the edge at the least.
                 run_n += 1
                 run_right = max(run_right, x + w)
-                if prev_right < run_right - 2 * lh or _LIST_ITEM.match(text):
+                run_chars = max(run_chars, len(text))
+                first = text[:1] if is_cjk(text[:1] or "a") else text.split(" ", 1)[0]
+                fits = (len(first) + 1) * w / max(len(text), 1)
+                if (
+                    prev_right < run_right - max(2 * lh, fits) and prev_len + 1 + len(first) <= run_chars
+                ) or _LIST_ITEM.match(text):
                     new_para = True
             elif x > left + indent:
                 new_para = True  # an indented line after the margin: a quotation, a list or a column begins
-                run_n, run_right = 1, x + w
+                run_n, run_right, run_chars = 1, x + w, len(text)
             else:
                 if run_n >= 2 and not gap and prev_x is not None and prev_x > left + indent:
                     new_para = True  # back at the margin after an indented block: the text after it
                 run_n = 0
-            prev_x, prev_right = x, x + w
+            prev_x, prev_right, prev_len = x, x + w, len(text)
             if new_para and cur:
                 paras.append(cur)
                 cur = ""
