@@ -161,6 +161,26 @@ class SlimmedBooks(TempWorkspace):
         self.assertEqual(code, 0, out)
         self.assertEqual((b.root / "manifest.json").read_bytes(), before)
 
+    def test_regress_refuses_a_slimmed_book(self):
+        """`regress --set` took a slimmed book, and `regress` / `regress --update` then ended in a traceback on
+        its trashed PDF. Now both refuse with the reason."""
+        b = self.finished()
+        self.slim(b)
+        reg = self.ws / "regression"
+        code, out = self.cli("regress", "--set", b.book_id)
+        self.assertEqual(code, 2, out)
+        self.assertIn(f"{b.book_id} was slimmed: the saved screens and PDF a regression run needs", out)
+        self.assertFalse((reg / "books.json").exists())
+        reg.mkdir(exist_ok=True)
+        (reg / "books.json").write_text(json.dumps({"books": [b.book_id]}))  # chosen before it was slimmed
+        for args in (("regress",), ("regress", "--update")):
+            with self.subTest(args=args):
+                code, out = self.cli(*args)
+                self.assertEqual(code, 2, out)
+                self.assertIn("was slimmed", out)
+                self.assertNotIn("Traceback", out)
+        self.assertFalse((reg / "expected").exists())
+
     def test_a_held_slimmed_book_is_not_resumed(self):
         b = self.finished()
         (b.root / "drive_pdf.json").write_text("{}")

@@ -387,6 +387,7 @@ def cmd_regress(cfg, a):
     if a.set:
         reg.mkdir(parents=True, exist_ok=True)
         ids = [library.resolve(cfg, x).book_id for x in a.set]
+        regress.refuse_slimmed(cfg, ids)
         (reg / "books.json").write_text(json.dumps({"books": ids}, indent=1))
         print("regression set: " + ", ".join(ids))
         if not a.update:

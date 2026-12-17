@@ -128,7 +128,8 @@ bin/bookcap regress --set <id> …    # choose the books (kept in workspace/regr
 ```
 
 The set needs each book's saved screens. If you clear a book's `captures/` to save space, capture it
-again before its next regression run.
+again before its next regression run. A book slimmed by `contrib/library/slim.py` has its screens in the
+Trash, so `regress` refuses it (in `--set`, and in a set chosen before it was slimmed).
 
 Run it before merging any change that can alter a book's PDF or text (OCR, analysis, PDF building, the
 reader-text corrections). The key is each book as it stands in the workspace, the reviewed PDF on Drive. A

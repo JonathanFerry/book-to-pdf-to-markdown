@@ -31,6 +31,7 @@ from typing import Any
 
 from . import library
 from .config import load_config
+from .manifest import SLIM_MARKER
 from .util import BookcapError, atomic_write_json
 
 logger = logging.getLogger(__name__)
@@ -236,6 +237,18 @@ def _rebuild(args):
         return bid, None, f"{type(e).__name__}: {e}"
 
 
+def refuse_slimmed(cfg, books: list[str]) -> None:
+    """A regression book is rebuilt from its saved screens and compared with its PDF: a book slimmed by
+    contrib/library/slim.py has both in the Mac Trash, so it can't be in the set."""
+    gone = [b for b in books if (cfg.books_dir / b / SLIM_MARKER).exists()]
+    if gone:
+        raise BookcapError(
+            f"{', '.join(gone)} {'was' if len(gone) == 1 else 'were'} slimmed: the saved screens and PDF a "
+            "regression run needs are in the Mac Trash. Choose other books with `bookcap regress --set <id> …`, "
+            f"or put the files back from the Trash (Finder: Put Back) and delete the book's {SLIM_MARKER}."
+        )
+
+
 def run(cfg, update: bool = False, log=print, workers: int = 3) -> dict:
     from concurrent.futures import ProcessPoolExecutor
 
@@ -252,6 +265,7 @@ def run(cfg, update: bool = False, log=print, workers: int = 3) -> dict:
             "the regression set is empty, so nothing would be verified: choose books with "
             "`bookcap regress --set <id> …`"
         )
+    refuse_slimmed(cfg, books)
     (reg / "expected").mkdir(parents=True, exist_ok=True)
     report = {}
     if update:
