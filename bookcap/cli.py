@@ -6,6 +6,7 @@ import argparse
 import json
 import logging
 import os
+import platform
 import re
 import shutil
 import sys
@@ -26,6 +27,11 @@ def _print(obj) -> None:
 def cmd_doctor(cfg, a) -> int:
     ok = True
     print(f"workspace: {cfg.home}")
+    if not native.is_macos():
+        print(
+            f"  this is {platform.system() or 'not macOS'}: converting and capturing books need macOS (Apple Vision, "
+            "PDFKit, textutil); registering books, `status` and the contrib library scripts work here"
+        )
     py_ok = sys.version_info >= (3, 12)
     print(f"  {'ok ' if py_ok else 'OLD'} python {sys.version.split()[0]} (3.12+ required)")
     ok &= py_ok
@@ -864,6 +870,22 @@ def _verbose_logging() -> None:
 
 # Commands of the personal library workflow, in contrib/ (bin/bookcap forwards them there).
 CONTRIB_COMMANDS = ("upload-plan", "produce", "approve", "upload", "index")
+CAPTURE_COMMANDS = ("add-books", "books-queue", "recapture")  # Apple Books capture: macOS only
+
+
+def startup_problem(command: str | None) -> str | None:
+    """Why `command` cannot run here at all, checked before anything is read or written; else None."""
+    if not native.SRC.exists():
+        return (
+            "bookcap is installed without its repository checkout (a plain `pip install .`), so it can't find its "
+            "native helper or workspace. Run it from a checkout: `bin/bookcap`, or `pip install -e <checkout>`."
+        )
+    if command in CAPTURE_COMMANDS and not native.is_macos():
+        return (
+            f"Apple Books capture requires macOS (this is {platform.system() or 'another system'}): "
+            f"`{command}` can't run here."
+        )
+    return None
 
 
 def main(argv=None) -> int:
@@ -876,6 +898,10 @@ def main(argv=None) -> int:
         return 2
     p = build_parser()
     a = p.parse_args(argv)
+    problem = startup_problem(a.cmd)
+    if problem:
+        print(f"error: {problem}", file=sys.stderr)
+        return 2
     if a.verbose:
         _verbose_logging()
     try:

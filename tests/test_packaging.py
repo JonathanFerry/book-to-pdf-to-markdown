@@ -30,5 +30,36 @@ class Packaging(unittest.TestCase):
         self.assertIn("checkout", str(cm.exception))
 
 
+class StartupChecks(unittest.TestCase):
+    """Problems that stop a command before it reads or writes anything, with one clear message."""
+
+    def main(self, *argv):
+        import contextlib
+        import io
+
+        from bookcap import cli
+
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            code = cli.main(list(argv))
+        return code, err.getvalue()
+
+    def test_install_without_checkout_is_refused(self):
+        with mock.patch.object(native, "SRC", ROOT / "no-such-dir" / "BookcapNative.swift"):
+            code, err = self.main("status")
+        self.assertEqual(code, 2)
+        self.assertIn("pip install -e", err)
+
+    def test_capture_commands_need_macos(self):
+        with mock.patch.object(native, "is_macos", return_value=False):
+            code, err = self.main("add-books", "--title", "The Glass Orchard", "--authorized", "my own copy")
+            self.assertEqual(code, 2)
+            self.assertIn("Apple Books capture requires macOS", err)
+            from bookcap import cli
+
+            self.assertIsNone(cli.startup_problem("add-pdf"))  # the other routes are not stopped here
+            self.assertIsNone(cli.startup_problem("status"))
+
+
 if __name__ == "__main__":
     unittest.main()

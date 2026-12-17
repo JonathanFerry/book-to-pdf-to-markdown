@@ -113,7 +113,8 @@ More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
   `bookcap` from, and macOS set to English.
 
 Books and output live in a workspace folder outside the repository (`$BOOKCAP_HOME`, or a `workspace`
-folder next to it). [Install details](docs/DESIGN.md#install-details).
+folder next to it). Install from the checkout (`scripts/setup.sh`, or `pip install -e .`); a plain
+`pip install .` can't find the native helper and says so. [Install details](docs/DESIGN.md#install-details).
 
 ## Testing and CI
 
