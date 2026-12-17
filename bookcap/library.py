@@ -79,8 +79,13 @@ def resolve(cfg: Config, ref: str) -> Book:
 
 
 # Options that change what a job makes. Registering the same source again with a different value is
-# refused (it would otherwise be dropped silently); change an existing book with `bookcap redo`.
+# refused (it would otherwise be dropped silently); _CHANGE_WITH says how to change an existing book.
 _INTENT_OPTIONS = ("clean_scan", "expected_printed_range", "order_file", "rtl", "capture_dpi")
+_CHANGE_WITH = {
+    "clean_scan": "`bookcap redo {id} --stage acquire --clean-scan`",
+    "expected_printed_range": "`bookcap redo {id} --stage acquire --expected-range FIRST LAST`",
+    "order_file": "`bookcap redo {id} --stage acquire --order-file FILE`",
+}
 
 
 def _intent_conflicts(existing: Book, options: dict) -> list[str]:
@@ -125,9 +130,19 @@ def register(
         if existing:
             clash = _intent_conflicts(existing, options)
             if clash:
+                how = [_CHANGE_WITH[k].format(id=existing.book_id) for k in clash if k in _CHANGE_WITH]
+                fixed = [k for k in clash if k not in _CHANGE_WITH]
                 raise BookcapError(
                     f"{existing.book_id} is already registered for this source with different "
-                    f"{', '.join(clash)}; change it with `bookcap redo` instead of registering again"
+                    f"{', '.join(clash)}; "
+                    + (f"change it with {' and '.join(how)} instead of registering again" if how else "")
+                    + ("; " if how and fixed else "")
+                    + (
+                        f"{', '.join(fixed)} can't be changed on a registered book: move its folder "
+                        f"{existing.root} out of the workspace, then register it again"
+                        if fixed
+                        else ""
+                    )
                 )
             return existing, False
         if src["type"] == "apple_books" and not (authorization and str(authorization.get("note") or "").strip()):

@@ -54,6 +54,35 @@ class TitleMatching(unittest.TestCase):
         self.assertEqual(guard.title_hits("the wren almanac", TITLES), [])
 
 
+class RenamedBinaries(unittest.TestCase):
+    """A PDF or image is refused by its content, whatever its name: a small PDF can keep its first NUL byte
+    past the first 4 KB, so a renamed one used to pass."""
+
+    def test_renamed_small_pdf_is_refused(self):
+        pdf = b"%PDF-1.7\n" + b"1 0 obj << /Length 5000 >> stream\n" + b"x" * 5000 + b"\x00\x01endstream\n"
+        for name in ("notes.txt", "notes", "docs/notes.md"):
+            problems = guard.check([(name, pdf)])
+            self.assertEqual(problems, [f"{name}: binary file (PDF, by its content)"])
+
+    def test_late_nul_byte_and_other_magic(self):
+        self.assertEqual(guard.check([("a.txt", b"plain text " * 600 + b"\x00")]), ["a.txt: binary file"])
+        self.assertIn("PNG image", guard.check([("a.txt", b"\x89PNG\r\n\x1a\n" + b"x" * 10)])[0])
+        self.assertIn("zip archive", guard.check([("a.txt", b"PK\x03\x04" + b"x" * 10)])[0])
+
+    def test_text_that_mentions_a_signature_is_fine(self):
+        self.assertEqual(guard.check([("a.py", b'MAGIC = b"%PDF-"  # what a PDF starts with\n')]), [])
+
+    def test_the_repository_itself_is_clean(self):
+        import subprocess
+
+        root = Path(__file__).resolve().parent.parent
+        names = subprocess.run(["git", "ls-files"], cwd=root, capture_output=True, text=True).stdout.split()
+        if not names:
+            self.skipTest("not a git checkout")
+        files = [(n, (root / n).read_bytes()) for n in names if (root / n).is_file()]
+        self.assertEqual([p for p in guard.check(files) if "binary file" in p], [])
+
+
 class FingerprintRoots(unittest.TestCase):
     """--build-fingerprints with no folders: <workspace>/books, plus library.toml notes_root if set."""
 

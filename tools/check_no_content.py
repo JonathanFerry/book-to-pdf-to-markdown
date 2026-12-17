@@ -363,6 +363,32 @@ def pushed_ref_names(push_lines: str) -> list[str]:
     return names
 
 
+# What a forbidden file starts with, whatever it is named: a renamed PDF or image is still refused.
+MAGIC = (
+    (b"%PDF-", "PDF"),
+    (b"PK\x03\x04", "zip archive (EPUB, Office file)"),
+    (b"\x89PNG\r\n\x1a\n", "PNG image"),
+    (b"\xff\xd8\xff", "JPEG image"),
+    (b"GIF87a", "GIF image"),
+    (b"GIF89a", "GIF image"),
+    (b"II*\x00", "TIFF image"),
+    (b"MM\x00*", "TIFF image"),
+    (b"SQLite format 3\x00", "SQLite database"),
+)
+
+
+def binary_kind(data: bytes) -> str | None:
+    """Why `data` is not a text file that may be committed (whatever its name says), or None."""
+    for magic, what in MAGIC:
+        if data.startswith(magic):
+            return f"binary file ({what}, by its content)"
+    if data[4:8] == b"ftyp":
+        return "binary file (HEIC or MP4, by its content)"
+    if b"\0" in data:  # the whole file: a small PDF can keep its first NUL past the first few KB
+        return "binary file"
+    return None
+
+
 def check(files: list[tuple[str, bytes]]) -> list[str]:
     problems: list[str] = []
     deny = load_set("denylist.txt")
@@ -388,8 +414,9 @@ def check(files: list[tuple[str, bytes]]) -> list[str]:
                 break
         if len(data) > MAX_BYTES:
             problems.append(f"{name}: {len(data):,} bytes (limit {MAX_BYTES:,}); large files are not expected here")
-        if b"\0" in data[:4096]:
-            problems.append(f"{name}: binary file")
+        kind = binary_kind(data)
+        if kind:
+            problems.append(f"{name}: {kind}")
             continue
         text = data.decode("utf-8", errors="replace")
         if name != self_name:

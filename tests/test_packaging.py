@@ -1,5 +1,7 @@
 """The package is the converter only, and a copy without the checkout says so instead of failing obscurely."""
 
+import os
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -57,8 +59,34 @@ class StartupChecks(unittest.TestCase):
             self.assertIn("Apple Books capture requires macOS", err)
             from bookcap import cli
 
-            self.assertIsNone(cli.startup_problem("add-pdf"))  # the other routes are not stopped here
             self.assertIsNone(cli.startup_problem("status"))
+            self.assertIsNone(cli.startup_problem("show"))
+            self.assertIsNone(cli.startup_problem("batch", "list"))
+
+    def test_converting_needs_macos_and_registers_nothing(self):
+        """A PDF, EPUB or photo book can't be converted off macOS (Vision, PDFKit, textutil): refused before it
+        is registered, not registered and then FAILED at `run`."""
+        from bookcap import library
+        from bookcap.config import load_config
+
+        home = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(mock.patch.dict(os.environ, {"BOOKCAP_HOME": home}))
+        src = Path(home) / "photos"
+        src.mkdir()
+        with mock.patch.object(native, "is_macos", return_value=False):
+            for argv in (
+                ("add-pdf", str(src / "a.pdf"), "--title", "The Glass Orchard"),
+                ("add-epub", str(src / "a.epub"), "--title", "The Glass Orchard"),
+                ("add-photos", str(src), "--title", "The Glass Orchard"),
+                ("run", "glass"),
+                ("redo", "glass", "--stage", "ocr"),
+                ("batch", "add", str(src / "batch.toml")),
+            ):
+                code, err = self.main(*argv)
+                self.assertEqual(code, 2, argv)
+                self.assertIn("converting books requires macOS", err)
+                self.assertIn(f"`{argv[0] if argv[0] != 'batch' else 'batch add'}` can't run here", err)
+            self.assertEqual(list(library.all_books(load_config())), [])
 
 
 if __name__ == "__main__":

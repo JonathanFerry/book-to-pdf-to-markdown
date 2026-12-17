@@ -182,10 +182,16 @@ def visual_duplicates(cands: list[dict], already: set[int], ocr_by: dict[str, di
 
 
 def _place_unnumbered(cands: list[dict], capture_order: list[int], expected_range=None):
-    """Order numbered pages by number; put each unnumbered page (chapter openers, blank pages,
-    pages whose number OCR missed) into a missing number of the sequence, choosing the gap
-    next to its neighbours in capture order. Inferred numbers are recorded as inferred, never
-    as read. Pages that fit no gap are placed by capture order and flagged."""
+    """Order numbered pages by number and put each unnumbered page (title and contents pages, chapter
+    openers, blank pages, pages whose number OCR missed) where capture order puts it among them.
+
+    Unnumbered photos come in runs between two numbered neighbours in capture order. A run takes the
+    missing page numbers that lie between those neighbours, in capture order: from the start of the gap,
+    or, for a run before the first numbered page, from its end (so the title and contents pages shot
+    before page 1 stay ahead of it and the unread folios just before the first read number are filled).
+    Inferred numbers are recorded as inferred, never as read. Pages left over stay next to their run, in
+    capture order, and are flagged with where they were put. A page whose neighbours are out of sequence
+    (photos shot out of order) takes the nearest missing number and is flagged."""
     flags = []
     nums = {cands[i]["printed_num"] for i in range(len(cands)) if cands[i]["printed_num"] is not None}
     lo, hi = min(nums), max(nums)
@@ -193,66 +199,75 @@ def _place_unnumbered(cands: list[dict], capture_order: list[int], expected_rang
         lo, hi = min(lo, int(expected_range[0])), max(hi, int(expected_range[1]))
     missing = sorted(set(range(lo, hi + 1)) - nums)
     pos = {i: r for r, i in enumerate(capture_order)}
-    unnumbered = [i for i in capture_order if cands[i]["printed_num"] is None]
     key: dict[int, tuple] = {}
     for i in range(len(cands)):
         if cands[i]["printed_num"] is not None:
             key[i] = (cands[i]["printed_num"], 0, pos[i])
-    # spread halves stay together: the right half follows the left one
-    for i in unnumbered:
-        r = pos[i]
-        before = next(
-            (cands[j]["printed_num"] for j in reversed(capture_order[:r]) if cands[j]["printed_num"] is not None), None
-        )
-        after = next(
-            (cands[j]["printed_num"] for j in capture_order[r + 1 :] if cands[j]["printed_num"] is not None), None
-        )
-        if cands[i]["half"] == "right":
-            left = next(
-                (j for j in unnumbered if cands[j]["photo"] == cands[i]["photo"] and cands[j]["half"] == "left"), None
-            )
-            if left is not None and left in key and key[left][0] + 1 in missing:
-                n = key[left][0] + 1
-                missing.remove(n)
-                key[i] = (n, 1, r)
-                cands[i]["inferred_printed"] = n
-                continue
-        guess = (before + 1) if before is not None else ((after - 1) if after is not None else None)
-        if missing:
-            target = min(missing, key=lambda m: (abs(m - guess) if guess is not None else m, m))
-            if (
-                guess is None
-                or abs(target - guess) <= 2
-                or (after is not None and before is not None and before < target < after)
-            ):
-                missing.remove(target)
-                key[i] = (target, 1, r)
-                cands[i]["inferred_printed"] = target
-                continue
-            # neighbours disagree with every gap (photo shot out of sequence): take the nearest gap, flag it
-            missing.remove(target)
-            key[i] = (target, 1, r)
-            cands[i]["inferred_printed"] = target
-            flags.append(
-                {
-                    "kind": "order_uncertain",
-                    "severity": "review",
-                    "page": None,
-                    "photo": cands[i]["photo"],
-                    "detail": f"{cands[i]['photo']} has no readable page number; placed at missing page {target}",
-                }
-            )
-            continue
-        key[i] = ((before if before is not None else hi) + 0.5, 1, r)
+
+    def flag(i, detail):
         flags.append(
             {
                 "kind": "order_uncertain",
                 "severity": "review",
                 "page": None,
                 "photo": cands[i]["photo"],
-                "detail": f"{cands[i]['photo']} has no readable page number and no gap fits it; placed by capture order",
+                "detail": f"{cands[i]['photo']} has no readable page number{detail}",
             }
         )
+
+    def assign(i, n):
+        missing.remove(n)
+        key[i] = (n, 1, pos[i])
+        cands[i]["inferred_printed"] = n
+
+    # runs of unnumbered photos, each with its numbered neighbours in capture order
+    runs: list[tuple[int | None, list[int], int | None]] = []
+    before, run = None, []
+    for i in capture_order:
+        if cands[i]["printed_num"] is None:
+            run.append(i)
+            continue
+        if run:
+            runs.append((before, run, cands[i]["printed_num"]))
+        before, run = cands[i]["printed_num"], []
+    if run:
+        runs.append((before, run, None))
+
+    for before, run, after in runs:
+        if before is not None and after is not None and before >= after:
+            # neighbours out of sequence: nothing says where these belong; take the nearest gap, else stay put
+            for i in run:
+                guess = before + 1
+                left = next(
+                    (j for j in run if cands[j]["photo"] == cands[i]["photo"] and cands[j]["half"] == "left"), None
+                )
+                if cands[i]["half"] == "right" and left in key and key[left][0] + 1 in missing:
+                    assign(i, key[left][0] + 1)  # spread halves stay together: the right half follows the left one
+                elif missing:
+                    target = min(missing, key=lambda m: (abs(m - guess), m))  # noqa: B023
+                    assign(i, target)
+                    if abs(target - guess) > 2:
+                        flag(i, f"; placed at missing page {target}")
+                else:
+                    key[i] = (before + 0.5, 1, pos[i])
+                    flag(i, f" and no missing page number fits it; placed by capture order after page {before}")
+            continue
+        gaps = [m for m in missing if (before is None or m > before) and (after is None or m < after)]
+        n = min(len(run), len(gaps))
+        # before the first numbered page: the last photos of the run fill the gaps just before it
+        fill = run[len(run) - n :] if before is None else run[:n]
+        for i, m in zip(fill, gaps[len(gaps) - n :] if before is None else gaps[:n], strict=True):
+            assign(i, m)
+        extra = run[: len(run) - n] if before is None else run[n:]
+        for i in extra:
+            if before is None:
+                first = key[fill[0]][0] if fill else (after if after is not None else hi)  # (after: never None here)
+                key[i] = (first - 0.5, 1, pos[i])
+                flag(i, f" and no missing page number fits it; placed by capture order before page {first}")
+            else:
+                last = key[fill[-1]][0] if fill else before
+                key[i] = (last + 0.5, 1, pos[i])
+                flag(i, f" and no missing page number fits it; placed by capture order after page {last}")
     return sorted(range(len(cands)), key=lambda i: key[i]), flags
 
 
@@ -353,7 +368,10 @@ def find_duplicates(cands: list[dict], ocr: dict[str, dict], analyses) -> list[t
                 continue
             if len(keys[i]) < 80 or len(keys[j]) < 80:
                 continue
-            same_num = cands[i]["printed_num"] is not None and cands[i]["printed_num"] == cands[j]["printed_num"]
+            a, b = cands[i]["printed_num"], cands[j]["printed_num"]
+            if a is not None and b is not None and a != b:
+                continue  # two different printed numbers are two pages, however alike (forms, worksheets)
+            same_num = a is not None and a == b
             jac = len(sh[i] & sh[j]) / max(1, len(sh[i] | sh[j]))
             if jac > 0.80 or (same_num and jac > 0.5):
                 keep, drop = (i, j) if cands[i]["blur"] >= cands[j]["blur"] else (j, i)

@@ -34,7 +34,6 @@ BN = S.NOTES  # notes: source/ (Book List export), highlight notes
 W = S.BOOKS  # bookcap records (LIBRARY_WORKSPACE overrides, for dry runs)
 DRIVE_PDFS = S.DRIVE_PDFS  # the book PDFs on Drive
 OUT = S.CACHE / "build"  # generated output (Drive/, briefs/, manifest.json): throwaway, rebuilt each run
-OUT.mkdir(parents=True, exist_ok=True)
 META = S.LIBRARY_META  # hand-made per-book theses and index entries
 DRIVE = OUT / "Drive"
 TEXT = DRIVE / "Text"
@@ -84,7 +83,10 @@ def have_read():
 
 
 def notes_by_file():
-    want = dict(ln.rstrip("\n").split("\t") for ln in open(S.HIGHLIGHTS_DATA / "books_sha.tsv"))
+    tsv = S.HIGHLIGHTS_DATA / "books_sha.tsv"
+    if not tsv.is_file():
+        sys.exit(f"highlight notes list not found: {tsv} (library.toml highlights_data)")
+    want = dict(ln.rstrip("\n").split("\t") for ln in open(tsv))
     found = {}
     for root, _, fs in os.walk(BN):
         if any(d in root for d in S.NOTES_SKIP_DIRS):
@@ -142,6 +144,16 @@ def parse_highlights(body):
 
 
 def pin(highlights, pages):
+    if not pages:  # no text to pin to: every highlight stays without a page
+        return {
+            "exact": 0,
+            "partial": 0,
+            "short": 0,
+            "picture": 0,
+            "approx": 0,
+            "fuzzy": 0,
+            "unplaced": len(highlights),
+        }
     starts, stream, pos = [], [], 0
     for pg in pages:
         starts.append(pos)
@@ -276,9 +288,30 @@ def pdf_paras(text):
     return [re.sub(r"\s+", " ", b).strip() for b in re.split(r"\n\s*\n", text) if b.strip()]
 
 
-def load_pages(rec):
+def pdf_text(rec):
+    """The text layer of the book's PDF, one string per page; OSError if the PDF can't be read."""
     import subprocess
 
+    pdf = final_pdf(rec)
+    if pdf == pathlib.Path("/nonexistent"):
+        raise OSError(f"it has no PDF: none named in manifest.json, in {W / rec / 'output'} or in drive_pdf.json")
+    r = subprocess.run(["pdftotext", str(pdf), "-"], capture_output=True, text=True)
+    if r.returncode != 0:
+        why = (
+            "no such file"
+            if not pdf.is_file()
+            else (r.stderr.strip().splitlines() or [f"pdftotext exited {r.returncode}"])[-1]
+        )
+        drive = (
+            "; the book was slimmed, so its PDF is read through the Drive folder: is Google Drive for desktop running?"
+            if (W / rec / "drive_pdf.json").exists()
+            else ""
+        )
+        raise OSError(f"its PDF can't be read: {pdf} ({why}){drive}")
+    return r.stdout.split("\f")
+
+
+def load_pages(rec):
     out, pdft, fallback = [], None, 0
     for pg in json.load(open(W / rec / "pages.json"))["pages"]:
         rt = pg.get("page_text")
@@ -286,9 +319,7 @@ def load_pages(rec):
         paras = [re.sub(r"\s+", " ", x).strip() for x in paras if x and x.strip()]
         if len(" ".join(paras).split()) < 5:  # no reader text (print scans, some figure pages): PDF text layer
             if pdft is None:
-                pdft = subprocess.run(
-                    ["pdftotext", str(final_pdf(rec)), "-"], capture_output=True, text=True
-                ).stdout.split("\f")
+                pdft = pdf_text(rec)
             alt = pdf_paras(pdft[pg["index"] - 1]) if pg["index"] - 1 < len(pdft) else []
             if len(" ".join(alt).split()) > len(" ".join(paras).split()):
                 paras = alt
@@ -307,7 +338,12 @@ def epub_markdown(rec, man):
         return p
     found = sorted((W / rec / "output").glob("Full Text draft - *.md"))
     if not found:
-        raise FileNotFoundError(f"no Full Text draft Markdown in {W / rec / 'output'}")
+        slimmed = (
+            " (slim.py trashed it before it kept this file: put it back from the Mac Trash)"
+            if (W / rec / "drive_pdf.json").exists()
+            else ""
+        )
+        raise FileNotFoundError(f"no Full Text draft Markdown in {W / rec / 'output'}{slimmed}")
     return found[0]
 
 
@@ -439,14 +475,35 @@ def is_index(d):
     return d["kind"] == "back" and d["title"].strip().lower() in ("index", "general index", "subject index")
 
 
+def previous_build():
+    """The last finished build's manifest entries by record, to keep a book whose output can't be read now."""
+    try:
+        return {b["record"]: b for b in json.load(open(OUT / "manifest.json"))}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def keep_previous(prev, rec):
+    """Copy a book's library files from the last build into this one. Returns its manifest entry, or None
+    when the last build has no complete copy of it."""
+    b = prev.get(rec)
+    if not b or not b.get("files") or not all((TEXT / f["file"]).is_file() for f in b["files"]):
+        return None
+    for f in b["files"]:
+        shutil.copy2(TEXT / f["file"], TEXT_NEW / f["file"])
+    return b
+
+
 def main():  # noqa: C901
-    for d in (TEXT, BRIEFS):
-        d.mkdir(parents=True, exist_ok=True)
-    shutil.rmtree(TEXT_NEW, ignore_errors=True)  # left by a build that stopped part way
-    TEXT_NEW.mkdir(parents=True)
+    if not W.is_dir():
+        sys.exit(f"bookcap books folder not found: {W} (library.toml books, or BOOKCAP_HOME)")
     sheet = have_read()
     notes = notes_by_file()
     recs = sorted(r for r in os.listdir(W) if (W / r / "manifest.json").exists() and r not in EXCLUDE)
+    for d in (TEXT, BRIEFS):  # inputs found: only now is anything written
+        d.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(TEXT_NEW, ignore_errors=True)  # left by a build that stopped part way
+    TEXT_NEW.mkdir(parents=True)
     manifest, problems, skipped = [], [], []
     db = sqlite3.connect(":memory:")  # built only as a check; search uses _lib.py's index of the Drive files
     for t in ("p", "h", "hf"):
@@ -457,9 +514,24 @@ def main():  # noqa: C901
     db.execute("create table h(book, page, kind, text)")
     used_notes = set()
     checks = []
+    prev = previous_build()
+
+    def unreadable(why, rec):  # a book that can't be read now keeps its last build's library file, if any
+        kept = keep_previous(prev, rec)
+        if kept:
+            manifest.append(kept)
+            if kept.get("note"):
+                used_notes.add(kept["note"])
+            return why + "; its library file from the last build is kept unchanged"
+        return why
+
     for rec in recs:
         bid = slug_id(rec)
-        man = json.load(open(W / rec / "manifest.json"))
+        try:
+            man = json.load(open(W / rec / "manifest.json"))
+        except (OSError, ValueError) as e:
+            skipped.append(unreadable(f"{bid}: its manifest.json could not be read ({type(e).__name__}: {e})", rec))
+            continue
         if man.get("state") not in TERMINAL_OK:
             skipped.append(f"{bid}: not finished (state {man.get('state')}); run bookcap on it first")
             continue
@@ -472,7 +544,7 @@ def main():  # noqa: C901
                 epub_divs = None
             divs = divisions(rec, pages[-1]["page"] if pages else 0, epub_divs)
         except (OSError, ValueError, KeyError) as e:
-            skipped.append(f"{bid}: its bookcap output could not be read ({type(e).__name__}: {e})")
+            skipped.append(unreadable(f"{bid}: its bookcap output could not be read ({type(e).__name__}: {e})", rec))
             continue
         src = man.get("source", {})
         short = re.sub(r"\s*\(rescan\)\s*", "", src.get("title", bid))

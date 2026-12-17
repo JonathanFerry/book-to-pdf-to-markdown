@@ -2,8 +2,9 @@
 
 import contextlib
 import io
+from unittest import mock
 
-from bookcap import cli, library
+from bookcap import cli, library, native
 from tests.helpers import TempWorkspace
 from tests.test_ocr_pdf import make_text_pdf
 
@@ -11,7 +12,11 @@ from tests.test_ocr_pdf import make_text_pdf
 class AddPdfCheck(TempWorkspace):
     def add(self, path):
         err = io.StringIO()
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(err),
+            mock.patch.object(native, "is_macos", return_value=True),  # registering is refused off macOS
+        ):
             code = cli.main(["add-pdf", str(path), "--title", "Demo", "--author", "A. Author"])
         return code, err.getvalue()
 

@@ -127,6 +127,85 @@ class LibraryBuild(unittest.TestCase):
         self.assertIn("1 skipped", self.build())  # the next run completes (Lantern River has no pages.json)
         self.assertEqual({p.name: p.read_text() for p in self.text_dir.iterdir()}, before)
 
+    def scan_book(self, rec="glass-orchard-0000aaaa", pdf=None):
+        """A finished PDF-route book with no reader text, so its text comes from its PDF (pdftotext)."""
+        pages = {"pages": [{"index": i} for i in range(1, 4)]}
+        structure = {"divisions": [{"title": "Chapter 1", "kind": "chapter", "pdf_page": 1}]}
+        src = {"type": "pdf", "title": "The Glass Orchard", "author": "A. Author"}
+        d = record(self.books, rec, "PDF_READY", src, **{"pages.json": pages, "output__structure.json": structure})
+        if pdf:
+            from tests.test_ocr_pdf import make_text_pdf
+
+            make_text_pdf(d / "output" / "The Glass Orchard by A. Author.pdf", [sentence(i) for i in range(1, 4)])
+        return d
+
+    def build_with_highlights(self):
+        note = self.ws / "The Glass Orchard - A. Author.md"
+        note.write_text(f'---\ntitle: "The Glass Orchard"\n---\n\n## Chapter 1\n\n{sentence(2)}\n')
+        with mock.patch.object(self.bl, "notes_by_file", return_value={note.name: note}):
+            err = io.StringIO()
+            with mock.patch.object(self.bl, "have_read", return_value=[]), contextlib.redirect_stderr(err):
+                self.bl.main()
+        return err.getvalue()
+
+    def test_unreadable_pdf_skips_the_book_not_the_build(self):
+        """A finished book whose PDF can't be read (gone, or slimmed with the Drive mount offline) and which has
+        highlights used to stop the whole build with an IndexError; now it is skipped, counted and explained."""
+        self.scan_book()
+        self.pdf_book("lantern-river-0000bbbb")
+        out = self.build_with_highlights()
+        self.assertNotIn("Traceback", out)
+        self.assertIn("SKIPPED glass-orchard: its bookcap output could not be read (OSError: it has no PDF", out)
+        self.assertIn("1 books, 1 Text files, 1 highlights, 1 skipped", out)
+
+    def test_slimmed_book_with_drive_offline_says_so(self):
+        d = self.scan_book()
+        (d / "drive_pdf.json").write_text(json.dumps({"name": "The Glass Orchard by A. Author.pdf"}))
+        out = self.build_with_highlights()
+        self.assertIn("(no such file); the book was slimmed", out)
+        self.assertIn("is Google Drive for desktop running?", out)
+        self.assertIn("0 books, 0 Text files, 0 highlights, 1 skipped", out)
+
+    @unittest.skipUnless(shutil.which("pdftotext"), "needs poppler's pdftotext")
+    def test_unreadable_book_keeps_its_last_library_file(self):
+        d = self.scan_book(pdf=True)
+        out = self.build_with_highlights()
+        self.assertIn("1 books, 1 Text files, 1 highlights, 0 skipped", out)
+        before = {p.name: p.read_text() for p in self.text_dir.iterdir()}
+        self.assertIn("marker 3", before["The Glass Orchard - A. Author.md"])
+        for pdf in (d / "output").glob("*.pdf"):
+            pdf.unlink()
+        out = self.build_with_highlights()
+        self.assertIn("its library file from the last build is kept unchanged", out)
+        self.assertIn("1 books, 1 Text files, 1 highlights, 1 skipped", out)
+        self.assertNotIn("NOTE WITHOUT BOOK", out)
+        self.assertEqual({p.name: p.read_text() for p in self.text_dir.iterdir()}, before)
+        manifest = json.loads((self.ws / "cache" / "build" / "manifest.json").read_text())
+        self.assertEqual([b["record"] for b in manifest], ["glass-orchard-0000aaaa"])
+
+    def test_damaged_manifest_skips_the_book(self):
+        self.pdf_book()
+        d = self.pdf_book("lantern-river-0000bbbb")
+        (d / "manifest.json").write_text('{"state": "PDF_RE')
+        out = self.build()
+        self.assertIn("SKIPPED lantern-river: its manifest.json could not be read (JSONDecodeError", out)
+        self.assertIn("1 books, 1 Text files, 0 highlights, 1 skipped", out)
+
+    def test_pin_with_no_pages_leaves_highlights_unplaced(self):
+        hl = [{"kind": "text", "chapter": "", "text": sentence(1)}, {"kind": "picture", "chapter": "", "text": "x"}]
+        self.assertEqual(self.bl.pin(hl, [])["unplaced"], 2)
+
+    def test_missing_inputs_are_explained_before_anything_is_written(self):
+        shutil.rmtree(self.books)
+        with self.assertRaises(SystemExit) as cm:
+            self.bl.main()
+        self.assertIn("bookcap books folder not found", str(cm.exception.code))
+        self.books.mkdir()
+        with self.assertRaises(SystemExit) as cm, mock.patch.object(self.bl, "have_read", return_value=[]):
+            self.bl.main()
+        self.assertIn("highlight notes list not found", str(cm.exception.code))
+        self.assertFalse((self.ws / "cache").exists())
+
     def test_epub_book_gets_library_text(self):
         for paged in (False, True):
             with self.subTest(paged=paged):

@@ -2,7 +2,8 @@
 Usage: python3 -I inventory_ibooks.py <AEAnnotation.sqlite> <BKLibrary.sqlite> <inventory.csv> <out.json>
 
 inventory.csv is the reading inventory exported from the owner's notes document, one row per entry, with the
-columns tab, entry_id, title_line, category, state and words; only rows of tab "Tab 1" are read."""
+columns tab, entry_id, title_line, category, state and words (entry_id and words are whole numbers); only rows of
+tab "Tab 1" are read."""
 
 import collections
 import csv
@@ -13,6 +14,8 @@ import re
 import sqlite3
 import sys
 
+if len(sys.argv) != 5:
+    sys.exit("usage: inventory_ibooks.py <AEAnnotation.sqlite> <BKLibrary.sqlite> <inventory.csv> <out.json>")
 ann, lib, inv_path, out = sys.argv[1:5]
 INV_COLUMNS = {"tab", "entry_id", "title_line", "category", "state", "words"}
 try:
@@ -22,6 +25,16 @@ except OSError as e:
     sys.exit(f"cannot read the inventory export {inv_path}: {e.strerror} (library.toml inventory_csv)")
 if _missing:
     sys.exit(f"{inv_path}: missing column(s) {', '.join(sorted(_missing))}; it needs {', '.join(sorted(INV_COLUMNS))}")
+doc = [r for r in csv.DictReader(open(inv_path, encoding="utf-8")) if r["tab"] == "Tab 1"]
+_bad = [
+    r["entry_id"]
+    for r in doc
+    if not (r["entry_id"] or "").strip().isdigit() or not (r["words"] or "").strip().isdigit()
+]
+if _bad:
+    sys.exit(
+        f"{inv_path}: entry_id and words must be whole numbers (rows with entry_id {', '.join(map(repr, _bad[:5]))})"
+    )
 con = sqlite3.connect(f"file:{lib}?mode=ro", uri=True)
 con.execute(f"ATTACH 'file:{ann}?mode=ro' AS a")
 
@@ -131,9 +144,6 @@ def key(t):
     t = unesc(str(t or "")).lstrip("*").strip().replace("’", "'")
     t = re.split(r"\s+[Bb]y\s+", t)[0].split(":")[0]
     return re.sub(r"[^a-z0-9]+", " ", t.lower()).strip()
-
-
-doc = [r for r in csv.DictReader(open(inv_path, encoding="utf-8")) if r["tab"] == "Tab 1"]
 
 
 def score(a, b):

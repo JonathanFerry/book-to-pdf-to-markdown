@@ -34,7 +34,12 @@ bin/bookcap add-books --title "Title as shown in Books" --author "…" \
 * Registering the same source twice returns the existing book (no duplicate job).
 * Photos: JPEG, HEIC, PNG, TIFF, WebP; any file names. `--expected-range` lets the system prove the
   first and last pages are there; without it the book ends in NEEDS_REVIEW. `--order-file` gives an
-  explicit order (one photo name per line, `name#left` / `name#right` for spread halves).
+  explicit order (one photo name per line, `name#left` / `name#right` for spread halves). Photos with no
+  readable page number stay where capture order puts them among the numbered ones (a title or contents
+  page shot before page 1 stays before it) and take a missing number between their neighbours when there
+  is one; each one left without a number is flagged with where it went. To change a registered photo
+  book's order file or range: `bin/bookcap redo <book> --stage acquire --order-file FILE` (`off` goes back
+  to printed numbers) or `--expected-range FIRST LAST`.
 * EPUB: a DRM-free `.epub` (or an unpacked EPUB folder) is preserved byte for byte; FairPlay/Adobe-protected
   EPUBs are reported and skipped. Apple Books' own library folder is protected by macOS and is not read.
 * Apple Books options: `--rtl` for right-to-left books, `--start current` to begin where the book is
@@ -60,6 +65,7 @@ bin/bookcap redo-page <book> 47          # re-OCR page 47 only (others come from
 bin/bookcap redo <book> --stage ocr      # re-run OCR and everything after it (never re-captures)
 bin/bookcap redo <book> --stage pdf      # rebuild/repair the searchable PDF, then re-validate
 bin/bookcap redo <book> --stage validate # re-run validation
+bin/bookcap redo <book> --stage acquire  # a PDF, EPUB or photo book: read its source again, then everything after
 bin/bookcap recapture <book> --from 120  # keep screens 1–119, capture again from there
 bin/bookcap check-pdf "/any/file.pdf" --find word1 word2   # independent text-layer check of any PDF
 ```

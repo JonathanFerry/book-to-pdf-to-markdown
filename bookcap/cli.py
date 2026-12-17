@@ -29,8 +29,8 @@ def cmd_doctor(cfg, a) -> int:
     print(f"workspace: {cfg.home}")
     if not native.is_macos():
         print(
-            f"  this is {platform.system() or 'not macOS'}: converting and capturing books need macOS (Apple Vision, "
-            "PDFKit, textutil); registering books, `status` and the contrib library scripts work here"
+            f"  this is {platform.system() or 'not macOS'}: adding, converting and capturing books need macOS (Apple "
+            "Vision, PDFKit, textutil); `status`, `show` and the contrib library scripts work here"
         )
     py_ok = sys.version_info >= (3, 12)
     print(f"  {'ok ' if py_ok else 'OLD'} python {sys.version.split()[0]} (3.12+ required)")
@@ -206,6 +206,33 @@ def parse_pages(spec: str) -> list[int]:
     return sorted(out)
 
 
+def _redo_photo_options(b, a, route) -> None:
+    """`redo --order-file` / `--expected-range`: a photo book's reading order, applied by --stage acquire."""
+    order_file = getattr(a, "order_file", None)
+    rng = getattr(a, "expected_range", None)
+    if order_file is None and rng is None:
+        return
+    given = " and ".join(n for n, v in (("--order-file", order_file), ("--expected-range", rng)) if v is not None)
+    if route != "photos":
+        raise BookcapError(f"{given} is for a photo book (add-photos)")
+    if a.stage != "acquire":
+        raise BookcapError(f"{given} changes the photos' order: use it with --stage acquire")
+    opts = b.m.setdefault("options", {})
+    if rng is not None:
+        from .queue import check_page_range
+
+        check_page_range(rng, "--expected-range")
+        opts["expected_printed_range"] = rng
+    if order_file in ("", "off"):
+        opts.pop("order_file", None)
+    elif order_file is not None:
+        f = Path(order_file).expanduser().resolve()
+        if not f.is_file():
+            raise BookcapError(f"--order-file: no such file: {f}")
+        opts["order_file"] = str(f)
+    b.save()
+
+
 def cmd_redo(cfg, a):
     b = library.resolve(cfg, a.book)
     with b.locked():
@@ -271,10 +298,13 @@ def cmd_redo(cfg, a):
         if getattr(a, "handwriting_pages", None) is not None:
             b.m.setdefault("options", {})["handwriting_pages"] = parse_pages(a.handwriting_pages)
             b.save()
-        if a.stage == "acquire" and not rescan:
-            # a rescanned PDF's acquire only renders its pages again: nothing is captured
+        route = (b.m.get("source") or {}).get("type")
+        _redo_photo_options(b, a, route)
+        if a.stage == "acquire" and route not in ("pdf", "epub", "photos"):
+            # a PDF, EPUB or photo book's acquire only reads its source again: nothing is captured
             raise BookcapError(
-                "use `bookcap recapture` to redo capture (it keeps the committed screens before the chosen one)"
+                f"redo never re-captures: use `bookcap recapture {b.book_id} --from N` to capture again from "
+                "screen N (it keeps the committed screens before it)"
             )
         b.reset_stage(a.stage)
         if b.state in (
@@ -751,6 +781,19 @@ def _add_processing_commands(sub) -> None:
         help="pages carrying a reader's handwriting (e.g. 198-202): kept on the page images, left out "
         'of the text layer (use with --stage ocr; "" clears)',
     )
+    s.add_argument(
+        "--order-file",
+        metavar="FILE",
+        help="a photo book: its reading order, one photo name per line (#left/#right for spread halves; "
+        "'off' goes back to printed page numbers; use with --stage acquire)",
+    )
+    s.add_argument(
+        "--expected-range",
+        nargs=2,
+        type=int,
+        metavar=("FIRST", "LAST"),
+        help="a photo book: the printed page range the photos must cover (use with --stage acquire)",
+    )
     s.set_defaults(fn=cmd_redo)
     s = sub.add_parser("regress", help="rebuild the reviewed books from saved screens and compare with the answer key")
     s.add_argument("--update", action="store_true", help="save the current results as the answer key")
@@ -871,9 +914,13 @@ def _verbose_logging() -> None:
 # Commands of the personal library workflow, in contrib/ (bin/bookcap forwards them there).
 CONTRIB_COMMANDS = ("upload-plan", "produce", "approve", "upload", "index")
 CAPTURE_COMMANDS = ("add-books", "books-queue", "recapture")  # Apple Books capture: macOS only
+# Converting a PDF, EPUB or photos needs macOS too (Apple Vision OCR, PDFKit, textutil): refused up front
+# rather than registering a book that can only fail.
+CONVERT_COMMANDS = ("add-pdf", "add-epub", "add-photos", "run", "resume", "redo", "redo-page", "rebuild-pages")
+CONVERT_BATCH_COMMANDS = ("add", "run")
 
 
-def startup_problem(command: str | None) -> str | None:
+def startup_problem(command: str | None, batch_command: str | None = None) -> str | None:
     """Why `command` cannot run here at all, checked before anything is read or written; else None."""
     if not native.SRC.exists():
         return (
@@ -884,6 +931,14 @@ def startup_problem(command: str | None) -> str | None:
         return (
             f"Apple Books capture requires macOS (this is {platform.system() or 'another system'}): "
             f"`{command}` can't run here."
+        )
+    converts = command in CONVERT_COMMANDS or (command == "batch" and batch_command in CONVERT_BATCH_COMMANDS)
+    if converts and not native.is_macos():
+        name = f"batch {batch_command}" if command == "batch" else command
+        return (
+            f"converting books requires macOS (Apple Vision OCR, PDFKit, textutil; this is "
+            f"{platform.system() or 'another system'}): `{name}` can't run here. `status`, `show` and the contrib "
+            "library scripts work here."
         )
     return None
 
@@ -898,7 +953,7 @@ def main(argv=None) -> int:
         return 2
     p = build_parser()
     a = p.parse_args(argv)
-    problem = startup_problem(a.cmd)
+    problem = startup_problem(a.cmd, getattr(a, "bcmd", None))
     if problem:
         print(f"error: {problem}", file=sys.stderr)
         return 2

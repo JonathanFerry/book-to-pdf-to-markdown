@@ -424,8 +424,8 @@ L = [
     f"{len(files)} Apple Books notes, {len(rows)} highlights. Read-only: nothing in a note changes. "
     f"{len(new)} new flags to look at; {sum(acc.values())} already reviewed (in `checks_accepted.json`).",
     "",
-    f"Contents check: {sum(toc_stats.values())} chapter headings in {len(files) - len(uncheckable)} notes; "
-    + ", ".join(f"{v} {k}" for k, v in toc_stats.most_common())
+    f"Contents check: {sum(toc_stats.values())} chapter headings in {len(files) - len(uncheckable)} notes"
+    + ("; " + ", ".join(f"{v} {k}" for k, v in toc_stats.most_common()) if toc_stats else "")
     + ".",
     "",
 ]

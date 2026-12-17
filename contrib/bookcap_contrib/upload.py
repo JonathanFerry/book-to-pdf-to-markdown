@@ -53,6 +53,19 @@ def folders(cfg) -> tuple[dict, dict]:
 MIME = {".pdf": "application/pdf", ".epub": "application/epub+zip", ".md": "text/markdown"}
 
 
+def _approved_file(book, kind: str, p: Path) -> Path:
+    """An approved file that is still on this Mac, or a clear error naming it."""
+    if not p.is_file():
+        slimmed = (
+            " slim.py moves a book's files to the Mac Trash once its PDF is on Drive (drive_pdf.json names the "
+            "Drive copy), so there is nothing left to upload from here."
+            if (book.root / "drive_pdf.json").exists()
+            else " Put the approved file back (unchanged) to plan its upload."
+        )
+        raise BookcapError(f"{book.book_id}: the approved {kind} file is no longer here: {p}.{slimmed}")
+    return p
+
+
 def plan(book, cfg=None) -> list[dict]:
     """The two permanent files of an approved book, with their Drive names and destinations.
     Nothing else is ever planned: no source text, analysis, QC file, image or highlight note."""
@@ -65,7 +78,7 @@ def plan(book, cfg=None) -> list[dict]:
     items = []
     src = arts.get("searchable_pdf") or arts.get("permanent_source")
     if src and book.state in ("APPROVED", "COMPLETE") and appr:
-        p = Path(src["path"])
+        p = _approved_file(book, "book", Path(src["path"]))
         items.append(
             {
                 "kind": "book",
@@ -80,7 +93,7 @@ def plan(book, cfg=None) -> list[dict]:
         )
     s = book.m.get("summary")
     if s and s.get("status") == "production" and appr:
-        p = Path(s["path"])
+        p = _approved_file(book, "summary", Path(s["path"]))
         items.append(
             {
                 "kind": "summary",
