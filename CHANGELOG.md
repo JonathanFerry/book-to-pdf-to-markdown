@@ -2,7 +2,39 @@
 
 All notable changes, newest first.
 
-## Unreleased
+## v1.2.0 — 2026-12-17
+
+- Fixed: `bookcap run` (and `resume`, `redo`) on a book slimmed by `contrib/library/slim.py` re-hashed its
+  outputs, reset the stages whose files were in the Trash and failed on the missing source copy (FAILED),
+  and the next library build dropped the book. A slimmed book (its folder has `drive_pdf.json`) is now left
+  as it is: `run`, `resume` and `batch run` print that its PDF is on Drive and how to work on it again (put
+  its files back from the Trash and delete `drive_pdf.json`, or add the source again), and `redo`,
+  `redo-page`, `rebuild-pages`, `recapture`, `accept`, `strip-lines`, `meta`, `structure set|accept` and
+  `produce` refuse before changing anything.
+- Fixed: a complete photo set could be reported as pages missing (and stop at NEEDS_REVIEW) because the
+  completeness count used the page numbers of the first OCR pass. It now counts the numbers the OCR stage
+  read, which recovers folio lines the first pass missed, with unnumbered pages filling their gaps as before.
+- Fixed: two finished books whose library files had the same name (a PDF and its rescan, or two books with
+  one title) wrote the same file, so one silently replaced the other while the build reported a file for
+  each. The book registered first keeps the plain name; the other's file and Drive name get its record's
+  source digest, e.g. `(c028d8ce-rescan)`, and the build prints a `NAME CLASH` line. File names that don't
+  clash are unchanged.
+- Fixed: one damaged `manifest.json` made every command end in a traceback. That book is now left out with
+  a warning naming the file, and the other books work.
+- An order file's names that match no photo, and photos it leaves out (they go to the end), are warned
+  about at `add-photos`, `redo --order-file` and `run`, and flagged on the book; an order file that names
+  none of the photos, or is gone, is refused with its path. `add-photos` refuses a folder with no photos and
+  `add-epub` a file that isn't a zip, instead of registering a book that can only fail.
+- The invisible OCR font in the PDFs has a fixed date, so a rebuilt book gives the same PDF bytes in any
+  workspace, also after `cache/` is cleared; before, the font carried the time the workspace's font cache was
+  made. A workspace keeps the font it already has (its PDFs don't change); the cache is now written
+  atomically. docs/ARCHITECTURE.md says what "deterministic bytes" covers.
+- Chapter titles found from a short contents page (fewer than three entries) no longer keep the dot leaders
+  and page number (`One The Mill . . . 1`).
+- Photos: two alike photos (forms, worksheets) where only one page number was read are no longer merged as
+  duplicates when a magnified re-read of the other page's margins finds a different number.
+- Docs: a page turn settles after two identical frames (`limits.settle_stable_frames`), not three; the
+  `--expected-range` error shows the flag's own form.
 
 - `slim.py` keeps an EPUB book's "Full Text draft" Markdown, which the library build reads its text from;
   before, an EPUB book dropped out of the library after upload-then-slim. (A book slimmed by an older
