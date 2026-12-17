@@ -1685,6 +1685,11 @@ class Pipeline:
         self.book.m["pdf"]["verify"] = {"ok": report["pdf"]["ok"], "problems": report["pdf"]["problems"][:10]}
         self.book.save()
         st["decision"] = report["decision"]
+        if report.get("rtl_passages"):
+            self.log(
+                f"note: right-to-left passage(s) on page(s) {report['rtl_passages']['pages'][:10]}: the Markdown may "
+                f"give their words in the wrong order; check them against the PDF (validation.json rtl_passages)"
+            )
         if report["decision"] != "PDF_READY":
             self.book.transition("NEEDS_REVIEW", "; ".join(report["blocking"][:5]) or "validation needs review")
             self.log("NEEDS_REVIEW: " + "; ".join(report["blocking"][:5]))

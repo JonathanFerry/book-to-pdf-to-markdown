@@ -25,12 +25,13 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any
 
 from . import pdfverify
 from .review import build_review_queue
-from .util import read_json, read_jsonl, rtl_letters, sha256_file
+from .util import read_json, read_jsonl, rtl_letters, sha256_file, word_chars
 
 logger = logging.getLogger(__name__)
 
@@ -182,12 +183,15 @@ def photo_completeness(pl, ana: dict) -> dict:
 
 
 RTL_PAGE_LETTERS = 20  # right-to-left letters that make a page an RTL page (a passage, not a stray symbol)
+# The share of the book's letters in right-to-left script that stops the book. Below it (an epigraph, a
+# quotation in an English book) the pages are named in validation.json and the run's log, and the book goes on.
+RTL_BOOK_SHARE = 0.05
 
 
-def rtl_pages(pl, idx: dict) -> list[int]:
-    """Pages (1-based) whose text holds a right-to-left passage. The text layer and OCR give such text in
-    an order the page-cited Markdown can't rely on, so these books stop for review (not supported)."""
-    out = []
+def rtl_census(pl, idx: dict) -> dict:
+    """The pages (1-based) whose text holds a right-to-left passage, and the book's right-to-left and total
+    letters. The text layer and OCR give such text in an order the page-cited Markdown can't rely on."""
+    out, rtl, total = [], 0, 0
     for e in idx["pages"]:
         try:
             o = pl.ocr_for(e)
@@ -195,9 +199,17 @@ def rtl_pages(pl, idx: dict) -> list[int]:
             logger.debug("could not load OCR for a page", exc_info=True)
             continue
         text = " ".join(ln.get("text", "") for ln in (o or {}).get("lines", []))
-        if rtl_letters(text) >= RTL_PAGE_LETTERS:
+        n = rtl_letters(text)
+        rtl += n
+        total += len(word_chars(text, digits=False))
+        if n >= RTL_PAGE_LETTERS:
             out.append(e["index"])
-    return out
+    return {"pages": out, "rtl_letters": rtl, "letters": total}
+
+
+def rtl_pages(pl, idx: dict) -> list[int]:
+    """Pages (1-based) whose text holds a right-to-left passage."""
+    return rtl_census(pl, idx)["pages"]
 
 
 def evaluate(pl) -> dict:  # noqa: C901
@@ -323,8 +335,19 @@ def evaluate(pl) -> dict:  # noqa: C901
                         f"book {k} {rc['rates'][k]:.2%} against Apple Books' own text (bar {v:.0%})",
                     ),
                 )
-    rtl = rtl_pages(pl, idx)
-    if rtl:
+    census = rtl_census(pl, idx)
+    rtl = census["pages"]
+    rtl_share = census["rtl_letters"] / max(1, census["letters"])
+    rtl_note = {}
+    if rtl and rtl_share < RTL_BOOK_SHARE:
+        # a passage or two in an otherwise left-to-right book: named, not a stop
+        rtl_note = {
+            "pages": rtl,
+            "share_of_letters": round(rtl_share, 4),
+            "note": "short right-to-left passage(s) (Arabic or Hebrew script): the Markdown may give their words "
+            "in the wrong order; check these pages against the PDF",
+        }
+    elif rtl:
         t = (
             f"right-to-left text is not supported: {len(rtl)} page(s) hold Arabic or Hebrew script "
             f"(first: {rtl[:5]}), which the Markdown would give in the wrong order"
@@ -367,6 +390,7 @@ def evaluate(pl) -> dict:  # noqa: C901
         "route": route,
         **({"cover": cover} if cover else {}),
         "flag_counts": _counts(all_flags),
+        **({"rtl_passages": rtl_note} if rtl_note else {}),
     }
 
 
@@ -498,8 +522,8 @@ def verify_preserved_pdf(pl, pdf_path: Path, title: str, author: str) -> dict:
             ws = ln.get("words") or []
             for w in ws[1:-1]:
                 t = w["text"]
-                if len(t) >= 8 and t.isalpha():
-                    cand.append((e["index"], t))
+                if len(t) >= 8 and t.isalpha() and unicodedata.bidirectional(t[0]) not in ("R", "AL"):
+                    cand.append((e["index"], t))  # (right-to-left words: PDFKit's search depends on stored order)
     sample = rng.sample(cand, min(12, len(cand)))
     try:
         res = native.pdfcheck(pdf_path, [w for _, w in sample])
