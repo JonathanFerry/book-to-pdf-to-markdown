@@ -197,6 +197,9 @@ class Book:
 
     def load(self) -> dict | None:
         self._m = read_json(self.manifest_path)
+        if self._m is not None and not isinstance(self._m, dict):
+            self._m = None
+            raise ValueError(f"{self.manifest_path} is not a JSON object")
         if self._m is not None and self._m.get("schema") != SCHEMA_VERSION:
             raise BookcapError(f"unsupported manifest schema {self._m.get('schema')} in {self.manifest_path}")
         return self._m
