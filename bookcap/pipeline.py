@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import analysis, imaging, native, ocr as ocr_mod, ocrfix, pdfbuild, strip as strip_mod
 from .config import Config
-from .manifest import NEEDS_HUMAN, Book
+from .manifest import NEEDS_HUMAN, Book, refuse_if_slimmed, slimmed_notice
 from .routes import epub_source, pdf_source, photos as photos_route
 from .util import (
     BookcapError,
@@ -131,6 +131,10 @@ class Pipeline:
     def run(self, until: str = "SUMMARY_PENDING") -> str:
         b = self.book
         with b.locked():
+            if b.slimmed:
+                # its working files are in the Trash: checking its artifacts would reset stages that can't run
+                self.log(slimmed_notice(b))
+                return b.state
             if b.state in NEEDS_HUMAN or b.state in ("SKIPPED", "COMPLETE"):
                 return b.state
             try:
@@ -498,11 +502,17 @@ class Pipeline:
             b.event("deskewed", photos=len(tilted))
         order_file = None
         if b.m["options"].get("order_file"):
-            order_file = [
-                ln.strip() for ln in Path(b.m["options"]["order_file"]).read_text().splitlines() if ln.strip()
-            ]
+            order_file = photos_route.read_order_file(b.m["options"]["order_file"])
         inf = photos_route.infer_order(cands, ocr_by, order_file, b.m["options"].get("expected_printed_range"))
-        dups = photos_route.find_duplicates(cands, ocr_by, inf["analyses"])
+        for f in inf["flags"]:
+            if f["kind"] == "order_file_mismatch":
+                self.log(f"warning: {f['detail']}")
+        dups = photos_route.find_duplicates(
+            cands,
+            ocr_by,
+            inf["analyses"],
+            lambda c: ocrfix.margin_numbers(Path(c["image"]), native.ensure_built()),
+        )
         dropped = {d for _, d in dups}
         for i, j, dist in photos_route.visual_duplicates(cands, dropped, ocr_by):
             b.suspect(
@@ -606,6 +616,9 @@ class Pipeline:
         b = self.book
         with b.locked():
             cap = b.m.get("capture") or {}
+            if b.slimmed:  # its screens are in the Trash: nothing to rebuild more pages from
+                self.log(slimmed_notice(b))
+                return "not applicable"
             if (
                 self.route not in ("apple_books", "sim")
                 or cap.get("status") != "ended"
@@ -1695,6 +1708,7 @@ class Pipeline:
 
     def run_text_only(self) -> None:
         """Regenerate the derived source text (after `bookcap meta`), without touching other stages."""
+        refuse_if_slimmed(self.book)
         with self.book.locked(), self.book.running_stage("text") as st:
             self.stage_text(st)
 

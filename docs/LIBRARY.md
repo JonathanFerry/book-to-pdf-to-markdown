@@ -74,6 +74,29 @@ python3 contrib/library/check.py <book id> 51 "a quote to verify"
 python3 contrib/library/slim.py               # dry run: trim finished books whose PDF is on Drive (same SHA-256)
 ```
 
+Two finished books whose library files would have the same name (a PDF and its `--rescan`, or two books
+with one title) both get a file: the one registered first keeps the plain name, the other gets its record's
+source digest added, as in `Title - Author (c028d8ce-rescan).md` (and the same on its Drive name). The build
+prints a `NAME CLASH` line for each; leave one out with `[exclude]` if you only want one. Names that don't
+clash are unchanged.
+
+Each book's file names its **Book id** (the record name without its source digest, as in `glass-orchard`),
+which `page.py`, `check.py`, `search.py --book`, `briefs/<id>.md` and `<library_meta>/<id>.json` use. Two
+finished books that would share one (two editions, or a PDF and an EPUB, of one title) are told apart the same
+way: the one registered first keeps the short id, the other uses its full record name (`glass-orchard-0000bbbb`).
+A PDF and its rescan already have different ids. Ids that no other book shares are unchanged.
+
+### Slimmed books
+
+`slim.py --apply` writes `drive_pdf.json` (the Drive PDF's name, size and SHA-256) into a finished book's
+folder, then moves its working files (source copy, page images, OCR, review files, local PDF) to the Mac
+Trash. The library build reads such a book from its kept JSON files and the Drive PDF. bookcap leaves a
+slimmed book as it is: `bin/bookcap run` (or `resume`, `batch run`) says it was slimmed and changes nothing,
+and `redo`, `redo-page`, `rebuild-pages`, `recapture`, `accept`, `strip-lines`, `meta`, `structure set|accept`,
+`produce`, `summary prepare` and `regress` refuse (`summary record` still records a summary, changing only
+the manifest: SUMMARY_PENDING → COMPLETE). To convert it again, put its files back from the Trash (Finder: Put Back) and delete
+its `drive_pdf.json`, or move its folder out of the books folder and add the source again.
+
 ## Leak guard
 
 The pre-commit, commit-msg and pre-push hooks refuse any change that names a book from your reading

@@ -178,6 +178,13 @@ def _sorted_rows(rows):
 
 NUMBER_TAIL = re.compile(r"(?:\s*(?:\.{2,}|…+|(?:\s?\.\s?){3,}))?\s+(\d{1,4}|[ivxlcdm]{1,7})\s*$", re.I)
 NUMBER_LINE = re.compile(r"^[\d\s.…]+$|^[ivxlcdm]{1,7}$", re.I)
+LEADER_TAIL = re.compile(r"\s*(?:\.{2,}|…+|(?:\s?\.\s?){3,})\s*(?:\d{1,4}|[ivxlcdm]{1,7})\s*$", re.I)
+
+
+def without_leader(title: str) -> str:
+    """A contents line's title without its dot leader and page number ('The Mill . . . 1' -> 'The Mill').
+    A number with no leader before it stays: it may be part of the title."""
+    return LEADER_TAIL.sub("", title).rstrip() or title
 
 
 def contents_lines(rows, page_index: int, head: bool) -> list[dict]:

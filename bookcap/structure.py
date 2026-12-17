@@ -419,12 +419,14 @@ def from_contents_titles(tm: dict, pages: list[dict]) -> dict:
     """Structure from structure_text.match_contents: a division for every contents entry whose opener page
     was found (unambiguously and in order); every entry left unresolved that is not navigation, a text-less
     part heading or a numbered chapter's tagline is a problem, so the structure is not `ok`."""
+    from .structure_text import without_leader
+
     printed = {p["index"]: p.get("printed") or "" for p in pages}
     divs, problems, notes = [], [], []
     by_i = {}
     for i, e in enumerate(tm["entries"]):
         if e["status"] == "resolved":
-            title, kind = canonical_title(e["contents_title"])
+            title, kind = canonical_title(without_leader(e["contents_title"]))
             d = {
                 "title": title,
                 "kind": kind,
@@ -439,7 +441,9 @@ def from_contents_titles(tm: dict, pages: list[dict]) -> dict:
         elif e["status"] == "same_page" and e.get("joins") in by_i:
             d = by_i[e["joins"]]
             if " " not in d["title"] or re.fullmatch(r"(Chapter|Part) \S+", d["title"]):
-                d["title"] = canonical_title(d["contents_title"] + " " + e["contents_title"])[0]
+                d["title"] = canonical_title(
+                    without_leader(d["contents_title"]) + " " + without_leader(e["contents_title"])
+                )[0]
             d["contents_title"] += " / " + e["contents_title"]
             d["evidence"].setdefault("same_page_lines", []).append(e["evidence"])
         elif e.get("blocking"):

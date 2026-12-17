@@ -34,7 +34,9 @@ bin/bookcap add-books --title "Title as shown in Books" --author "…" \
 * Registering the same source twice returns the existing book (no duplicate job).
 * Photos: JPEG, HEIC, PNG, TIFF, WebP; any file names. `--expected-range` lets the system prove the
   first and last pages are there; without it the book ends in NEEDS_REVIEW. `--order-file` gives an
-  explicit order (one photo name per line, `name#left` / `name#right` for spread halves). Photos with no
+  explicit order (one photo name per line, `name#left` / `name#right` for spread halves); names that match
+  no photo, and photos it leaves out (they go to the end), are printed as warnings and flagged, and an order
+  file that names none of the photos is refused. Photos with no
   readable page number stay where capture order puts them among the numbered ones (a title or contents
   page shot before page 1 stays before it) and take a missing number between their neighbours when there
   is one; each one left without a number is flagged with where it went. To change a registered photo
@@ -57,6 +59,14 @@ bin/bookcap resume <book>     # after you fixed the cause of a PAUSED (or FAILED
 A paused or failed book has `<workspace>/books/<book>/RECOVERY.md` saying what happened and what to do. For a capture
 that lost its place it also has `RECOVERY_TARGET.png`: open the book at (or near) that screen and
 resume; the engine finds its position by itself.
+
+A book slimmed by `contrib/library/slim.py` (its folder has `drive_pdf.json`) has its PDF on Drive and its
+working files in the Mac Trash. bookcap leaves it as it is: `run`, `resume` and `batch run` print why and
+change nothing, and the commands that would rebuild part of it (`redo`, `redo-page`, `rebuild-pages`,
+`recapture`, `accept`, `strip-lines`, `meta`, `structure set|accept`, `produce`, `summary prepare`,
+`regress`) refuse. `summary record` still records a summary, which only changes the manifest
+(SUMMARY_PENDING → COMPLETE). To work on it again, put its files back from the Trash (Finder: Put Back), delete its `drive_pdf.json` and run the command
+again; or move its folder out of `books/` and add the source again.
 
 ### Fix part of a book without starting over
 
@@ -119,7 +129,8 @@ bin/bookcap regress --set <id> …    # choose the books (kept in workspace/regr
 ```
 
 The set needs each book's saved screens. If you clear a book's `captures/` to save space, capture it
-again before its next regression run.
+again before its next regression run. A book slimmed by `contrib/library/slim.py` has its screens in the
+Trash, so `regress` refuses it (in `--set`, and in a set chosen before it was slimmed).
 
 Run it before merging any change that can alter a book's PDF or text (OCR, analysis, PDF building, the
 reader-text corrections). The key is each book as it stands in the workspace, the reviewed PDF on Drive. A

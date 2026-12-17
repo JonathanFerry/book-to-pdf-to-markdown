@@ -89,7 +89,7 @@ PENDING → CAPTURING → OCR → VALIDATING → PDF_READY → SUMMARY_PENDING �
 | acquire | CAPTURING | capture resumes from its journal; PDF/photo acquisition re-derives from the source |
 | ocr | OCR | cache keyed by image sha256; only uncached images are OCR'd |
 | analyze | OCR | pure function of OCR + images |
-| pdf | VALIDATING | deterministic bytes (fixed dates, deterministic /ID); never overwrites a different result (`(r2)`) |
+| pdf | VALIDATING | deterministic bytes (fixed dates, deterministic /ID, an OCR font with a fixed date); never overwrites a different result (`(r2)`) |
 | validate | VALIDATING | pure; writes validation.json |
 | structure | VALIDATING | pure; writes structure.json (an operator override wins); resets `text` |
 | text | VALIDATING | derived file, regenerated |
@@ -98,6 +98,20 @@ PENDING → CAPTURING → OCR → VALIDATING → PDF_READY → SUMMARY_PENDING �
 A stage is marked done in the manifest only after its outputs are written atomically. On every
 run, artifacts are re-hashed; a changed or missing artifact resets the stage that produced it.
 Leaving PAUSED / NEEDS_REVIEW / FAILED needs an operator command (`resume`, `accept`, `redo`).
+
+Rebuilding a book gives the same PDF bytes, in its own workspace or a copy of it in another one: the PDF's
+date is the book's (its registration, or its source PDF's), the /ID is derived from the content, and the
+invisible OCR font, cached in `<workspace>/cache/glyphless.ttf`, has a fixed date. (Before 1.2.0 the font
+carried the time the cache was made, so another workspace, or a cleared `cache/`, gave other bytes.) A
+workspace whose cached font was made before 1.2.0 keeps it, so its PDFs stay as they were; delete the file to
+switch to the fixed font, knowing that a book rebuilt after that gets a new `(r2)` PDF. The same source
+registered twice gets two registration dates, so its two PDFs differ in that date.
+
+A book slimmed by `contrib/library/slim.py` (it has a `drive_pdf.json`; its source copy, page images, OCR and
+local PDF are in the Mac Trash) is left as it is: `run`, `resume` and `batch run` say so and change nothing,
+and `redo`, `redo-page`, `rebuild-pages`, `recapture`, `accept`, `strip-lines`, `meta`, `structure set|accept`,
+`produce`, `summary prepare` and `regress` refuse (`Book.slimmed`, `manifest.slimmed_notice`). `summary record`
+still records a summary; it changes only the manifest (SUMMARY_PENDING → COMPLETE).
 
 ## Capture algorithm (route C)
 
@@ -109,8 +123,8 @@ Per screen:
 2. **One key event**, posted to the reader's process id (never to "whatever is frontmost"), after a
    last-moment frontmost check.
 3. **Adaptive settle**: poll the window (`screencapture -l`) every 0.25 s; the turn is complete when
-   three consecutive frames are identical and differ from the previous page. A blank frame after a
-   page with content waits once more (loading placeholder). Nothing changed after 8 s → wait again
+   two consecutive frames (`limits.settle_stable_frames`) are identical and differ from the previous
+   page. A blank frame after a page with content needs four more identical frames (loading placeholder). Nothing changed after 8 s → wait again
    without pressing (late render), then re-check focus and press again (bounded).
 4. **Back-step proof**: "previous" must show the last committed screen bit-for-bit, then "next" must
    return to the candidate (one overshoot is corrected). If "previous" shows something else, the

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import hints, library, native, review as review_mod, status as status_mod, summary_iface
 from .config import load_config
-from .manifest import STAGES
+from .manifest import STAGES, refuse_if_slimmed
 from .pipeline import Pipeline
 from .queue import Runner, add_batch
 from .util import BookcapError, read_json, read_jsonl, rewrite_jsonl
@@ -111,10 +111,43 @@ def cmd_add_pdf(cfg, a):
 
 
 def cmd_add_epub(cfg, a):
+    import zipfile
+
+    p = Path(os.path.expanduser(a.path))
+    if p.is_file() and not zipfile.is_zipfile(p):  # (an unpacked EPUB folder is checked at `run`)
+        raise BookcapError(f"{p} is not an EPUB (an EPUB is a zip file)")
     return _register(cfg, {"type": "epub", "path": a.path, "title": a.title, "author": a.author}, {}, None)
 
 
+def _check_order_file(path: str, folder: str) -> str:
+    """The order file's full path, once it is found and names at least one photo in the folder; names that
+    match nothing, and photos it leaves out (they go to the end of the book), are printed as warnings."""
+    from .routes import photos as photos_route
+
+    f = Path(path).expanduser().resolve()
+    entries = photos_route.read_order_file(f)
+    src = Path(folder).expanduser()
+    if src.is_dir():
+        bare = [e.removesuffix("#left").removesuffix("#right") for e in entries]
+        unknown, unlisted = photos_route.order_file_mismatch(
+            bare, [(p.name, None) for p in photos_route.list_photos(src)]
+        )
+        if unknown:
+            print(f"warning: the order file names photo(s) not in {src}: {', '.join(unknown[:20])}", file=sys.stderr)
+        if unlisted:
+            print(
+                f"warning: photo(s) not in the order file go to the end of the book: {', '.join(unlisted[:20])}",
+                file=sys.stderr,
+            )
+    return str(f)
+
+
 def cmd_add_photos(cfg, a):
+    from .routes import photos as photos_route
+
+    src = Path(os.path.expanduser(a.dir))
+    if src.is_dir() and not photos_route.list_photos(src):
+        raise BookcapError(f"no photos in {src} (JPEG, HEIC, PNG, TIFF or WebP files)")
     opts = {}
     if a.expected_range:
         from .queue import check_page_range
@@ -122,7 +155,7 @@ def cmd_add_photos(cfg, a):
         check_page_range(a.expected_range, "--expected-range")
         opts["expected_printed_range"] = a.expected_range
     if a.order_file:
-        opts["order_file"] = str(Path(a.order_file).resolve())
+        opts["order_file"] = _check_order_file(a.order_file, a.dir)
     return _register(cfg, {"type": "photos", "path": a.dir, "title": a.title, "author": a.author}, opts, None)
 
 
@@ -142,15 +175,18 @@ def cmd_run(cfg, a):
     status_mod.write_status(cfg)
     print(f"{b.book_id}: {st}")
     b.load()
-    for line in hints.next_steps(b, st):
-        print(f"  {line}")
+    if not b.slimmed:  # (a slimmed book's notice, printed by the run, says what can be done)
+        for line in hints.next_steps(b, st):
+            print(f"  {line}")
     return 0 if st in ("PDF_READY", "SUMMARY_PENDING", "READY_FOR_APPROVAL", "APPROVED", "COMPLETE") else 3
 
 
 def cmd_resume(cfg, a):
     b = library.resolve(cfg, a.book)
     with b.locked():
-        if b.state == "PAUSED":
+        if b.slimmed:
+            pass  # left as it is: `run` says why
+        elif b.state == "PAUSED":
             for _name, s in b.m["stages"].items():
                 if s.get("status") in ("running", "failed"):
                     s["status"] = "pending"
@@ -206,7 +242,7 @@ def parse_pages(spec: str) -> list[int]:
     return sorted(out)
 
 
-def _redo_photo_options(b, a, route) -> None:
+def _redo_photo_options(b, a, route, opts: dict) -> None:
     """`redo --order-file` / `--expected-range`: a photo book's reading order, applied by --stage acquire."""
     order_file = getattr(a, "order_file", None)
     rng = getattr(a, "expected_range", None)
@@ -217,7 +253,6 @@ def _redo_photo_options(b, a, route) -> None:
         raise BookcapError(f"{given} is for a photo book (add-photos)")
     if a.stage != "acquire":
         raise BookcapError(f"{given} changes the photos' order: use it with --stage acquire")
-    opts = b.m.setdefault("options", {})
     if rng is not None:
         from .queue import check_page_range
 
@@ -229,83 +264,85 @@ def _redo_photo_options(b, a, route) -> None:
         f = Path(order_file).expanduser().resolve()
         if not f.is_file():
             raise BookcapError(f"--order-file: no such file: {f}")
-        opts["order_file"] = str(f)
-    b.save()
+        opts["order_file"] = _check_order_file(str(f), (b.m.get("source") or {}).get("path") or "")
+
+
+def _redo_options(b, a) -> dict:
+    """The book's options with every `redo` option applied, each one checked; nothing is saved here, so an
+    option that is refused leaves all of them unsaved."""
+    import copy
+
+    opts = copy.deepcopy(b.m.get("options") or {})
+    rescan = (b.m.get("source") or {}).get("type") == "pdf" and opts.get("rescan")
+    if getattr(a, "clean_scan", False):
+        if not rescan:
+            raise BookcapError("--clean-scan is for a rescanned PDF (add-pdf --rescan)")
+        opts["clean_scan"] = True
+    if getattr(a, "swap_pages", None):
+        if not rescan:
+            raise BookcapError("--swap-pages is for a rescanned PDF (add-pdf --rescan)")
+        sw = []
+        for x in a.swap_pages:
+            try:
+                p1, p2 = (int(v) for v in x.split(","))
+            except ValueError:
+                raise BookcapError(f"--swap-pages wants two page numbers like 59,60 (got {x!r})") from None
+            sw.append([p1, p2])
+        opts["swap_pages"] = sw
+    if getattr(a, "ocr_passes", None) is not None:
+        if a.ocr_passes < 0:
+            raise BookcapError("--ocr-passes wants 0 (off) or a number of extra passes")
+        if a.ocr_passes:
+            opts["ocr_passes"] = a.ocr_passes
+        else:
+            opts.pop("ocr_passes", None)
+    if getattr(a, "reread_suspects", None) is not None:
+        words = [w.strip() for w in a.reread_suspects.split(",") if w.strip()]
+        if a.reread_suspects.strip().lower() == "off":
+            opts.pop("reread_suspects", None)
+            opts.pop("reread_words", None)
+        else:
+            opts["reread_suspects"] = True
+            opts["reread_words"] = words
+    if getattr(a, "labels_last", None) is not None:
+        if a.labels_last == "on":
+            opts["labels_last"] = True
+        else:
+            opts.pop("labels_last", None)
+    if getattr(a, "ocr_corrections", None) is not None:
+        if a.ocr_corrections in ("", "off"):
+            opts.pop("ocr_corrections", None)
+        else:
+            try:
+                corr = json.loads(Path(a.ocr_corrections).read_text())
+            except (OSError, ValueError) as ex:
+                raise BookcapError(f"--ocr-corrections wants a JSON list file ({ex})") from ex
+            if not valid_corrections(corr):
+                raise BookcapError(
+                    "--ocr-corrections: each entry needs page and find/replace, below/text, drop, keep, label or at/text"
+                )
+            opts["ocr_corrections"] = corr
+    if getattr(a, "handwriting_pages", None) is not None:
+        opts["handwriting_pages"] = parse_pages(a.handwriting_pages)
+    route = (b.m.get("source") or {}).get("type")
+    _redo_photo_options(b, a, route, opts)
+    if a.stage == "acquire" and route not in ("pdf", "epub", "photos"):
+        # a PDF, EPUB or photo book's acquire only reads its source again: nothing is captured
+        raise BookcapError(
+            f"redo never re-captures: use `bookcap recapture {b.book_id} --from N` to capture again from "
+            "screen N (it keeps the committed screens before it)"
+        )
+    return opts
 
 
 def cmd_redo(cfg, a):
     b = library.resolve(cfg, a.book)
     with b.locked():
-        rescan = (b.m.get("source") or {}).get("type") == "pdf" and (b.m.get("options") or {}).get("rescan")
-        if getattr(a, "clean_scan", False):
-            if not rescan:
-                raise BookcapError("--clean-scan is for a rescanned PDF (add-pdf --rescan)")
-            b.m.setdefault("options", {})["clean_scan"] = True
+        refuse_if_slimmed(b)
+        opts = _redo_options(b, a)  # every option checked before any is saved
+        if opts != (b.m.get("options") or {}):
+            b.m["options"] = opts
             b.save()
-        if getattr(a, "swap_pages", None):
-            if not rescan:
-                raise BookcapError("--swap-pages is for a rescanned PDF (add-pdf --rescan)")
-            sw = []
-            for x in a.swap_pages:
-                try:
-                    p1, p2 = (int(v) for v in x.split(","))
-                except ValueError:
-                    raise BookcapError(f"--swap-pages wants two page numbers like 59,60 (got {x!r})") from None
-                sw.append([p1, p2])
-            b.m.setdefault("options", {})["swap_pages"] = sw
-            b.save()
-        if getattr(a, "ocr_passes", None) is not None:
-            if a.ocr_passes < 0:
-                raise BookcapError("--ocr-passes wants 0 (off) or a number of extra passes")
-            opts = b.m.setdefault("options", {})
-            if a.ocr_passes:
-                opts["ocr_passes"] = a.ocr_passes
-            else:
-                opts.pop("ocr_passes", None)
-            b.save()
-        if getattr(a, "reread_suspects", None) is not None:
-            opts = b.m.setdefault("options", {})
-            words = [w.strip() for w in a.reread_suspects.split(",") if w.strip()]
-            if a.reread_suspects.strip().lower() == "off":
-                opts.pop("reread_suspects", None)
-                opts.pop("reread_words", None)
-            else:
-                opts["reread_suspects"] = True
-                opts["reread_words"] = words
-            b.save()
-        if getattr(a, "labels_last", None) is not None:
-            opts = b.m.setdefault("options", {})
-            if a.labels_last == "on":
-                opts["labels_last"] = True
-            else:
-                opts.pop("labels_last", None)
-            b.save()
-        if getattr(a, "ocr_corrections", None) is not None:
-            opts = b.m.setdefault("options", {})
-            if a.ocr_corrections in ("", "off"):
-                opts.pop("ocr_corrections", None)
-            else:
-                try:
-                    corr = json.loads(Path(a.ocr_corrections).read_text())
-                except (OSError, ValueError) as ex:
-                    raise BookcapError(f"--ocr-corrections wants a JSON list file ({ex})") from ex
-                if not valid_corrections(corr):
-                    raise BookcapError(
-                        "--ocr-corrections: each entry needs page and find/replace, below/text, drop, keep, label or at/text"
-                    )
-                opts["ocr_corrections"] = corr
-            b.save()
-        if getattr(a, "handwriting_pages", None) is not None:
-            b.m.setdefault("options", {})["handwriting_pages"] = parse_pages(a.handwriting_pages)
-            b.save()
-        route = (b.m.get("source") or {}).get("type")
-        _redo_photo_options(b, a, route)
-        if a.stage == "acquire" and route not in ("pdf", "epub", "photos"):
-            # a PDF, EPUB or photo book's acquire only reads its source again: nothing is captured
-            raise BookcapError(
-                f"redo never re-captures: use `bookcap recapture {b.book_id} --from N` to capture again from "
-                "screen N (it keeps the committed screens before it)"
-            )
         b.reset_stage(a.stage)
         if b.state in (
             "PDF_READY",
@@ -350,6 +387,7 @@ def cmd_regress(cfg, a):
     if a.set:
         reg.mkdir(parents=True, exist_ok=True)
         ids = [library.resolve(cfg, x).book_id for x in a.set]
+        regress.refuse_slimmed(cfg, ids)
         (reg / "books.json").write_text(json.dumps({"books": ids}, indent=1))
         print("regression set: " + ", ".join(ids))
         if not a.update:
@@ -383,6 +421,7 @@ def cmd_rebuild_pages(cfg, a):
 
     b = library.resolve(cfg, a.book)
     with b.locked():
+        refuse_if_slimmed(b)
         if not b.captures_journal.exists():
             raise BookcapError("this book has no captured screens")
         pl = Pipeline(cfg, b, log=print)
@@ -397,6 +436,7 @@ def cmd_rebuild_pages(cfg, a):
 def cmd_redo_page(cfg, a):
     b = library.resolve(cfg, a.book)
     with b.locked():
+        refuse_if_slimmed(b)
         idx = read_json(b.root / "pages.json")
         e = next((p for p in idx["pages"] if p["index"] == a.page), None)
         if not e:
@@ -421,6 +461,7 @@ def cmd_redo_page(cfg, a):
 def cmd_recapture(cfg, a):
     b = library.resolve(cfg, a.book)
     with b.locked():
+        refuse_if_slimmed(b)
         recs = read_jsonl(b.captures_journal)
         if a.from_screen < 2 or a.from_screen > len(recs) + 1:
             raise BookcapError(f"--from must be between 2 and {len(recs) + 1}")
@@ -438,6 +479,7 @@ def cmd_recapture(cfg, a):
 def cmd_accept(cfg, a):
     b = library.resolve(cfg, a.book)
     with b.locked():
+        refuse_if_slimmed(b)
         if b.state != "NEEDS_REVIEW":
             raise BookcapError(f"book is {b.state}, not NEEDS_REVIEW")
         # every problem being accepted, not only the first 30 the manifest keeps for display
@@ -475,6 +517,7 @@ def cmd_strip_lines(cfg, a):
 
     b = library.resolve(cfg, a.book)
     with b.locked():
+        refuse_if_slimmed(b)
         if a.clear:
             b.m.pop("strip_lines", None)
             b.event("strip_lines_cleared")
@@ -571,6 +614,7 @@ def cmd_review_import(cfg, a):
 def cmd_summary(cfg, a):
     b = library.resolve(cfg, a.book)
     if a.action == "prepare":
+        refuse_if_slimmed(b)  # its handoff would point at the PDF and text in the Trash
         pl = Pipeline(cfg, b)
         print(summary_iface.prepare_handoff(pl))
     else:
@@ -613,6 +657,7 @@ def cmd_meta(cfg, a):
     b = library.resolve(cfg, a.book)
     allowed = {"published", "edition", "isbn", "category", "read", "form"}
     with b.locked():
+        refuse_if_slimmed(b)
         meta = b.m.setdefault("meta", {})
         for kv in a.set or []:
             k, _, v = kv.partition("=")
@@ -635,6 +680,7 @@ def cmd_structure(cfg, a):
     if a.action == "show":
         _print(read_json(b.output_dir / "structure.json"))
         return 0
+    refuse_if_slimmed(b)
     if (
         a.action == "accept"
     ):  # the detected divisions are right (a doubt was a false alarm): keep them as the operator's

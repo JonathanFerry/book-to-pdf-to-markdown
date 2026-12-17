@@ -191,6 +191,110 @@ class LibraryBuild(unittest.TestCase):
         self.assertIn("SKIPPED lantern-river: its manifest.json could not be read (JSONDecodeError", out)
         self.assertIn("1 books, 1 Text files, 0 highlights, 1 skipped", out)
 
+    def same_title(self, original_created, rescan_created):
+        """A PDF and its rescan, both finished: the rescan's title carries "(rescan)", which the library drops."""
+        a = self.pdf_book("glass-orchard-0000aaaa")
+        b = self.pdf_book("glass-orchard-0000aaaa-rescan")
+        for d, created, title in ((a, original_created, None), (b, rescan_created, "The Glass Orchard (rescan)")):
+            m = json.loads((d / "manifest.json").read_text())
+            m["created"] = created
+            if title:
+                m["source"]["title"] = title
+            (d / "manifest.json").write_text(json.dumps(m))
+
+    def test_books_with_the_same_title_get_one_file_each(self):
+        """Two finished books whose library files had the same name used to write the same file: the second
+        replaced the first, yet the summary said 2 Text files. Now the one registered first keeps the plain name
+        and the other gets its record's digest, on both its file and its Drive name."""
+        for first, plain, tagged in (
+            ("original", "glass-orchard-0000aaaa", "0000aaaa-rescan"),
+            ("rescan", "glass-orchard-0000aaaa-rescan", "0000aaaa"),
+        ):
+            with self.subTest(registered_first=first):
+                for d in self.books.iterdir():
+                    shutil.rmtree(d)
+                early, late = "2026-11-01T10:00:00+00:00", "2026-11-02T10:00:00+00:00"
+                self.same_title(early, late) if first == "original" else self.same_title(late, early)
+                out = self.build()
+                self.assertIn("2 books, 2 Text files", out)
+                self.assertIn("NAME CLASH glass-orchard-0000aaaa and glass-orchard-0000aaaa-rescan have the same", out)
+                self.assertIn(f"gets '({tagged})'", out)
+                names = sorted(p.name for p in self.text_dir.iterdir())
+                self.assertEqual(
+                    names, ["The Glass Orchard - A. Author (" + tagged + ").md", "The Glass Orchard - A. Author.md"]
+                )
+                manifest = json.loads((self.ws / "cache" / "build" / "manifest.json").read_text())
+                files = {b["record"]: b["files"][0] for b in manifest}
+                self.assertEqual(files[plain]["file"], "The Glass Orchard - A. Author.md")
+                self.assertTrue(files[plain]["drive"].endswith("The Glass Orchard by A. Author"))
+                other = next(r for r in files if r != plain)
+                self.assertEqual(files[other]["drive"][-len(tagged) - 3 :], f" ({tagged})")
+                self.assertEqual(len({f["drive"] for f in files.values()}), 2)
+
+    def test_same_title_kept_from_the_last_build_keeps_its_name(self):
+        """A book kept from the last build (its output unreadable now) keeps its file name; the other is tagged."""
+        self.same_title("2026-11-02T10:00:00+00:00", "2026-11-01T10:00:00+00:00")  # the rescan came first
+        self.build()
+        before = sorted(p.name for p in self.text_dir.iterdir())
+        (self.books / "glass-orchard-0000aaaa-rescan" / "output" / "structure.json").unlink()
+        out = self.build()
+        self.assertIn("its library file from the last build is kept unchanged", out)
+        self.assertEqual(sorted(p.name for p in self.text_dir.iterdir()), before)
+        self.assertIn("2 books, 2 Text files", out)
+
+    def test_books_with_the_same_title_get_a_book_id_each(self):
+        """Two editions of one title (two sources, so two digests) used to share one Book id, so page.py,
+        check.py, search --book, the briefs and the index could only reach one of them. The one registered
+        first keeps the short id; the other is named by its record. A title held by one book keeps its id."""
+        for rec, created in (
+            ("glass-orchard-0000aaaa", "2026-11-02T10:00:00+00:00"),
+            ("glass-orchard-0000bbbb", "2026-11-01T10:00:00+00:00"),
+        ):
+            d = self.pdf_book(rec)
+            m = json.loads((d / "manifest.json").read_text())
+            m["created"] = created
+            (d / "manifest.json").write_text(json.dumps(m))
+            (d / "pages.json").write_text(
+                json.dumps(
+                    {
+                        "pages": [
+                            {"index": i, "page_text": sentence(i + (40 if "aaaa" in rec else 0)), "print_label": str(i)}
+                            for i in range(1, 4)
+                        ]
+                    }
+                )
+            )
+        self.pdf_book("lantern-river-0000cccc")
+        out = self.build()
+        self.assertIn("3 books, 3 Text files", out)
+        manifest = json.loads((self.ws / "cache" / "build" / "manifest.json").read_text())
+        ids = {b["record"]: b["id"] for b in manifest}
+        self.assertEqual(
+            ids,
+            {
+                "glass-orchard-0000bbbb": "glass-orchard",  # registered first
+                "glass-orchard-0000aaaa": "glass-orchard-0000aaaa",
+                "lantern-river-0000cccc": "lantern-river",
+            },
+        )
+        briefs = self.ws / "cache" / "build" / "briefs"
+        self.assertEqual(sorted(p.stem for p in briefs.iterdir()), sorted(ids.values()))
+        # the Drive files, as page.py / check.py / search.py read them: each id reaches its own book's page
+        lib = self.ws / "drive-lib"
+        lib.mkdir()
+        for b in manifest:
+            for f in b["files"]:
+                shutil.copy(self.text_dir / f["file"], lib / f["drive"])
+        os.environ["BOOK_LIBRARY_DIR"] = str(lib)
+        sys.modules.pop("_lib", None)
+        try:
+            lib_mod = importlib.import_module("_lib")
+            self.assertIn(sentence(1), lib_mod.page_block("glass-orchard", 1)[1])
+            self.assertIn(sentence(41), lib_mod.page_block("glass-orchard-0000aaaa", 1)[1])
+        finally:
+            os.environ.pop("BOOK_LIBRARY_DIR", None)
+            sys.modules.pop("_lib", None)
+
     def test_pin_with_no_pages_leaves_highlights_unplaced(self):
         hl = [{"kind": "text", "chapter": "", "text": sentence(1)}, {"kind": "picture", "chapter": "", "text": "x"}]
         self.assertEqual(self.bl.pin(hl, [])["unplaced"], 2)

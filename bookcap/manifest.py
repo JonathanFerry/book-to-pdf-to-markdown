@@ -13,6 +13,7 @@ Layout of one book in the workspace:
       review/            crops + tasks for multimodal review
       output/            searchable PDF, derived text, validation report
       RECOVERY.md        written whenever the book pauses
+      drive_pdf.json     written by contrib/library/slim.py: the book was slimmed (see Book.slimmed)
 
 States (per the operator brief):
 
@@ -91,6 +92,10 @@ _FORWARD = {
 }
 _ESCAPE = {"PAUSED", "FAILED", "SKIPPED", "NEEDS_REVIEW"}
 
+# contrib/library/slim.py writes this file into a finished book's folder, naming the book's PDF on Drive, before
+# it moves the book's working files (source copy, page images, OCR, local PDF) to the Mac Trash.
+SLIM_MARKER = "drive_pdf.json"
+
 STAGES = ["acquire", "ocr", "analyze", "pdf", "validate", "structure", "text", "summary"]
 STAGE_STATE = {
     "acquire": "CAPTURING",
@@ -143,6 +148,11 @@ class Book:
     def review_dir(self) -> Path:
         return self.d("review")
 
+    @property
+    def slimmed(self) -> bool:
+        """slim.py moved this book's working files to the Trash: nothing can be rebuilt from what is left."""
+        return (self.root / SLIM_MARKER).exists()
+
     # ---------- manifest io
     @classmethod
     def create(
@@ -187,6 +197,9 @@ class Book:
 
     def load(self) -> dict | None:
         self._m = read_json(self.manifest_path)
+        if self._m is not None and not isinstance(self._m, dict):
+            self._m = None
+            raise ValueError(f"{self.manifest_path} is not a JSON object")
         if self._m is not None and self._m.get("schema") != SCHEMA_VERSION:
             raise BookcapError(f"unsupported manifest schema {self._m.get('schema')} in {self.manifest_path}")
         return self._m
@@ -365,6 +378,30 @@ class Book:
     def set_artifact(self, key: str, path: Path, sha256: str, **extra: Any) -> None:
         self.m["artifacts"][key] = {"path": str(path), "sha256": sha256, "bytes": os.path.getsize(path), **extra}
         self.save()
+
+
+def slimmed_notice(book: Book) -> str:
+    """Why bookcap leaves a slimmed book as it is, and how to work on it again."""
+    try:
+        rec = read_json(book.root / SLIM_MARKER, {})
+    except (OSError, ValueError):  # the marker alone says the book was slimmed; its details are optional
+        rec = {}
+    name = rec.get("name") if isinstance(rec, dict) else None
+    folder = rec.get("folder") if isinstance(rec, dict) else None
+    where = f" as {name}" + (f" in {folder}" if folder else "") if name else ""
+    return (
+        f"{book.book_id} was slimmed: its PDF is on Drive{where}, and its working files (source copy, page "
+        f"images, OCR, local PDF) went to the Mac Trash, so bookcap leaves it as it is ({book.state}). "
+        f"To work on it again, put those files back from the Trash (Finder: Put Back), delete "
+        f"{book.root / SLIM_MARKER} and run the command again; or move the folder {book.root} out of the "
+        f"books folder and add the source again."
+    )
+
+
+def refuse_if_slimmed(book: Book) -> None:
+    """Stop a command that would reset or rebuild a slimmed book, before it changes anything."""
+    if book.slimmed:
+        raise BookcapError(slimmed_notice(book))
 
 
 def _recovery_md(book: Book, reason: str, instructions: str) -> str:

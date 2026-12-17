@@ -5,6 +5,7 @@ candidates are invented dicts; no image is read."""
 import unittest
 from unittest import mock
 
+from bookcap import native
 from bookcap.routes import photos
 
 
@@ -85,11 +86,11 @@ class UnnumberedPhotos(unittest.TestCase):
 
 
 class Duplicates(unittest.TestCase):
-    def dups(self, nums, texts):
+    def dups(self, nums, texts, margin_reader=None):
         c = [{"image": f"i{k}", "printed_num": n, "blur": 10.0 - k} for k, n in enumerate(nums)]
         ocr = {x["image"]: {} for x in c}
         with mock.patch.object(photos.analysis, "page_text_key", side_effect=lambda _o, pa: pa):
-            return photos.find_duplicates(c, ocr, texts)
+            return photos.find_duplicates(c, ocr, texts, margin_reader)
 
     FORM = "name date signature of the applicant witness address and the office stamp " * 4
 
@@ -99,6 +100,109 @@ class Duplicates(unittest.TestCase):
     def test_a_reshot_page_is_still_dropped(self):
         self.assertEqual(self.dups([10, 10], [self.FORM, self.FORM]), [(0, 1)])
         self.assertEqual(self.dups([10, None], [self.FORM, self.FORM]), [(0, 1)])
+
+    def test_alike_pages_with_one_number_unread_are_told_apart_by_a_margin_re_read(self):
+        """Two alike pages (a form) where the first OCR pass missed one page's number: a magnified re-read of
+        that page's margins finding another number keeps both; finding the same number, or none, still merges."""
+        asked = []
+
+        def reader(numbers):
+            return lambda cand: asked.append(cand["image"]) or numbers
+
+        self.assertEqual(self.dups([10, None], [self.FORM, self.FORM], reader({11})), [])
+        self.assertEqual(asked, ["i1"])  # only the page whose number was not read
+        self.assertEqual(self.dups([None, 11], [self.FORM, self.FORM], reader({10})), [])
+        self.assertEqual(self.dups([10, None], [self.FORM, self.FORM], reader({10})), [(0, 1)])
+        self.assertEqual(self.dups([10, None], [self.FORM, self.FORM], reader(set())), [(0, 1)])
+        asked.clear()
+        self.assertEqual(self.dups([None, None], [self.FORM, self.FORM], reader({3})), [(0, 1)])
+        self.assertEqual(self.dups([10, 10], [self.FORM, self.FORM], reader({3})), [(0, 1)])
+        self.assertEqual(asked, [])  # (both or neither read: the margins are not read again)
+
+
+class OrderFile(unittest.TestCase):
+    """An order file's names that match no photo, and photos it leaves out, are flagged; one that names none
+    of the photos is refused."""
+
+    def order(self, entries):
+        c = [
+            {"photo": f"IMG_{k}.jpg", "image": f"i{k}", "half": None, "exif_time": None, "filename_rank": k}
+            for k in range(1, 5)
+        ]
+        pa = mock.Mock(printed=None, printed_num=None, printed_kind=None)
+        with (
+            mock.patch.object(photos.analysis, "analyze_page", return_value=pa),
+            mock.patch.object(photos.analysis, "filter_to_folio_class"),
+        ):
+            inf = photos.infer_order(c, {x["image"]: {} for x in c}, entries)
+        return [c[i]["photo"] for i in inf["order"]], [
+            f["detail"] for f in inf["flags"] if f["kind"] == "order_file_mismatch"
+        ]
+
+    def test_complete_order_file_has_no_flag(self):
+        order, flags = self.order(["IMG_4.jpg", "IMG_3.jpg", "IMG_2.jpg", "IMG_1.jpg"])
+        self.assertEqual(order, ["IMG_4.jpg", "IMG_3.jpg", "IMG_2.jpg", "IMG_1.jpg"])
+        self.assertEqual(flags, [])
+
+    def test_misspelt_and_missing_names_are_flagged(self):
+        order, flags = self.order(["IMG_2.jpg", "IMG_9999.jpg", "IMG_1.jpg"])
+        self.assertEqual(order, ["IMG_2.jpg", "IMG_1.jpg", "IMG_3.jpg", "IMG_4.jpg"])  # unchanged: unlisted at the end
+        self.assertEqual(
+            flags,
+            [
+                "the order file names 1 photo(s) that are not in the folder (ignored): IMG_9999.jpg",
+                "2 photo(s) are not in the order file and were put at the end: IMG_3.jpg, IMG_4.jpg",
+            ],
+        )
+
+    def test_an_order_file_naming_no_photo_is_refused(self):
+        from bookcap.util import BookcapError
+
+        with self.assertRaises(BookcapError) as cm:
+            self.order(["img_1.jpeg", "img_2.jpeg"])
+        self.assertIn(
+            "the order file names none of the 4 photos (first entries: img_1.jpeg, img_2.jpeg)", str(cm.exception)
+        )
+
+    def test_a_deleted_order_file_is_named(self):
+        import tempfile
+        from pathlib import Path
+
+        from bookcap.util import BookcapError
+
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "order.txt"
+            f.write_text("IMG_2.jpg\n\n IMG_1.jpg \n")
+            self.assertEqual(photos.read_order_file(f), ["IMG_2.jpg", "IMG_1.jpg"])
+            f.unlink()
+            with self.assertRaises(BookcapError) as cm:
+                photos.read_order_file(f)
+            self.assertIn(f"order file not found: {f}", str(cm.exception))
+
+    def test_spread_halves_count_as_listed(self):
+        unknown, unlisted = photos.order_file_mismatch(
+            ["IMG_1.jpg#left", "IMG_1.jpg#right", "IMG_2.jpg"],
+            [("IMG_1.jpg", "left"), ("IMG_1.jpg", "right"), ("IMG_2.jpg", None)],
+        )
+        self.assertEqual((unknown, unlisted), ([], []))
+
+
+@unittest.skipUnless(native.is_macos(), "needs macOS Vision")
+class MarginNumbers(unittest.TestCase):
+    def test_a_standalone_folio_is_read_and_a_running_head_number_is_not(self):
+        import tempfile
+        from pathlib import Path
+
+        from bookcap import ocrfix
+        from tests.helpers import text_page, wrap
+
+        lines = wrap("The orchard road wound past the mill where the ferryman kept his ledgers of grain. " * 6)
+        with tempfile.TemporaryDirectory() as td:
+            img = Path(td) / "page.png"
+            text_page(lines, number="17", header="Chapter 3 The Ferryman").save(img)
+            self.assertEqual(ocrfix.margin_numbers(img, native.ensure_built()), {17})
+            text_page(lines, header="Chapter 3 The Ferryman").save(img)
+            self.assertEqual(ocrfix.margin_numbers(img, native.ensure_built()), set())
 
 
 if __name__ == "__main__":

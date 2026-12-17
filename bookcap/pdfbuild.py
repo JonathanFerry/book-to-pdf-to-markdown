@@ -28,7 +28,7 @@ import pikepdf
 from PIL import Image
 
 from .config import workspace_root
-from .util import atomic_copy
+from .util import atomic_copy, atomic_write_bytes
 from .webaddress import (
     ADDR_IN as _ADDR_IN,
     EMAIL as _EMAIL,
@@ -46,6 +46,9 @@ logger = logging.getLogger(__name__)
 
 FONT_NAME = "GlyphLessFont"
 _ASC, _DESC, _ADV = 800, -200, 500
+# the font's head.created/modified (seconds since 1904-01-01): fixed, so the same book gives the same PDF bytes in
+# any workspace (fontTools would stamp the current time): 2026-01-01 00:00 UTC, an arbitrary date
+_FONT_TIMESTAMP = 3850070400
 
 
 def glyphless_font_bytes() -> bytes:
@@ -66,11 +69,13 @@ def glyphless_font_bytes() -> bytes:
     fb.setupNameTable({"familyName": FONT_NAME, "styleName": "Regular"})
     fb.setupOS2(sTypoAscender=_ASC, sTypoDescender=_DESC, usWinAscent=_ASC, usWinDescent=-_DESC)
     fb.setupPost()
+    fb.font["head"].created = fb.font["head"].modified = _FONT_TIMESTAMP
+    fb.font.recalcTimestamp = False
     buf = io.BytesIO()
     fb.save(buf)
     data = buf.getvalue()
     cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_bytes(data)
+    atomic_write_bytes(cache, data)  # (a cut-off font would go into every later PDF of the workspace)
     return data
 
 

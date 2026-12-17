@@ -108,18 +108,40 @@ def capture_completeness(pl) -> dict:
     }
 
 
+def _photo_numbers(idx: dict, read: dict[int, int], expected_range) -> tuple[list[int | None], int]:
+    """Each page's printed number for the completeness count, in reading order: the number the OCR stage
+    read (analysis.json, which recovers folio lines the first OCR pass at acquire missed), else, for an
+    unnumbered page, the missing number of the gap it sits in (the same placement acquire uses). Returns
+    the numbers and how many of them were inferred rather than read."""
+    from .routes.photos import _place_unnumbered
+
+    cands: list[dict[str, Any]] = []
+    for e in idx["pages"]:
+        ref = e.get("source_ref") or {}
+        cands.append(
+            {"printed_num": read.get(e["index"]), "photo": ref.get("photo") or str(e["index"]), "half": ref.get("half")}
+        )
+    _place_unnumbered(cands, list(range(len(cands))), expected_range)
+    nums = [c["printed_num"] if c["printed_num"] is not None else c.get("inferred_printed") for c in cands]
+    return nums, sum(1 for c in cands if c.get("inferred_printed") is not None)
+
+
 def photo_completeness(pl, ana: dict) -> dict:
     """Photos: read page numbers must not repeat or go backwards, and with the expected
     printed range stated, the number of pages placed in that range must equal its size
     (unnumbered pages such as chapter openers fill gaps only by count; a gap-filling placement
-    is never proof by itself). A missing photo therefore always shows as a shortfall."""
+    is never proof by itself). A missing photo therefore always shows as a shortfall.
+    Page numbers are the OCR stage's (analysis.json), not the first pass's that acquire ordered by."""
     seq = ana["book"]["printed_sequence"]
     opts = pl.book.m["options"]
     idx = pl.pages_index()
     evidence, problems = [], []
-    nums = [
-        p["printed_num"] for p in ana["pages"] if p.get("printed_kind") == "arabic" and p.get("printed_num") is not None
-    ]
+    read = {
+        p["page"]: p["printed_num"]
+        for p in ana["pages"]
+        if p.get("printed_kind") == "arabic" and p.get("printed_num") is not None
+    }
+    nums = list(read.values())
     if not nums:
         return {
             "status": "heuristic",
@@ -129,20 +151,14 @@ def photo_completeness(pl, ana: dict) -> dict:
     if seq.get("repeats") or seq.get("backwards"):
         problems.append("printed page numbers repeat or go backwards")
     evidence.append(f"printed numbers read on {len(nums)} page(s), {min(nums)}–{max(nums)}")
-    inferred = [e for e in idx["pages"] if e.get("inferred_printed") is not None]
-    if inferred:
-        evidence.append(f"{len(inferred)} unnumbered page(s) placed into gaps of the sequence (inferred, not read)")
     exp = opts.get("expected_printed_range")
+    placed, n_inferred = _photo_numbers(idx, read, exp)
+    if n_inferred:
+        evidence.append(f"{n_inferred} unnumbered page(s) placed into gaps of the sequence (inferred, not read)")
     status = "heuristic"
     if exp:
         lo, hi = int(exp[0]), int(exp[1])
-        in_range = [
-            e
-            for e in idx["pages"]
-            if lo
-            <= (e.get("inferred_printed") or (int(e["printed"]) if str(e.get("printed") or "").isdigit() else -1))
-            <= hi
-        ]
+        in_range = [n for n in placed if n is not None and lo <= n <= hi]
         need = hi - lo + 1
         if len(in_range) < need:
             problems.append(

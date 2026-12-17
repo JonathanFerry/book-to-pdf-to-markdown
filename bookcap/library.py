@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import sys
 from pathlib import Path
 
 from .config import Config
@@ -41,7 +42,12 @@ def fingerprint(source: dict) -> str:
     raise BookcapError(f"unknown source type {t}")
 
 
+_REPORTED_DAMAGED: set[Path] = set()  # each unreadable manifest is reported once per process
+
+
 def all_books(cfg: Config) -> list[Book]:
+    """Every book in the workspace. A book whose manifest.json can't be read (damaged outside bookcap: a sync
+    tool, a disk error) is left out with a warning naming it, so the other books still work."""
     out: list[Book] = []
     if not cfg.books_dir.exists():
         return out
@@ -50,6 +56,15 @@ def all_books(cfg: Config) -> list[Book]:
             try:
                 out.append(Book.open(d))
             except BookcapError:
+                continue
+            except (OSError, ValueError) as e:
+                if d not in _REPORTED_DAMAGED:
+                    _REPORTED_DAMAGED.add(d)
+                    print(
+                        f"warning: skipping {d.name}: its manifest.json can't be read ({type(e).__name__}: {e}). "
+                        f"Restore {d / 'manifest.json'} from a backup, or move the folder out of {cfg.books_dir}.",
+                        file=sys.stderr,
+                    )
                 continue
     return out
 

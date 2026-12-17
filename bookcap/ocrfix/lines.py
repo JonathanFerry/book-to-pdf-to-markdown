@@ -14,6 +14,10 @@ from . import wordlist
 from .quotes import CONFUSABLE, book_vocabulary
 from .reader_text import _rt_style, _rt_tokens
 
+# A margin band is a small image; Vision answers in seconds. Give up on one that hangs
+# rather than holding the book lock (the band is simply not re-read).
+BAND_OCR_TIMEOUT = 120
+
 
 def _folio_token(tok: str) -> str | None:
     if (
@@ -72,7 +76,15 @@ def recover_folio(ocr: dict, image: Path, expected: int, native_exe: Path, bands
             with tempfile.TemporaryDirectory() as td:
                 p = Path(td) / "band.png"
                 big.save(p)
-                r = subprocess.run([str(native_exe), "ocr", str(p), "--lang", "en-US"], capture_output=True, text=True)
+                try:
+                    r = subprocess.run(
+                        [str(native_exe), "ocr", str(p), "--lang", "en-US"],
+                        capture_output=True,
+                        text=True,
+                        timeout=BAND_OCR_TIMEOUT,
+                    )
+                except subprocess.TimeoutExpired:
+                    continue
             if r.returncode != 0:
                 continue
             res = json.loads(r.stdout.strip().split("\n")[-1])
@@ -102,6 +114,39 @@ def recover_folio(ocr: dict, image: Path, expected: int, native_exe: Path, bands
                         ocr["lines"].insert(k, line)
                         return True
     return False
+
+
+def margin_numbers(image: Path, native_exe: Path, bands=((0.0, 0.09), (0.91, 1.0))) -> set[int]:
+    """Page numbers printed alone on a line in the top or bottom margin, read again magnified (as
+    recover_folio does). Empty when none is read."""
+    out: set[int] = set()
+    with Image.open(image) as im:
+        im.load()
+        for t0, t1 in bands:
+            crop = im.crop((0, int(t0 * im.height), im.width, int(t1 * im.height)))
+            big = crop.resize((crop.width * 3, crop.height * 3), Image.Resampling.LANCZOS)
+            with tempfile.TemporaryDirectory() as td:
+                p = Path(td) / "band.png"
+                big.save(p)
+                try:
+                    r = subprocess.run(
+                        [str(native_exe), "ocr", str(p), "--lang", "en-US"],
+                        capture_output=True,
+                        text=True,
+                        timeout=BAND_OCR_TIMEOUT,
+                    )
+                except subprocess.TimeoutExpired:
+                    continue
+            if r.returncode != 0:
+                continue
+            res = json.loads(r.stdout.strip().split("\n")[-1])
+            for ln in res.get("lines", []):
+                toks = ln.get("text", "").split()
+                if len(toks) == 1:
+                    fixed = _folio_token(toks[0]) or (toks[0] if toks[0].isdigit() else None)
+                    if fixed and fixed.isdigit():
+                        out.add(int(fixed))
+    return out
 
 
 # ---------------------------------------------------------------- glyph confusions (measured on a live capture)

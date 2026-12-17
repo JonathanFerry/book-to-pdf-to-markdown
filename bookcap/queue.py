@@ -99,8 +99,9 @@ def check_page_range(rng, name: str = "expected range") -> None:
         and 1 <= rng[0] <= rng[1]
     )
     if not ok:
+        example = f"{name} 1 240" if name.startswith("--") else "[1, 240]"
         raise BookcapError(
-            f"{name} must be two page numbers, first at least 1 and not after last (for example: [1, 240])"
+            f"{name} must be two page numbers, first at least 1 and not after last (for example: {example})"
         )
 
 
@@ -204,7 +205,7 @@ class Runner:
         books = [library.resolve(self.cfg, i) for i in book_ids]
         todo, skipped, done_before, held_before = [], [], [], {}
         for b in books:
-            if b.state in DONE_STATES and self._artifacts_ok(b):
+            if b.state in DONE_STATES and (b.slimmed or self._artifacts_ok(b)):
                 skipped.append(b.book_id)
                 done_before.append(b.book_id)
             elif b.state in HOLD_STATES:

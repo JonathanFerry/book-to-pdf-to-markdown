@@ -259,6 +259,24 @@ class TestStructureIntegration(unittest.TestCase):
         self.assertEqual(d["evidence"]["contents_page"], 3)
         self.assertEqual(d["evidence"]["matched"], "1 tides")
 
+    def test_dot_leaders_and_page_numbers_are_not_part_of_the_title(self):
+        """A short contents page (fewer than 3 entries, so not read as a numbered one) printing dot leaders: the
+        titles kept '. . . 1' before (in structure.json, the Markdown and the library file)."""
+        pages = book(
+            ["One The Mill . . . 1", "Two The Marsh .... 6"], {6: ["One", "The Mill"], 20: ["Two", "The Marsh"]}
+        )
+        res = S.from_contents_titles(T.match_contents(pages), pages)
+        self.assertTrue(res["ok"], res["problems"])
+        titles = [d["title"] for d in res["divisions"] if d["pdf_page"] in (6, 20)]
+        self.assertEqual(titles, ["One The Mill", "Two The Marsh"])
+        self.assertEqual(res["divisions"][1]["contents_title"], "One The Mill . . . 1")  # the evidence stays as printed
+
+    def test_without_leader(self):
+        self.assertEqual(T.without_leader("The Mill . . . 1"), "The Mill")
+        self.assertEqual(T.without_leader("Notes …… xii"), "Notes")
+        self.assertEqual(T.without_leader("Catch 22"), "Catch 22")  # no leader: the number may be the title's
+        self.assertEqual(T.without_leader(". . . 4"), ". . . 4")
+
 
 if __name__ == "__main__":
     unittest.main()

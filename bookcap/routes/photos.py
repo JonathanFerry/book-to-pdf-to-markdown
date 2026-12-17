@@ -27,11 +27,38 @@ from PIL import Image
 
 from .. import analysis, imaging, native
 from ..library import PHOTO_EXT
-from ..util import atomic_write_text, sha256_file
+from ..util import BookcapError, atomic_write_text, sha256_file
 
 
 def natural_key(s: str):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
+
+
+def read_order_file(path: Path | str) -> list[str]:
+    """An order file's entries: one photo name per line (NAME#left / NAME#right for a spread's halves)."""
+    f = Path(path)
+    if not f.is_file():
+        raise BookcapError(
+            f"order file not found: {f}; put it back, or give another with "
+            "`bookcap redo BOOK --stage acquire --order-file FILE` (`off` orders by page numbers again)"
+        )
+    return [ln.strip() for ln in f.read_text().splitlines() if ln.strip()]
+
+
+def order_file_mismatch(entries: list[str], photos: list[tuple[str, str | None]]) -> tuple[list[str], list[str]]:
+    """(entries naming no photo, photos no entry names) for an order file and (photo name, half) pairs.
+    Refuses an order file that names none of the photos: it would order nothing."""
+    names = {n for n, _ in photos} | {f"{n}#{h}" for n, h in photos if h}
+    unknown = [e for e in entries if e not in names]
+    if entries and len(unknown) == len(entries):
+        raise BookcapError(
+            f"the order file names none of the {len({n for n, _ in photos})} photos "
+            f"(first entries: {', '.join(entries[:3])}); it wants one photo file name per line, "
+            "as in the folder (NAME#left / NAME#right for a spread's halves)"
+        )
+    listed = set(entries)
+    unlisted = sorted({n for n, h in photos if n not in listed and not (h and f"{n}#{h}" in listed)}, key=natural_key)
+    return unknown, unlisted
 
 
 def exif_time(info: dict) -> float | None:
@@ -294,6 +321,29 @@ def infer_order(
 
     capture_order = sorted(range(len(cands)), key=capture_key)
     if order_file:
+        unknown, unlisted = order_file_mismatch(order_file, [(c["photo"], c["half"]) for c in cands])
+        if unknown:
+            flags.append(
+                {
+                    "kind": "order_file_mismatch",
+                    "severity": "warn",
+                    "page": None,
+                    "detail": f"the order file names {len(unknown)} photo(s) that are not in the folder (ignored): "
+                    + ", ".join(unknown[:20])
+                    + (" …" if len(unknown) > 20 else ""),
+                }
+            )
+        if unlisted:
+            flags.append(
+                {
+                    "kind": "order_file_mismatch",
+                    "severity": "warn",
+                    "page": None,
+                    "detail": f"{len(unlisted)} photo(s) are not in the order file and were put at the end: "
+                    + ", ".join(unlisted[:20])
+                    + (" …" if len(unlisted) > 20 else ""),
+                }
+            )
         pos = {}
         for k, entry in enumerate(order_file):
             pos[entry] = k
@@ -356,8 +406,10 @@ def infer_order(
     }
 
 
-def find_duplicates(cands: list[dict], ocr: dict[str, dict], analyses) -> list[tuple[int, int]]:
-    """Pairs (keep, drop) of candidates showing the same page."""
+def find_duplicates(cands: list[dict], ocr: dict[str, dict], analyses, margin_reader=None) -> list[tuple[int, int]]:
+    """Pairs (keep, drop) of candidates showing the same page. When only one of two alike photos has a read page
+    number, margin_reader(cand) (a magnified re-read of the other's margins: a set of numbers) can tell them
+    apart: a different number read there means two pages, however alike (forms, worksheets)."""
     keys = [analysis.page_text_key(ocr[c["image"]], pa) for c, pa in zip(cands, analyses, strict=False)]
     sh = [analysis.shingles(k) for k in keys]
     pairs = []
@@ -373,6 +425,11 @@ def find_duplicates(cands: list[dict], ocr: dict[str, dict], analyses) -> list[t
                 continue  # two different printed numbers are two pages, however alike (forms, worksheets)
             same_num = a is not None and a == b
             jac = len(sh[i] & sh[j]) / max(1, len(sh[i] | sh[j]))
+            if jac > 0.80 and margin_reader is not None and (a is None) != (b is None):
+                read, unread = (a, j) if a is not None else (b, i)
+                again = margin_reader(cands[unread])
+                if again and read not in again:
+                    continue  # the unread page's number, read magnified, is another one: two pages
             if jac > 0.80 or (same_num and jac > 0.5):
                 keep, drop = (i, j) if cands[i]["blur"] >= cands[j]["blur"] else (j, i)
                 pairs.append((keep, drop))
