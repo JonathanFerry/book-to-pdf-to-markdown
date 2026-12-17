@@ -170,7 +170,12 @@ The operator MUST download both files back from their actual Drive IDs even if t
 
 `record` checks Drive's md5 and size against the local file and appends to `uploads.jsonl`. The book
 becomes COMPLETE when both files verify. Only the two permanent files are ever planned, and nothing is
-updated or overwritten.
+updated or overwritten. `upload-plan` (and `upload plan`) list under `notes` why something is not planned:
+the book is not approved yet, it has no production summary, everything is already uploaded, a folder id is
+missing, or uploads are off.
+
+`produce` exits like `run`: **0** when the book reached the stage asked for (or stopped for an agent, with
+`AWAITING_AGENT`), **3** when it is held (NEEDS_REVIEW, PAUSED, FAILED), **2** on an error.
 
 ## Batches
 

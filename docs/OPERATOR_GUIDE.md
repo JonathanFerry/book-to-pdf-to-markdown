@@ -134,6 +134,8 @@ in, a state it was already held in, or `DEFERRED` when it was not started, e.g. 
 lists the ones that need you under `needs_attention`. For each of those, and after every `run` or `resume`, it prints what to do next:
 the finished files' paths, or the `bin/bookcap` command that fits the state (`bookcap/hints.py`). Exit codes: **0** every book reached the requested
 stage or was already done; **1** at least one book needs attention; **2** an error stopped the batch.
+`run`, `resume` and `redo` (one book) exit **0** when the book is converted, **3** when it is held
+(PAUSED, NEEDS_REVIEW, FAILED, SKIPPED) and **2** on an error; `produce` does the same.
 
 Limits (concurrency, retries, timeouts, disk, batch size, AI token budget) are in
 `<workspace>/config.toml` under `[limits]`; defaults in `bookcap/config.py`.
