@@ -1,5 +1,8 @@
 """Per-book iBooks inventory + diff against the Doc inventory. Read-only on the working copies.
-Usage: python3 -I inventory_ibooks.py <AEAnnotation.sqlite> <BKLibrary.sqlite> <inventory.csv> <out.json>"""
+Usage: python3 -I inventory_ibooks.py <AEAnnotation.sqlite> <BKLibrary.sqlite> <inventory.csv> <out.json>
+
+inventory.csv is the reading inventory exported from the owner's notes document, one row per entry, with the
+columns tab, entry_id, title_line, category, state and words; only rows of tab "Tab 1" are read."""
 
 import collections
 import csv
@@ -11,6 +14,14 @@ import sqlite3
 import sys
 
 ann, lib, inv_path, out = sys.argv[1:5]
+INV_COLUMNS = {"tab", "entry_id", "title_line", "category", "state", "words"}
+try:
+    with open(inv_path, encoding="utf-8") as _f:
+        _missing = INV_COLUMNS - set(csv.DictReader(_f).fieldnames or [])
+except OSError as e:
+    sys.exit(f"cannot read the inventory export {inv_path}: {e.strerror} (library.toml inventory_csv)")
+if _missing:
+    sys.exit(f"{inv_path}: missing column(s) {', '.join(sorted(_missing))}; it needs {', '.join(sorted(INV_COLUMNS))}")
 con = sqlite3.connect(f"file:{lib}?mode=ro", uri=True)
 con.execute(f"ATTACH 'file:{ann}?mode=ro' AS a")
 

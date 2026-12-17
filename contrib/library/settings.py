@@ -30,6 +30,12 @@ def _path(key: str, default) -> pathlib.Path:
     return pathlib.Path(os.path.expanduser(str(_c.get(key, default))))
 
 
+def _optional_path(key: str) -> pathlib.Path | None:
+    """A path setting with no default: None when library.toml doesn't set it (or sets it to "")."""
+    v = str(_c.get(key, "") or "")
+    return pathlib.Path(os.path.expanduser(v)) if v else None
+
+
 def tilde(p: pathlib.Path) -> str:
     """p with the home folder written as ~ (for paths printed into generated files)."""
     home = str(pathlib.Path.home())
@@ -48,6 +54,11 @@ DRIVE_LIBRARY = _path(
 )  # the library folder, via Google Drive for desktop
 DRIVE_PDFS = _path("drive_pdfs", WORKSPACE / "drive" / "pdfs")  # the book PDFs on Drive
 CACHE = _path("cache", WORKSPACE / "library-cache")  # build output and search index: throwaway, rebuilt as needed
+# Optional inputs of the new-book checks (contrib/highlights/new_book_checks.py); the checks that need one are
+# skipped, and say so, when it is not set.
+SIDELOADED_BOOKS = _optional_path("sideloaded_books")  # copies of side-loaded books (<asset id>/ folders)
+IMAGE_HIGHLIGHT_ROWS = _optional_path("image_highlight_rows")  # TSV of picture highlights already written up
+TOC_BASELINE = _optional_path("toc_baseline")  # JSON of chapter headings already checked against contents
 DRIVE_FOLDER_ID = _c.get("drive_folder_id", "")
 MASTER_ID = _c.get("master_id", "")
 OWNER = _c.get("owner", "the reader")

@@ -10,6 +10,8 @@ Flags already reviewed are listed in checks_accepted.json (by check, note and ke
 
 Usage: python3 -I new_book_checks.py <AEAnnotation copy> <build dir> <build report.json> <store books dir> <side-loaded books dir>
                                      <image-highlight-rows.tsv> <toc baseline.json> <out.md> <out.json>
+The side-loaded books folder, image-highlight rows and contents baseline are optional: pass "" for one you don't
+have, and the report says which checks ran without it.
 """
 
 import collections
@@ -38,7 +40,20 @@ files = [f for f in rep["files"] if f.get("source") != "gdoc"]
 by_file = {f["file"]: f for f in files}
 rows = rep.get("highlight_rows", [])
 assert rows, "build report has no highlight_rows: rebuild with the 2026-11-21 extractor"
-img_uuids = {r["apple_highlight_uuid"] for r in csv.DictReader(open(IMG_TSV, encoding="utf-8"), delimiter="\t")}
+img_uuids = (
+    {r["apple_highlight_uuid"] for r in csv.DictReader(open(IMG_TSV, encoding="utf-8"), delimiter="\t")}
+    if IMG_TSV
+    else set()
+)
+not_given = [
+    what
+    for what, path in (
+        ("no image-highlight rows file: picture highlights already written up are flagged again", IMG_TSV),
+        ("no side-loaded books folder: only store books' contents are checked", SIDE),
+        ("no contents baseline: headings reviewed in an earlier contents check are flagged again", TOC_BASE),
+    )
+    if not path
+]
 uuid_asset = dict(
     con.execute(
         "SELECT ZANNOTATIONUUID, ZANNOTATIONASSETID FROM ZAEANNOTATION WHERE ZANNOTATIONTYPE=2 AND ZANNOTATIONDELETED=0"
@@ -306,14 +321,15 @@ def N(s):
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", s or "").translate(TY)).strip().lower()
 
 
-base = json.load(open(TOC_BASE, encoding="utf-8")) if os.path.exists(TOC_BASE) else {}
+base = json.load(open(TOC_BASE, encoding="utf-8")) if TOC_BASE and os.path.exists(TOC_BASE) else {}
 known = {
     (fn, N(h["heading"])) for fn, r in base.items() for h in r["headings"] if h["status"] != "ok"
 }  # reviewed 2026-11-18
 toc_stats, uncheckable = collections.Counter(), []
 for f in files:
     aid = f["asset_id"]
-    d = next((p for p in (os.path.join(STORE, aid + ".epub"), os.path.join(SIDE, aid)) if os.path.isdir(p)), None)
+    where = [os.path.join(STORE, aid + ".epub")] + ([os.path.join(SIDE, aid)] if SIDE else [])
+    d = next((p for p in where if os.path.isdir(p)), None)
     if not d:
         uncheckable.append((f["file"], "no book file (a store book bought after the last copy: copy it via Finder)"))
         continue
@@ -413,6 +429,8 @@ L = [
     + ".",
     "",
 ]
+if not_given:
+    L += ["Inputs not given (library.toml, or refresh_highlights.py flags):"] + [f"- {w}" for w in not_given] + [""]
 for c in order:
     xs = [x for x in new if x["check"] == c]
     L.append(f"## {c[0].upper() + c[1:]}: {len(xs)} new" + (f" ({acc[c]} reviewed before)" if acc[c] else ""))
@@ -459,3 +477,5 @@ print(
 print(
     f"contents: {dict(toc_stats)}; not checkable: {len(uncheckable)} ({sum(1 for fn, _ in uncheckable if fn in hand)} checked by hand)"
 )
+if not_given:
+    print("inputs not given:", "; ".join(not_given))

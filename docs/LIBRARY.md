@@ -33,6 +33,10 @@ notes_skip_dirs = []                            # folders under notes_root not s
 summaries_doc = ""                              # older summaries file the extractor reads; default <notes_root>/archive/source/Book Summaries.md
 text_template = ""                              # wording of the generated files; default <workspace>/library-text.toml
 cache = ""                                      # build output and search index (throwaway); default <workspace>/library-cache
+inventory_csv = ""                              # Apple Books inventory export the highlight refresh needs; default <notes_root>/../inventory.csv
+sideloaded_books = ""                           # optional: copies of side-loaded books, for the new-book contents check
+image_highlight_rows = ""                       # optional: TSV of picture highlights already written up
+toc_baseline = ""                               # optional: JSON of chapter headings already checked against contents
 
 [exclude]       # bookcap record -> why it is left out of the library
 [sheet_title]   # bookcap record -> its reading-list title, where the Apple Books title differs
