@@ -30,7 +30,9 @@ Everything personal stays in the workspace (`$BOOKCAP_HOME`, else the `workspace
 repository), outside Git:
 
 - `config.toml`: `summary_handoff = true` (the summary workflow; off by default), `summary_framework_dir`,
-  `uploads_enabled` and the `[drive]` folder ids and paths.
+  `uploads_enabled` and the `[drive]` folder ids and paths. Turning `summary_handoff` on or off later
+  applies to a finished book on its next `bin/bookcap run <book>` (Markdown header fields and hand-off files
+  written or removed); `batch run` leaves finished books alone.
 - `library.toml`: the library's paths, Drive mount, names and per-book lists. `cache` sets where the
   library build and the search index are written (throwaway; default `<workspace>/library-cache`).
 - `library-text.toml` (optional): the wording of the generated library files. Without it, the

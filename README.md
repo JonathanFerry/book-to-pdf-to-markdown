@@ -56,10 +56,11 @@ other sources. The [operator guide](docs/OPERATOR_GUIDE.md) covers every command
   proven, and a crash resumes from the journal with each page kept exactly once.
 - **Checked output.** A completeness gate, a text layer read back by three PDF engines, and `bookcap qa`
   for a page-by-page review. Uncertain text is marked `⟦issue: …⟧` instead of guessed.
-- **Scripts.** Tuned and tested mostly on Latin-script books. Cyrillic, Greek and CJK text is kept and
-  checked; scans and photos in those scripts need `ocr_languages` set in config.toml. Right-to-left text
-  (Arabic, Hebrew) is not supported: such a book stops at `NEEDS_REVIEW` and says so.
-  [Details](docs/OPERATOR_GUIDE.md#scripts-and-languages).
+- **Scripts.** Tuned mostly on Latin-script books. Cyrillic and Simplified Chinese are tested end to end
+  (EPUB, text PDF, scan); Chinese scans need `ocr_languages = "zh-Hans,en-US"` in config.toml. Greek is not
+  supported for scans (Apple Vision can't read it); a Greek PDF's text layer is kept without an OCR check.
+  Right-to-left text (Arabic, Hebrew) is not supported: a book written in it stops at `NEEDS_REVIEW` and
+  says so. [What is tested](docs/OPERATOR_GUIDE.md#scripts-and-languages).
 
 ## How it works
 

@@ -174,20 +174,45 @@ Limits (concurrency, retries, timeouts, disk, batch size, AI token budget) are i
 
 | Key | Default | What it does |
 |---|---|---|
-| `ocr_languages` | `"en-US"` | Apple Vision's recognition languages, most likely first, comma-separated (e.g. `"ru-RU,en-US"` for a Russian book with English). Affects scanned pages and photos; an EPUB or a PDF with a good text layer needs no setting. Changing it pauses books still being converted (their pages would be read two ways); finished books are left alone. |
-| `summary_handoff` | `false` | `true` turns on the optional summary hand-off: converted books end at `SUMMARY_PENDING` with `output/SUMMARY_HANDOFF.md`, and their Markdown header carries the summary framework's fields. Needs `summary_framework_dir`. |
+| `ocr_languages` | `"en-US"` | Apple Vision's recognition languages, most likely first, comma-separated (e.g. `"ru-RU,en-US"` for a Russian book with English). Affects scanned pages and photos; an EPUB or a PDF with a good text layer needs no setting. Must be languages Apple Vision reads on this Mac (`doctor` warns about others; see [Scripts and languages](#scripts-and-languages)). Changing it pauses books still being converted (their pages would be read two ways); finished books are left alone. |
+| `summary_handoff` | `false` | `true` turns on the optional summary hand-off: converted books end at `SUMMARY_PENDING` with `output/SUMMARY_HANDOFF.md`, and their Markdown header carries the summary framework's fields. Needs `summary_framework_dir`. Changing it later: `bin/bookcap run <book>` writes a finished book's Markdown again with or without the fields (off, it also removes the hand-off files and the book goes back to `PDF_READY`); `batch run` leaves finished books alone. `--until SUMMARY_PENDING` with the hand-off off says so, and books stop at `PDF_READY`. |
 | `uploads_enabled` | `false` | Allows `upload prepare` (contrib). |
 | `[limits]` | see `bookcap/config.py` | Concurrency, retries, timeouts, disk, batch size, AI token budget. |
 
 ### Scripts and languages
 
-The checks and repairs are tuned on books in Latin script, and that is what the tests cover most. Other
-left-to-right scripts (Cyrillic, Greek, Chinese, Japanese, Korean) are kept as text and compared by every
-check: an EPUB or a PDF with a text layer needs nothing more, and a scan or photos need `ocr_languages`
-set to a language Apple Vision reads. Without it, Vision reads them as if they were English, and the
-book usually stops at `NEEDS_REVIEW`. **Right-to-left text (Arabic, Hebrew) is not supported**: the
-Markdown would give its lines in the wrong order, so such a book stops at `NEEDS_REVIEW` with "right-to-left
-text is not supported". An EPUB in those scripts is kept as it is.
+bookcap is tuned on books in Latin script; that is where most of its tests and all of its real-book runs
+are. For other scripts, this is what the tests cover, and nothing more is claimed:
+
+| Script | EPUB | PDF with a text layer | Scan or photos (Apple Vision OCR) |
+|---|---|---|---|
+| Latin | supported | supported | supported (`ocr_languages` default `en-US`) |
+| Cyrillic | supported | supported; the layer is checked against OCR | supported; Vision reads Cyrillic with `en-US` too, `ru-RU` or `uk-UA` is best |
+| Chinese (Simplified) | supported | supported | supported with `ocr_languages = "zh-Hans,en-US"` |
+| Greek | not tested | kept, **without** an OCR check (see below) | **not supported**: Vision can't read Greek |
+| Arabic, Hebrew (right to left) | kept as it is | **not supported** | **not supported** |
+| Japanese, Korean, others | not tested | not tested | not tested |
+
+"Supported" means the tests convert generated books in that script (an EPUB, a PDF with a text layer, an
+image-only scan) to PDF_READY, with their text and their chapter titles from the contents page or the EPUB's
+headings right. Notes:
+
+- **Vision's languages.** `ocr_languages` must name languages Apple Vision reads on your Mac (they vary with
+  the macOS version). `bin/bookcap doctor` and each `run` warn about one it doesn't read; Greek (`el-GR`) and
+  Hebrew (`he-IL`) are among them.
+- **A text layer Vision can't check.** A PDF's text layer is compared with OCR of the page, and a layer that
+  says something else than the page is replaced by OCR, and the run says so and why. When the layer is in a
+  script Vision can't read with your `ocr_languages` (Greek always; Chinese without `zh-Hans`), OCR is no
+  evidence, so the layer is kept as it is, and the run and `show` say it was not checked.
+- **Layout.** The layer is compared with OCR line by line, in any order, so a correct layer in two columns
+  (or any layout OCR reads in another order) is kept.
+- **Right to left.** The Markdown would give Arabic or Hebrew lines in the wrong order, so a book in which
+  right-to-left letters are 5% of the text or more stops at `NEEDS_REVIEW` with "right-to-left text is not
+  supported". A shorter passage (an epigraph, a quotation) doesn't stop the book: its pages are named in the
+  run's log and in `validation.json` (`rtl_passages`) for you to check.
+- **Chinese text** is joined across line ends without a space, as it is printed. A Chinese PDF typeset by
+  macOS (Pages, Preview) gives CJK radicals to one text extractor and the ideographs to another (⺠ and 民);
+  the checks fold the radicals to their ideographs before comparing.
 
 ### Adding a finished book to the library
 
