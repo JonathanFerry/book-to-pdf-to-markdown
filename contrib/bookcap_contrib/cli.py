@@ -15,9 +15,10 @@ from bookcap import library
 from bookcap.cli import _verbose_logging
 from bookcap.config import load_config
 from bookcap.manifest import refuse_if_slimmed
+from bookcap.pipeline import Pipeline
 from bookcap.util import BookcapError
 
-from . import upload
+from . import handoff, upload
 
 
 def _print(obj) -> None:
@@ -40,12 +41,35 @@ def cmd_upload_plan(cfg, a):
     return 0
 
 
+def _require_handoff(cfg) -> None:
+    if not cfg.summary_handoff:
+        raise BookcapError(
+            f"the summary hand-off is off: converted books end at PDF_READY. To use the summary workflow, add "
+            f"`summary_handoff = true` to {cfg.home / 'config.toml'} and run the book again"
+        )
+
+
+def cmd_summary(cfg, a):
+    b = library.resolve(cfg, a.book)
+    if a.action == "prepare":
+        refuse_if_slimmed(b)  # its handoff would point at the PDF and text in the Trash
+        _require_handoff(cfg)
+        print(handoff.prepare_handoff(Pipeline(cfg, b)))
+    else:
+        if not a.summary:
+            raise BookcapError("summary record needs --summary <path to the approved summary>")
+        handoff.record_summary(b, Path(a.summary))
+        print(f"recorded; book is {b.state}")
+    return 0
+
+
 def cmd_produce(cfg, a):
     from .agents import record_operator_adoption, record_session_usage
     from .produce import Producer, produce
 
     b = library.resolve(cfg, a.book)
     refuse_if_slimmed(b)  # its source text and PDF are in the Trash
+    _require_handoff(cfg)
     ledger, tasks = b.root / "production" / "costs.jsonl", b.root / "production" / "tasks"
     if a.record_usage:
         stage, tokens, secs = a.record_usage
@@ -145,7 +169,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _add_production_commands(sub) -> None:
-    """Summary production, approval, Drive upload and the index."""
+    """Summary hand-off and production, approval, Drive upload and the index."""
+    s = sub.add_parser("summary", help="the summary hand-off: prepare it, or record an approved summary")
+    s.add_argument("action", choices=["prepare", "record"])
+    s.add_argument("book")
+    s.add_argument("--summary", help="record: the approved summary's file")
+    s.set_defaults(fn=cmd_summary)
     s = sub.add_parser("produce", help="source gate, summary, validation, corrections, recheck → READY_FOR_APPROVAL")
     s.add_argument("book")
     s.add_argument("--runner", choices=["session", "cli"], default="session")

@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 
 from . import imaging
+from .util import word_chars
 
 _CONFUSABLE = str.maketrans({"I": "1", "l": "1", "|": "1", "O": "0", "o": "0"})
 
@@ -57,7 +58,7 @@ def roman_to_int(s: str) -> int | None:
 
 
 def norm_letters(s: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", s.lower())
+    return word_chars(s)
 
 
 @dataclass

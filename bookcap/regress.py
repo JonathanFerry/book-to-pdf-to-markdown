@@ -89,6 +89,12 @@ def _words(path: Path) -> list[str]:
     return re.findall(r"[a-z]+", t.lower())
 
 
+def _key_state(state: str) -> str:
+    """A state as the answer key names it. A converted book is SUMMARY_PENDING there, as it was before the summary
+    hand-off became optional; without the hand-off a rebuild ends at PDF_READY, which is the same result."""
+    return "SUMMARY_PENDING" if state == "PDF_READY" else state
+
+
 def _source_from_pdf(tcfg, b) -> dict:
     """Register the finished PDF as a PDF source and build its source text, as a later re-summary from
     Drive would. Compares its words with the capture's own source text."""
@@ -103,7 +109,7 @@ def _source_from_pdf(tcfg, b) -> dict:
         "author": b.m["source"].get("author", ""),
     }
     b2, _ = library.register(tcfg, src, {}, None)
-    state = Pipeline(tcfg, b2, log=lambda s: None).run(until="SUMMARY_PENDING")
+    state = _key_state(Pipeline(tcfg, b2, log=lambda s: None).run(until="SUMMARY_PENDING"))
     out: dict[str, Any] = {"state": state}
     ft = sorted(glob.glob(str(b2.output_dir / "Full Text draft*")))
     orig = sorted(glob.glob(str(b.output_dir / "Full Text draft*")))
@@ -127,7 +133,8 @@ def rebuild_copy(cfg, book_id: str, log=print) -> dict:
 
     with tempfile.TemporaryDirectory(prefix="bookcap-regress-") as td:
         home = Path(td)
-        shutil.copy(cfg.home / "config.toml", home / "config.toml")
+        if (cfg.home / "config.toml").exists():  # (the file is optional)
+            shutil.copy(cfg.home / "config.toml", home / "config.toml")
         (home / "books").mkdir()
         shutil.copytree(
             cfg.books_dir / book_id, home / "books" / book_id, ignore=shutil.ignore_patterns("lock", "*.lock")
@@ -144,7 +151,7 @@ def rebuild_copy(cfg, book_id: str, log=print) -> dict:
             b.save()  # (a scanned or file source keeps the pages it has)
         b.reset_stage("ocr")
         b.transition("OCR", "regression rebuild", force=True)
-        state = pl.run(until="SUMMARY_PENDING")
+        state = _key_state(pl.run(until="SUMMARY_PENDING"))
         snap = _snapshot(b)
         snap["state"] = state
         snap["source_from_pdf"] = _source_from_pdf(tcfg, b)
@@ -164,7 +171,8 @@ def workspace_snapshot(cfg, book_id: str) -> dict:
         snap["decision"] = "PDF_READY"
     with tempfile.TemporaryDirectory(prefix="bookcap-regress-") as td:
         home = Path(td)
-        shutil.copy(cfg.home / "config.toml", home / "config.toml")
+        if (cfg.home / "config.toml").exists():  # (the file is optional)
+            shutil.copy(cfg.home / "config.toml", home / "config.toml")
         (home / "books").mkdir()
         snap["source_from_pdf"] = _source_from_pdf(load_config(home), b)
     return snap

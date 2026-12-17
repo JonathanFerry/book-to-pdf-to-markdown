@@ -28,6 +28,8 @@ import unicodedata
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
+from .util import word_chars
+
 logger = logging.getLogger(__name__)
 
 TR = str.maketrans(
@@ -71,7 +73,7 @@ def words(t):
 
 
 def key(w):
-    return re.sub(r"[^0-9a-z]", "", w.lower())
+    return word_chars(w)
 
 
 def pdf_pages(pdf) -> list[str]:

@@ -84,6 +84,13 @@ def next_steps(book, state: str | None = None, batch: str | None = None) -> list
             if batch
             else f"free some space, then `bin/bookcap run {bid}`",
         ]
+    if st == "BUSY":
+        return [
+            "not run: another bookcap process was working on this book",
+            f"when it has finished, `bin/bookcap batch run {batch}`"
+            if batch
+            else f"when it has finished, `bin/bookcap run {bid}`",
+        ]
     if st == "READY_FOR_APPROVAL":
         return [
             f"summary ready: read {book.root / 'production' / 'REVIEW.md'}",

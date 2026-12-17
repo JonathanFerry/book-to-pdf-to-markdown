@@ -111,7 +111,7 @@ def run_queue(
 
     q = json.loads(Path(queue_path).read_text())
     note = q.get("authorized") or ""
-    runner = runner or (lambda b: Pipeline(cfg, b, log=log).run(until="SUMMARY_PENDING"))
+    runner = runner or (lambda b: Pipeline(cfg, b, log=log).run())
     rechecker = rechecker or (lambda b: Pipeline(cfg, b, log=log).recheck_end())
     results: list[dict] = []
     # keep the Mac awake for the whole run, not only while a book is being captured: between captures (a
@@ -240,17 +240,12 @@ def _run_items(cfg, q, queue_path, note, runner, opener, waiter, closer, log, re
         if b.state in ("PAUSED", "FAILED"):
             # resume a book a previous run left on hold (same as `bookcap resume`)
             with b.locked():
-                for s in b.m["stages"].values():
-                    if s.get("status") in ("running", "failed"):
-                        s["status"] = "pending"
+                b.unstick_stages()
                 b.leave_hold("queue run resumed it")
         elif any(s.get("status") == "running" for s in b.m["stages"].values()):
             # a run that was killed mid-stage (the session ended): that stage starts again
             with b.locked():
-                for s in b.m["stages"].values():
-                    if s.get("status") == "running":
-                        s["status"] = "pending"
-                b.save()
+                b.unstick_stages(("running",))
         if (b.m["stages"].get("acquire") or {}).get("status") == "done":
             # capture already complete (a run stopped while processing): finish without opening the
             # reader, so no Books window appears (on the Mac display) for a book that needs no capture

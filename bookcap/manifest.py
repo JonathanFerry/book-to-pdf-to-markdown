@@ -343,6 +343,14 @@ class Book:
     def stage_done(self, name: str) -> bool:
         return self.stage(name).get("status") == "done"
 
+    def unstick_stages(self, statuses: tuple[str, ...] = ("running", "failed")) -> None:
+        """Stages left `running` (a run that was stopped) or `failed` go back to pending, so the next run
+        does them again. Saves the manifest."""
+        for s in self.m["stages"].values():
+            if s.get("status") in statuses:
+                s["status"] = "pending"
+        self.save()
+
     def reset_stage(self, name: str, cascade: bool = True) -> None:
         names = STAGES[STAGES.index(name) :] if cascade else [name]
         for n in names:
@@ -380,6 +388,11 @@ class Book:
         self.save()
 
 
+def drive_file_kind(name: str | None) -> str:
+    """What a slimmed book's file on Drive is, from its name: an EPUB book keeps its EPUB, others a PDF."""
+    return "EPUB" if (name or "").lower().endswith(".epub") else "PDF"
+
+
 def slimmed_notice(book: Book) -> str:
     """Why bookcap leaves a slimmed book as it is, and how to work on it again."""
     try:
@@ -390,8 +403,8 @@ def slimmed_notice(book: Book) -> str:
     folder = rec.get("folder") if isinstance(rec, dict) else None
     where = f" as {name}" + (f" in {folder}" if folder else "") if name else ""
     return (
-        f"{book.book_id} was slimmed: its PDF is on Drive{where}, and its working files (source copy, page "
-        f"images, OCR, local PDF) went to the Mac Trash, so bookcap leaves it as it is ({book.state}). "
+        f"{book.book_id} was slimmed: its {drive_file_kind(name)} is on Drive{where}, and its working files "
+        f"(source copy, page images, OCR, local copy) went to the Mac Trash, so bookcap leaves it as it is ({book.state}). "
         f"To work on it again, put those files back from the Trash (Finder: Put Back), delete "
         f"{book.root / SLIM_MARKER} and run the command again; or move the folder {book.root} out of the "
         f"books folder and add the source again."
@@ -411,7 +424,7 @@ def _recovery_md(book: Book, reason: str, instructions: str) -> str:
         f"- Paused at: {now_iso()}\n"
         f"- Reason: {reason}\n\n"
         f"## What to do\n\n{instructions}\n\n"
-        f"Then run:\n\n```bash\nbookcap resume {book.book_id}\n```\n\n"
+        f"Then run:\n\n```bash\nbin/bookcap resume {book.book_id}\n```\n\n"
         "Nothing already captured is lost: the manifest and captures journal record every committed step.\n"
     )
 
@@ -420,7 +433,7 @@ def _failure_md(book: Book, stage: str, error: str) -> str:
     bid = book.book_id
     redo = (
         f"- If the same stage fails again on a damaged working file, start that stage over:\n"
-        f"  `bookcap redo {bid} --stage {stage}` (finished earlier stages are kept).\n"
+        f"  `bin/bookcap redo {bid} --stage {stage}` (finished earlier stages are kept).\n"
         if stage in STAGES and stage != "acquire"
         else ""
     )
@@ -431,10 +444,10 @@ def _failure_md(book: Book, stage: str, error: str) -> str:
         f"- Stage: {stage}\n"
         f"- Reason: {error}\n\n"
         "## What to do\n\n"
-        "- Fix the cause the reason names: a missing tool (`bookcap doctor` lists what is needed), a source file\n"
+        "- Fix the cause the reason names: a missing tool (`bin/bookcap doctor` lists what is needed), a source file\n"
         "  that moved or changed, a full disk.\n"
         f"- The full error, with the traceback, is the last `traceback` entry in `{book.events_path}`.\n"
         f"{redo}\n"
-        f"Then run:\n\n```bash\nbookcap resume {bid}\n```\n\n"
+        f"Then run:\n\n```bash\nbin/bookcap resume {bid}\n```\n\n"
         "`resume` retries the stage that failed. Stages that finished before it are kept.\n"
     )

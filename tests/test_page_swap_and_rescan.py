@@ -41,7 +41,7 @@ class RescanSwapAndReviewTest(TempWorkspace):
         b, _ = library.register(
             self.cfg, {"type": "pdf", "path": str(src), "title": "Swap test", "author": "Tester"}, {"rescan": True}
         )
-        self.assertEqual(Pipeline(self.cfg, b, log=lambda s: None).run(), "SUMMARY_PENDING")
+        self.assertEqual(Pipeline(self.cfg, b, log=lambda s: None).run(), "PDF_READY")
         return b
 
     def _cli(self, *args):
@@ -57,7 +57,7 @@ class RescanSwapAndReviewTest(TempWorkspace):
         b = self._book()
         self._cli("redo", b.book_id, "--stage", "acquire", "--swap-pages", "2,3")
         b = self._reload(b)
-        self.assertEqual(b.state, "SUMMARY_PENDING", b.m.get("validation"))
+        self.assertEqual(b.state, "PDF_READY", b.m.get("validation"))
         self.assertEqual(b.m["options"]["swap_pages"], [[2, 3]])
         pages = json.loads((b.root / "pages.json").read_text())["pages"]
         self.assertEqual([p["source_ref"]["pdf_page"] for p in pages], [1, 3, 2])
@@ -90,9 +90,9 @@ class RescanSwapAndReviewTest(TempWorkspace):
         # once the operator accepts it, a later redo goes through
         self._cli("accept", b.book_id, "--note", "checked")
         b = self._reload(b)
-        self.assertEqual(b.state, "SUMMARY_PENDING")
+        self.assertEqual(b.state, "PDF_READY")
         self._cli("redo", b.book_id, "--stage", "text")
-        self.assertEqual(self._reload(b).state, "SUMMARY_PENDING")
+        self.assertEqual(self._reload(b).state, "PDF_READY")
 
 
 if __name__ == "__main__":

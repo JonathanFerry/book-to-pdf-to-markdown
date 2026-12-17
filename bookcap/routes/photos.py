@@ -27,7 +27,7 @@ from PIL import Image
 
 from .. import analysis, imaging, native
 from ..library import PHOTO_EXT
-from ..util import BookcapError, atomic_write_text, sha256_file
+from ..util import BookcapError, atomic_write_text, sha256_file, word_chars
 
 
 def natural_key(s: str):
@@ -127,6 +127,11 @@ def split_spreads(items: list[dict], work: Path) -> list[dict]:
         g = imaging.load_gray(it["normalized"])
         small = np.asarray(Image.fromarray(g).resize((max(1, g.shape[1] // 4), max(1, g.shape[0] // 4))))
         gut = imaging.find_gutter(small)
+        if gut and imaging.lines_run_vertically(small):
+            # a single page photographed sideways (no EXIF orientation): the space between two paragraphs,
+            # turned upright, looks like a spread's gutter. Not split; the page is turned by its text angle
+            # after OCR (deskew_candidates), as a tilted photo is
+            gut = None
         if gut:
             x = gut[0] * 4
             with Image.open(it["normalized"]) as im:
@@ -191,7 +196,7 @@ def visual_duplicates(cands: list[dict], already: set[int], ocr_by: dict[str, di
     text, so text could not confirm or rule out a re-shot page. (All text pages look alike at
     thumbnail scale, so this is never used to compare two readable pages.)"""
     letters = [
-        sum(len(re.sub(r"[^A-Za-z]", "", ln["text"])) for ln in ocr_by[c["image"]].get("lines", [])) for c in cands
+        sum(len(word_chars(ln["text"], digits=False)) for ln in ocr_by[c["image"]].get("lines", [])) for c in cands
     ]
     sigs = []
     for c in cands:

@@ -37,7 +37,7 @@ jobs:
       - name: Tests with coverage
         run: |
           coverage run -m unittest discover -b -s tests -t .
-          coverage report
+          coverage report --fail-under=65   # about 2 points under this job's coverage (the macOS-only tests skip here)
       - name: Build the package with the oldest setuptools pyproject.toml allows
         run: |
           python -m venv "$RUNNER_TEMP/st"

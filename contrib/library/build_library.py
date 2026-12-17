@@ -57,9 +57,10 @@ def slug_id(rec):
 def book_ids(recs, mans, prev):
     """Each record's library Book id: slug_id(rec), the record name without its source digest. Records that
     would share one (two editions, or a PDF and an EPUB, of one title) are told apart the way their file names
-    are: of the finished books, the one registered first keeps the short id and the others use their full
-    record name; a book whose manifest can't be read keeps the id it had in the last build. `mans` maps each
-    record to its manifest (a dict) or the error reading it."""
+    are: an id, once given, stays (the book that had the short id in the last build keeps it, even while it is
+    being converted again); otherwise, of the finished books, the one registered first gets the short id and
+    the others use their full record name. A book whose manifest can't be read keeps the id it had in the last
+    build. `mans` maps each record to its manifest (a dict) or the error reading it; `prev` is the last build."""
     shared = collections.Counter(slug_id(r) for r in recs)
     ids = {r: slug_id(r) for r in recs if shared[slug_id(r)] == 1}  # as before 1.2.0
     groups, reserved = {}, set()
@@ -75,7 +76,9 @@ def book_ids(recs, mans, prev):
         else:  # unfinished: only named in SKIPPED lines
             ids[rec] = rec
     for sid, members in groups.items():
-        holder = None if sid in reserved else min(members)[1]
+        # the record that had the short id in the last build keeps it, finished now or not
+        prior = [r for r in recs if slug_id(r) == sid and (prev.get(r) or {}).get("id") == sid]
+        holder = None if sid in reserved else prior[0] if prior else min(members)[1]
         for _, rec in members:
             ids[rec] = sid if rec == holder else rec
     return ids
@@ -84,7 +87,7 @@ def book_ids(recs, mans, prev):
 def read_manifest(path):
     """A record's manifest as a dict, or the error reading it."""
     try:
-        m = json.load(open(path))
+        m = json.loads(pathlib.Path(path).read_text())
     except (OSError, ValueError) as e:
         return e
     return m if isinstance(m, dict) else ValueError(f"{path} is not a JSON object")
@@ -528,7 +531,7 @@ def is_index(d):
 def previous_build():
     """The last finished build's manifest entries by record, to keep a book whose output can't be read now."""
     try:
-        return {b["record"]: b for b in json.load(open(OUT / "manifest.json"))}
+        return {b["record"]: b for b in json.loads((OUT / "manifest.json").read_text())}
     except (OSError, ValueError, KeyError, TypeError):
         return {}
 
@@ -569,9 +572,10 @@ def main():  # noqa: C901
     prev = previous_build()
 
     # Library file names in this build: name_key -> the book holding it. Two books whose files would have the
-    # same name (a PDF and its rescan, or two books with one title) are told apart by record_tag: the book
-    # registered first keeps the plain name, so adding a book never renames one already in the library.
-    # A book kept from the last build keeps its file name as it is.
+    # same name (a PDF and its rescan, or two books with one title) are told apart by record_tag: a book that
+    # had the plain name in the last build keeps it, else the book registered first gets it, so neither adding
+    # a book nor finishing an older one renames a book already in the library. A book kept from the last
+    # build keeps its file name as it is.
     holders = {}
     clashes = []
 
@@ -591,10 +595,14 @@ def main():  # noqa: C901
     def claim(key, rec, created, kept=False):
         """Whether this book gets the plain file name (True) or its record_tag (False)."""
         h = holders.get(key)
+        # who has the better right to the plain name: the book that had it in the last build, then the
+        # book registered first
+        prior = any(name_key(f["file"]) == key for f in (prev.get(rec) or {}).get("files") or [])
+        rank = (not (kept or prior), created, rec)
         if h is None:
-            holders[key] = {"rec": rec, "created": created, "kept": kept, "entry": None}
+            holders[key] = {"rec": rec, "created": created, "kept": kept, "rank": rank, "entry": None}
             return True
-        if kept or (not h["kept"] and (created, rec) < (h["created"], h["rec"])):
+        if kept or (not h["kept"] and rank < h["rank"]):
             if h["kept"]:  # two kept books share a name (a build before 1.2.0): nothing to rename here
                 clashes.append(f"{h['rec']} and {rec} were built with the same library file name; rebuild both")
                 return True
@@ -602,7 +610,7 @@ def main():  # noqa: C901
             clashes.append(
                 f"{h['rec']} and {rec} have the same library file name: {h['rec']} gets '({record_tag(h['rec'])})'"
             )
-            holders[key] = {"rec": rec, "created": created, "kept": kept, "entry": None}
+            holders[key] = {"rec": rec, "created": created, "kept": kept, "rank": rank, "entry": None}
             return True
         clashes.append(f"{h['rec']} and {rec} have the same library file name: {rec} gets '({record_tag(rec)})'")
         return False

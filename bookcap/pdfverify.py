@@ -21,11 +21,12 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 from . import native
-from .util import run
+from .util import run, word_chars
 
 
 def letters(s: str) -> str:
-    return re.sub(r"[^0-9a-z]", "", s.lower())
+    """The letters (any script) and digits that text comparisons count, lower-cased (util.word_chars)."""
+    return word_chars(s)
 
 
 def similarity(a: str, b: str) -> float:

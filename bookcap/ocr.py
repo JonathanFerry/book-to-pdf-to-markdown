@@ -38,6 +38,15 @@ def language_list(languages: str | list[str]) -> list[str]:
     return [x.strip() for x in items if x.strip()]
 
 
+# Vision languages written in Cyrillic script: with one of them configured, Cyrillic text is expected
+CYRILLIC_LANGUAGES = {"ru", "uk", "be", "bg", "sr", "mk", "kk", "ky", "mn", "tg", "tt", "ba"}
+
+
+def cyrillic_expected(languages: str | list[str]) -> bool:
+    """The OCR languages include a Cyrillic-script language (ru-RU, uk-UA ...)."""
+    return any(x.split("-")[0].lower() in CYRILLIC_LANGUAGES for x in language_list(languages))
+
+
 def cache_key(image_sha: str, languages: str | list[str]) -> str:
     """The cache name for one OCR request. Shared by the pipeline and `bookcap redo-page`."""
     req = json.dumps({"schema": CACHE_SCHEMA, "languages": language_list(languages), **RECOGNITION}, sort_keys=True)

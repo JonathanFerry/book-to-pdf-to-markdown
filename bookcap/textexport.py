@@ -1,8 +1,8 @@
-"""Derived full-text draft in the summary framework's part-A shape.
+"""Derived full-text draft: the book's text in Markdown, with page citations.
 
 This file is *derived* (local, regenerable) — the permanent artifact is the
-PDF. It exists so the summary framework's step 2 starts from the validated
-source text with stable location markers instead of re-extracting. It never
+PDF. It gives the validated source text with stable location markers, so
+nothing downstream (search, the optional summary hand-off) re-extracts it. It never
 invents text: unreadable or uncertain passages carry `⟦issue: …⟧` markers, and
 figures without a reviewed description are marked `figure-not-represented`; ones
 written up as decorative (logos, ornaments, covers, author photos) are left out.
@@ -23,6 +23,10 @@ TERMINAL = (".", "!", "?", '"', "”", "’", ":", ";", ")", "…")
 
 WORD = re.compile(r"[a-z0-9]+")
 STOPW = {"the", "a", "an", "and", "of", "to", "in", "on", "for", "with", "how", "what", "why", "your", "you", "is"}
+
+
+# a list item's opening: a bullet or dash, or a number or letter with a point or bracket ("1.", "(a)", "iv)")
+_LIST_ITEM = re.compile(r"^(?:[•·▪◦‣*–—-]|\(?(?:\d{1,3}|[a-z]|[ivxlc]{1,5})[.)])\s", re.I)
 
 
 def sig(s: str) -> set[str]:
@@ -134,7 +138,7 @@ def export_epub_text(pl, idx: dict) -> Path:
             f'method: "book-to-pdf-to-markdown {__version__}, epub spine via html.parser"',
             "extraction_status: unverified",
             "open_issues: 0",
-            'framework: "summary-framework 3.2"',
+            *(['framework: "summary-framework 3.2"'] if pl.cfg.summary_handoff else []),
             "---",
         ]
     )
@@ -281,6 +285,10 @@ def export_full_text(pl) -> Path:  # noqa: C901
         cur = pending
         pending = ""
         prev_bottom = None
+        # the line before (its left and right edge), and the run of indented lines it belongs to (a block
+        # quotation, a list, the right-hand column of the page): how many lines, and its right edge
+        prev_x = prev_right = None
+        run_n, run_right = 0, 0.0
         footnotes = []
         starts = divs_at.get(n, [])
         title_words = set()
@@ -316,6 +324,8 @@ def export_full_text(pl) -> Path:  # noqa: C901
                     cur = ""
                 display.append(text)
                 prev_bottom = ln["box"][1] + ln["box"][3]
+                prev_x = prev_right = None
+                run_n = 0
                 continue
             dropping = False
             if display:
@@ -329,10 +339,26 @@ def export_full_text(pl) -> Path:  # noqa: C901
                 continue
             x, y, w, h = ln["box"]
             new_para = False
-            if prev_bottom is not None and (y - prev_bottom) > 0.9 * lh:
+            gap = prev_bottom is not None and (y - prev_bottom) > 0.9 * lh
+            if gap:
                 new_para = True
-            if x > left + 1.5 * lh and cur:
-                new_para = True
+            indent = 1.5 * lh
+            if not gap and prev_x is not None and prev_x > left + indent and abs(x - prev_x) <= indent:
+                # the next line of an indented run (a block quotation, the right-hand column): it goes on with
+                # the paragraph when the line before ran to the run's right edge, as in a column of text; a
+                # short line before it (a paragraph's last line, a line of verse) or a list item starts anew
+                run_n += 1
+                run_right = max(run_right, x + w)
+                if prev_right < run_right - 2 * lh or _LIST_ITEM.match(text):
+                    new_para = True
+            elif x > left + indent:
+                new_para = True  # an indented line after the margin: a quotation, a list or a column begins
+                run_n, run_right = 1, x + w
+            else:
+                if run_n >= 2 and not gap and prev_x is not None and prev_x > left + indent:
+                    new_para = True  # back at the margin after an indented block: the text after it
+                run_n = 0
+            prev_x, prev_right = x, x + w
             if new_para and cur:
                 paras.append(cur)
                 cur = ""
@@ -395,6 +421,7 @@ def export_full_text(pl) -> Path:  # noqa: C901
         **{k: v for k, v in b.m.get("meta", {}).items() if v not in ("", None)},
     }
     permanent = b.m["artifacts"].get("searchable_pdf") or b.m["artifacts"].get("permanent_source") or {}
+    handoff = pl.cfg.summary_handoff  # the summary framework's fields, only for the optional hand-off
     fm = "\n".join(
         [
             "---",
@@ -405,7 +432,8 @@ def export_full_text(pl) -> Path:  # noqa: C901
             f'published: "{meta.get("published", "")}"',
             f'edition: "{meta.get("edition", "")}"',
             f'isbn: "{meta.get("isbn", "")}"',
-            f'category: "{meta.get("category", "")}"                      # from the Book List; never invented',
+            f'category: "{meta.get("category", "")}"'
+            + ("                      # from the Book List; never invented" if handoff else ""),
             f'read: "{meta.get("read", "")}"',
             f'book_id: "{b.book_id}"',
             f'source_file: "{Path(permanent.get("path", "")).name}"',
@@ -416,9 +444,9 @@ def export_full_text(pl) -> Path:  # noqa: C901
             f'structure: "{struct.get("method", "none")}, {len(struct.get("divisions", []))} divisions, {struct.get("confirmed", 0)} confirmed"',
             f"extracted: {date.today().isoformat()}",
             f'method: "book-to-pdf-to-markdown {__version__}, {route}{"/" + idx.get("mode", "") if idx.get("mode") else ""}"',
-            "extraction_status: unverified      # set by the source gate (bookcap produce)",
+            "extraction_status: unverified" + ("      # set by the source gate (bookcap produce)" if handoff else ""),
             f"open_issues: {len(issues)}",
-            'framework: "summary-framework 3.2"',
+            *(['framework: "summary-framework 3.2"'] if handoff else []),
             "---",
         ]
     )

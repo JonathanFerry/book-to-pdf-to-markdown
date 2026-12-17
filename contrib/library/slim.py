@@ -31,7 +31,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "library"))
 import settings as S  # noqa: E402
 
-from bookcap.manifest import TERMINAL_OK  # noqa: E402  (the states a finished book can be in)
+from bookcap.manifest import TERMINAL_OK, drive_file_kind  # noqa: E402  (TERMINAL_OK: a finished book's states)
 from bookcap.util import BookcapError, atomic_write_text, file_lock  # noqa: E402
 
 W = S.BOOKS
@@ -201,7 +201,7 @@ def main():
                     subprocess.run(["/usr/bin/trash", *map(str, vs)], check=True)
                 trashed += n
                 done += 1
-                where = f"PDF on Drive as {why}" if fresh else why
+                where = f"{drive_file_kind(why)} on Drive as {why}" if fresh else why
                 log.append(f"- {rec}: {n / 1e9:.2f} GB ({len(vs)} items) → Mac trash; {where}")
     if a.archive:
         arc = W / ".archive"
@@ -222,6 +222,8 @@ def main():
     if a.apply and log:
         with open(LOG, "a") as f:
             f.write(f"\n## {datetime.datetime.now():%Y-%m-%d %H:%M}\n" + "\n".join(log) + "\n")
+    if a.book and skipped:  # a book named with --book was left as it was: say so in the exit status
+        sys.exit(f"{len(skipped)} of the books named with --book were skipped (see above)")
 
 
 if __name__ == "__main__":

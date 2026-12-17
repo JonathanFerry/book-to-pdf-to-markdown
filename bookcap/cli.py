@@ -12,7 +12,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import hints, library, native, review as review_mod, status as status_mod, summary_iface
+from . import hints, library, native, review as review_mod, status as status_mod
 from .config import load_config
 from .manifest import STAGES, refuse_if_slimmed
 from .pipeline import Pipeline
@@ -27,6 +27,11 @@ def _print(obj) -> None:
 def cmd_doctor(cfg, a) -> int:
     ok = True
     print(f"workspace: {cfg.home}")
+    print(f"  OCR languages: {cfg.ocr_languages} (ocr_languages in config.toml)")
+    print(
+        f"  summary hand-off: {'on' if cfg.summary_handoff else 'off'}; converted books end at {cfg.end_state} "
+        f"(summary_handoff in config.toml)"
+    )
     if not native.is_macos():
         print(
             f"  this is {platform.system() or 'not macOS'}: adding, converting and capturing books need macOS (Apple "
@@ -186,17 +191,12 @@ def cmd_resume(cfg, a):
     with b.locked():
         if b.slimmed:
             pass  # left as it is: `run` says why
-        elif b.state == "PAUSED":
-            for _name, s in b.m["stages"].items():
-                if s.get("status") in ("running", "failed"):
-                    s["status"] = "pending"
-            target = b.leave_hold("operator resumed")
-            print(f"resuming from {target}")
-        elif b.state == "FAILED":
-            for _name, s in b.m["stages"].items():
-                if s.get("status") in ("running", "failed"):
-                    s["status"] = "pending"
-            b.leave_hold("operator retry after failure")
+        elif b.state in ("PAUSED", "FAILED"):
+            paused = b.state == "PAUSED"
+            b.unstick_stages()
+            target = b.leave_hold("operator resumed" if paused else "operator retry after failure")
+            if paused:
+                print(f"resuming from {target}")
     return cmd_run(cfg, a)
 
 
@@ -374,8 +374,11 @@ def cmd_qa(cfg, a):
     r = qa.run(b, pdf, out, sample=a.sample)
     kinds = ", ".join(f"{k} {v}" for k, v in sorted(r["kinds"].items())) or "none"
     print(f"{r['pages']} pages, {r['flagged']} flagged ({kinds}); sample {r['sample']}")
+    print(f"report: {b.root / 'qa' / 'report.json'}")
     if out:
         print(f"review: {out}")
+    elif r["flagged"]:
+        print(f"to look at the flagged pages side by side: `bin/bookcap qa {b.book_id} --out review.html`")
     return 0
 
 
@@ -611,18 +614,6 @@ def cmd_review_import(cfg, a):
     return 0
 
 
-def cmd_summary(cfg, a):
-    b = library.resolve(cfg, a.book)
-    if a.action == "prepare":
-        refuse_if_slimmed(b)  # its handoff would point at the PDF and text in the Trash
-        pl = Pipeline(cfg, b)
-        print(summary_iface.prepare_handoff(pl))
-    else:
-        summary_iface.record_summary(b, Path(a.summary))
-        print(f"recorded; book is {b.state}")
-    return 0
-
-
 def cmd_check_pdf(cfg, a):
     from . import pdfverify
 
@@ -703,7 +694,8 @@ def cmd_structure(cfg, a):
         for s in ("structure", "text"):
             b.m["stages"][s] = {"status": "pending", "attempts": 0}
         b.save()
-    print("structure override recorded; rerun `bookcap run` and `bookcap produce`")
+    then = f" and `bin/bookcap produce {b.book_id}`" if cfg.summary_handoff else ""
+    print(f"structure override recorded; rerun `bin/bookcap run {b.book_id}`{then}")
     return 0
 
 
@@ -778,12 +770,16 @@ def _add_processing_commands(sub) -> None:
     ):
         s = sub.add_parser(name, help=h)
         s.add_argument("book")
-        s.add_argument("--until", default="SUMMARY_PENDING", choices=["PDF_READY", "SUMMARY_PENDING"])
+        s.add_argument(
+            "--until",
+            choices=["PDF_READY", "SUMMARY_PENDING"],
+            help="stop at this state (default PDF_READY; SUMMARY_PENDING with summary_handoff = true in config.toml)",
+        )
         s.set_defaults(fn=fn)
     s = sub.add_parser("redo", help="re-run a stage and those after it (never re-captures)")
     s.add_argument("book")
     s.add_argument("--stage", required=True, choices=[x for x in STAGES if x != "summary"])
-    s.add_argument("--until", default="SUMMARY_PENDING")
+    s.add_argument("--until")
     s.add_argument(
         "--clean-scan", action="store_true", help="a rescanned scanned book: clean its pages (use with --stage acquire)"
     )
@@ -853,12 +849,12 @@ def _add_processing_commands(sub) -> None:
         "rebuild-pages", help="re-derive a captured book's page images from its saved screens (no reader app)"
     )
     s.add_argument("book")
-    s.add_argument("--until", default="SUMMARY_PENDING")
+    s.add_argument("--until")
     s.set_defaults(fn=cmd_rebuild_pages)
     s = sub.add_parser("redo-page", help="re-OCR one page and rebuild downstream")
     s.add_argument("book")
     s.add_argument("page", type=int)
-    s.add_argument("--until", default="SUMMARY_PENDING")
+    s.add_argument("--until")
     s.set_defaults(fn=cmd_redo_page)
     s = sub.add_parser("recapture", help="discard captured screens from N on and capture again from there")
     s.add_argument("book")
@@ -873,7 +869,7 @@ def _add_processing_commands(sub) -> None:
     s = sub.add_parser("accept", help="accept a NEEDS_REVIEW book after checking it")
     s.add_argument("book")
     s.add_argument("--note", required=True)
-    s.add_argument("--until", default="SUMMARY_PENDING")
+    s.add_argument("--until")
     s.set_defaults(fn=cmd_accept)
 
 
@@ -892,7 +888,7 @@ def _add_status_and_queue_commands(sub) -> None:
     s = bp.add_parser("run")
     s.add_argument("name")
     s.add_argument("--approve", action="store_true")
-    s.add_argument("--until", default="SUMMARY_PENDING")
+    s.add_argument("--until")
     s.set_defaults(fn=cmd_batch_run)
     s = bp.add_parser("list")
     s.set_defaults(fn=cmd_batch_list)
@@ -909,12 +905,7 @@ def _add_status_and_queue_commands(sub) -> None:
 
 
 def _add_library_commands(sub) -> None:
-    """Summary handoff, metadata and chapter structure."""
-    s = sub.add_parser("summary", help="summary-framework handoff")
-    s.add_argument("action", choices=["prepare", "record"])
-    s.add_argument("book")
-    s.add_argument("--summary")
-    s.set_defaults(fn=cmd_summary)
+    """Metadata and chapter structure."""
     s = sub.add_parser("meta", help="record published/edition/isbn/category/read for a book")
     s.add_argument("book")
     s.add_argument("--set", nargs="*", metavar="KEY=VALUE")
@@ -932,7 +923,7 @@ def _add_check_commands(sub) -> None:
     """Checks on finished PDFs."""
     s = sub.add_parser("qa", help="check every page of a built book; write a review file of flagged pages")
     s.add_argument("book")
-    s.add_argument("--out")
+    s.add_argument("--out", help="also write an HTML review page of the flagged pages to this file")
     s.add_argument("--sample", type=int, default=8)
     s.add_argument("--accept", help="pages whose current problems you checked and passed (e.g. '188 263')")
     s.add_argument("--note")
@@ -958,7 +949,7 @@ def _verbose_logging() -> None:
 
 
 # Commands of the personal library workflow, in contrib/ (bin/bookcap forwards them there).
-CONTRIB_COMMANDS = ("upload-plan", "produce", "approve", "upload", "index")
+CONTRIB_COMMANDS = ("upload-plan", "summary", "produce", "approve", "upload", "index")
 CAPTURE_COMMANDS = ("add-books", "books-queue", "recapture")  # Apple Books capture: macOS only
 # Converting a PDF, EPUB or photos needs macOS too (Apple Vision OCR, PDFKit, textutil): refused up front
 # rather than registering a book that can only fail.

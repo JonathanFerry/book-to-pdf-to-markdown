@@ -238,7 +238,7 @@ class TestPDFRoute(TempWorkspace):
         make_text_pdf(src, texts, markup_on={1, 3})
         before = src.read_bytes()
         b, st = self.register_and_run(src)
-        self.assertEqual(st, "SUMMARY_PENDING", b.m["validation"])
+        self.assertEqual(st, "PDF_READY", b.m["validation"])
         self.assertEqual(src.read_bytes(), before)
         self.assertEqual(b.m["pdf"]["mode"], "preserve-clean")
         out = Path(b.m["artifacts"]["searchable_pdf"]["path"])
@@ -266,7 +266,7 @@ class TestPDFRoute(TempWorkspace):
         self.assertTrue(created)
         self.assertNotEqual(b.book_id, kept.book_id)
         st = Pipeline(self.cfg, b, log=lambda s: None).run()
-        self.assertEqual(st, "SUMMARY_PENDING", b.m["validation"])
+        self.assertEqual(st, "PDF_READY", b.m["validation"])
         idx = json.loads((b.root / "pages.json").read_text())
         self.assertEqual(idx["route"], "capture")
         self.assertEqual(len(idx["pages"]), 3)
@@ -318,7 +318,7 @@ class TestPDFRoute(TempWorkspace):
         out = Path(b.m["artifacts"]["searchable_pdf"]["path"])
         pages = pdfverify.pdftotext_pages(out)
         self.assertLess(cer(" ".join(wrap(texts[2], 58)), pages[2]), 0.03)
-        self.assertEqual(st, "SUMMARY_PENDING", b.m["validation"])
+        self.assertEqual(st, "PDF_READY", b.m["validation"])
 
     def test_encrypted_pdf_is_skipped(self):
         """Encrypted PDFs are skipped, never decrypted."""

@@ -29,7 +29,6 @@ ORDER = [
     "show",
     "batch",
     "review",
-    "summary",
     "meta",
     "structure",
     "qa",
@@ -71,14 +70,14 @@ class CliParser(unittest.TestCase):
 
     def test_defaults(self):
         cases = {
-            ("run", "b"): {"until": "SUMMARY_PENDING"},
-            ("resume", "b"): {"until": "SUMMARY_PENDING"},
+            ("run", "b"): {"until": None},  # config.toml decides: PDF_READY, or SUMMARY_PENDING with the hand-off
+            ("resume", "b"): {"until": None},
             ("regress",): {"workers": 3, "update": False},
             ("qa", "b"): {"sample": 8},
             ("scorecard", "--out", "o"): {"workers": 6},
             ("review", "export", "b"): {"size": 25},
             ("add-books", "--title", "t", "--authorized", "mine"): {"profile": "books", "start": "beginning"},
-            ("batch", "run", "n"): {"until": "SUMMARY_PENDING", "approve": False},
+            ("batch", "run", "n"): {"until": None, "approve": False},
         }
         for argv, want in cases.items():
             a = self.p.parse_args(list(argv))

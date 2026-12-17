@@ -30,12 +30,12 @@ from .util import (
     atomic_write_json,
     dir_size,
     file_lock,
-    free_disk_bytes,
     now_iso,
     read_json,
     read_jsonl,
     safe_filename,
     sha256_file,
+    word_chars,
 )
 
 logger = logging.getLogger(__name__)
@@ -60,6 +60,8 @@ def _garbled(line: str) -> bool:
 
 
 RESCAN_DPI = 200  # a rescanned PDF page: about the size of a Books capture
+# the conversion stages that run on the OCR text; with all of them done, a book's conversion is finished
+POST_OCR_STAGES = ("analyze", "pdf", "validate", "structure", "text")
 
 
 def rescan_page_order(n: int, swaps) -> list[int]:
@@ -120,7 +122,7 @@ class Pipeline:
         return safe_filename(name.replace(": ", " - ").replace(":", " -")) + ext
 
     def _disk_guard(self) -> None:
-        if free_disk_bytes(self.cfg.home) < self.cfg.limits.min_free_disk_gb * 1e9:
+        if self.cfg.disk_low():
             raise NeedsIntervention(
                 "free disk space is below limits.min_free_disk_gb",
                 "Free some disk space (or lower the limit in config.toml), then resume.",
@@ -128,7 +130,10 @@ class Pipeline:
             )
 
     # ------------------------------------------------------------------ run
-    def run(self, until: str = "SUMMARY_PENDING") -> str:
+    def run(self, until: str | None = None) -> str:
+        """Take the book as far as `until` (default: config's end state, PDF_READY unless the summary hand-off
+        is on). SUMMARY_PENDING is reached only with the hand-off on; without it the book stops at PDF_READY."""
+        until = until or self.cfg.end_state
         b = self.book
         with b.locked():
             if b.slimmed:
@@ -167,7 +172,7 @@ class Pipeline:
                         b.transition("NEEDS_REVIEW", "; ".join(v.get("blocking", [])[:5]) or "validation needs review")
                         return b.state
                     b.advance_to("PDF_READY", "validation passed")
-                if until in ("SUMMARY_PENDING", "COMPLETE") and b.state == "PDF_READY":
+                if self.cfg.summary_handoff and until in ("SUMMARY_PENDING", "COMPLETE") and b.state == "PDF_READY":
                     with b.running_stage("summary") as st:
                         self.stage_summary_prepare(st)
                     b.advance_to("SUMMARY_PENDING", "summary handoff prepared")
@@ -194,9 +199,13 @@ class Pipeline:
                 return b.state
 
     def _check_ocr_settings(self) -> None:
-        """A book read with other OCR languages than config.toml now names is not silently mixed: ask."""
+        """A book read with other OCR languages than config.toml now names is not silently mixed: ask.
+        A book whose conversion is finished (every stage after OCR done) has nothing left to mix and is
+        left alone: `ocr_languages` is workspace-wide, and changing it must not pause the finished books."""
         st = self.book.m["stages"].get("ocr") or {}
         rec = st.get("languages")
+        if all(self.book.stage_done(s) for s in POST_OCR_STAGES):
+            return
         if (
             self.book.stage_done("ocr")
             and rec is not None
@@ -396,10 +405,9 @@ class Pipeline:
             },
         )
         b.m["pdf"]["mode"] = mode
-        self.log(
-            f"PDF route: {len(pages)} pages, mode {mode}, {len(need_ocr)} page(s) need OCR, "
-            f"text-layer agreement median {med:.3f}"
-        )
+        # no sampled page had enough letters on both sides: nothing was compared, which is not agreement
+        agreement = f"text-layer agreement median {med:.3f}" if agree else "text-layer agreement not compared"
+        self.log(f"PDF route: {len(pages)} pages, mode {mode}, {len(need_ocr)} page(s) need OCR, {agreement}")
 
     def _source_unchanged(self, when: str) -> None:
         """The source still is what was registered (its fingerprint: the file's digest, or for an unpacked
@@ -451,7 +459,7 @@ class Pipeline:
                     "href": sp["href"],
                     "linear": sp["linear"],
                     "blocks": len(bl),
-                    "letters": sum(len(re.sub(r"[^A-Za-z]", "", t)) for _, t in bl),
+                    "letters": sum(len(word_chars(t, digits=False)) for _, t in bl),
                 }
             )
         atomic_write_json(
@@ -890,8 +898,7 @@ class Pipeline:
         # nothing lost, extra is fine (removing the yellow can let OCR read more), in any order: each line
         # of the original, letters and digits only, must be in the cleaned page's text (a line may have
         # merged with the next one)
-        def letters(t):
-            return re.sub(r"[^a-z0-9]", "", t.lower())
+        letters = word_chars
 
         whole = letters(" ".join(c))
         cl = [letters(x) for x in c]
@@ -1080,7 +1087,8 @@ class Pipeline:
                 "words_dropped": sum(p.get("words_dropped", 0) for p in pen.values()),
             }
         st["ornaments_dropped"] = sum(ocrfix.drop_ornaments(d) for d in datas)
-        st["lookalikes_fixed"] = sum(ocrfix.fix_lookalikes(d) for d in datas)
+        cyrillic = ocr_mod.cyrillic_expected(self.cfg.ocr_languages)
+        st["lookalikes_fixed"] = sum(ocrfix.fix_lookalikes(d, cyrillic) for d in datas)
         rec = 0
         for e, d in zip(todo, datas, strict=False):
             if e.get("page_text"):
@@ -1720,10 +1728,23 @@ class Pipeline:
         st["file"] = out.name
 
     def stage_summary_prepare(self, st: dict) -> None:
-        from .summary_iface import prepare_handoff
-
-        out = prepare_handoff(self)
+        """The optional summary hand-off (config `summary_handoff`), from contrib/bookcap_contrib/handoff.py."""
+        out = contrib_module("handoff").prepare_handoff(self)
         st["handoff"] = str(out)
+
+
+def contrib_module(name: str):
+    """A module of the optional personal workflow in contrib/bookcap_contrib, which is not packaged with
+    bookcap: imported from this checkout's contrib/ folder."""
+    import importlib
+    import sys
+
+    from .config import REPO_ROOT
+
+    path = str(REPO_ROOT / "contrib")
+    if path not in sys.path:
+        sys.path.append(path)
+    return importlib.import_module(f"bookcap_contrib.{name}")
 
 
 def _set_metadata(pdf_path: Path, title: str, author: str, source_fp: str) -> None:

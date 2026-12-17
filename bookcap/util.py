@@ -17,10 +17,12 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 import time
+import unicodedata
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,6 +39,10 @@ class TransientError(BookcapError):
     transient = True
 
 
+class LockBusy(BookcapError):
+    """Another bookcap process holds the lock (a book's, or the workspace's)."""
+
+
 class NeedsIntervention(BookcapError):
     """The job must pause; `instructions` tell the operator what to do."""
 
@@ -49,6 +55,36 @@ class NeedsIntervention(BookcapError):
 
 class Skip(BookcapError):
     """The job cannot or must not be processed (e.g. encrypted, capture blocked)."""
+
+
+# What counts as a letter, in every script: one definition for the whole package (the text checks, the
+# ornament filter, the photo and EPUB counts). A letter is any Unicode letter (Latin, Cyrillic, Greek,
+# Arabic, Hebrew, CJK ...); a digit is a decimal digit. Text is NFKC-normalized first, so a ligature ("ﬁ")
+# counts as its letters and a full-width or superscript digit as the digit.
+_NOT_WORD_CHAR = re.compile(r"[\W_]+")
+_NOT_LETTER = re.compile(r"[\W\d_]+")
+_LETTER = re.compile(r"[^\W\d_]")
+
+
+def word_chars(s: str | None, digits: bool = True, lower: bool = True) -> str:
+    """The letters (any script) and, unless `digits` is False, the decimal digits of `s`, in order, with
+    everything else (spaces, punctuation, symbols) removed; lower-cased unless `lower` is False. For ASCII
+    text this is exactly [a-z0-9] after lower-casing."""
+    s = s or ""
+    if not s.isascii():
+        s = unicodedata.normalize("NFKC", s)
+    s = (_NOT_WORD_CHAR if digits else _NOT_LETTER).sub("", s)
+    return s.lower() if lower else s
+
+
+def has_letter(s: str | None) -> bool:
+    """`s` holds at least one letter of any script."""
+    return bool(_LETTER.search(s or ""))
+
+
+def rtl_letters(s: str | None) -> int:
+    """How many of `s`'s characters are right-to-left letters (Arabic, Hebrew, Syriac, Thaana ...)."""
+    return sum(1 for c in s or "" if unicodedata.bidirectional(c) in ("R", "AL"))
 
 
 def now_iso() -> str:
@@ -249,10 +285,6 @@ def sha256_file(path: Path | str, chunk: int = 1024 * 1024) -> str:
     return h.hexdigest()
 
 
-def sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def md5_file(path: Path | str) -> str:
     h = hashlib.md5()
     with open(path, "rb") as f:
@@ -274,7 +306,7 @@ def file_lock(path: Path | str, blocking: bool = False) -> Iterator[None]:
             fcntl.flock(f.fileno(), flags)
         except OSError as e:
             if e.errno in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
-                raise BookcapError(f"another bookcap process holds {path}") from e
+                raise LockBusy(f"another bookcap process holds {path}") from e
             raise
         f.seek(0)
         f.truncate()

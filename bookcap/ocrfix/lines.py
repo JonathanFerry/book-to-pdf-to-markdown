@@ -10,6 +10,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from ..util import has_letter
 from . import wordlist
 from .quotes import CONFUSABLE, book_vocabulary
 from .reader_text import _rt_style, _rt_tokens
@@ -304,17 +305,46 @@ _LOOKALIKE = str.maketrans(_LOOKALIKE_SRC, "ABE3KMHOPCTYXaeopcyxiI3")
 _ITALIC_LOOKALIKE = str.maketrans(_LOOKALIKE_SRC + "ипткИП", "ABE3KMHOPCTYXaeopcyxiI3unmkUN")
 
 
-def fix_lookalikes(ocr: dict) -> int:
+_CYRILLIC = re.compile(r"[\u0400-\u04FF]")
+_WORD_EDGES = re.compile(r"^[\"'\u201c\u2018(\[]+|[\"'\u201d\u2019)\].,;:!?\u2026\u2013\u2014-]+$")
+
+
+def _latin_lookalike_word(w: str, latin_elsewhere: bool, digits_elsewhere: bool) -> bool:
+    """A word whose Cyrillic letters are Latin ones misread (every Cyrillic letter in it has a Latin twin):
+    it mixes them with Latin letters or digits ("Mаy", "З1"), or the line has Latin letters elsewhere, or it
+    reads as a number ("З") or an English word that isn't in capitals ("Мау") beside a number. A word of
+    look-alikes standing alone or in capitals ("КАРТА", "ТОМ 2", "Ехо") is Russian and is left alone."""
+    if re.search(r"[A-Za-z0-9]", w) or latin_elsewhere:
+        return True
+    core = _WORD_EDGES.sub("", w.translate(_LOOKALIKE))
+    if not core or not digits_elsewhere:
+        return False
+    if core.isdigit():
+        return True
+    return len(core) > 1 and not core.isupper() and core.lower() in wordlist.dictionary()
+
+
+def fix_lookalikes(ocr: dict, cyrillic_expected: bool = False) -> int:
     """OCR sometimes reads Latin capitals and digits as Cyrillic look-alikes ("З Мау 1905" for "3 May
-    1905"), which breaks search. In a line that is otherwise Latin or digits, look-alike letters are
-    replaced when every Cyrillic letter on the line is a look-alike. Returns words changed."""
+    1905"), which breaks search. Look-alike letters are replaced only in a line where every Cyrillic letter
+    has a Latin twin and every word holding them is otherwise Latin (see _latin_lookalike_word). Nothing is
+    replaced when the OCR languages include a Cyrillic-script language (`cyrillic_expected`). Returns words
+    changed."""
+    if cyrillic_expected:
+        return 0
     n = 0
     for ln in ocr.get("lines", []):
         t = ln.get("text") or ""
-        cyr = set(re.findall(r"[\u0400-\u04FF]", t))
+        cyr = set(_CYRILLIC.findall(t))
         # only when every Cyrillic letter on the line has a Latin twin: genuine Russian always has letters
         # that don't (Ж, Ы, д, л...), so it is never touched
         if not cyr or not cyr <= set(_LOOKALIKE_SRC):
+            continue
+        toks = t.split()
+        rest = [w for w in toks if not _CYRILLIC.search(w)]
+        latin_elsewhere = bool(re.search(r"[A-Za-z]", t))
+        digits_elsewhere = any(re.search(r"\d", w) for w in rest)
+        if not all(_latin_lookalike_word(w, latin_elsewhere, digits_elsewhere) for w in toks if _CYRILLIC.search(w)):
             continue
         ln["text"] = t.translate(_LOOKALIKE)
         for w in ln.get("words") or []:
@@ -331,7 +361,7 @@ def drop_ornaments(ocr: dict) -> int:
     keep, dropped = [], 0
     for ln in ocr.get("lines", []):
         t = (ln.get("text") or "").strip()
-        if not re.search(r"[A-Za-z]", t) and (not re.search(r"\d", t) or re.match(r"^[_~^`|\\/<>«»•·*=+]", t)):
+        if not has_letter(t) and (not re.search(r"\d", t) or re.match(r"^[_~^`|\\/<>«»•·*=+]", t)):
             dropped += 1
             continue
         keep.append(ln)

@@ -94,12 +94,30 @@ class TestEpub(TempWorkspace):
         src = self.tmp / "book.epub"
         make_epub(src)
         b, st = self.run_epub(src)
-        self.assertEqual(st, "SUMMARY_PENDING", b.m["validation"])
+        self.assertEqual(st, "PDF_READY", b.m["validation"])
         art = Path(b.m["artifacts"]["permanent_source"]["path"])
         self.assertEqual(art.read_bytes(), src.read_bytes())
         draft = Path(b.m["artifacts"]["full_text_draft"]["path"]).read_text()
         self.assertIn("⟦¶ 2.3⟧", draft)
         self.assertIn("location_scheme: paragraph", draft)
+
+    def test_percent_encoded_paths_are_decoded(self):
+        """An href is a URL: `chapter%201.xhtml` names the member "chapter 1.xhtml". It was looked up
+        as written, so every spine file "was missing" and the book could not be converted."""
+        plain = self.tmp / "plain.epub"
+        make_epub(plain)
+        src = self.tmp / "spaces.epub"
+        with zipfile.ZipFile(plain) as zin, zipfile.ZipFile(src, "w") as zout:
+            for info in zin.infolist():
+                data = zin.read(info)
+                name = info.filename.replace("/ch", "/chapter ")
+                if info.filename.endswith((".opf", ".xhtml")):
+                    data = data.replace(b'href="ch', b'href="chapter%20')
+                zout.writestr(name, data, compress_type=info.compress_type)
+        b, st = self.run_epub(src)
+        self.assertEqual(st, "PDF_READY", b.m["validation"])
+        draft = Path(b.m["artifacts"]["full_text_draft"]["path"]).read_text()
+        self.assertIn("⟦¶ 3.4⟧", draft)
 
     def test_print_page_map_is_the_default_scheme(self):
         """With a complete print page map the derived text cites printed pages: ⟦p. n⟧ where each page
@@ -110,7 +128,7 @@ class TestEpub(TempWorkspace):
         src = self.tmp / "paged.epub"
         make_epub(src, pages=[1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13])  # 6 is a blank page
         b, st = self.run_epub(src)
-        self.assertEqual(st, "SUMMARY_PENDING", b.m["validation"])
+        self.assertEqual(st, "PDF_READY", b.m["validation"])
         pm = b.stage("acquire")["print_page_map"]
         self.assertTrue(pm["complete"], pm)
         self.assertEqual(pm["blank_pages"], [6])
@@ -143,7 +161,7 @@ class TestEpub(TempWorkspace):
         src = self.tmp / "gappy.epub"
         make_epub(src, pages=[1, 2, 3, 4, 5, 9, 10, 11, 12, 13, 14, 15])
         b, st = self.run_epub(src)
-        self.assertEqual(st, "SUMMARY_PENDING")
+        self.assertEqual(st, "PDF_READY")
         pm = b.stage("acquire")["print_page_map"]
         self.assertFalse(pm["complete"])
         draft = Path(b.m["artifacts"]["full_text_draft"]["path"]).read_text()
@@ -153,7 +171,7 @@ class TestEpub(TempWorkspace):
         src = self.tmp / "fonts.epub"
         make_epub(src, extra={"META-INF/encryption.xml": enc_xml("http://www.idpf.org/2008/embedding")})
         _, st = self.run_epub(src)
-        self.assertEqual(st, "SUMMARY_PENDING")
+        self.assertEqual(st, "PDF_READY")
 
     def test_protected_epubs_are_skipped(self):
         """FairPlay (sinf.xml), Adobe ADEPT (rights.xml) and encrypted content are skipped, not decrypted."""

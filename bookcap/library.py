@@ -69,13 +69,6 @@ def all_books(cfg: Config) -> list[Book]:
     return out
 
 
-def find_by_fingerprint(cfg: Config, fp: str) -> Book | None:
-    for b in all_books(cfg):
-        if b.m["source"].get("fingerprint") == fp:
-            return b
-    return None
-
-
 def resolve(cfg: Config, ref: str) -> Book:
     """Book by id, id prefix, or exact title."""
     books = all_books(cfg)

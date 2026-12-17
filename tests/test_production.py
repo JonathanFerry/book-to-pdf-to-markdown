@@ -20,6 +20,11 @@ class ProdBase(TempWorkspace):
         super().setUp()
         self.state = prodfix.install_fake_cli(self.tmp)
         self.cfg.summary_framework_dir = prodfix.framework_dir(self.tmp)
+        # the summary workflow runs with the hand-off on, here and for the CLI (which reads config.toml)
+        self.cfg.summary_handoff = True
+        self.cfg.home.mkdir(parents=True, exist_ok=True)
+        with open(self.cfg.home / "config.toml", "a", encoding="utf-8") as f:
+            f.write("summary_handoff = true\n")
         self.book = prodfix.make_book(self.cfg, self.tmp)
         os.environ.pop("FAKE_MODE", None)
         self.logs = []
@@ -354,3 +359,7 @@ class TestPlanNotesAndExitCodes(ProdBase):
             self.produce()
         self.assertIn("summary_framework_dir", str(cm.exception))
         self.assertIn("SUMMARY_POLICY.md", str(cm.exception))
+        # the stage that could not start is not left "running" (status showed it as still working)
+        self.book.load()
+        stages = self.book.m["production"]["stages"]
+        self.assertNotIn("running", [st.get("status") for st in stages.values()], stages)

@@ -42,7 +42,15 @@ from .config import Config, require_bool
 from .manifest import Book
 from .pipeline import Pipeline
 from .status import write_status
-from .util import BookcapError, TransientError, atomic_write_json, free_disk_bytes, now_iso, read_json
+from .util import (
+    BookcapError,
+    LockBusy,
+    TransientError,
+    atomic_write_json,
+    file_lock,
+    now_iso,
+    read_json,
+)
 
 DONE_STATES = {"PDF_READY", "SUMMARY_PENDING", "READY_FOR_APPROVAL", "APPROVED", "COMPLETE"}
 HOLD_STATES = {"PAUSED", "NEEDS_REVIEW", "FAILED", "SKIPPED"}
@@ -134,14 +142,16 @@ def add_batch(cfg: Config, path: Path) -> dict:
     for src, opts, auth in parsed:
         b, created = library.register(cfg, src, opts, auth)
         (added if created else existing).append(b.book_id)
-    q = read_json(cfg.queue_dir / "batches.json", {"batches": {}})
-    q["batches"][name] = {
-        "file": str(path.resolve()),
-        "books": added + existing,
-        "approved": approved,
-        "added": now_iso(),
-    }
-    atomic_write_json(cfg.queue_dir / "batches.json", q)
+    # two `batch add`s at once: the second waits, then adds its batch to the first one's file
+    with file_lock(cfg.queue_dir / "batches.lock", blocking=True):
+        q = read_json(cfg.queue_dir / "batches.json", {"batches": {}})
+        q["batches"][name] = {
+            "file": str(path.resolve()),
+            "books": added + existing,
+            "approved": approved,
+            "added": now_iso(),
+        }
+        atomic_write_json(cfg.queue_dir / "batches.json", q)
     return {"batch": name, "added": added, "already_registered": existing, "approved": q["batches"][name]["approved"]}
 
 
@@ -152,7 +162,7 @@ class Runner:
         log: Callable[[str], None] | None = None,
         driver_factory=None,
         sleep: Callable[[float], None] = time.sleep,
-        until: str = "SUMMARY_PENDING",
+        until: str | None = None,
     ):
         self.cfg = cfg
         self.log = log or print
@@ -175,6 +185,11 @@ class Runner:
                 st = fn()
                 self._status()
                 return st
+            except LockBusy:
+                # another bookcap process (a second batch run, a `run` in another terminal) is working on
+                # this book: leave it to that process and report it, rather than stop the whole batch
+                self.log(f"[{book.book_id}] busy: another bookcap process is working on it; left to that process")
+                return "BUSY"
             except TransientError as e:
                 attempt += 1
                 if attempt > L.max_retries or time.monotonic() - t0 > L.stage_timeout_s:
@@ -185,11 +200,7 @@ class Runner:
                 backoff = min(L.backoff_max_s, L.backoff_base_s * 2 ** (attempt - 1)) * random.uniform(0.5, 1.0)
                 book.load()
                 book.record_retry("batch", attempt, str(e), backoff)
-                # Unstick the failed stage so the next attempt reruns it.
-                for _name, s in book.m["stages"].items():
-                    if s.get("status") in ("running", "failed"):
-                        s["status"] = "pending"
-                book.save()
+                book.unstick_stages()  # the failed stage runs again on the next attempt
                 self.log(f"[{book.book_id}] transient error, retry {attempt}/{L.max_retries} in {backoff:.0f}s: {e}")
                 self.sleep(backoff)
 
@@ -223,7 +234,7 @@ class Runner:
             for b in rest:
                 futures[b.book_id] = pool.submit(self._process, b)
             for i, b in enumerate(gui):
-                if free_disk_bytes(self.cfg.home) < self.cfg.limits.min_free_disk_gb * 1e9:
+                if self.cfg.disk_low():
                     self.log("disk space below minimum: not starting further captures")
                     for later in gui[i:]:
                         deferred[later.book_id] = "not started: free disk space below limits.min_free_disk_gb"
@@ -254,7 +265,7 @@ class Runner:
                 outcome[bid] = held_before[bid]
             else:
                 outcome[bid] = b.state
-        attention = sorted(bid for bid, st in outcome.items() if st in HOLD_STATES or st == "DEFERRED")
+        attention = sorted(bid for bid, st in outcome.items() if st in HOLD_STATES or st in ("DEFERRED", "BUSY"))
         report = {
             "finished": now_iso(),
             "elapsed_s": round(time.monotonic() - t0, 1),

@@ -15,7 +15,7 @@ import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
-from .util import BookcapError
+from .util import BookcapError, free_disk_bytes
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -97,6 +97,11 @@ class Config:
     agent_model: str = "claude-opus-5-5"  # the same capable model for writing, validation and correction
     agent_effort: str = ""  # empty = the CLI's default effort
     drive: dict = field(default_factory=dict)  # folder ids, from config.toml [drive]; never in Git
+    # The optional summary hand-off (contrib/bookcap_contrib/handoff.py): off by default, so a converted book
+    # ends at PDF_READY. `summary_handoff = true` in config.toml turns it on: every converted book then gets
+    # output/SUMMARY_HANDOFF.md, its Markdown header names the summary framework, and it ends at
+    # SUMMARY_PENDING, ready for `bin/bookcap produce`.
+    summary_handoff: bool = False
     summary_framework_dir: Path | None = (
         None  # config.toml summary_framework_dir; default <workspace>/summary-framework
     )
@@ -104,6 +109,15 @@ class Config:
     def __post_init__(self):
         if self.summary_framework_dir is None:
             self.summary_framework_dir = self.home / "summary-framework"
+
+    def disk_low(self) -> bool:
+        """Free space in the workspace is below limits.min_free_disk_gb: no new work is started."""
+        return free_disk_bytes(self.home) < self.limits.min_free_disk_gb * 1e9
+
+    @property
+    def end_state(self) -> str:
+        """Where `run` takes a book by default: SUMMARY_PENDING with the summary hand-off on, else PDF_READY."""
+        return "SUMMARY_PENDING" if self.summary_handoff else "PDF_READY"
 
     @property
     def books_dir(self) -> Path:
@@ -208,6 +222,8 @@ def load_config(home: Path | None = None) -> Config:
                 raise ConfigError(f"{path}: '{k}' must be a quoted string")
         if "ocr_languages" in data:
             cfg.ocr_languages = data["ocr_languages"]
+        if "summary_handoff" in data:
+            cfg.summary_handoff = require_bool(path, "summary_handoff", data["summary_handoff"])
         if "uploads_enabled" in data:
             cfg.uploads_enabled = require_bool(path, "uploads_enabled", data["uploads_enabled"])
         if "drive" in data:
