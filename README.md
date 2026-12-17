@@ -36,11 +36,13 @@ kills and resumes a simulated capture. It takes a few seconds; a recorded run is
 ```bash
 bin/bookcap add-pdf ~/Books/Some.pdf --title "Some Title" --author "A. Author"
 bin/bookcap run <book>        # re-run the same command to resume after any interruption
-bin/bookcap qa <book>         # page-by-page review of anything flagged
+bin/bookcap qa <book> --out ~/review.html   # page-by-page review of anything flagged
 ```
 
-`add-epub`, `add-photos` and `add-books` register the other sources. The
-[operator guide](docs/OPERATOR_GUIDE.md) covers every command.
+A converted book ends at `PDF_READY`; `run` prints where its searchable PDF and Markdown are (the
+book's `output/` folder in the workspace). `qa` writes its report to the book's `qa/report.json`, and
+with `--out` an HTML page of the flagged pages. `add-epub`, `add-photos` and `add-books` register the
+other sources. The [operator guide](docs/OPERATOR_GUIDE.md) covers every command and setting.
 
 ## Features
 
@@ -54,6 +56,10 @@ bin/bookcap qa <book>         # page-by-page review of anything flagged
   proven, and a crash resumes from the journal with each page kept exactly once.
 - **Checked output.** A completeness gate, a text layer read back by three PDF engines, and `bookcap qa`
   for a page-by-page review. Uncertain text is marked `⟦issue: …⟧` instead of guessed.
+- **Scripts.** Tuned and tested mostly on Latin-script books. Cyrillic, Greek and CJK text is kept and
+  checked; scans and photos in those scripts need `ocr_languages` set in config.toml. Right-to-left text
+  (Arabic, Hebrew) is not supported: such a book stops at `NEEDS_REVIEW` and says so.
+  [Details](docs/OPERATOR_GUIDE.md#scripts-and-languages).
 
 ## How it works
 
@@ -80,7 +86,8 @@ flowchart LR
 - **QA.** `validate.py` decides `PDF_READY` or `NEEDS_REVIEW`; `pdfverify.py` reads every PDF back with
   poppler, pypdf and Apple PDFKit; `bookcap qa` flags pages for a human look.
 - **`contrib/` (optional).** A searchable library with Apple Books highlights pinned to their pages, and
-  an LLM summary stage. It imports `bookcap`; `bookcap` never imports it. See [contrib/README.md](contrib/README.md).
+  the owner's LLM summary workflow, off unless config.toml sets `summary_handoff = true`. It imports
+  `bookcap`; `bookcap` loads it only for that opt-in hand-off. See [contrib/README.md](contrib/README.md).
 - **Leak guard.** `tools/check_no_content.py` runs in the pre-commit, commit-msg and pre-push hooks and
   in CI. It refuses book files, images outside `docs/img/`, titles from a local list and secrets, so the repository
   never holds book content.
@@ -124,7 +131,7 @@ bash scripts/setup.sh --dev
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 ```
 
-- Over 700 tests. GitHub Actions runs two jobs on every pull request: Linux (leak guard, Ruff, mypy,
+- Over 900 tests. GitHub Actions runs two jobs on every pull request: Linux (leak guard, Ruff, mypy,
   every test that doesn't need macOS, coverage, a package build) and macOS (the full suite, including
   Vision OCR and PDFKit).
 - All fixtures are generated at run time; no book content is needed.

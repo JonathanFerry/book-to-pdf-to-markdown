@@ -33,15 +33,15 @@ bookcap/
   structure_text.py divisions from a contents page without page numbers: entries matched to their opener pages
   textexport.py     derived source text (summary-framework part A) with division headings and page markers
   fwtools/check_fulltext.py  checks a Markdown draft (page markers, divisions, front matter)
-  summary_iface.py  handoff to an outside summary step (summary-handoff.json) and recording its result
   queue.py          batches: approval, sequential UI capture, concurrent processing, retries
   status.py         status.json / status.md
 native/BookcapNative.swift   Vision OCR, PDFKit check, windows/focus/session, pid-addressed key events, EXIF
 tools/check_no_content.py    leak guard (hooks + CI)
 
-contrib/                     the optional personal library workflow; imports bookcap, never imported by it
+contrib/                     the optional personal library workflow; imports bookcap (bookcap loads only handoff.py, when summary_handoff is on)
   bookcap_contrib/
-    cli.py            produce, approve, upload, upload-plan, index (bin/bookcap forwards these here)
+    cli.py            summary, produce, approve, upload, upload-plan, index (bin/bookcap forwards these here)
+    handoff.py        the summary hand-off after conversion (summary-handoff.json, SUMMARY_HANDOFF.md) and recording its result
     produce.py        summary production: source gate, write, check, validate, correct, recheck, decide, approve
     agents.py         isolated agent tasks; cli (headless `claude -p`) and session runners; cost ledger; audit
     briefs/           the writer, validator, corrector and recheck briefs (templates, invented examples)
@@ -80,7 +80,7 @@ photo names and hashes; of title|author for Apple Books). The same source never 
 ## States and stages
 
 ```
-PENDING → CAPTURING → OCR → VALIDATING → PDF_READY → SUMMARY_PENDING → READY_FOR_APPROVAL → APPROVED → COMPLETE
+PENDING → CAPTURING → OCR → VALIDATING → PDF_READY [→ SUMMARY_PENDING → READY_FOR_APPROVAL → APPROVED → COMPLETE]
                  └─────────┴──────┴──────────┴──────────────┴──→ PAUSED | NEEDS_REVIEW | FAILED | SKIPPED
 ```
 
@@ -93,7 +93,7 @@ PENDING → CAPTURING → OCR → VALIDATING → PDF_READY → SUMMARY_PENDING �
 | validate | VALIDATING | pure; writes validation.json |
 | structure | VALIDATING | pure; writes structure.json (an operator override wins); resets `text` |
 | text | VALIDATING | derived file, regenerated |
-| summary | SUMMARY_PENDING | handoff file; COMPLETE only when an approved summary is recorded |
+| summary | SUMMARY_PENDING | only with `summary_handoff = true` (contrib `handoff.py`): handoff file; COMPLETE only when an approved summary is recorded |
 
 A stage is marked done in the manifest only after its outputs are written atomically. On every
 run, artifacts are re-hashed; a changed or missing artifact resets the stage that produced it.

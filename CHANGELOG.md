@@ -2,6 +2,58 @@
 
 All notable changes, newest first.
 
+## v1.2.1 — 2026-12-17
+
+- Changed: the summary hand-off is now opt-in. A converted book ends at `PDF_READY`, with no
+  `SUMMARY_HANDOFF.md` and no summary-framework fields in its Markdown header, and `run` no longer points
+  at `bin/bookcap produce`, which needs a framework folder that is not part of the repository. Add
+  `summary_handoff = true` to `<workspace>/config.toml` to keep the previous behaviour (books end at
+  `SUMMARY_PENDING` with the hand-off file and header fields). The hand-off code moved to
+  `contrib/bookcap_contrib/handoff.py`; `bin/bookcap summary prepare|record` is forwarded there like
+  `produce`, and both refuse with the line to add while the hand-off is off. `doctor` prints the setting.
+- Fixed: OCR lines with no letter a–z were deleted as ornaments, which removed every Cyrillic, Greek,
+  Arabic, Hebrew and Chinese line from scanned pages. Letters are now any Unicode letter, defined once
+  (`bookcap.util.word_chars`, `has_letter`) and used by every check that counts letters. ASCII text is
+  counted exactly as before.
+- Fixed: the text-layer and EPUB second-extraction checks compared only a–z and 0–9, so a page in
+  another script compared nothing and "agreed" at 1.000: a wrong Russian text layer was kept, and an EPUB
+  whose items have no comparable text passed on "0 spine items compared". They now compare all letters and
+  digits; a page with too little text is reported "not compared", and an EPUB with nothing compared stops at
+  NEEDS_REVIEW.
+- Fixed: a PDF or scan with Arabic or Hebrew text gave its Markdown lines reversed. Right-to-left text is
+  not supported: such a book now stops at NEEDS_REVIEW with "right-to-left text is not supported" and the
+  pages it found. The README and operator guide say which scripts work and how (`ocr_languages`).
+- Fixed: the Cyrillic look-alike repair turned Russian words such as КАРТА into Latin ones. It now
+  replaces look-alikes only in words that are otherwise Latin or beside Latin text and digits, never when
+  `ocr_languages` names a Cyrillic language; "З Мау 1905" is still read as "3 May 1905".
+- Fixed: changing `ocr_languages` paused every finished book on its next `run`. Only books still being
+  converted after OCR are paused now.
+- Fixed: the lines of an indented block quotation, and of a two-column page's right-hand column, each
+  became a paragraph of their own in the Markdown. Lines of an indented run now join their paragraph
+  unless the line before stops short of the run's right edge.
+- Fixed: a photo of a page taken sideways with no EXIF orientation was split as a two-page spread at the
+  white band between two paragraphs. A photo whose lines of type run up or down is no longer split; it is
+  turned upright after OCR, like a tilted photo.
+- Fixed: EPUB paths are URLs: `chapter%201.xhtml` now finds `chapter 1.xhtml`.
+- Fixed: a second `batch run` overlapping the first stopped with exit 2 and no report when it reached a
+  book the first was converting. That book's outcome is now `BUSY` (needs attention, exit 1) and the rest
+  run; `batch add` takes a lock while it writes the queue.
+- Fixed: `summary record` took no lock and recorded a summary for an unfinished book. It now holds the
+  book's lock, refuses a book that is not finished and stores the summary's absolute path.
+- Fixed: `produce` left a stage "running" when its task could not start. It is now marked failed with
+  the error.
+- Fixed: in the library build, a book registered first but finished later took the Book id and plain
+  file name of a same-title book already built. Ids and names, once given, now stay with their book.
+- Fixed: `slim.py` logged an EPUB book as "PDF on Drive as X.epub"; it says EPUB. `slim.py --book <id>`
+  exits 1 when it left the named book as it was.
+- Fixed: `regress` failed without a `config.toml` in the workspace; a book that ends at `PDF_READY` matches
+  its answer key (which names a converted book SUMMARY_PENDING, as before).
+- `bin/bookcap qa` prints where its report is (`books/<book>/qa/report.json`); `--out` has help text.
+  `doctor` prints `ocr_languages` and whether the summary hand-off is on. RECOVERY.md and
+  SUMMARY_HANDOFF.md name commands as `bin/bookcap …`. docs/DEMO.md is a new recorded run.
+- Internal: four unused functions removed; the stage reset and low-disk check are shared, not copied;
+  CI fails under a coverage minimum. New tests cover Cyrillic, Greek, Arabic, Hebrew and Chinese text.
+
 ## v1.2.0 — 2026-12-17
 
 - Fixed: the two Vision re-reads of a page's top and bottom margins had no time limit, so a stalled Vision

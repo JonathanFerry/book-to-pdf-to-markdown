@@ -54,7 +54,13 @@ bin/bookcap run <book>        # does every remaining stage; safe to repeat
 bin/bookcap status            # table of all books (also <workspace>/status.md / status.json)
 bin/bookcap show <book>       # one book's stages, flags and artifacts
 bin/bookcap resume <book>     # after you fixed the cause of a PAUSED (or FAILED) book
+bin/bookcap qa <book>         # checks every page; writes books/<book>/qa/report.json
+bin/bookcap qa <book> --out review.html   # and an HTML page of the flagged pages (outside the repository)
 ```
+
+A converted book ends at `PDF_READY`: its searchable PDF (or kept EPUB) and page-cited Markdown are in
+`<workspace>/books/<book>/output/`, and `run` prints their paths. Nothing more is needed. (With the
+optional summary hand-off turned on, see below, it ends at `SUMMARY_PENDING` instead.)
 
 A paused or failed book has `<workspace>/books/<book>/RECOVERY.md` saying what happened and what to do. For a capture
 that lost its place it also has `RECOVERY_TARGET.png`: open the book at (or near) that screen and
@@ -65,7 +71,8 @@ working files in the Mac Trash. bookcap leaves it as it is: `run`, `resume` and 
 change nothing, and the commands that would rebuild part of it (`redo`, `redo-page`, `rebuild-pages`,
 `recapture`, `accept`, `strip-lines`, `meta`, `structure set|accept`, `produce`, `summary prepare`,
 `regress`) refuse. `summary record` still records a summary, which only changes the manifest
-(SUMMARY_PENDING → COMPLETE). To work on it again, put its files back from the Trash (Finder: Put Back), delete its `drive_pdf.json` and run the command
+(SUMMARY_PENDING → COMPLETE). An EPUB book keeps its EPUB on Drive, not a PDF. `slim.py --book <id>`
+exits 1 when it left the named book as it was (not finished, no matching Drive copy, locked). To work on it again, put its files back from the Trash (Finder: Put Back), delete its `drive_pdf.json` and run the command
 again; or move its folder out of `books/` and add the source again.
 
 ### Fix part of a book without starting over
@@ -154,8 +161,33 @@ stage or was already done; **1** at least one book needs attention; **2** an err
 `run`, `resume` and `redo` (one book) exit **0** when the book is converted, **3** when it is held
 (PAUSED, NEEDS_REVIEW, FAILED, SKIPPED) and **2** on an error; `produce` does the same.
 
+A book that another bookcap process is working on (a second `batch run`, a `run` in another terminal)
+is not touched: its outcome is `BUSY`, it is listed under `needs_attention` and the batch exits 1. Run it
+again when the other process has finished.
+
 Limits (concurrency, retries, timeouts, disk, batch size, AI token budget) are in
 `<workspace>/config.toml` under `[limits]`; defaults in `bookcap/config.py`.
+
+### Settings in config.toml
+
+`<workspace>/config.toml` is optional; `bin/bookcap doctor` prints the values in use.
+
+| Key | Default | What it does |
+|---|---|---|
+| `ocr_languages` | `"en-US"` | Apple Vision's recognition languages, most likely first, comma-separated (e.g. `"ru-RU,en-US"` for a Russian book with English). Affects scanned pages and photos; an EPUB or a PDF with a good text layer needs no setting. Changing it pauses books still being converted (their pages would be read two ways); finished books are left alone. |
+| `summary_handoff` | `false` | `true` turns on the optional summary hand-off: converted books end at `SUMMARY_PENDING` with `output/SUMMARY_HANDOFF.md`, and their Markdown header carries the summary framework's fields. Needs `summary_framework_dir`. |
+| `uploads_enabled` | `false` | Allows `upload prepare` (contrib). |
+| `[limits]` | see `bookcap/config.py` | Concurrency, retries, timeouts, disk, batch size, AI token budget. |
+
+### Scripts and languages
+
+The checks and repairs are tuned on books in Latin script, and that is what the tests cover most. Other
+left-to-right scripts (Cyrillic, Greek, Chinese, Japanese, Korean) are kept as text and compared by every
+check: an EPUB or a PDF with a text layer needs nothing more, and a scan or photos need `ocr_languages`
+set to a language Apple Vision reads. Without it, Vision reads them as if they were English, and the
+book usually stops at `NEEDS_REVIEW`. **Right-to-left text (Arabic, Hebrew) is not supported**: the
+Markdown would give its lines in the wrong order, so such a book stops at `NEEDS_REVIEW` with "right-to-left
+text is not supported". An EPUB in those scripts is kept as it is.
 
 ### Adding a finished book to the library
 
@@ -167,8 +199,10 @@ your Book List export (`notes_root` in LIBRARY.md) and, for highlights, a highli
 
 ### Summary production, approval and Drive (optional; details in PRODUCTION.md)
 
-Optional and off by default: an LLM-written summary per book, run only when you want one.
-
+Optional and off by default: an LLM-written summary per book, run only when you want one. It is the
+owner's own workflow and lives in `contrib/`; it needs `summary_handoff = true` in config.toml and a
+summary framework folder (`summary_framework_dir`), which is not part of this repository. With the
+hand-off off, `produce` and `summary prepare` refuse and say which line to add.
 
 ```bash
 bin/bookcap structure show <book>                     # chapter divisions (contents page / PDF outline)
@@ -188,13 +222,13 @@ bin/bookcap index                                     # <workspace>/library/INDE
 
 Re-running production never repeats capture or a finished stage; an interrupted agent's finished
 outputs are adopted. The old handoff commands (`summary prepare|record`, `upload-plan`) remain for
-compatibility.
+compatibility. `summary record` refuses a book that is not finished.
 
 ## States
 
-`PENDING → CAPTURING → OCR → VALIDATING → PDF_READY → SUMMARY_PENDING → READY_FOR_APPROVAL →
-APPROVED → COMPLETE` (COMPLETE = both permanent files uploaded and verified). Since summaries closed,
-`PDF_READY` is where a book normally stops; the library build takes it from there. Also
+`PENDING → CAPTURING → OCR → VALIDATING → PDF_READY`: a converted book stops at `PDF_READY`. With the
+summary hand-off on it goes on to `SUMMARY_PENDING → READY_FOR_APPROVAL → APPROVED → COMPLETE`
+(COMPLETE = both permanent files uploaded and verified, or the summary recorded). Also
 `PAUSED` (needs you; see RECOVERY.md), `NEEDS_REVIEW` (validation could not prove completeness or
 quality; see `show`), `FAILED` (permanent error; RECOVERY.md gives the reason; `resume` retries), `SKIPPED` (not processable:
 encrypted, capture blocked, no authorization).

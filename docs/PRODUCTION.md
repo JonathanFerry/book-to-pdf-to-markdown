@@ -3,8 +3,9 @@
 `bookcap produce <book>` takes a book from its validated permanent file to one three-level summary that
 is ready for your approval. The rules, layout and quality standards are those of the summary
 framework (a folder outside Git, set as `summary_framework_dir` in `<workspace>/config.toml`; default
-`<workspace>/summary-framework`). This page covers how the
-pipeline runs them.
+`<workspace>/summary-framework`). It is off unless `<workspace>/config.toml` sets `summary_handoff = true`;
+then converted books end at `SUMMARY_PENDING` with a hand-off file, ready for `produce`. This page covers
+how the pipeline runs them.
 
 ## Stages
 
@@ -47,7 +48,7 @@ Each agent stage is a task folder, `tasks/<stage>/`, with:
 
 ## What stays on this Mac, and what an agent can see
 
-- **Conversion is local.** `bookcap run` (to `SUMMARY_PENDING`, its default end) uses Apple Vision,
+- **Conversion is local.** `bookcap run` (to `PDF_READY`, or `SUMMARY_PENDING` with `summary_handoff = true`) uses Apple Vision,
   PDFKit and poppler on this Mac. It starts no model runner and makes no Drive call;
   `tests/test_local_conversion_boundary.py` converts a generated PDF with every agent and Drive entry
   point replaced by a failure. The summary handoff it writes is local metadata.
