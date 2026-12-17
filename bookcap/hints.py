@@ -33,8 +33,11 @@ def _last_error(book) -> str:
     return str((book.m.get("state_history") or [{}])[-1].get("reason") or "").strip()
 
 
-def next_steps(book, state: str | None = None, batch: str | None = None) -> list[str]:
-    """Lines to print after an operation left `book` in `state` (default: its current state)."""
+def next_steps(
+    book, state: str | None = None, batch: str | None = None, handoff: bool | None = None, busy: str = ""
+) -> list[str]:
+    """Lines to print after an operation left `book` in `state` (default: its current state). `handoff`: the
+    summary hand-off setting now (None: not known); `busy`: why a BUSY book was not run."""
     st = state or book.state
     bid = book.book_id
     recovery = book.root / "RECOVERY.md"
@@ -48,6 +51,11 @@ def next_steps(book, state: str | None = None, batch: str | None = None) -> list
                 [
                     f"(SUMMARY_PENDING only means the optional summary stage has not run; "
                     f"`bin/bookcap produce {bid}` starts it)"
+                ]
+                if st == "SUMMARY_PENDING" and handoff is not False
+                else [
+                    "(SUMMARY_PENDING: the summary hand-off was on when this book was converted and is off now; "
+                    f"`bin/bookcap run {bid}` takes it to PDF_READY and removes its hand-off files)"
                 ]
                 if st == "SUMMARY_PENDING"
                 else []

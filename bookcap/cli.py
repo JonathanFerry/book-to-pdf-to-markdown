@@ -184,19 +184,29 @@ def cmd_add_books(cfg, a):
     return _register(cfg, src, opts, {"note": a.authorized, "recorded": now_iso()} if a.authorized else None)
 
 
+def _until_note(cfg, a) -> None:
+    """Say so when --until asks for SUMMARY_PENDING with the hand-off off: the books stop at PDF_READY."""
+    if getattr(a, "until", None) == "SUMMARY_PENDING" and not cfg.summary_handoff:
+        from .pipeline import HANDOFF_OFF_UNTIL
+
+        print(HANDOFF_OFF_UNTIL, file=sys.stderr)
+
+
 def cmd_run(cfg, a):
+    _until_note(cfg, a)
     b = library.resolve(cfg, a.book)
     st = Pipeline(cfg, b).run(until=a.until)
     status_mod.write_status(cfg)
     print(f"{b.book_id}: {st}")
     b.load()
     if not b.slimmed:  # (a slimmed book's notice, printed by the run, says what can be done)
-        for line in hints.next_steps(b, st):
+        for line in hints.next_steps(b, st, handoff=cfg.summary_handoff):
             print(f"  {line}")
     return 0 if st in ("PDF_READY", "SUMMARY_PENDING", "READY_FOR_APPROVAL", "APPROVED", "COMPLETE") else 3
 
 
 def cmd_resume(cfg, a):
+    _until_note(cfg, a)
     b = library.resolve(cfg, a.book)
     with b.locked():
         if b.slimmed:
@@ -346,6 +356,7 @@ def _redo_options(b, a) -> dict:
 
 
 def cmd_redo(cfg, a):
+    _until_note(cfg, a)
     b = library.resolve(cfg, a.book)
     with b.locked():
         refuse_if_slimmed(b)
@@ -490,6 +501,7 @@ def cmd_recapture(cfg, a):
 
 
 def cmd_accept(cfg, a):
+    _until_note(cfg, a)
     b = library.resolve(cfg, a.book)
     with b.locked():
         refuse_if_slimmed(b)
@@ -578,6 +590,7 @@ def cmd_batch_run(cfg, a):
     stored = bt.get("approved", False)
     if not isinstance(stored, bool):
         raise BookcapError(f"batch {a.name}: its stored approval is not true or false; add the batch file again")
+    _until_note(cfg, a)
     rep = Runner(cfg, until=a.until).run(bt["books"], approved=stored or a.approve)
     _print(rep)
     # exit codes: 0 every book is where it was asked to go (or was already done); 1 at least one book

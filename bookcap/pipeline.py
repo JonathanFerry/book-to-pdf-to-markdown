@@ -155,6 +155,7 @@ class Pipeline:
             try:
                 self._disk_guard()
                 self._verify_done_artifacts()
+                self._follow_handoff_setting()
                 self._check_ocr_settings()
                 order = [
                     ("acquire", "CAPTURING", self.stage_acquire),
@@ -232,6 +233,37 @@ class Pipeline:
                 f"or set ocr_languages back in config.toml.",
                 code="ocr_settings",
             )
+
+    def _follow_handoff_setting(self) -> None:
+        """A converted book whose Markdown was written with the summary hand-off on while it is off now, or the
+        other way round, gets its Markdown written again (only the header's hand-off fields and the date
+        differ), and with the hand-off off its hand-off files are removed: SUMMARY_PENDING goes back to
+        PDF_READY. Books past the summary stage (READY_FOR_APPROVAL, APPROVED, COMPLETE) are left as they are."""
+        b = self.book
+        if b.state not in ("PDF_READY", "SUMMARY_PENDING") or not b.stage_done("text"):
+            return
+        had = (b.m["stages"].get("text") or {}).get("handoff_fields")
+        if had is None:  # written before the setting was recorded: read the header
+            art = (b.m.get("artifacts") or {}).get("full_text_draft") or {}
+            try:
+                head = Path(art.get("path", "")).read_text(encoding="utf-8")[:6000].split("\n---", 1)[0]
+            except OSError:
+                return
+            had = '\nframework: "summary-framework' in head
+        stale = [b.output_dir / n for n in ("SUMMARY_HANDOFF.md", "summary-handoff.json")]
+        if had == self.cfg.summary_handoff and (self.cfg.summary_handoff or not any(p.exists() for p in stale)):
+            return
+        on = self.cfg.summary_handoff
+        self.log(
+            f"the summary hand-off is {'on' if on else 'off'} now (summary_handoff in config.toml): writing the "
+            f"Markdown again {'with' if on else 'without'} its hand-off header fields"
+            + ("" if on else "; the hand-off files are removed")
+        )
+        if not on:
+            for p in stale:
+                p.unlink(missing_ok=True)
+        b.reset_stage("text")
+        b.transition("VALIDATING", f"summary hand-off turned {'on' if on else 'off'}", force=True)
 
     def _current_stage(self) -> str:
         for name, st in self.book.m["stages"].items():
@@ -1786,6 +1818,7 @@ class Pipeline:
         out = export_full_text(self)
         self.book.set_artifact("full_text_draft", out, sha256_file(out), derived=True)
         st["file"] = out.name
+        st["handoff_fields"] = self.cfg.summary_handoff  # the header's hand-off fields (_follow_handoff_setting)
 
     def stage_summary_prepare(self, st: dict) -> None:
         """The optional summary hand-off (config `summary_handoff`), from contrib/bookcap_contrib/handoff.py."""

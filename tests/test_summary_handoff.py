@@ -10,8 +10,9 @@ import contextlib
 import io
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
-from bookcap import library, native
+from bookcap import cli, hints, library, native
 from bookcap.config import load_config
 from bookcap.pipeline import Pipeline
 from bookcap.util import BookcapError, LockBusy
@@ -96,6 +97,75 @@ class EndState(TempWorkspace):
         b.load()
         self.assertEqual(b.state, "PENDING")
         self.assertNotIn("summary", b.m)
+
+
+class Toggle(TempWorkspace):
+    """Turning the hand-off on or off for books already converted: the next `run` writes the Markdown again
+    with or without the hand-off's header fields, and off, removes the hand-off files (SUMMARY_PENDING goes
+    back to PDF_READY). Hints and `--until SUMMARY_PENDING` follow the setting."""
+
+    book = EndState.book
+
+    def run_again(self, b):
+        st = Pipeline(self.cfg, b, log=lambda s: None).run()
+        b.load()
+        return st, Path(b.m["artifacts"]["full_text_draft"]["path"]).read_text()
+
+    def test_turning_the_hand_off_on_and_off(self):
+        if not native.is_macos():
+            self.skipTest("needs macOS PDFKit")
+        b = self.book("Toggled")
+        st, md = self.run_again(b)
+        self.assertEqual(st, "PDF_READY")
+        self.assertNotIn("framework:", md)
+        self.cfg.summary_handoff = True
+        st, md = self.run_again(b)
+        self.assertEqual(st, "SUMMARY_PENDING")
+        self.assertIn('framework: "summary-framework 3.2"', md)
+        self.assertIn("# from the Book List; never invented", md)
+        self.assertTrue((b.output_dir / "SUMMARY_HANDOFF.md").exists())
+        self.assertEqual(self.run_again(b)[1], md)  # on, and already written so: nothing changes
+        self.cfg.summary_handoff = False
+        self.assertNotIn("produce", " ".join(hints.next_steps(b, "SUMMARY_PENDING", handoff=False)))
+        st, md = self.run_again(b)
+        self.assertEqual(st, "PDF_READY")
+        self.assertNotIn("framework:", md)
+        self.assertFalse((b.output_dir / "SUMMARY_HANDOFF.md").exists())
+        self.assertFalse((b.output_dir / "summary-handoff.json").exists())
+
+    def test_a_book_written_before_the_setting_was_recorded(self):
+        """Books converted by 1.2: the setting is read from the Markdown header; with the hand-off on and the
+        fields there, nothing is written again."""
+        if not native.is_macos():
+            self.skipTest("needs macOS PDFKit")
+        self.cfg.summary_handoff = True
+        b = self.book("Older")
+        st, md = self.run_again(b)
+        self.assertEqual(st, "SUMMARY_PENDING")
+        del b.m["stages"]["text"]["handoff_fields"]
+        b.save()
+        before = b.m["artifacts"]["full_text_draft"]["sha256"]
+        st, _ = self.run_again(b)
+        self.assertEqual((st, b.m["artifacts"]["full_text_draft"]["sha256"]), ("SUMMARY_PENDING", before))
+
+    def test_until_summary_pending_with_the_hand_off_off_says_so(self):
+        if not native.is_macos():
+            self.skipTest("needs macOS PDFKit")
+        b = self.book("Until")
+        out, err = io.StringIO(), io.StringIO()
+        args = SimpleNamespace(book=b.book_id, until="SUMMARY_PENDING")
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(cli.cmd_run(self.cfg, args), 0)
+        self.assertIn("needs the summary hand-off, which is off", err.getvalue())
+        self.assertIn(f"{b.book_id}: PDF_READY", out.getvalue())
+
+    def test_hints_name_produce_only_with_the_hand_off_on(self):
+        b = self.book("Hints")
+        self.assertIn("produce", " ".join(hints.next_steps(b, "SUMMARY_PENDING", handoff=True)))
+        self.assertIn("produce", " ".join(hints.next_steps(b, "SUMMARY_PENDING")))
+        off = " ".join(hints.next_steps(b, "SUMMARY_PENDING", handoff=False))
+        self.assertNotIn("produce", off)
+        self.assertIn(f"bin/bookcap run {b.book_id}", off)
 
 
 class RegressionKey(TempWorkspace):
