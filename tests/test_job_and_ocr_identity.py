@@ -180,3 +180,17 @@ class RedoPageAndSettings(TempWorkspace):
         self.assertIn("redo", cm.exception.instructions)
         self.cfg.ocr_languages = "en-US"
         pl._check_ocr_settings()  # same languages: no stop
+
+    def test_changed_languages_leave_a_finished_book_alone(self):
+        """ocr_languages is workspace-wide: changing it for the next book paused every finished one."""
+        from bookcap.pipeline import POST_OCR_STAGES, Pipeline
+
+        self.book.stage("ocr").update({"status": "done", "languages": "en-US"})
+        for s in POST_OCR_STAGES:
+            self.book.stage(s)["status"] = "done"
+        self.book.save()
+        self.cfg.ocr_languages = "ru-RU,en-US"
+        Pipeline(self.cfg, self.book)._check_ocr_settings()  # finished: no stop
+        self.book.stage("text")["status"] = "pending"  # a stage after OCR still to run: it would mix languages
+        with self.assertRaises(NeedsIntervention):
+            Pipeline(self.cfg, self.book)._check_ocr_settings()

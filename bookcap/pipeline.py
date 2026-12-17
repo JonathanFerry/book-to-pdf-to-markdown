@@ -60,6 +60,8 @@ def _garbled(line: str) -> bool:
 
 
 RESCAN_DPI = 200  # a rescanned PDF page: about the size of a Books capture
+# the conversion stages that run on the OCR text; with all of them done, a book's conversion is finished
+POST_OCR_STAGES = ("analyze", "pdf", "validate", "structure", "text")
 
 
 def rescan_page_order(n: int, swaps) -> list[int]:
@@ -194,9 +196,13 @@ class Pipeline:
                 return b.state
 
     def _check_ocr_settings(self) -> None:
-        """A book read with other OCR languages than config.toml now names is not silently mixed: ask."""
+        """A book read with other OCR languages than config.toml now names is not silently mixed: ask.
+        A book whose conversion is finished (every stage after OCR done) has nothing left to mix and is
+        left alone: `ocr_languages` is workspace-wide, and changing it must not pause the finished books."""
         st = self.book.m["stages"].get("ocr") or {}
         rec = st.get("languages")
+        if all(self.book.stage_done(s) for s in POST_OCR_STAGES):
+            return
         if (
             self.book.stage_done("ocr")
             and rec is not None
