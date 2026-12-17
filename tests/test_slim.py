@@ -136,6 +136,40 @@ class SlimApply(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.slimmed(), ["glass-orchard-0000aaaa-rescan"])
 
+    def test_a_book_a_bookcap_command_holds_is_left_for_later(self):
+        from bookcap.util import file_lock
+
+        with file_lock(self.books / "glass-orchard-0000aaaa" / "lock"):
+            r = self.apply("--book", "glass-orchard-0000aaaa")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("glass-orchard-0000aaaa: a bookcap command is working on it; run slim.py again", r.stdout)
+        self.assertEqual((self.slimmed(), list(self.trash.iterdir())), ([], []))
+        self.assertEqual(self.apply("--book", "glass-orchard-0000aaaa").returncode, 0)
+        self.assertEqual(self.slimmed(), ["glass-orchard-0000aaaa"])
+
+    def test_the_marker_is_written_whole_or_not_at_all(self):
+        """drive_pdf.json was written in place: a run stopped part way left a partial marker, which later runs
+        took as "already slimmed" and never rewrote. Now a stopped write leaves no marker and nothing trashed."""
+        import runpy
+
+        size = self.pdf.stat().st_size
+        sys.modules.pop("settings", None)  # (read again from this test's library.toml)
+        with (
+            mock.patch.dict(os.environ, self.env),
+            mock.patch.object(sys, "argv", [str(SLIM), "--book", "glass-orchard-0000aaaa", "--apply"]),
+            mock.patch("os.replace", side_effect=OSError("disk full")),  # the write stops before it completes
+            mock.patch("subprocess.run", side_effect=AssertionError("nothing may be trashed")),
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaises(OSError),
+        ):
+            runpy.run_path(str(SLIM), run_name="__main__")
+        sys.modules.pop("settings", None)
+        book = self.books / "glass-orchard-0000aaaa"
+        self.assertEqual(sorted(p.name for p in book.iterdir()), ["lock", "manifest.json", "output"])
+        self.assertEqual(self.apply("--book", "glass-orchard-0000aaaa").returncode, 0)  # the next run slims it
+        marker = json.loads((book / "drive_pdf.json").read_text())
+        self.assertEqual((marker["name"], marker["size"]), ("The Glass Orchard.pdf", size))
+
 
 class SlimKeepsLibraryInputs(unittest.TestCase):
     """After upload-then-slim (add-book's flow) every book still builds into the same library file: an EPUB

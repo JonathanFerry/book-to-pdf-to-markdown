@@ -19,6 +19,7 @@ with drive_pdf.json as slimmed and leaves it as it is (`run` says so; `redo` and
 """
 
 import argparse
+import contextlib
 import datetime
 import hashlib
 import json
@@ -31,6 +32,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "library"))
 import settings as S  # noqa: E402
 
 from bookcap.manifest import TERMINAL_OK  # noqa: E402  (the states a finished book can be in)
+from bookcap.util import BookcapError, atomic_write_text, file_lock  # noqa: E402
 
 W = S.BOOKS
 DRIVE_PDFS = S.DRIVE_PDFS
@@ -165,35 +167,42 @@ def main():
     by_size = drive_by_size()
     total, trashed, done, skipped, log = 0, 0, 0, [], []
     for rec in recs:
-        try:
-            vs, why = plan(rec, by_size, not a.size_only)
-        except (OSError, ValueError) as e:  # a damaged manifest.json: leave the book alone
-            vs, why = None, f"manifest.json could not be read ({type(e).__name__}: {e})"
-        if vs is None:
-            skipped.append((rec, why))
-            continue
-        n = sum(size(v) for v in vs)
-        total += n
-        print(f"{n / 1e9:6.2f} GB  {rec}  ->  {why}")
-        if a.apply and (a.all or a.book):
-            if not (W / rec / "drive_pdf.json").exists():
-                pdf = plain_pdf(rec)
-                json.dump(
-                    {
+        with contextlib.ExitStack() as hold:
+            if a.apply:  # bookcap's own lock on the book: no bookcap command changes it while it is slimmed
+                try:
+                    hold.enter_context(file_lock(W / rec / "lock"))
+                except BookcapError:
+                    skipped.append((rec, "a bookcap command is working on it; run slim.py again when it is done"))
+                    continue
+            try:
+                vs, why = plan(rec, by_size, not a.size_only)
+            except (OSError, ValueError) as e:  # a damaged manifest.json: leave the book alone
+                vs, why = None, f"manifest.json could not be read ({type(e).__name__}: {e})"
+            if vs is None:
+                skipped.append((rec, why))
+                continue
+            n = sum(size(v) for v in vs)
+            total += n
+            print(f"{n / 1e9:6.2f} GB  {rec}  ->  {why}")
+            if a.apply and (a.all or a.book):
+                marker = W / rec / "drive_pdf.json"
+                fresh = not marker.exists()
+                if fresh:  # written whole or not at all: a half-written marker would read as "already slimmed"
+                    pdf = plain_pdf(rec)
+                    marker_data = {
                         "name": why,
                         "size": pdf.stat().st_size,
                         "sha256": sha(pdf),
                         "folder": S.DRIVE_PDFS_FOLDER,
                         "slimmed": datetime.date.today().isoformat(),
-                    },
-                    open(W / rec / "drive_pdf.json", "w"),
-                    indent=1,
-                )
-            if vs:
-                subprocess.run(["/usr/bin/trash", *map(str, vs)], check=True)
-            trashed += n
-            done += 1
-            log.append(f"- {rec}: {n / 1e9:.2f} GB ({len(vs)} items) → Mac trash; PDF on Drive as {why}")
+                    }
+                    atomic_write_text(marker, json.dumps(marker_data, indent=1))
+                if vs:
+                    subprocess.run(["/usr/bin/trash", *map(str, vs)], check=True)
+                trashed += n
+                done += 1
+                where = f"PDF on Drive as {why}" if fresh else why
+                log.append(f"- {rec}: {n / 1e9:.2f} GB ({len(vs)} items) → Mac trash; {where}")
     if a.archive:
         arc = W / ".archive"
         if arc.exists():
