@@ -13,7 +13,8 @@ QA files, work files, source copies, local PDFs) goes to the Mac trash with /usr
   python3 slim.py --all --apply         # every finished book
   also: books/.archive (old superseded records) with --archive --apply
 
-Held books (manifest options.drive_hold) and records with no Drive PDF are never touched.
+Held books (manifest options.drive_hold) and records with no Drive PDF are never touched. bookcap treats a book
+with drive_pdf.json as slimmed and leaves it as it is (`run` says so; `redo` and the like refuse).
 """
 
 import argparse

@@ -14,6 +14,7 @@ from pathlib import Path
 from bookcap import library
 from bookcap.cli import _verbose_logging
 from bookcap.config import load_config
+from bookcap.manifest import refuse_if_slimmed
 from bookcap.util import BookcapError
 
 from . import upload
@@ -44,6 +45,7 @@ def cmd_produce(cfg, a):
     from .produce import Producer, produce
 
     b = library.resolve(cfg, a.book)
+    refuse_if_slimmed(b)  # its source text and PDF are in the Trash
     ledger, tasks = b.root / "production" / "costs.jsonl", b.root / "production" / "tasks"
     if a.record_usage:
         stage, tokens, secs = a.record_usage

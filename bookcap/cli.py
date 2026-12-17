@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import hints, library, native, review as review_mod, status as status_mod, summary_iface
 from .config import load_config
-from .manifest import STAGES
+from .manifest import STAGES, refuse_if_slimmed
 from .pipeline import Pipeline
 from .queue import Runner, add_batch
 from .util import BookcapError, read_json, read_jsonl, rewrite_jsonl
@@ -142,15 +142,18 @@ def cmd_run(cfg, a):
     status_mod.write_status(cfg)
     print(f"{b.book_id}: {st}")
     b.load()
-    for line in hints.next_steps(b, st):
-        print(f"  {line}")
+    if not b.slimmed:  # (a slimmed book's notice, printed by the run, says what can be done)
+        for line in hints.next_steps(b, st):
+            print(f"  {line}")
     return 0 if st in ("PDF_READY", "SUMMARY_PENDING", "READY_FOR_APPROVAL", "APPROVED", "COMPLETE") else 3
 
 
 def cmd_resume(cfg, a):
     b = library.resolve(cfg, a.book)
     with b.locked():
-        if b.state == "PAUSED":
+        if b.slimmed:
+            pass  # left as it is: `run` says why
+        elif b.state == "PAUSED":
             for _name, s in b.m["stages"].items():
                 if s.get("status") in ("running", "failed"):
                     s["status"] = "pending"
@@ -236,6 +239,7 @@ def _redo_photo_options(b, a, route) -> None:
 def cmd_redo(cfg, a):
     b = library.resolve(cfg, a.book)
     with b.locked():
+        refuse_if_slimmed(b)
         rescan = (b.m.get("source") or {}).get("type") == "pdf" and (b.m.get("options") or {}).get("rescan")
         if getattr(a, "clean_scan", False):
             if not rescan:
@@ -383,6 +387,7 @@ def cmd_rebuild_pages(cfg, a):
 
     b = library.resolve(cfg, a.book)
     with b.locked():
+        refuse_if_slimmed(b)
         if not b.captures_journal.exists():
             raise BookcapError("this book has no captured screens")
         pl = Pipeline(cfg, b, log=print)
@@ -397,6 +402,7 @@ def cmd_rebuild_pages(cfg, a):
 def cmd_redo_page(cfg, a):
     b = library.resolve(cfg, a.book)
     with b.locked():
+        refuse_if_slimmed(b)
         idx = read_json(b.root / "pages.json")
         e = next((p for p in idx["pages"] if p["index"] == a.page), None)
         if not e:
@@ -421,6 +427,7 @@ def cmd_redo_page(cfg, a):
 def cmd_recapture(cfg, a):
     b = library.resolve(cfg, a.book)
     with b.locked():
+        refuse_if_slimmed(b)
         recs = read_jsonl(b.captures_journal)
         if a.from_screen < 2 or a.from_screen > len(recs) + 1:
             raise BookcapError(f"--from must be between 2 and {len(recs) + 1}")
@@ -438,6 +445,7 @@ def cmd_recapture(cfg, a):
 def cmd_accept(cfg, a):
     b = library.resolve(cfg, a.book)
     with b.locked():
+        refuse_if_slimmed(b)
         if b.state != "NEEDS_REVIEW":
             raise BookcapError(f"book is {b.state}, not NEEDS_REVIEW")
         # every problem being accepted, not only the first 30 the manifest keeps for display
@@ -475,6 +483,7 @@ def cmd_strip_lines(cfg, a):
 
     b = library.resolve(cfg, a.book)
     with b.locked():
+        refuse_if_slimmed(b)
         if a.clear:
             b.m.pop("strip_lines", None)
             b.event("strip_lines_cleared")
@@ -613,6 +622,7 @@ def cmd_meta(cfg, a):
     b = library.resolve(cfg, a.book)
     allowed = {"published", "edition", "isbn", "category", "read", "form"}
     with b.locked():
+        refuse_if_slimmed(b)
         meta = b.m.setdefault("meta", {})
         for kv in a.set or []:
             k, _, v = kv.partition("=")
@@ -635,6 +645,7 @@ def cmd_structure(cfg, a):
     if a.action == "show":
         _print(read_json(b.output_dir / "structure.json"))
         return 0
+    refuse_if_slimmed(b)
     if (
         a.action == "accept"
     ):  # the detected divisions are right (a doubt was a false alarm): keep them as the operator's

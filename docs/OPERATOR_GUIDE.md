@@ -58,6 +58,13 @@ A paused or failed book has `<workspace>/books/<book>/RECOVERY.md` saying what h
 that lost its place it also has `RECOVERY_TARGET.png`: open the book at (or near) that screen and
 resume; the engine finds its position by itself.
 
+A book slimmed by `contrib/library/slim.py` (its folder has `drive_pdf.json`) has its PDF on Drive and its
+working files in the Mac Trash. bookcap leaves it as it is: `run`, `resume` and `batch run` print why and
+change nothing, and the commands that would rebuild part of it (`redo`, `redo-page`, `rebuild-pages`,
+`recapture`, `accept`, `strip-lines`, `meta`, `structure set|accept`, `produce`) refuse. To work on it
+again, put its files back from the Trash (Finder: Put Back), delete its `drive_pdf.json` and run the command
+again; or move its folder out of `books/` and add the source again.
+
 ### Fix part of a book without starting over
 
 ```bash

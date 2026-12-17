@@ -74,6 +74,16 @@ python3 contrib/library/check.py <book id> 51 "a quote to verify"
 python3 contrib/library/slim.py               # dry run: trim finished books whose PDF is on Drive (same SHA-256)
 ```
 
+### Slimmed books
+
+`slim.py --apply` writes `drive_pdf.json` (the Drive PDF's name, size and SHA-256) into a finished book's
+folder, then moves its working files (source copy, page images, OCR, review files, local PDF) to the Mac
+Trash. The library build reads such a book from its kept JSON files and the Drive PDF. bookcap leaves a
+slimmed book as it is: `bin/bookcap run` (or `resume`, `batch run`) says it was slimmed and changes nothing,
+and `redo`, `redo-page`, `rebuild-pages`, `recapture`, `accept`, `strip-lines`, `meta`, `structure set|accept`
+and `produce` refuse. To convert it again, put its files back from the Trash (Finder: Put Back) and delete
+its `drive_pdf.json`, or move its folder out of the books folder and add the source again.
+
 ## Leak guard
 
 The pre-commit, commit-msg and pre-push hooks refuse any change that names a book from your reading

@@ -24,6 +24,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import library
+from .manifest import slimmed_notice
 from .util import applescript_string, atomic_write_json, atomic_write_text, now_iso, run
 
 logger = logging.getLogger(__name__)
@@ -169,6 +170,10 @@ def _recheck(b, item, title, rec, opener, waiter, closer, rechecker, log) -> Non
     if done.get("result") == "confirmed":
         rec.update(outcome="end already re-checked", state=b.state)
         log(f"{title}: end already re-checked")
+        return
+    if b.slimmed:  # its screens went to the Trash with slim.py: nothing to rebuild from
+        rec.update(outcome="end re-check not applicable", state=b.state, reason="slimmed")
+        log(f"{title}: end re-check not applicable (slimmed: {slimmed_notice(b)})")
         return
     if (b.m.get("capture") or {}).get("status") != "ended" or b.state in ("PAUSED", "FAILED", "SKIPPED"):
         rec.update(outcome="end re-check not applicable", state=b.state)

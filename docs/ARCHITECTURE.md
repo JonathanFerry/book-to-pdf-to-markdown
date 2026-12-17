@@ -99,6 +99,11 @@ A stage is marked done in the manifest only after its outputs are written atomic
 run, artifacts are re-hashed; a changed or missing artifact resets the stage that produced it.
 Leaving PAUSED / NEEDS_REVIEW / FAILED needs an operator command (`resume`, `accept`, `redo`).
 
+A book slimmed by `contrib/library/slim.py` (it has a `drive_pdf.json`; its source copy, page images, OCR and
+local PDF are in the Mac Trash) is left as it is: `run`, `resume` and `batch run` say so and change nothing,
+and `redo`, `redo-page`, `rebuild-pages`, `recapture`, `accept`, `strip-lines`, `meta`, `structure set|accept`
+and `produce` refuse (`Book.slimmed`, `manifest.slimmed_notice`).
+
 ## Capture algorithm (route C)
 
 Per screen:

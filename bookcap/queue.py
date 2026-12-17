@@ -204,7 +204,7 @@ class Runner:
         books = [library.resolve(self.cfg, i) for i in book_ids]
         todo, skipped, done_before, held_before = [], [], [], {}
         for b in books:
-            if b.state in DONE_STATES and self._artifacts_ok(b):
+            if b.state in DONE_STATES and (b.slimmed or self._artifacts_ok(b)):
                 skipped.append(b.book_id)
                 done_before.append(b.book_id)
             elif b.state in HOLD_STATES:

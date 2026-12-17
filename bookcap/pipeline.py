@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import analysis, imaging, native, ocr as ocr_mod, ocrfix, pdfbuild, strip as strip_mod
 from .config import Config
-from .manifest import NEEDS_HUMAN, Book
+from .manifest import NEEDS_HUMAN, Book, refuse_if_slimmed, slimmed_notice
 from .routes import epub_source, pdf_source, photos as photos_route
 from .util import (
     BookcapError,
@@ -131,6 +131,10 @@ class Pipeline:
     def run(self, until: str = "SUMMARY_PENDING") -> str:
         b = self.book
         with b.locked():
+            if b.slimmed:
+                # its working files are in the Trash: checking its artifacts would reset stages that can't run
+                self.log(slimmed_notice(b))
+                return b.state
             if b.state in NEEDS_HUMAN or b.state in ("SKIPPED", "COMPLETE"):
                 return b.state
             try:
@@ -606,6 +610,9 @@ class Pipeline:
         b = self.book
         with b.locked():
             cap = b.m.get("capture") or {}
+            if b.slimmed:  # its screens are in the Trash: nothing to rebuild more pages from
+                self.log(slimmed_notice(b))
+                return "not applicable"
             if (
                 self.route not in ("apple_books", "sim")
                 or cap.get("status") != "ended"
@@ -1695,6 +1702,7 @@ class Pipeline:
 
     def run_text_only(self) -> None:
         """Regenerate the derived source text (after `bookcap meta`), without touching other stages."""
+        refuse_if_slimmed(self.book)
         with self.book.locked(), self.book.running_stage("text") as st:
             self.stage_text(st)
 
