@@ -15,6 +15,7 @@ done, so a build that stops part way leaves the previous build in place.
 """
 
 import bisect
+import collections
 import hashlib
 import json
 import os
@@ -51,6 +52,42 @@ def norm(s):
 
 def slug_id(rec):
     return re.sub(r"-[0-9a-f]{8}$", "", rec)
+
+
+def book_ids(recs, mans, prev):
+    """Each record's library Book id: slug_id(rec), the record name without its source digest. Records that
+    would share one (two editions, or a PDF and an EPUB, of one title) are told apart the way their file names
+    are: of the finished books, the one registered first keeps the short id and the others use their full
+    record name; a book whose manifest can't be read keeps the id it had in the last build. `mans` maps each
+    record to its manifest (a dict) or the error reading it."""
+    shared = collections.Counter(slug_id(r) for r in recs)
+    ids = {r: slug_id(r) for r in recs if shared[slug_id(r)] == 1}  # as before 1.2.0
+    groups, reserved = {}, set()
+    for rec in recs:
+        m = mans[rec]
+        if rec in ids:
+            continue
+        if isinstance(m, dict) and m.get("state") in TERMINAL_OK:
+            groups.setdefault(slug_id(rec), []).append((m.get("created") or "", rec))
+        elif not isinstance(m, dict) and (prev.get(rec) or {}).get("id"):
+            ids[rec] = prev[rec]["id"]
+            reserved.add(ids[rec])
+        else:  # unfinished: only named in SKIPPED lines
+            ids[rec] = rec
+    for sid, members in groups.items():
+        holder = None if sid in reserved else min(members)[1]
+        for _, rec in members:
+            ids[rec] = sid if rec == holder else rec
+    return ids
+
+
+def read_manifest(path):
+    """A record's manifest as a dict, or the error reading it."""
+    try:
+        m = json.load(open(path))
+    except (OSError, ValueError) as e:
+        return e
+    return m if isinstance(m, dict) else ValueError(f"{path} is not a JSON object")
 
 
 def record_tag(rec):
@@ -583,11 +620,13 @@ def main():  # noqa: C901
             return why + "; its library file from the last build is kept unchanged"
         return why
 
+    mans = {rec: read_manifest(W / rec / "manifest.json") for rec in recs}
+    ids = book_ids(recs, mans, prev)
     for rec in recs:
-        bid = slug_id(rec)
-        try:
-            man = json.load(open(W / rec / "manifest.json"))
-        except (OSError, ValueError) as e:
+        bid = ids[rec]
+        man = mans[rec]
+        if isinstance(man, Exception):
+            e = man
             skipped.append(unreadable(f"{bid}: its manifest.json could not be read ({type(e).__name__}: {e})", rec))
             continue
         if man.get("state") not in TERMINAL_OK:
@@ -788,6 +827,11 @@ def main():  # noqa: C901
     )
     for p in skipped:
         print("SKIPPED", p, file=sys.stderr)
+    seen = {}
+    for b in manifest:  # (only a book kept from the last build can still share an id: built before 1.2.0)
+        if b.get("id") in seen:
+            clashes.append(f"{seen[b['id']]} and {b['record']} have the same Book id `{b['id']}`; rebuild both")
+        seen.setdefault(b.get("id"), b["record"])
     for c in clashes:
         print("NAME CLASH", c, file=sys.stderr)
     for p in problems:

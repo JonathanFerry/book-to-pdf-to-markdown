@@ -242,6 +242,59 @@ class LibraryBuild(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.text_dir.iterdir()), before)
         self.assertIn("2 books, 2 Text files", out)
 
+    def test_books_with_the_same_title_get_a_book_id_each(self):
+        """Two editions of one title (two sources, so two digests) used to share one Book id, so page.py,
+        check.py, search --book, the briefs and the index could only reach one of them. The one registered
+        first keeps the short id; the other is named by its record. A title held by one book keeps its id."""
+        for rec, created in (
+            ("glass-orchard-0000aaaa", "2026-11-02T10:00:00+00:00"),
+            ("glass-orchard-0000bbbb", "2026-11-01T10:00:00+00:00"),
+        ):
+            d = self.pdf_book(rec)
+            m = json.loads((d / "manifest.json").read_text())
+            m["created"] = created
+            (d / "manifest.json").write_text(json.dumps(m))
+            (d / "pages.json").write_text(
+                json.dumps(
+                    {
+                        "pages": [
+                            {"index": i, "page_text": sentence(i + (40 if "aaaa" in rec else 0)), "print_label": str(i)}
+                            for i in range(1, 4)
+                        ]
+                    }
+                )
+            )
+        self.pdf_book("lantern-river-0000cccc")
+        out = self.build()
+        self.assertIn("3 books, 3 Text files", out)
+        manifest = json.loads((self.ws / "cache" / "build" / "manifest.json").read_text())
+        ids = {b["record"]: b["id"] for b in manifest}
+        self.assertEqual(
+            ids,
+            {
+                "glass-orchard-0000bbbb": "glass-orchard",  # registered first
+                "glass-orchard-0000aaaa": "glass-orchard-0000aaaa",
+                "lantern-river-0000cccc": "lantern-river",
+            },
+        )
+        briefs = self.ws / "cache" / "build" / "briefs"
+        self.assertEqual(sorted(p.stem for p in briefs.iterdir()), sorted(ids.values()))
+        # the Drive files, as page.py / check.py / search.py read them: each id reaches its own book's page
+        lib = self.ws / "drive-lib"
+        lib.mkdir()
+        for b in manifest:
+            for f in b["files"]:
+                shutil.copy(self.text_dir / f["file"], lib / f["drive"])
+        os.environ["BOOK_LIBRARY_DIR"] = str(lib)
+        sys.modules.pop("_lib", None)
+        try:
+            lib_mod = importlib.import_module("_lib")
+            self.assertIn(sentence(1), lib_mod.page_block("glass-orchard", 1)[1])
+            self.assertIn(sentence(41), lib_mod.page_block("glass-orchard-0000aaaa", 1)[1])
+        finally:
+            os.environ.pop("BOOK_LIBRARY_DIR", None)
+            sys.modules.pop("_lib", None)
+
     def test_pin_with_no_pages_leaves_highlights_unplaced(self):
         hl = [{"kind": "text", "chapter": "", "text": sentence(1)}, {"kind": "picture", "chapter": "", "text": "x"}]
         self.assertEqual(self.bl.pin(hl, [])["unplaced"], 2)

@@ -80,6 +80,12 @@ source digest added, as in `Title - Author (c028d8ce-rescan).md` (and the same o
 prints a `NAME CLASH` line for each; leave one out with `[exclude]` if you only want one. Names that don't
 clash are unchanged.
 
+Each book's file names its **Book id** (the record name without its source digest, as in `glass-orchard`),
+which `page.py`, `check.py`, `search.py --book`, `briefs/<id>.md` and `<library_meta>/<id>.json` use. Two
+finished books that would share one (two editions, or a PDF and an EPUB, of one title) are told apart the same
+way: the one registered first keeps the short id, the other uses its full record name (`glass-orchard-0000bbbb`).
+A PDF and its rescan already have different ids. Ids that no other book shares are unchanged.
+
 ### Slimmed books
 
 `slim.py --apply` writes `drive_pdf.json` (the Drive PDF's name, size and SHA-256) into a finished book's
