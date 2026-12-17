@@ -53,6 +53,19 @@ def slug_id(rec):
     return re.sub(r"-[0-9a-f]{8}$", "", rec)
 
 
+def record_tag(rec):
+    """A short, stable label for a record, to tell apart two books whose library files would have the same
+    name: the source digest bookcap put in its record name (with -rescan or -N), else a digest of the name."""
+    m = re.search(r"-([0-9a-f]{8}(?:-rescan)?(?:-\d+)?)$", rec)
+    return m.group(1) if m else hashlib.sha256(rec.encode()).hexdigest()[:8]
+
+
+def name_key(fname):
+    """What two library files must not share: the name without its part suffix, ignoring case (the Mac's and
+    Drive's file names don't tell case apart)."""
+    return re.sub(r"( \(Part \d+ of \d+\))?\.md$", "", fname).lower()
+
+
 # ---------- inputs ----------
 def book_list_xlsx():
     """The newest Book List export: source/booklist-YYYY-MM-DD/Book List.xlsx (add-book saves a fresh one per run)."""
@@ -483,12 +496,14 @@ def previous_build():
         return {}
 
 
-def keep_previous(prev, rec):
+def keep_previous(prev, rec, before_copy=None):
     """Copy a book's library files from the last build into this one. Returns its manifest entry, or None
-    when the last build has no complete copy of it."""
+    when the last build has no complete copy of it. before_copy(entry) runs first (to claim the names)."""
     b = prev.get(rec)
     if not b or not b.get("files") or not all((TEXT / f["file"]).is_file() for f in b["files"]):
         return None
+    if before_copy:
+        before_copy(b)
     for f in b["files"]:
         shutil.copy2(TEXT / f["file"], TEXT_NEW / f["file"])
     return b
@@ -516,8 +531,51 @@ def main():  # noqa: C901
     checks = []
     prev = previous_build()
 
+    # Library file names in this build: name_key -> the book holding it. Two books whose files would have the
+    # same name (a PDF and its rescan, or two books with one title) are told apart by record_tag: the book
+    # registered first keeps the plain name, so adding a book never renames one already in the library.
+    # A book kept from the last build keeps its file name as it is.
+    holders = {}
+    clashes = []
+
+    def tagged(entry, tag):
+        """Rename a built book's files in this build to carry `tag`."""
+        for f in entry["files"]:
+            stem = f["file"][: -len(".md")]
+            part = re.search(r" \(Part \d+ of \d+\)$", stem)
+            cut = part.start() if part else len(stem)
+            new = f"{stem[:cut]} ({tag}){stem[cut:]}.md"
+            dpart = re.search(r" \(Part \d+ of \d+\)$", f["drive"])
+            dcut = dpart.start() if dpart else len(f["drive"])
+            (TEXT_NEW / f["file"]).rename(TEXT_NEW / new)
+            db.execute("update p set file=? where book=? and file=?", (new, entry["id"], f["file"]))
+            f["file"], f["drive"] = new, f"{f['drive'][:dcut]} ({tag}){f['drive'][dcut:]}"
+
+    def claim(key, rec, created, kept=False):
+        """Whether this book gets the plain file name (True) or its record_tag (False)."""
+        h = holders.get(key)
+        if h is None:
+            holders[key] = {"rec": rec, "created": created, "kept": kept, "entry": None}
+            return True
+        if kept or (not h["kept"] and (created, rec) < (h["created"], h["rec"])):
+            if h["kept"]:  # two kept books share a name (a build before 1.2.0): nothing to rename here
+                clashes.append(f"{h['rec']} and {rec} were built with the same library file name; rebuild both")
+                return True
+            tagged(h["entry"], record_tag(h["rec"]))
+            clashes.append(
+                f"{h['rec']} and {rec} have the same library file name: {h['rec']} gets '({record_tag(h['rec'])})'"
+            )
+            holders[key] = {"rec": rec, "created": created, "kept": kept, "entry": None}
+            return True
+        clashes.append(f"{h['rec']} and {rec} have the same library file name: {rec} gets '({record_tag(rec)})'")
+        return False
+
     def unreadable(why, rec):  # a book that can't be read now keeps its last build's library file, if any
-        kept = keep_previous(prev, rec)
+        kept = keep_previous(
+            prev,
+            rec,
+            lambda b: [claim(k, rec, "", kept=True) for k in sorted({name_key(f["file"]) for f in b["files"]})],
+        )
         if kept:
             manifest.append(kept)
             if kept.get("note"):
@@ -640,10 +698,12 @@ def main():  # noqa: C901
         if not parts:
             problems.append(f"{bid}: no text at all")
             continue
+        key = name_key(f"{fshort} - {fauthor}.md".replace("/", "-").replace("?", ""))
+        tag = "" if claim(key, rec, man.get("created") or "") else f" ({record_tag(rec)})"
         for i, part in enumerate(parts, 1):
             pp = [b[1]["page"] for b in part if b[0] == "page"]
             suffix = f" (Part {i} of {len(parts)})" if len(parts) > 1 else ""
-            fname = f"{fshort} - {fauthor}{suffix}.md".replace("/", "-").replace("?", "")
+            fname = f"{fshort} - {fauthor}{tag}{suffix}.md".replace("/", "-").replace("?", "")
             contents = "\n".join(f"- {b[1]['title']}: p. {b[1]['pdf_page']}" for b in part if b[0] == "div")
             head = (
                 f"# {title}{suffix}\n\n"
@@ -663,7 +723,7 @@ def main():  # noqa: C901
             files.append(
                 {
                     "file": fname,
-                    "drive": f"{S.BOOK_FILE_PREFIX}{full}{suffix}",
+                    "drive": f"{S.BOOK_FILE_PREFIX}{full}{tag}{suffix}",
                     "pages": [pp[0], pp[-1]],
                     "chars": len(text),
                 }
@@ -682,25 +742,26 @@ def main():  # noqa: C901
             ).split()[:120]
             brief.append(f"## {d['title']} ({d['kind']}, pp. {d['pdf_page']}–{d['pdf_end']})\n{' '.join(op)}\n")
         (BRIEFS / f"{bid}.md").write_text("\n".join(brief))
-        manifest.append(
-            {
-                "id": bid,
-                "record": rec,
-                "title": title,
-                "author": author,
-                "full": full,
-                "read": row["read"] or fm.get("read", ""),
-                "category": row["category"] or fm.get("category", ""),
-                "note": nfile,
-                "highlights": len(hl),
-                "outline_notes": bool(outline),
-                "pin": stats,
-                "files": files,
-                "pdf_pages": pages[-1]["page"],
-                "words": sum(len(p["text"].split()) for p in keep),
-                "pdftext_pages": fb,
-            }
-        )
+        entry = {
+            "id": bid,
+            "record": rec,
+            "title": title,
+            "author": author,
+            "full": full,
+            "read": row["read"] or fm.get("read", ""),
+            "category": row["category"] or fm.get("category", ""),
+            "note": nfile,
+            "highlights": len(hl),
+            "outline_notes": bool(outline),
+            "pin": stats,
+            "files": files,
+            "pdf_pages": pages[-1]["page"],
+            "words": sum(len(p["text"].split()) for p in keep),
+            "pdftext_pages": fb,
+        }
+        manifest.append(entry)
+        if not tag:
+            holders[key]["entry"] = entry
         print(f"{bid[:40]:40s} parts={len(parts)} pdftext_pages={fb} hl={len(hl):3d} {stats}", file=sys.stderr)
     db.execute(
         "create virtual table hf using fts5(book unindexed, page unindexed, kind unindexed, text, tokenize='porter unicode61')"
@@ -721,12 +782,14 @@ def main():  # noqa: C901
         json.dump(manifest, f, indent=1, ensure_ascii=False)
     tmp.replace(OUT / "manifest.json")
     print(
-        f"\n{len(manifest)} books, {sum(len(b['files']) for b in manifest)} Text files, "
+        f"\n{len(manifest)} books, {len({f['file'].lower() for b in manifest for f in b['files']})} Text files, "
         f"{sum(b['highlights'] for b in manifest)} highlights, {len(skipped)} skipped",
         file=sys.stderr,
     )
     for p in skipped:
         print("SKIPPED", p, file=sys.stderr)
+    for c in clashes:
+        print("NAME CLASH", c, file=sys.stderr)
     for p in problems:
         print("PROBLEM", p, file=sys.stderr)
     shown, accepted, stale = split_accepted(checks, S.STRUCTURE_OK)

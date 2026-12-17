@@ -74,6 +74,12 @@ python3 contrib/library/check.py <book id> 51 "a quote to verify"
 python3 contrib/library/slim.py               # dry run: trim finished books whose PDF is on Drive (same SHA-256)
 ```
 
+Two finished books whose library files would have the same name (a PDF and its `--rescan`, or two books
+with one title) both get a file: the one registered first keeps the plain name, the other gets its record's
+source digest added, as in `Title - Author (c028d8ce-rescan).md` (and the same on its Drive name). The build
+prints a `NAME CLASH` line for each; leave one out with `[exclude]` if you only want one. Names that don't
+clash are unchanged.
+
 ### Slimmed books
 
 `slim.py --apply` writes `drive_pdf.json` (the Drive PDF's name, size and SHA-256) into a finished book's
