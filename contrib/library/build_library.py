@@ -20,6 +20,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import sqlite3
 import sys
 import unicodedata
@@ -439,8 +440,6 @@ def is_index(d):
 
 
 def main():  # noqa: C901
-    import shutil
-
     for d in (TEXT, BRIEFS):
         d.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(TEXT_NEW, ignore_errors=True)  # left by a build that stopped part way
