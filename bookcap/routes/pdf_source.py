@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -192,14 +193,17 @@ def render_pages(pdf: Path, pages: list[int], out_dir: Path, dpi: int = 300) -> 
     return res
 
 
-def text_layer_agreement(layer_pages: list[dict], ocr_results: dict[int, dict]) -> dict[int, float]:
-    """Similarity of the PDF's own text vs Vision OCR of the rendered page (sampled pages)."""
+def text_layer_agreement(
+    layer_pages: list[dict], ocr_results: dict[int, dict], measure: Callable[[str, str], float] = similarity
+) -> dict[int, float]:
+    """Agreement of the PDF's own text with Vision OCR of the rendered page (sampled pages): by default the
+    in-order similarity; `pdfverify.layout_agreement` compares in any order (two columns, other line order)."""
     agree = {}
     for p, o in ocr_results.items():
         lt = "\n".join(ln["text"] for ln in layer_pages[p - 1]["lines"])
         ot = "\n".join(ln["text"] for ln in o.get("lines", []))
         if len(letters(ot)) >= 40:
-            agree[p] = round(similarity(lt, ot), 4)
+            agree[p] = round(measure(lt, ot), 4)
     return agree
 
 

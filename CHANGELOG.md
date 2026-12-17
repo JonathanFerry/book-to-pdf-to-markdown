@@ -2,6 +2,50 @@
 
 All notable changes, newest first.
 
+## v1.3.0 — 2026-12-17
+
+- Fixed: a correct text layer on a two-column page (or any layout OCR reads in another order) was replaced
+  by OCR, because the two were compared in reading order. When they disagree in order, they are now also
+  compared line by line in any order (neighbouring word pairs); a layer that agrees that way is kept, and the
+  run says so. A layer that says something else is still replaced, and the run and `show` now say why
+  (suspect `text_layer_replaced`).
+- Fixed: a Russian or Chinese contents page gave wrong chapter titles, and a Chinese chapter was lost: the
+  word patterns behind structure, contents matching, the readers' check, search samples and the library
+  tools matched only a–z. They now use one Unicode helper (`bookcap.util.words`), which splits Chinese into
+  character pairs; contents headings in other languages ("Содержание", "目录", …) are recognised, and
+  "3粮仓" is read as chapter 3. English words are split exactly as before.
+- Fixed: `contrib/library/check.py` said "WRONG PAGE" for any quote with no Latin letters, present or not.
+  Quotes are compared in any script, and a quote with no letters or digits is "NOT FOUND".
+- Fixed: a Chinese PDF typeset by macOS stopped at NEEDS_REVIEW: one text extractor returns CJK radicals
+  (⺠) where another returns the ideographs (民). Text is compared after NFKC and radical folding.
+- Fixed: a correct Greek text layer was replaced by OCR that can't read Greek. Apple Vision reads no Greek
+  and no Hebrew; when most of a layer's letters are in a script Vision can't read with `ocr_languages`, the
+  layer is kept as it is and marked not checked (suspect `text_layer_unchecked`). `doctor` and `run` warn
+  about an `ocr_languages` entry Vision doesn't read (`bookcap-native ocr-languages` lists them). The README
+  and the operator guide now say exactly what is tested: Latin, Cyrillic and Simplified Chinese; Greek
+  scans and right-to-left text are not supported.
+- Fixed: a page mostly of block quotation ran its paragraphs together (the quotation's edge was taken for
+  the margin). In an indented run (a quotation, a right-hand column), a line that ends short now starts a
+  new paragraph only if the next line's first word would have fitted after it, so a quotation or column set
+  ragged right is no longer cut into a paragraph per line or two. This changes the paragraphs of such pages
+  in English books too.
+- Changed: right-to-left words are no longer among the words PDFKit is asked to find in the finished PDF
+  (its search of them depends on how the PDF stores their order).
+- Fixed: Chinese lines were joined with a space at line ends.
+- Fixed: one Hebrew or Arabic line stopped an English book at NEEDS_REVIEW. A book stops only when
+  right-to-left letters are 5% of its text or more; a shorter passage is named in the log and in
+  `validation.json` (`rtl_passages`).
+- Fixed: turning `summary_handoff` on or off left finished books as they were (header fields, hand-off files,
+  state), and the hint for a SUMMARY_PENDING book pointed at `produce` with the hand-off off. The next
+  `bin/bookcap run <book>` now writes the Markdown again to match the setting; off, it removes the hand-off
+  files and the book goes to PDF_READY.
+- Fixed: `--until SUMMARY_PENDING` with the hand-off off silently stopped at PDF_READY; it now says so.
+- Fixed: four highlight scripts (`extract_books.py`, `verify_books.py`, `new_book_checks.py`,
+  `build_writeups.py`) gave a traceback when run without arguments; they print their usage.
+- Fixed: a batch book waiting for another process's on-screen capture was reported as "another bookcap
+  process was working on this book", and a capture blocked that way was counted FAILED. It is BUSY with the
+  real reason.
+
 ## v1.2.1 — 2026-12-17
 
 - Changed: the summary hand-off is now opt-in. A converted book ends at `PDF_READY`, with no

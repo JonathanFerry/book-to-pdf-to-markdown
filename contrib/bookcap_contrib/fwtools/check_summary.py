@@ -19,6 +19,7 @@ import hashlib
 import json
 import re
 import sys
+import unicodedata
 
 LEVELS = [
     ("level1", re.compile(r"^level\s*1\b", re.I), "Level 1: Quick Refresher"),
@@ -173,12 +174,14 @@ def blank_code(text):
     return re.sub(r"`[^`\n]*`", lambda m: " " * len(m.group(0)), text)
 
 
+# Letters and digits of any script, as bookcap.util.word_chars and words count them (this file runs on its
+# own, standard library only, so the rule is repeated here).
 def norm(s):
-    return re.sub(r"[^a-z0-9]", "", s.lower().replace("’", "'"))
+    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", s).lower())
 
 
 def toks(s):
-    return re.findall(r"[a-z0-9]+", s.lower().replace("’", "'"))
+    return re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", s).lower())
 
 
 def numnorm(s):

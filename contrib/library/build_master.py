@@ -10,10 +10,11 @@ import json
 import pathlib
 import re
 import sys
-import unicodedata
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "library"))
 import settings as S  # noqa: E402
+
+from bookcap.util import words as util_words  # noqa: E402  (settings put the repository on sys.path)
 
 OUT = S.CACHE / "build"  # where build_library.py writes (throwaway)
 if not (OUT / "manifest.json").is_file():
@@ -28,7 +29,7 @@ def short(b):
 
 
 def key(s):
-    return re.sub(r"[^a-z0-9]+", " ", unicodedata.normalize("NFKD", s).lower()).strip()
+    return " ".join(util_words(s, fold_accents=True))  # letters and digits of any script, accents dropped
 
 
 meta, missing, dropped = {}, [], []

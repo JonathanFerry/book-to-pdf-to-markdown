@@ -28,7 +28,7 @@ import pikepdf
 from PIL import Image
 
 from .config import workspace_root
-from .util import atomic_copy, atomic_write_bytes
+from .util import atomic_copy, atomic_write_bytes, word_chars, words as util_words
 from .webaddress import (
     ADDR_IN as _ADDR_IN,
     EMAIL as _EMAIL,
@@ -797,7 +797,7 @@ def _norm_words(t: str) -> str:
 
     t = unicodedata.normalize("NFKD", (t or "").translate(_LOOKALIKE))
     t = "".join(c for c in t if not unicodedata.combining(c))
-    words = " ".join(re.findall(r"[a-z0-9]+", t.lower()))
+    words = " ".join(util_words(t))
     # a letter-spaced opener read as one word ("CHAPTERONE", "CHAPTERSEVEN")
     return _GLUED.sub(r"\1 ", words)
 
@@ -1504,7 +1504,7 @@ def blue_runs(image_path, ocr: dict | None) -> list[dict]:
             )
             continue
         shown = text = " ".join(r["words"]).strip()
-        if len(re.findall(r"[A-Za-z0-9]", text)) < 2 and not re.fullmatch(r"\d", text):
+        if len(word_chars(text)) < 2 and not re.fullmatch(r"\d", text):
             continue  # stray blue punctuation
         if _chapter_number(text) is not None:
             last_chapter_line = r["box"][1]

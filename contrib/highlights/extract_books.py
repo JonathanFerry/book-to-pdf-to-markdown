@@ -12,8 +12,13 @@ import sqlite3
 import sys
 import unicodedata
 
+if len(sys.argv) != 10:  # the usage above, not a traceback
+    sys.exit("usage: python3 -I extract_books.py " + __doc__.split("extract_books.py", 1)[1].split("\n\n")[0].strip())
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "library"))
 import settings as S  # noqa: E402
+
+from bookcap.util import words as util_words  # noqa: E402  (settings put the repository on sys.path)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import extracted_date  # noqa: E402
@@ -113,7 +118,7 @@ def norm_text(s):
 def short_key(t):
     t = unicodedata.normalize("NFKD", str(t or "")).replace("’", "'").lstrip("*").strip()
     t = re.split(r"\s+[Bb]y\s+", t)[0].split(":")[0]
-    return re.sub(r"[^a-z0-9]+", " ", t.lower()).strip()
+    return " ".join(util_words(t, fold_accents=True))
 
 
 def read_date(v):
@@ -471,9 +476,7 @@ def render(aid, hl, title, author, category, read, slug, header_extra=None, head
         # in this copy (same text, or contained in / containing one) is a duplicate and is skipped; it also serves as an anchor.
         # Each new one goes right after the latest anchor or inserted highlight in the same chapter, else at that chapter's start.
         def wsn(t):
-            return re.sub(
-                r"[^a-z0-9]+", " ", t.lower()
-            ).strip()  # editions differ in punctuation (“in-love” vs in-love)
+            return " ".join(util_words(t))  # editions differ in punctuation (“in-love” vs in-love)
 
         mk = [h for h in sorted(merge_hl, key=lambda h: (h["key"], h["cd"])) if h["sel"] and h["sel"].strip()]
         tn = [wsn(h["sel"]) for h in keep]

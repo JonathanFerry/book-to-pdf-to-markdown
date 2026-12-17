@@ -115,6 +115,35 @@ def columns_page() -> list[tuple[float, float, str]]:
     return out
 
 
+def quotation_majority_page() -> list[tuple[float, float, str]]:
+    """Mostly block quotation: a body paragraph at the margin, then three quoted paragraphs (indented 50 pt,
+    each ending in a short line). The quotation's lines are the majority."""
+    y, out = 780.0, []
+
+    def para(x: float, k0: int, n: int, width: int, last: str) -> None:
+        nonlocal y
+        for k in range(n):
+            out.append((x, y, filled(k0 + k, width) if k < n - 1 else last))
+            y -= 14
+
+    para(60, 60, 4, 80, "and the body paragraph before them ends on this line.")
+    para(110, 40, 6, 64, "the first quotation ends.")
+    para(110, 50, 6, 64, "the second one ends here.")
+    para(110, 70, 6, 64, "the third quotation ends.")
+    # a quotation set ragged right, wrapped as a typesetter does (a line ends where the next word won't fit)
+    rng, line, lines = random.Random(9), "", []
+    for w in [rng.choice([x for x in WORDS if len(x) > 3]) for _ in range(70)] + ["the", "ragged", "one", "ends."]:
+        if len(line) + 1 + len(w) > 64:
+            lines.append(line)
+            line = w
+        else:
+            line = (line + " " + w).strip()
+    for t in [*lines, line]:
+        out.append((110, y, t))
+        y -= 14
+    return out
+
+
 def body_page(k0: int) -> list[tuple[float, float, str]]:
     return [(60, 780 - 14 * k, filled(k + k0, 80)) for k in range(30)]
 
@@ -137,6 +166,29 @@ class IndentedParagraphs(TempWorkspace):
         # column one is one paragraph; column two is two (its paragraph break), not 24 one-line paragraphs
         self.assertEqual(len(cols), 3, cols)
         self.assertTrue(cols[1].endswith("and so it ends."))
+
+    def test_a_page_that_is_mostly_quotation_keeps_its_paragraphs(self):
+        """With the quotation's edge as the page's median line start, its paragraphs were taken for the
+        margin's and all ran together into one. A quotation set ragged right stays one paragraph: a line
+        that ends short of the longest is a paragraph's last only if the next line's first word would have fitted."""
+        src = self.tmp / "quotes.pdf"
+        text_pdf(src, [body_page(0), quotation_majority_page(), body_page(3)])
+        b, _ = library.register(self.cfg, {"type": "pdf", "path": str(src), "title": "Quotes", "author": "Tester"})
+        self.assertEqual(Pipeline(self.cfg, b, log=lambda s: None).run(), "PDF_READY", b.m.get("validation"))
+        b.load()
+        md = Path(b.m["artifacts"]["full_text_draft"]["path"]).read_text()
+        pages = dict(re.findall(r"⟦PDF (\d+)[^⟧]*⟧\s(.*?)(?=\n⟦PDF |\n## Transcription notes)", md, re.S))
+        paras = [p for p in pages["2"].split("\n\n") if p.strip()]
+        ends = (
+            "on this line.",
+            "first quotation ends.",
+            "second one ends here.",
+            "third quotation ends.",
+            "ragged one ends.",
+        )
+        self.assertEqual(len(paras), len(ends), paras)
+        for p, end in zip(paras, ends, strict=True):
+            self.assertTrue(p.strip().endswith(end), p)
 
 
 if __name__ == "__main__":

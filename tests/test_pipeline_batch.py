@@ -292,6 +292,39 @@ author = "B"
         self.assertEqual(rep["needs_attention"], [busy.book_id])
         self.assertEqual(library.resolve(self.cfg, busy.book_id).state, "PENDING")  # untouched
 
+    def test_a_capture_waiting_for_the_screen_says_so(self):
+        """Another process capturing a different book on screen (the workspace's GUI lock) was reported as
+        "another bookcap process was working on this book". The outcome (BUSY) was right; the reason now is."""
+        import argparse
+        import contextlib
+        import io
+
+        from bookcap.util import file_lock
+
+        b = self.sim_book("Waits")
+        fac = SimFactory()
+        atomic_write_json(
+            self.cfg.queue_dir / "batches.json", {"batches": {"g": {"books": [b.book_id], "approved": True}}}
+        )
+
+        def runner(cfg, until):
+            return Runner(cfg, until=until, log=lambda s: None, driver_factory=fac, sleep=lambda s: None)
+
+        err = io.StringIO()
+        with (
+            file_lock(self.cfg.gui_lock),
+            mock.patch.object(cli_mod, "Runner", runner),
+            mock.patch.object(cli_mod, "_print"),
+            contextlib.redirect_stderr(err),
+        ):
+            code = cli_mod.cmd_batch_run(self.cfg, argparse.Namespace(name="g", until=None, approve=False))
+        self.assertEqual(code, 1)
+        rep = json.loads((self.cfg.queue_dir / "last_run.json").read_text())
+        self.assertEqual(rep["outcome"], {b.book_id: "BUSY"})
+        self.assertIn("capturing a book on screen", rep["busy"][b.book_id])
+        self.assertIn("not run: another bookcap process is capturing a book on screen", err.getvalue())
+        self.assertNotIn("was working on this book", err.getvalue())
+
     def test_regression_check_without_books_is_an_error_not_a_pass(self):
         from bookcap import regress
 

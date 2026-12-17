@@ -28,7 +28,7 @@ import unicodedata
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-from .util import word_chars
+from .util import join_line_hyphens, word_chars
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +82,7 @@ def pdf_pages(pdf) -> list[str]:
     pages = []
     for p in native.pdftext(Path(pdf)):
         # a word broken over a line end ("prod-" / "ucts.") is one word when the text is read
-        p = re.sub(r"(\w)[-‐­]\n(?=[a-z])", r"\1", p)
+        p = join_line_hyphens(p)
         p = re.sub(r"(\w)[-‐]\n(?=[A-Z0-9])", r"\1-", p)  # "Knows-" / "Best": a real hyphen
         pages.append(p)
     return pages

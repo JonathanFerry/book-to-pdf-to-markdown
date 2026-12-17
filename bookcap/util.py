@@ -15,6 +15,7 @@ import contextlib
 import errno
 import fcntl
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -40,7 +41,11 @@ class TransientError(BookcapError):
 
 
 class LockBusy(BookcapError):
-    """Another bookcap process holds the lock (a book's, or the workspace's)."""
+    """Another bookcap process holds the lock (a book's, or the workspace's). `reason` says which, in words."""
+
+    def __init__(self, message: str, reason: str = ""):
+        super().__init__(message)
+        self.reason = reason
 
 
 class NeedsIntervention(BookcapError):
@@ -64,17 +69,87 @@ class Skip(BookcapError):
 _NOT_WORD_CHAR = re.compile(r"[\W_]+")
 _NOT_LETTER = re.compile(r"[\W\d_]+")
 _LETTER = re.compile(r"[^\W\d_]")
+_WORD = re.compile(r"[^\W_]+")
+# CJK radicals that fonts draw with an ideograph's glyph (PingFang through CoreText: Pages and Preview
+# exports), so one extractor returns the radical and another the ideograph (pypdf "⺠", pdftotext "民").
+# NFKC folds the Kangxi radicals (U+2F00-U+2FDF) but only two of the CJK Radicals Supplement; these are the
+# rest that have an equivalent unified ideograph (Unicode's EquivalentUnifiedIdeograph.txt).
+_CJK_RADICALS = {
+    0x2E83: 0x4E5A, 0x2E87: 0x20628, 0x2E8E: 0x5140, 0x2E8F: 0x5C23, 0x2E90: 0x5C22, 0x2E92: 0x5DF3,
+    0x2E93: 0x5E7A, 0x2E94: 0x5F51, 0x2E95: 0x5F50, 0x2E99: 0x6535, 0x2E9B: 0x65E1, 0x2E9E: 0x6B7A,
+    0x2E9F: 0x6BCD, 0x2EA0: 0x6C11, 0x2EA2: 0x6C3A, 0x2EA4: 0x722B, 0x2EA6: 0x4E2C, 0x2EA8: 0x72AD,
+    0x2EAB: 0x7F52, 0x2EAF: 0x7CF9, 0x2EB1: 0x7F53, 0x2EB2: 0x7F52, 0x2EB9: 0x8002, 0x2EBA: 0x8080,
+    0x2EBE: 0x8279, 0x2EBF: 0x8279, 0x2EC1: 0x864E, 0x2EC3: 0x8980, 0x2EC4: 0x897F, 0x2EC5: 0x89C1,
+    0x2EC6: 0x89D2, 0x2EC9: 0x8D1D, 0x2ECB: 0x8F66, 0x2ECC: 0x8FB6, 0x2ED1: 0x9577, 0x2ED2: 0x9578,
+    0x2ED3: 0x957F, 0x2ED4: 0x95E8, 0x2ED6: 0x961D, 0x2ED8: 0x9752, 0x2ED9: 0x97E6, 0x2EDA: 0x9875,
+    0x2EDB: 0x98CE, 0x2EDC: 0x98DE, 0x2EDD: 0x98DF, 0x2EDF: 0x98E0, 0x2EE2: 0x9A6C, 0x2EE3: 0x9AA8,
+    0x2EE4: 0x9B3C, 0x2EE5: 0x9C7C, 0x2EE6: 0x9E1F, 0x2EE7: 0x5364, 0x2EE8: 0x9EA6, 0x2EE9: 0x9EC4,
+    0x2EEA: 0x9EFE, 0x2EEB: 0x6589, 0x2EEC: 0x9F50, 0x2EED: 0x6B6F, 0x2EEE: 0x9F7F, 0x2EF0: 0x9F99,
+    0x2EF1: 0x9F9C, 0x2EF2: 0x4E80, 0x2EF3: 0x9F9F,
+}  # fmt: skip
+
+
+def normalize_text(s: str | None) -> str:
+    """`s` as the text checks compare it: NFKC (a ligature "ﬁ" is "fi", a full-width digit a digit, a Kangxi
+    radical its ideograph) with the CJK radicals above folded to their ideographs. ASCII is returned as it is."""
+    s = s or ""
+    if s.isascii():
+        return s
+    return unicodedata.normalize("NFKC", s).translate(_CJK_RADICALS)
 
 
 def word_chars(s: str | None, digits: bool = True, lower: bool = True) -> str:
     """The letters (any script) and, unless `digits` is False, the decimal digits of `s`, in order, with
     everything else (spaces, punctuation, symbols) removed; lower-cased unless `lower` is False. For ASCII
     text this is exactly [a-z0-9] after lower-casing."""
-    s = s or ""
-    if not s.isascii():
-        s = unicodedata.normalize("NFKC", s)
-    s = (_NOT_WORD_CHAR if digits else _NOT_LETTER).sub("", s)
+    s = (_NOT_WORD_CHAR if digits else _NOT_LETTER).sub("", normalize_text(s))
     return s.lower() if lower else s
+
+
+def words(s: str | None, lower: bool = True, fold_accents: bool = False, cjk_pairs: bool = False) -> list[str]:
+    """The words of `s` in any script: runs of letters and digits (what [a-z0-9]+ was for ASCII text), after
+    `normalize_text`; lower-cased unless `lower` is False. `fold_accents` drops accents first (NFKD without
+    combining marks: "André" is "andre", "й" is "и"), for matching titles and quotes typed without them.
+    `cjk_pairs`: Chinese and Japanese, written without spaces, give each pair of neighbouring characters as a
+    word (a lone character as itself), so a title matches inside a longer line ("粮仓" in "第三章粮仓")."""
+    s = normalize_text(s)
+    if fold_accents and not s.isascii():
+        s = "".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c))
+    found = _WORD.findall(s.lower() if lower else s)
+    if not cjk_pairs or s.isascii():
+        return found
+    out: list[str] = []
+    for w in found:
+        for k, g in itertools.groupby(w, is_cjk):
+            run = "".join(g)
+            if k and len(run) > 1:
+                out.extend(run[i : i + 2] for i in range(len(run) - 1))
+            else:
+                out.append(run)
+    return out
+
+
+_LINE_END_HYPHEN = re.compile(r"(?<=[^\W_])[-\u2010\u00ad]\n(?=([^\W\d_]))")
+
+
+def join_line_hyphens(t: str) -> str:
+    """A word broken by a hyphen at a line end, the next line going on in lower case ("prod-" / "ucts",
+    "мель-" / "ница"), as one word: the hyphen and the line break removed. One rule for every reading
+    that compares text across line ends."""
+    return _LINE_END_HYPHEN.sub(lambda m: "" if m.group(1).islower() else m.group(0), t)
+
+
+def is_cjk(c: str) -> bool:
+    """`c` is a Han ideograph, kana or a CJK radical: a script written without spaces between words."""
+    o = ord(c)
+    return (
+        0x2E80 <= o <= 0x2FDF  # radicals
+        or 0x3040 <= o <= 0x30FF  # hiragana, katakana
+        or 0x3400 <= o <= 0x4DBF
+        or 0x4E00 <= o <= 0x9FFF
+        or 0xF900 <= o <= 0xFAFF
+        or 0x20000 <= o <= 0x3FFFF
+    )
 
 
 def has_letter(s: str | None) -> bool:
@@ -294,9 +369,9 @@ def md5_file(path: Path | str) -> str:
 
 
 @contextlib.contextmanager
-def file_lock(path: Path | str, blocking: bool = False) -> Iterator[None]:
+def file_lock(path: Path | str, blocking: bool = False, busy: str = "") -> Iterator[None]:
     """Exclusive advisory lock. Non-blocking by default: a second runner on the
-    same book fails fast instead of interleaving writes."""
+    same book fails fast instead of interleaving writes. `busy` is the reason a held lock gives (LockBusy)."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     f = open(path, "a+")  # noqa: SIM115  (held for the lock's lifetime)
@@ -306,7 +381,7 @@ def file_lock(path: Path | str, blocking: bool = False) -> Iterator[None]:
             fcntl.flock(f.fileno(), flags)
         except OSError as e:
             if e.errno in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
-                raise LockBusy(f"another bookcap process holds {path}") from e
+                raise LockBusy(f"{busy} ({path})" if busy else f"another bookcap process holds {path}", busy) from e
             raise
         f.seek(0)
         f.truncate()

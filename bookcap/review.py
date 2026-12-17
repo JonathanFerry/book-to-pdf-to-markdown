@@ -18,12 +18,11 @@ Import guardrails (`import_results`):
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from PIL import Image
 
-from .util import BookcapError, append_jsonl, atomic_write_json, read_json, read_jsonl
+from .util import BookcapError, append_jsonl, atomic_write_json, read_json, read_jsonl, words
 
 IMAGE_TOKENS_DIV = 750  # Claude vision: tokens ≈ width × height / 750
 OUTPUT_TOKENS = 400
@@ -142,7 +141,7 @@ def batches(book, size: int = 25, max_tokens: int | None = None) -> list[list[di
 
 
 def _tokens(s: str) -> list[str]:
-    return re.findall(r"[a-z0-9']+", s.lower())
+    return words(s.replace("’", "'").replace("'", ""), cjk_pairs=True)
 
 
 def check_result(task: dict, result: dict) -> tuple[bool, str]:

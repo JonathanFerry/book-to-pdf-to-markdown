@@ -267,6 +267,23 @@ def ax_texts(pid: int, max_n: int = 400, window: str | None = None) -> dict:
     return call(*args, timeout=30)
 
 
+_vision_languages: list[str] | None = None
+
+
+def vision_languages() -> list[str] | None:
+    """The OCR languages Apple Vision reads on this Mac ("en-US", "ru-RU", "zh-Hans" ...); None when they
+    can't be asked (not macOS, or the helper failed)."""
+    global _vision_languages
+    if _vision_languages is None and is_macos():
+        try:
+            out = run([str(ensure_built()), "ocr-languages"], timeout=60).stdout.strip().splitlines()
+            _vision_languages = list(json.loads(out[-1]).get("languages") or [])
+        except (BookcapError, OSError, ValueError, IndexError):
+            logger.debug("Vision's languages could not be read", exc_info=True)
+            return None
+    return _vision_languages
+
+
 def spell_unknown(words: list[str], lang: str = "en") -> set[str]:
     """Words macOS's spell checker does not know (for flags only). Empty set off macOS."""
     words = sorted({w for w in words if w})

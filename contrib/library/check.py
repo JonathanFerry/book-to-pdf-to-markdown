@@ -18,6 +18,10 @@ for i in range(0, len(a), 3):
     if q and q in near:
         print(f"OK         {b} p.{p}")
         continue
+    if not q:  # no letter or digit to look for: never "found" (an empty quote is in every page)
+        bad += 1
+        print(f"NOT FOUND  {b} p.{p}: the quote has no letters or digits: {a[i + 2][:60]}")
+        continue
     hit = [pg for pg, t in sorted(rows.items()) if q in t] or [
         pg for pg in sorted(rows) if q in rows[pg] + rows.get(pg + 1, "")
     ]

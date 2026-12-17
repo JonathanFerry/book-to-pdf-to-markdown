@@ -12,16 +12,19 @@ from __future__ import annotations
 
 import difflib
 import html
+import itertools
 import random
 import re
 import tempfile
+import unicodedata
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageFilter
 
 from . import native
-from .util import run, word_chars
+from .util import is_cjk, run, word_chars, words
 
 
 def letters(s: str) -> str:
@@ -37,6 +40,45 @@ def similarity(a: str, b: str) -> float:
         return 0.0
     sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
     return 2 * sum(m.size for m in sm.get_matching_blocks()) / (len(a) + len(b))
+
+
+def _word_pairs(text: str) -> Counter:
+    """Each line's neighbouring words, as pairs (Chinese and Japanese: neighbouring characters, util.words)."""
+    pairs: Counter = Counter()
+    for line in text.splitlines():
+        ws = words(line, cjk_pairs=True)
+        pairs.update(zip(ws, ws[1:], strict=False))
+        if len(ws) == 1:
+            pairs[(ws[0], "")] += 1
+    return pairs
+
+
+def layout_agreement(a: str, b: str) -> float:
+    """Order-independent agreement of two readings of a page: the share of word pairs, taken within each line,
+    that both have. Two columns read in another order, or lines in another order, still agree; a text that
+    says something else (even with the same words shuffled) does not. 1.0 = the same pairs."""
+    pa, pb = _word_pairs(a), _word_pairs(b)
+    na, nb = sum(pa.values()), sum(pb.values())
+    if not na and not nb:
+        return 1.0
+    return sum((pa & pb).values()) / max(na, nb)
+
+
+def search_words(text: str) -> list[str]:
+    """Words to search a page for: letters of any script, seven or more in a row; Chinese and Japanese,
+    written without spaces, give their first four characters in a row. Right-to-left words are left out
+    (PDFKit's search of them depends on how the PDF stores their order; such text is checked elsewhere)."""
+    out = []
+    for seq in re.findall(r"[^\W\d_]+", text):
+        if unicodedata.bidirectional(seq[0]) in ("R", "AL"):
+            continue
+        for cjk, g in itertools.groupby(seq, is_cjk):
+            w = "".join(g)
+            if cjk and len(w) >= 4:
+                out.append(w[:4])
+            elif not cjk and len(w) >= 7:
+                out.append(w)
+    return out
 
 
 def content_overlap(a: str, b: str) -> float:
@@ -246,7 +288,7 @@ def verify_pdf(  # noqa: C901
     )
     queries = []
     for i in sample_pages:
-        words = [w for w in re.findall(r"[A-Za-z]{7,}", expected[i])]
+        words = search_words(expected[i])
         if words:
             queries.append((rng.choice(words), i + 1))
     if kit is not None and queries:

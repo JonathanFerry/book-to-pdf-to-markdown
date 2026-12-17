@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 
 from .pdfbuild import _NUMBER_WORDS, _chapter_number, _close, _matter_score, _norm_words, index_pages
+from .util import join_line_hyphens
 
 _WEB_OK = re.compile(r"^(https?://[^\s]+\.[A-Za-z]{2,}[^\s]*|mailto:[^\s@]+@[^\s@]+\.[A-Za-z]{2,})$")
 
@@ -119,7 +120,7 @@ def audit(placed: list[dict], pages: list[dict], labels: list[str] | None = None
         o = p.get("ocr") or {}
         ls = sorted(o.get("lines", []) + o.get("figure_lines", []), key=lambda ln: (ln.get("box") or [0, 0])[1])
         raw = "\n".join((ln.get("text") or "").strip() for ln in (ls[:n] if n else ls))
-        return _norm_words(re.sub(r"(?<=[A-Za-z])-\n(?=[a-z])", "", raw))
+        return _norm_words(join_line_hyphens(raw))
 
     tops = [_text(p, 8) for p in pages]
     whole = [_text(p) for p in pages]

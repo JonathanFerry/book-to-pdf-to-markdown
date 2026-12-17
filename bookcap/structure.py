@@ -25,12 +25,35 @@ import re
 import subprocess
 from pathlib import Path
 
+from .util import words as util_words
+
 ROMAN = re.compile(r"^[ivxlcdm]{1,7}$", re.I)
 ENTRY = re.compile(
     r"^(?P<title>.*?[^\s.…])\s*(?:\.{2,}|…+|(?:\s?\.\s?){3,}|\s{2,}|\s)\s*(?P<page>\d{1,4}|[ivxlcdm]{1,7})\s*$", re.I
 )
 LEADER = re.compile(r"\.{3,}|…|(?:\.\s){3,}")
-WORD = re.compile(r"[a-z0-9]+")
+# a contents page's own heading, in the languages bookcap reads (it is not an entry)
+CONTENTS_HEADINGS = (
+    "contents",
+    "table of contents",
+    "содержание",
+    "оглавление",
+    "зміст",
+    "目录",
+    "目錄",
+    "目次",
+    "차례",
+    "목차",
+    "inhalt",
+    "inhaltsverzeichnis",
+    "table des matières",
+    "sommaire",
+    "índice",
+    "indice",
+    "sumário",
+    "spis treści",
+    "inhoud",
+)
 STOP = {"the", "a", "an", "and", "of", "to", "in", "on", "for", "with", "how", "what", "why", "your", "you", "is"}
 
 
@@ -88,7 +111,8 @@ def infer_printed(labels: list) -> tuple[list, int]:
 
 
 def words(s: str) -> list[str]:
-    return WORD.findall(s.lower().replace("’", "'"))
+    """The words of `s` in any script (util.words; Chinese and Japanese as pairs of characters)."""
+    return util_words(s.replace("’", "'"), cjk_pairs=True)
 
 
 def sig(s: str) -> set[str]:
@@ -108,7 +132,8 @@ def roman_to_int(s: str) -> int:
 def canonical_title(raw: str) -> tuple[str, str]:
     """('Chapter 3: Rivers and Roads', 'chapter') from '3 Rivers and Roads'; keeps Part/Appendix as printed."""
     t = re.sub(r"\s+", " ", raw).strip(" .:-–—")
-    m = re.match(r"^(?:chapter\s+)?(\d{1,3})[.:)]?\s+(.+)$", t, re.I)
+    # (a Chinese or Japanese title may follow its number with no space: "3粮仓")
+    m = re.match(r"^(?:chapter\s+)?(\d{1,3})[.:)]?(?:\s+|(?=[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]))(.+)$", t, re.I)
     if m:
         return f"Chapter {int(m.group(1))}: {m.group(2).strip()}", "chapter"
     m = re.match(r"^chapter\s+([ivxlc]+|[a-z]+)[.:]?\s*(.*)$", t, re.I)
@@ -140,7 +165,7 @@ def parse_contents_lines(lines: list[str]) -> list[dict]:
     entries, carry = [], ""
     for raw in lines:
         s = re.sub(r"\s+", " ", raw).strip()
-        if not s or s.lower() in ("contents", "table of contents"):
+        if not s or s.lower() in CONTENTS_HEADINGS:
             continue
         m = ENTRY.match((carry + " " + s).strip() if carry else s)
         if m and (LEADER.search(s) or re.search(r"\d\s*$|[ivxlc]\s*$", s)):
@@ -173,7 +198,7 @@ def find_contents(pages: list[dict]) -> tuple[list[int], list[dict]]:
         es = parse_contents_lines(lines)
         head = " ".join(lines[:3]).lower()
         lead = sum(e["leader"] for e in es)
-        if len(es) >= 3 and (lead >= len(es) / 2 or "contents" in head):
+        if len(es) >= 3 and (lead >= len(es) / 2 or any(h in head for h in CONTENTS_HEADINGS)):
             found.append(p["index"])
             entries += es
         elif found:

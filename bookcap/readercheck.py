@@ -21,6 +21,7 @@ import re
 from pathlib import Path
 
 from . import scorecard as sc
+from .util import join_line_hyphens
 
 logger = logging.getLogger(__name__)
 
@@ -151,7 +152,7 @@ def _ocr_text(book_dir: Path, page: int) -> str:
     t = "\n".join(
         ln.get("text", "") for ln in o.get("lines", []) if ln.get("text") and not ln.get("exclude_from_text_layer")
     )
-    return re.sub(r"(\w)[-\u2010\u00ad]\n(?=[a-z])", r"\1", t)
+    return join_line_hyphens(t)
 
 
 _AZ_BAR = re.compile(r"\b(?:[A-Z] ?){20,26}\b")
@@ -171,7 +172,7 @@ def check(book_dir: Path, pages: list[dict], pdf_path: Path, figs: set | None = 
     try:
         from . import pdfverify
 
-        alt = [re.sub(r"(\w)[-\u2010\u00ad]\n(?=[a-z])", r"\1", t) for t in pdfverify.pdftotext_pages(Path(pdf_path))]
+        alt = [join_line_hyphens(t) for t in pdfverify.pdftotext_pages(Path(pdf_path))]
     except Exception:
         logger.debug("pdftotext reading unavailable", exc_info=True)
         alt = None

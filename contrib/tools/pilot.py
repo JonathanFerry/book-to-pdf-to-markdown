@@ -38,6 +38,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # the repository
 
 from rapidfuzz.distance import Levenshtein  # noqa: E402
 
+from bookcap.util import word_chars, words as util_words  # noqa: E402
+
 MARK = re.compile(r"⟦PDF (\d+)(?: · p\. [^⟧]+)?⟧")
 
 
@@ -61,15 +63,11 @@ def clean_truth(t: str) -> str:
 
 
 def norm(s: str) -> str:
-    import unicodedata
-
-    return re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKC", s).lower())  # NFKC: ligatures -> letters
+    return word_chars(s)  # NFKC: ligatures -> letters
 
 
 def norm_words(s: str) -> list[str]:
-    import unicodedata
-
-    return re.findall(r"[a-z0-9]+", unicodedata.normalize("NFKC", s).lower())
+    return util_words(s)
 
 
 def compare(truth: dict[int, str], got: dict[int, str]) -> dict:

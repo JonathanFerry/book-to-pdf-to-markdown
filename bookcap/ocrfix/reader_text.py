@@ -6,6 +6,8 @@ import re
 
 from PIL import Image
 
+from ..util import has_letter, word_chars
+
 # --- words corrected from the reader's own text -------------------------------------------------------
 
 _RT_CLEAN = str.maketrans({"­": None, "​": None, " ": " ", " ": " ", " ": " ", " ": " "})
@@ -167,7 +169,7 @@ def correct_from_reader_text(ocr: dict, page_text, image_path=None) -> list[dict
             # words go in beside their neighbour, unless they are a picture's words, kept out by design
             t = " ".join(B[b0:b1])
             key = re.sub(r"[\W_]", "", t).lower()
-            if re.search(r"[A-Za-z0-9]", t) and not (key and key in figs) and key != "image":
+            if word_chars(t) and not (key and key in figs) and key != "image":
                 inserts.append((a0, t))
             continue
         if op != "replace" or max(a1 - a0, b1 - b0) > 3 or not (k > 0 and ops[k - 1][0] == "equal"):
@@ -311,7 +313,7 @@ def correct_from_reader_text(ocr: dict, page_text, image_path=None) -> list[dict
             prev_line is not None
             and nxt is not None
             and prev_line is not nxt[0]
-            and re.search(r"[A-Za-z]", t)
+            and has_letter(t)
             and own_line_between(prev_line, nxt[0])
         ):
             continue
@@ -1018,7 +1020,7 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:  # noqa: C901
     def edge_words(words):
         return (
             1 <= len(words) <= 2
-            and re.search(r"[A-Za-z]", " ".join(words))
+            and has_letter(" ".join(words))
             and not any(re.sub(r"[\W_]", "", t).lower() in figs for t in words)
         )
 
@@ -1109,7 +1111,7 @@ def fill_gap_lines(ocr: dict, page_text, image_path) -> int:  # noqa: C901
         if short and (not exact or head):
             continue
         missing = ([head] if head else []) + B[i_end + 1 : j_start]
-        if not re.search(r"[A-Za-z]", " ".join(missing)):
+        if not has_letter(" ".join(missing)):
             continue
         if read_elsewhere(missing):
             continue
@@ -1297,7 +1299,7 @@ def fill_lost_runs(ocr: dict, page_text, image_path, min_run: int = 4) -> int:  
             j += 1
         run = B[i:j]
         i = j
-        if len(run) < min_run or not re.search(r"[A-Za-z]", " ".join(run)):
+        if len(run) < min_run or not has_letter(" ".join(run)):
             continue
         rf = flat(" ".join(run))
         if len(rf) < 12 or rf in page_flat or rf in fig_flat:
