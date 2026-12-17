@@ -4,6 +4,8 @@ All notable changes, newest first.
 
 ## v1.2.0 — 2026-12-17
 
+- Fixed: the two Vision re-reads of a page's top and bottom margins had no time limit, so a stalled Vision
+  call could hang a run while it held the book lock. Each band now gives up after two minutes and is skipped.
 - Fixed: `bookcap run` (and `resume`, `redo`) on a book slimmed by `contrib/library/slim.py` re-hashed its
   outputs, reset the stages whose files were in the Trash and failed on the missing source copy (FAILED),
   and the next library build dropped the book. A slimmed book (its folder has `drive_pdf.json`) is now left
