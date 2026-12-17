@@ -235,6 +235,9 @@ class Pipeline:
         }.get(self.route)
         if fn is None:
             raise Skip(f"source type '{self.route}' is not supported yet")
+        if self.route in ("pdf", "epub", "photos"):
+            # the source is read again from the start: an earlier read's flags (`redo --stage acquire`) go
+            self.book.clear_suspects(stage="acquire")
         fn(st)
 
     def _acquire_pdf_rescan(self, st: dict, base: Path) -> None:

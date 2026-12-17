@@ -206,6 +206,33 @@ def parse_pages(spec: str) -> list[int]:
     return sorted(out)
 
 
+def _redo_photo_options(b, a, route) -> None:
+    """`redo --order-file` / `--expected-range`: a photo book's reading order, applied by --stage acquire."""
+    order_file = getattr(a, "order_file", None)
+    rng = getattr(a, "expected_range", None)
+    if order_file is None and rng is None:
+        return
+    given = " and ".join(n for n, v in (("--order-file", order_file), ("--expected-range", rng)) if v is not None)
+    if route != "photos":
+        raise BookcapError(f"{given} is for a photo book (add-photos)")
+    if a.stage != "acquire":
+        raise BookcapError(f"{given} changes the photos' order: use it with --stage acquire")
+    opts = b.m.setdefault("options", {})
+    if rng is not None:
+        from .queue import check_page_range
+
+        check_page_range(rng, "--expected-range")
+        opts["expected_printed_range"] = rng
+    if order_file in ("", "off"):
+        opts.pop("order_file", None)
+    elif order_file is not None:
+        f = Path(order_file).expanduser().resolve()
+        if not f.is_file():
+            raise BookcapError(f"--order-file: no such file: {f}")
+        opts["order_file"] = str(f)
+    b.save()
+
+
 def cmd_redo(cfg, a):
     b = library.resolve(cfg, a.book)
     with b.locked():
@@ -271,10 +298,13 @@ def cmd_redo(cfg, a):
         if getattr(a, "handwriting_pages", None) is not None:
             b.m.setdefault("options", {})["handwriting_pages"] = parse_pages(a.handwriting_pages)
             b.save()
-        if a.stage == "acquire" and not rescan:
-            # a rescanned PDF's acquire only renders its pages again: nothing is captured
+        route = (b.m.get("source") or {}).get("type")
+        _redo_photo_options(b, a, route)
+        if a.stage == "acquire" and route not in ("pdf", "epub", "photos"):
+            # a PDF, EPUB or photo book's acquire only reads its source again: nothing is captured
             raise BookcapError(
-                "use `bookcap recapture` to redo capture (it keeps the committed screens before the chosen one)"
+                f"redo never re-captures: use `bookcap recapture {b.book_id} --from N` to capture again from "
+                "screen N (it keeps the committed screens before it)"
             )
         b.reset_stage(a.stage)
         if b.state in (
@@ -750,6 +780,19 @@ def _add_processing_commands(sub) -> None:
         metavar="PAGES",
         help="pages carrying a reader's handwriting (e.g. 198-202): kept on the page images, left out "
         'of the text layer (use with --stage ocr; "" clears)',
+    )
+    s.add_argument(
+        "--order-file",
+        metavar="FILE",
+        help="a photo book: its reading order, one photo name per line (#left/#right for spread halves; "
+        "'off' goes back to printed page numbers; use with --stage acquire)",
+    )
+    s.add_argument(
+        "--expected-range",
+        nargs=2,
+        type=int,
+        metavar=("FIRST", "LAST"),
+        help="a photo book: the printed page range the photos must cover (use with --stage acquire)",
     )
     s.set_defaults(fn=cmd_redo)
     s = sub.add_parser("regress", help="rebuild the reviewed books from saved screens and compare with the answer key")
