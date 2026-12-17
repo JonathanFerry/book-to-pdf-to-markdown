@@ -40,6 +40,11 @@ cache = ""                                      # build output and search index 
 [structure_ok]  # exact CHECK line from build_library.py -> why it was checked and is fine (stops it repeating)
 ```
 
+An EPUB book has no PDF pages: its file is cut at the printed pages of the EPUB's print page map
+(`[p. N · printed X]`, N counting from 1), or, when it has none, at its spine items (`[p. N]` is item N,
+the `c` of the converter's `⟦¶ c.n⟧` markers). Only finished books (PDF_READY or later) are built; the
+build lists any other record as SKIPPED.
+
 `contrib/library/settings.py` reads this file; every script imports it. The master file names its Drive
 folder from `config.toml` (`[drive] summaries_folder_path`), else from the `drive_library` mount.
 

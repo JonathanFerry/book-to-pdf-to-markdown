@@ -1,0 +1,156 @@
+"""contrib/library/build_library.py on an invented workspace: unfinished books are skipped and reported, the
+previous build stays in place until a new one completes, and EPUB books get library text. Every input is
+generated here; the Book List and highlight notes are stubbed (they need openpyxl and a private export)."""
+
+import contextlib
+import importlib
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO = Path(__file__).resolve().parent.parent
+
+WORDS = [
+    "the",
+    "glass",
+    "orchard",
+    "keeps",
+    "its",
+    "lanterns",
+    "lit",
+    "through",
+    "the",
+    "long",
+    "winter",
+    "evenings",
+    "by",
+    "the",
+    "river",
+]
+
+
+def sentence(k: int) -> str:
+    return " ".join(WORDS[(k + i) % len(WORDS)] for i in range(12)).capitalize() + f" (marker {k})."
+
+
+def record(books: Path, rec: str, state: str, source: dict, **files) -> Path:
+    d = books / rec
+    (d / "output").mkdir(parents=True)
+    (d / "manifest.json").write_text(json.dumps({"state": state, "source": source, "artifacts": {}}))
+    for name, data in files.items():
+        (d / name.replace("__", "/")).write_text(data if isinstance(data, str) else json.dumps(data))
+    return d
+
+
+def epub_markdown(paged: bool) -> str:
+    conv = "`⟦p. n⟧` marks where printed page n" if paged else "`⟦¶ c.n⟧` starts paragraph n"
+    out = ['---\ntitle: "The Glass Orchard"\nsource_type: epub\n---', "# The Glass Orchard by A. Author"]
+    out.append(f"*Conventions of this machine draft: {conv}; `##` lines are the book's own h1–h3 headings.*")
+    for c in range(1, 4):
+        out.append(f"## Chapter {c}")
+        if paged:
+            out.append(f"⟦p. {9 + c}⟧ {sentence(c)}")
+            out.append(f"{sentence(c + 10)} ⟦p. {12 + c}⟧ {sentence(c + 20)}")  # a page starts mid-paragraph
+        else:
+            out += [f"⟦¶ {c}.1⟧ {sentence(c)}", f"⟦¶ {c}.2⟧ {sentence(c + 10)}"]
+    out.append("## Transcription notes\n\n- Source: preserved EPUB.")
+    return "\n\n".join(out) + "\n"
+
+
+class LibraryBuild(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ws = Path(self.tmp.name)
+        self.books = self.ws / "books"
+        self.books.mkdir()
+        (self.ws / "library.toml").write_text(f'cache = "{self.ws}/cache"\nowner = "Tester"\n', encoding="utf-8")
+        os.environ["BOOKCAP_HOME"] = str(self.ws)
+        sys.path.insert(0, str(REPO / "contrib" / "library"))
+        for m in ("settings", "build_library"):
+            sys.modules.pop(m, None)
+        self.bl = importlib.import_module("build_library")
+        self.text_dir = self.ws / "cache" / "build" / "Drive" / "Text"
+
+    def tearDown(self):
+        os.environ.pop("BOOKCAP_HOME", None)
+        for m in ("settings", "build_library"):
+            sys.modules.pop(m, None)
+        self.tmp.cleanup()
+
+    def pdf_book(self, rec="glass-orchard-0000aaaa", state="PDF_READY"):
+        pages = {"pages": [{"index": i, "page_text": sentence(i), "print_label": str(i)} for i in range(1, 4)]}
+        structure = {"divisions": [{"title": "Chapter 1", "kind": "chapter", "pdf_page": 1}]}
+        src = {"type": "pdf", "title": "The Glass Orchard", "author": "A. Author"}
+        return record(self.books, rec, state, src, **{"pages.json": pages, "output__structure.json": structure})
+
+    def build(self):
+        err = io.StringIO()
+        with (
+            mock.patch.object(self.bl, "have_read", return_value=[]),
+            mock.patch.object(self.bl, "notes_by_file", return_value={}),
+            contextlib.redirect_stderr(err),
+        ):
+            self.bl.main()
+        return err.getvalue()
+
+    def test_unfinished_book_is_skipped_and_the_rest_built(self):
+        self.pdf_book()
+        record(self.books, "lantern-river-0000bbbb", "FAILED", {"type": "pdf", "title": "Lantern River"})
+        out = self.build()
+        self.assertIn("SKIPPED lantern-river: not finished (state FAILED)", out)
+        self.assertIn("1 books, 1 Text files, 0 highlights, 1 skipped", out)
+        self.assertEqual([p.name for p in self.text_dir.iterdir()], ["The Glass Orchard - A. Author.md"])
+
+    def test_book_with_missing_output_is_skipped(self):
+        d = self.pdf_book()
+        (d / "output" / "structure.json").unlink()
+        out = self.build()
+        self.assertIn("SKIPPED glass-orchard: its bookcap output could not be read (FileNotFoundError", out)
+        self.assertIn("0 books, 0 Text files, 0 highlights, 1 skipped", out)
+
+    def test_previous_build_kept_until_the_new_one_completes(self):
+        self.pdf_book()
+        self.build()
+        before = {p.name: p.read_text() for p in self.text_dir.iterdir()}
+        record(self.books, "lantern-river-0000bbbb", "PDF_READY", {"type": "pdf", "title": "Lantern River"})
+        first = self.bl.load_pages("glass-orchard-0000aaaa")
+        stopped = mock.patch.object(self.bl, "load_pages", side_effect=[first, RuntimeError("stopped")])
+        with stopped, self.assertRaises(RuntimeError):
+            self.build()  # stops at the second book, after the first one's new file was written
+        self.assertEqual({p.name: p.read_text() for p in self.text_dir.iterdir()}, before)
+        self.assertIn("1 skipped", self.build())  # the next run completes (Lantern River has no pages.json)
+        self.assertEqual({p.name: p.read_text() for p in self.text_dir.iterdir()}, before)
+
+    def test_epub_book_gets_library_text(self):
+        for paged in (False, True):
+            with self.subTest(paged=paged):
+                for d in self.books.iterdir():
+                    shutil.rmtree(d)
+                record(
+                    self.books,
+                    "glass-orchard-0000cccc",
+                    "SUMMARY_PENDING",
+                    {"type": "epub", "title": "The Glass Orchard", "author": "A. Author"},
+                    **{"output__Full Text draft - The Glass Orchard by A. Author.md": epub_markdown(paged)},
+                )
+                self.assertIn("1 books, 1 Text files", self.build())
+                text = (self.text_dir / "The Glass Orchard - A. Author.md").read_text()
+                self.assertIn("## Chapter 2", text)
+                self.assertNotIn("⟦", text)
+                if paged:
+                    self.assertIn(f"[p. 1 · printed 10]\n\n{sentence(1)}\n\n{sentence(11)}\n", text)
+                    self.assertIn(f"[p. 2 · printed 13]\n\n{sentence(21)}\n", text)
+                    self.assertIn("of 6", text)
+                else:
+                    self.assertIn(f"[p. 2]\n\n{sentence(2)}\n\n{sentence(12)}\n", text)
+                    self.assertIn("- Chapter 3: p. 3", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
