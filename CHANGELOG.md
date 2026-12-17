@@ -9,8 +9,17 @@ All notable changes, newest first.
   and the next library build dropped the book. A slimmed book (its folder has `drive_pdf.json`) is now left
   as it is: `run`, `resume` and `batch run` print that its PDF is on Drive and how to work on it again (put
   its files back from the Trash and delete `drive_pdf.json`, or add the source again), and `redo`,
-  `redo-page`, `rebuild-pages`, `recapture`, `accept`, `strip-lines`, `meta`, `structure set|accept` and
-  `produce` refuse before changing anything.
+  `redo-page`, `rebuild-pages`, `recapture`, `accept`, `strip-lines`, `meta`, `structure set|accept`,
+  `produce`, `summary prepare` and `regress` (`--set`, `--update`, or a set chosen before the book was
+  slimmed) refuse before changing anything. `summary record` still records a summary; it changes only the
+  manifest (SUMMARY_PENDING → COMPLETE).
+- Fixed: `slim.py --book <record>` also slimmed every record whose name starts with `<record>`, such as the
+  book's `-rescan`. It now slims the record it names; a prefix is still enough when it fits exactly one
+  record, and one that fits several is refused with their names before anything is trashed.
+- `slim.py` holds bookcap's lock on each book while it slims it (a book a bookcap command is working on is
+  skipped, to slim on the next run), writes `drive_pdf.json` atomically (a stopped run no longer leaves a
+  partial marker that later runs took as "already slimmed"), and logs leftovers trashed on a later run as
+  such in `SLIMMED.md`.
 - Fixed: a complete photo set could be reported as pages missing (and stop at NEEDS_REVIEW) because the
   completeness count used the page numbers of the first OCR pass. It now counts the numbers the OCR stage
   read, which recovers folio lines the first pass missed, with unnumbered pages filling their gaps as before.
@@ -18,7 +27,13 @@ All notable changes, newest first.
   one title) wrote the same file, so one silently replaced the other while the build reported a file for
   each. The book registered first keeps the plain name; the other's file and Drive name get its record's
   source digest, e.g. `(c028d8ce-rescan)`, and the build prints a `NAME CLASH` line. File names that don't
-  clash are unchanged.
+  clash are unchanged. Two such books that also shared one library Book id (two editions, or a PDF and an
+  EPUB, of one title) get one each the same way: the one registered first keeps the short id, the other
+  uses its record name, so `page.py`, `check.py`, `search.py --book`, `briefs/` and `meta/` reach both. Ids
+  no other book shares are unchanged.
+- Fixed: a `redo` refused for one of its options (an order file for the wrong stage, a missing corrections
+  file) still saved the options handled before it, such as `--ocr-passes`, for the next run. Every option is
+  now checked before any is saved.
 - Fixed: one damaged `manifest.json` made every command end in a traceback. That book is now left out with
   a warning naming the file, and the other books work.
 - An order file's names that match no photo, and photos it leaves out (they go to the end), are warned
