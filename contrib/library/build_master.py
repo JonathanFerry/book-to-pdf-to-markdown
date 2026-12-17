@@ -38,39 +38,23 @@ for b in M:
         missing.append(b["id"])
 
 nfiles = sum(len(b["files"]) for b in M)
-s = f"""# Library Master
-
-{S.OWNER}'s personal library: the full text of every book he has read and captured, with his highlights. {len(M)} books, {nfiles} book files. Built {datetime.date.today()}.
-
-Two kinds of file, all in My Drive › Writings › Context › Book Summaries:
-- **Markdown: Book Summaries** (this file): Part A is this master (start here), Part B the Library Index (concepts, people and studies → books and pages), Part C the book-notes rules, project record and reports.
-- One file per book, named "Markdown: <title> by <author>": the book's full text, every page marked, his highlights listed together at the top and marked ★ on their pages.
-
-## How to answer a question from this library
-
-**Ground rules**
-- Answer from the books, not from memory. If the library doesn't cover something, say so. Keep the author's claims apart from your own knowledge or later research.
-- Cite every claim as (Short title, p. N), where N is the PDF page shown as `[p. N · printed X]` in the book files. Quote only words that appear on that page.
-- Lines starting with ★ are {S.OWNER}'s own highlights; "★ Picture" lines describe a picture or table he highlighted. For "what did I highlight / what struck me" questions, read the "{S.OWNER}'s highlights" section at the top of the book's file, and say when an answer rests on something he highlighted. A few books instead carry "{S.OWNER}'s own notes on this book" near the top of their file.
-- For a cross-book question, look in every book the index or search points to, not just the first one that fits. The index is a starting point, not complete: always search too.
-
-**How to read the library: Claude Code on {S.OWNER}'s Mac only.** The files are too large for the Drive connector, claude.ai or the phone. Google Drive for desktop mounts the folder read-only at `{MOUNT}` (Claude Code can't write there; never try). This file is long: read Part A, then grep for the rest.
-- Search pages: `python3 {LOCAL}/search.py "terms" [--book ID] [-k N]` (stemmed; supports "exact phrase", OR, NEAR(a b, 10), prefix*). Add `--highlights` to search only his ★ highlights.
-- Read whole pages: `python3 {LOCAL}/page.py ID N [N …]`
-- Before answering, check every quote: `python3 {LOCAL}/check.py ID N "quote" [ID N "quote" …]` and fix anything not OK.
-- The index is Part B of this file (grep it; no need to read it whole). Book files can also be grepped directly on the mount; take every page from the `[p. N]` marker above the words you quote.
-
-## Books
-
-Each entry: title — author · `book id` · date read · category · highlight count · book file · one-line thesis.
-
-"""
+s = S.text(
+    "master_intro",
+    books=len(M),
+    files=nfiles,
+    built=datetime.date.today(),
+    folder=S.LIBRARY_FOLDER.replace("/", " › "),
+    master_name=S.MASTER_NAME,
+    prefix=S.BOOK_FILE_PREFIX,
+    mount=MOUNT,
+    tools=LOCAL,
+)
 for b in sorted(M, key=lambda b: b["title"].lower().removeprefix("the ")):
     files = "; ".join(f"*{f['drive']}* (pp. {f['pages'][0]}–{f['pages'][1]})" for f in b["files"])
     hl = (
         f"{b['highlights']} highlights"
         if b["highlights"]
-        else ("his notes" if b.get("outline_notes") else "no highlights")
+        else (S.text("outline_label") if b.get("outline_notes") else "no highlights")
     )
     s += f"**{b['title']}** — {b['author']} · `{b['id']}` · read {b['read'] or '?'} · {b['category'] or '?'} · {hl}\n"
     s += f"File: {files}\n"
@@ -113,7 +97,7 @@ if missing:
 for d in dropped:
     print("DROPPED", d)
 
-# Combined Drive file (2026-12-10: master + index merged into "Markdown: Book Summaries", Claude Code only).
+# The master file on Drive: master, index and the optional Part C in one file.
 import subprocess
 
 BN = S.NOTES
@@ -129,14 +113,7 @@ master, index, reports = (
     (OUT / "Drive/Library Index.md").read_text(),
     supp.read_text(),
 )
-top = (
-    "# Markdown: Book Summaries\n\n"
-    f"Everything about {S.OWNER}'s library except the books themselves, in three parts. Part A, the Library Master, comes first: "
-    "read it before anything else (it says how to answer from the library). Then grep for what you need.\n\n"
-    "- **Part A: Library Master** (the books, how to read them)\n- **Part B: Library Index** (concepts, people, studies → books and pages)\n"
-    "- **Part C: Book Summaries: rules, project record and reports** (how the highlights and summaries were made)\n\n"
-    "Built by `contrib/library/build_master.py` (book-to-pdf-to-markdown); edit the sources, not this file.\n\n---\n\n"
-)
+top = S.text("master_header", master_name=S.MASTER_NAME)
 combined = (
     top
     + "<!-- Part A -->\n"

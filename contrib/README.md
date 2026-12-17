@@ -1,0 +1,36 @@
+# contrib: optional library workflow
+
+Tools that sit after the converter. They read what `bookcap` produced (the searchable PDF and its
+page-marked text) and build a personal reading library from it. Nothing in `bookcap/` imports them,
+and the converter works without them.
+
+| Folder | What it does |
+|---|---|
+| `library/` | Builds one page-marked Markdown file per finished book, with your highlights on their pages, plus a master file and an index. Searches pages, prints pages and checks quotes. |
+| `highlights/` | Reads your highlights and notes from an Apple Books backup into one Markdown note per book, and checks every highlight against the Books database. |
+| `bookcap_contrib/` | An optional LLM summary stage (`produce`, `approve`), the library index (`index`) and Drive upload planning (`upload-plan`, `upload`). |
+| `tools/` | `pilot.py`: runs the pipeline on a book you own and measures it against a trusted transcription. |
+| `bin/` | `bookcap-contrib`, the entry point for the `bookcap_contrib` commands. |
+
+## Running it
+
+```bash
+bin/bookcap produce <book>          # bin/bookcap forwards produce, approve, upload, upload-plan and index here
+contrib/bin/bookcap-contrib --help  # the same commands, called directly
+python3 contrib/library/build_library.py
+python3 -I contrib/highlights/refresh_highlights.py <backup dir> --install none
+```
+
+The highlight scripts need `openpyxl` (`pip install -r requirements-optional.txt`).
+
+## Configuration
+
+Everything personal stays in the workspace (`$BOOKCAP_HOME`, else the `workspace` folder next to the
+repository), outside Git:
+
+- `config.toml`: `summary_framework_dir`, `uploads_enabled` and the `[drive]` folder ids and paths.
+- `library.toml`: the library's paths, Drive mount, names and per-book lists.
+- `library-text.toml` (optional): the wording of the generated library files. Without it, the
+  scripts use [library/library-text.example.toml](library/library-text.example.toml).
+
+See [docs/LIBRARY.md](../docs/LIBRARY.md) and [docs/PRODUCTION.md](../docs/PRODUCTION.md).

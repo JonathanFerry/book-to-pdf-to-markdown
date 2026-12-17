@@ -84,8 +84,8 @@ bin/bookcap review export <book> --max-tokens 100000         # uncertain regions
 bin/bookcap review import <book> results.json                # guarded merge of agent results
 ```
 
-The review agent is `.claude/agents/page-reviewer.md`; in Claude Code from this folder, ask it to
-process a batch file. Imports reject invented or over-long text.
+The review agent's definition is `examples/page-reviewer.md`. Copy it to `.claude/agents/page-reviewer.md`,
+then in Claude Code from this folder ask it to process a batch file. Imports reject invented or over-long text.
 
 **What stops a book.** For a book captured from Apple Books, validation reads every page of the finished
 PDF against Apple Books' own text of that page (`bookcap/readercheck.py`). A page stops the book when half

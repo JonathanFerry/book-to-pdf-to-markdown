@@ -1,10 +1,16 @@
 # Changelog
 
-All notable changes, newest first. The pull requests from the private development repository that
-led up to v1.0.0 are in [docs/history/DEVELOPMENT_LOG.md](docs/history/DEVELOPMENT_LOG.md).
+All notable changes, newest first.
 
 ## Unreleased
 
+- `CLAUDE.md`, `.claude/` and `docs/history/` are no longer tracked; they stay as local files. The
+  page-reviewer agent definition is now `examples/page-reviewer.md`.
+- `contrib/library` reads its Drive names, folders and the wording of the generated files from the
+  workspace (`library.toml`, `config.toml`, `library-text.toml`) instead of the code. New
+  `library.toml` keys: `book_file_prefix`, `master_name`, `drive_pdfs_folder`, `notes_skip_dirs`,
+  `summaries_doc`, `text_template`.
+- `contrib/README.md` describes the optional library workflow.
 - The `cli` agent runner keeps the operator's own Claude Code setup out of agent runs: `--permission-mode
   dontAsk`, project settings only, safe mode (no CLAUDE.md, skills, plugins or hooks), auto-memory off and
   deny rules for network commands.
@@ -157,5 +163,3 @@ First versioned public release. Changes since #133:
   longer refer to one person's paths or decisions; `CLAUDE.md` holds only general project rules.
 - **Housekeeping:** `.gitignore` covers editor and tool caches and Claude Code's personal files;
   version set to 1.0.0.
-
-Earlier history: [docs/history/DEVELOPMENT_LOG.md](docs/history/DEVELOPMENT_LOG.md).

@@ -80,7 +80,7 @@ flowchart LR
 - **QA.** `validate.py` decides `PDF_READY` or `NEEDS_REVIEW`; `pdfverify.py` reads every PDF back with
   poppler, pypdf and Apple PDFKit; `bookcap qa` flags pages for a human look.
 - **`contrib/` (optional).** A searchable library with Apple Books highlights pinned to their pages, and
-  an LLM summary stage. It imports `bookcap`; `bookcap` never imports it.
+  an LLM summary stage. It imports `bookcap`; `bookcap` never imports it. See [contrib/README.md](contrib/README.md).
 - **Leak guard.** `tools/check_no_content.py` runs in the pre-commit, commit-msg and pre-push hooks and
   in CI. It refuses book files, images outside `docs/img/`, titles from a local list and secrets, so the repository
   never holds book content.

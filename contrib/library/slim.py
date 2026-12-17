@@ -1,6 +1,6 @@
-"""Slim finished books in the bookcap workspace down to what the library build needs (added 2026-12-10).
+"""Slim finished books in the bookcap workspace down to what the library build needs.
 
-A book is slimmed only when its searchable PDF is on Drive (Backups › Books), matched by exact byte size and,
+A book is slimmed only when its searchable PDF is in the Drive PDF folder (library.toml drive_pdfs), matched by exact byte size and,
 with --verify, by SHA-256 through the Drive mount. Kept per book: every top-level *.json / *.jsonl
 (manifest.json, pages.json, ...), output/*.json (structure.json, validation.json, ...), production/ (trial
 summaries) and a new drive_pdf.json naming the Drive PDF. Everything else (page images, OCR, review renders,
@@ -129,7 +129,7 @@ def main():
                         "name": why,
                         "size": pdf.stat().st_size,
                         "sha256": sha(pdf),
-                        "folder": "My Drive/Backups/Books",
+                        "folder": S.DRIVE_PDFS_FOLDER,
                         "slimmed": datetime.date.today().isoformat(),
                     },
                     open(W / rec / "drive_pdf.json", "w"),

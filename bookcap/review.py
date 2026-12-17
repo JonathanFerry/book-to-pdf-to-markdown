@@ -3,7 +3,7 @@
 Validation turns uncertain regions into tasks: low-confidence lines, near-empty
 OCR on inked pages, figures, tables and formulas. Each task has a crop image
 and an estimated token cost. Tasks are processed by the `page-reviewer` agent
-(`.claude/agents/page-reviewer.md`) inside Claude Code; no API key is needed and
+(`examples/page-reviewer.md`, installed as `.claude/agents/page-reviewer.md`) inside Claude Code; no API key is needed and
 nothing runs automatically.
 
 Import guardrails (`import_results`):

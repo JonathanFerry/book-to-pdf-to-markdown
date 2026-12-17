@@ -87,7 +87,7 @@ def main():
             xlsx,
             inv_csv,
             work / "inv.json",
-            BN / "archive/source/Book Summaries.md",
+            S.SUMMARIES_DOC,
             out,
             work / "report.json",
         ],

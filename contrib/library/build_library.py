@@ -1,12 +1,12 @@
 """Build the Drive library from every captured book.
 
-Output goes to ~/Library/Caches/book-library/build/ (throwaway; moved out of library-drive-pilot 2026-12-10).
-Per book: one page-marked Markdown file in Drive/Text (one file per book since 2026-12-10, Claude Code only; MAX_CHARS is off),
+Output goes to <cache>/build/ (throwaway; library.toml cache, default ~/Library/Caches/book-library).
+Per book: one page-marked Markdown file in Drive/Text (MAX_CHARS can split a long book into parts),
 with the owner's highlights pinned to their PDF pages as ★ lines. Also: manifest.json, and briefs/<id>.md (contents + chapter openings, the input for the per-book
 thesis and index entries kept in meta/<id>.json). build_master.py turns manifest + meta into the master and index MDs.
 
 Read-only inputs: bookcap workspace (pages.json, output/structure.json, manifest.json), Book List.xlsx ("Have Read"),
-and the current highlight notes (located by the SHA-256s in scripts/ibooks-extract/books_sha.tsv).
+and the current highlight notes (located by the SHA-256s in <highlights_data>/books_sha.tsv).
 """
 
 import bisect
@@ -31,7 +31,7 @@ META = S.LIBRARY_META  # hand-made per-book theses and index entries
 DRIVE = OUT / "Drive"
 TEXT = DRIVE / "Text"
 BRIEFS = OUT / "briefs"
-MAX_CHARS = 10**9  # was 450_000 (claude.ai read limit); now Claude Code only, one file per book
+MAX_CHARS = 10**9  # effectively one file per book
 EXCLUDE = S.EXCLUDE  # record: reason (library.toml [exclude])
 
 SHEET_TITLE = S.SHEET_TITLE  # record -> its "Have Read" title where the Apple Books title differs (library.toml)
@@ -75,7 +75,7 @@ def notes_by_file():
     want = dict(ln.rstrip("\n").split("\t") for ln in open(S.HIGHLIGHTS_DATA / "books_sha.tsv"))
     found = {}
     for root, _, fs in os.walk(BN):
-        if "book-capture" in root or "library-drive-pilot" in root or "library-tools" in root:
+        if any(d in root for d in S.NOTES_SKIP_DIRS):
             continue
         for f in fs:
             if f.endswith(".md"):
@@ -214,10 +214,7 @@ def highlights_section(hl):
     if not hl:
         return ""
     out, chap = (
-        [
-            f"\n# {S.OWNER}'s highlights ({len(hl)})\n\nIn reading order, with the PDF page each sits on."
-            " The same passages are marked ★ in the full text below.\n"
-        ],
+        [S.text("highlights_intro", count=len(hl))],
         None,
     )
     for h in hl:
@@ -371,9 +368,7 @@ def main():  # noqa: C901
     notes = notes_by_file()
     recs = sorted(r for r in os.listdir(W) if (W / r / "manifest.json").exists() and r not in EXCLUDE)
     manifest, problems = [], []
-    db = sqlite3.connect(
-        ":memory:"
-    )  # 2026-12-10: built only as a check; search uses library-tools/_lib.py's index of the Drive files
+    db = sqlite3.connect(":memory:")  # built only as a check; search uses _lib.py's index of the Drive files
     for t in ("p", "h", "hf"):
         db.execute(f"drop table if exists {t}")
     db.execute(
@@ -490,30 +485,24 @@ def main():  # noqa: C901
                 f"# {title}{suffix}\n\n"
                 f"**Author:** {author} · **Book id:** `{bid}` · **PDF pages in this file:** {pp[0]}–{pp[-1]}"
                 f" of {pages[-1]['page']}\n\n"
-                "How to read this file: `[p. N · printed X]` starts PDF page N (X = the page number printed in the book)."
-                f" Cite as (Title, p. N). Lines starting with ★ are {S.OWNER}'s own highlights on that page;"
-                " ★ Picture lines describe a picture or table he highlighted. The book's own index pages are left out.\n\n"
-                + (
-                    f"{'This file' if i == 1 else 'Part 1'} starts with all of {S.OWNER}'s highlights for the whole book;"
-                    " the full text follows.\n\n"
-                    if hsec
-                    else ""
-                )
+                + S.text("book_file_intro")
+                + (S.text("book_highlights_first", where="This file" if i == 1 else "Part 1") if hsec else "")
                 + f"## Contents of this file\n\n{contents}\n\n---\n"
             )
             if hsec and i == 1:
                 head += hsec
             if outline and i == 1:
-                head += (
-                    f"\n## {S.OWNER}'s own notes on this book\n\n(His outline, written while reading; not tied to pages.)\n\n"
-                    + re.sub(r"^# .*\n", "", outline)
-                    + "\n\n---\n"
-                )
+                head += S.text("own_notes_intro") + re.sub(r"^# .*\n", "", outline) + "\n\n---\n"
                 db.execute("insert into h values (?,?,?,?)", (bid, 0, "notes", outline))
             text = head + "".join(b[2] for b in part)
             (TEXT / fname).write_text(text)
             files.append(
-                {"file": fname, "drive": f"Markdown: {full}{suffix}", "pages": [pp[0], pp[-1]], "chars": len(text)}
+                {
+                    "file": fname,
+                    "drive": f"{S.BOOK_FILE_PREFIX}{full}{suffix}",
+                    "pages": [pp[0], pp[-1]],
+                    "chars": len(text),
+                }
             )
             for p in pp:
                 db.execute("update p set file=? where book=? and page=?", (fname, bid, p))
