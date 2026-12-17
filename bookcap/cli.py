@@ -29,8 +29,8 @@ def cmd_doctor(cfg, a) -> int:
     print(f"workspace: {cfg.home}")
     if not native.is_macos():
         print(
-            f"  this is {platform.system() or 'not macOS'}: converting and capturing books need macOS (Apple Vision, "
-            "PDFKit, textutil); registering books, `status` and the contrib library scripts work here"
+            f"  this is {platform.system() or 'not macOS'}: adding, converting and capturing books need macOS (Apple "
+            "Vision, PDFKit, textutil); `status`, `show` and the contrib library scripts work here"
         )
     py_ok = sys.version_info >= (3, 12)
     print(f"  {'ok ' if py_ok else 'OLD'} python {sys.version.split()[0]} (3.12+ required)")
@@ -914,9 +914,13 @@ def _verbose_logging() -> None:
 # Commands of the personal library workflow, in contrib/ (bin/bookcap forwards them there).
 CONTRIB_COMMANDS = ("upload-plan", "produce", "approve", "upload", "index")
 CAPTURE_COMMANDS = ("add-books", "books-queue", "recapture")  # Apple Books capture: macOS only
+# Converting a PDF, EPUB or photos needs macOS too (Apple Vision OCR, PDFKit, textutil): refused up front
+# rather than registering a book that can only fail.
+CONVERT_COMMANDS = ("add-pdf", "add-epub", "add-photos", "run", "resume", "redo", "redo-page", "rebuild-pages")
+CONVERT_BATCH_COMMANDS = ("add", "run")
 
 
-def startup_problem(command: str | None) -> str | None:
+def startup_problem(command: str | None, batch_command: str | None = None) -> str | None:
     """Why `command` cannot run here at all, checked before anything is read or written; else None."""
     if not native.SRC.exists():
         return (
@@ -927,6 +931,14 @@ def startup_problem(command: str | None) -> str | None:
         return (
             f"Apple Books capture requires macOS (this is {platform.system() or 'another system'}): "
             f"`{command}` can't run here."
+        )
+    converts = command in CONVERT_COMMANDS or (command == "batch" and batch_command in CONVERT_BATCH_COMMANDS)
+    if converts and not native.is_macos():
+        name = f"batch {batch_command}" if command == "batch" else command
+        return (
+            f"converting books requires macOS (Apple Vision OCR, PDFKit, textutil; this is "
+            f"{platform.system() or 'another system'}): `{name}` can't run here. `status`, `show` and the contrib "
+            "library scripts work here."
         )
     return None
 
@@ -941,7 +953,7 @@ def main(argv=None) -> int:
         return 2
     p = build_parser()
     a = p.parse_args(argv)
-    problem = startup_problem(a.cmd)
+    problem = startup_problem(a.cmd, getattr(a, "bcmd", None))
     if problem:
         print(f"error: {problem}", file=sys.stderr)
         return 2
