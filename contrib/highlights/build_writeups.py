@@ -11,6 +11,8 @@ import json
 import re
 import sys
 
+if len(sys.argv) != 4:  # the usage above, not a traceback
+    sys.exit("usage: python3 -I build_writeups.py " + __doc__.split("build_writeups.py", 1)[1].split("\n\n")[0].strip())
 MD, TSV, OUT = sys.argv[1:4]
 src = open(MD, encoding="utf-8").read()
 rows = {int(r["row"]): r for r in csv.DictReader(open(TSV, encoding="utf-8"), delimiter="\t")}

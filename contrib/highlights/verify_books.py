@@ -8,10 +8,15 @@ import re
 import sqlite3
 import sys
 
+if len(sys.argv) != 6:  # the usage above, not a traceback
+    sys.exit("usage: python3 -I verify_books.py " + __doc__.split("verify_books.py", 1)[1].split("\n\n")[0].strip())
+
 import openpyxl
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "library"))
 import settings as S  # noqa: E402
+
+from bookcap.util import normalize_text, words as util_words  # noqa: E402  (settings put the repository on sys.path)
 
 DATA = str(S.HIGHLIGHTS_DATA)  # hand-approved fixes and lists: private, outside Git
 ANN, BOOKS, REP, XLSX, OUT = sys.argv[1:6]
@@ -135,7 +140,7 @@ for f in rep["files"]:
     flat_body = ws_norm(body.replace("  \n", " "))
 
     def alnum(t):
-        return re.sub(r"[^a-z0-9]+", " ", t.lower()).strip()
+        return " ".join(util_words(t))
 
     n_own = len(db) - sum(
         1
@@ -254,7 +259,8 @@ GENERIC = {"chapter", "introduction", "part", "conclusion", "preface", "prologue
 
 
 def toks(s):
-    return {w for w in re.findall(r"[a-z]+", s.lower()) if w not in STOP and w not in GENERIC and len(w) > 2}
+    found = re.findall(r"[^\W\d_]+", normalize_text(s).lower())  # words of letters, any script
+    return {w for w in found if w not in STOP and w not in GENERIC and len(w) > 2}
 
 
 def stem(w):

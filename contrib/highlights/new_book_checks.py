@@ -26,9 +26,15 @@ import unicodedata
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "library"))
 import settings as S  # noqa: E402
 
+from bookcap.util import words as util_words  # noqa: E402  (settings put the repository on sys.path)
+
 DATA = str(S.HIGHLIGHTS_DATA)  # hand-approved fixes and lists: private, outside Git
 import xml.etree.ElementTree as ET
 
+if len(sys.argv) != 10:  # the usage above, not a traceback
+    sys.exit(
+        "usage: python3 -I new_book_checks.py " + __doc__.split("new_book_checks.py", 1)[1].split("\n\n")[0].strip()
+    )
 DB, BUILD, REPORT, STORE, SIDE, IMG_TSV, TOC_BASE, OUT_MD, OUT_JSON = sys.argv[1:10]
 HERE = os.path.dirname(os.path.abspath(__file__))
 rep = json.load(open(REPORT, encoding="utf-8"))
@@ -119,7 +125,7 @@ for r in rows:
 
 # ---- 2. duplicates and overlaps inside one note ------------------------------------------------------------------
 def alnum(s):
-    return re.sub(r"[^a-z0-9]+", " ", unicodedata.normalize("NFKD", s.lower())).strip()
+    return " ".join(util_words(s, fold_accents=True))
 
 
 per_file = collections.defaultdict(list)

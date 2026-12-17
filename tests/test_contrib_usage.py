@@ -33,6 +33,21 @@ class ContribUsage(unittest.TestCase):
         self.assertIn("usage: page.py BOOK_ID PAGE", self.run_script("page.py", "glass-orchard", "twelve"))
         self.assertIn("usage: check.py BOOK_ID PAGE", self.run_script("check.py", "glass-orchard", "12"))
 
+    def test_highlight_scripts_without_arguments(self):
+        """Four highlight scripts ended in "ValueError: not enough values to unpack"."""
+        for name in ("extract_books.py", "verify_books.py", "new_book_checks.py", "build_writeups.py"):
+            with self.subTest(name=name):
+                r = subprocess.run(
+                    [sys.executable, "-I", str(LIB.parent / "highlights" / name)],
+                    capture_output=True,
+                    text=True,
+                    env=self.env,
+                    timeout=60,
+                )
+                self.assertNotIn("Traceback", r.stderr)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertTrue(r.stderr.startswith(f"usage: python3 -I {name} <"), r.stderr)
+
     def test_master_before_any_build(self):
         self.assertIn("run build_library.py first", self.run_script("build_master.py"))
 
