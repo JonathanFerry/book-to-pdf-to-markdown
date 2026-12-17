@@ -164,3 +164,27 @@ class RedoSourceOptions(TempWorkspace):
         )
         self.assertEqual(code, 2)
         self.assertIn("(for example: --expected-range 1 240)", out)
+
+    def test_a_refused_redo_saves_none_of_its_options(self):
+        """Options were saved one by one, before the checks that can refuse: a refused redo still left
+        --ocr-passes and --labels-last in the manifest for the next run."""
+        b = self.photo_book()
+        b.m["stages"]["acquire"] = {"status": "done"}
+        b.save()
+        before = b.manifest_path.read_bytes()
+        for args, why in (
+            (["--stage", "ocr", "--expected-range", "1", "12"], "use it with --stage acquire"),
+            (["--stage", "acquire", "--order-file", str(self.tmp / "gone.txt")], "no such file"),
+            (["--stage", "ocr", "--ocr-corrections", str(self.tmp / "gone.json")], "wants a JSON list file"),
+            (["--stage", "ocr", "--clean-scan"], "is for a rescanned PDF"),
+        ):
+            with self.subTest(args=args):
+                code, out = self.cli("redo", b.book_id, "--ocr-passes", "3", "--labels-last", "on", *args)
+                self.assertEqual(code, 2, out)
+                self.assertIn(why, out)
+                self.assertEqual(b.manifest_path.read_bytes(), before)
+        self.assertEqual(self.runs, [])
+        code, out = self.cli("redo", b.book_id, "--stage", "ocr", "--ocr-passes", "3", "--labels-last", "on")
+        self.assertEqual(code, 0, out)
+        opts = library.resolve(self.cfg, b.book_id).m["options"]
+        self.assertEqual((opts["ocr_passes"], opts["labels_last"]), (3, True))

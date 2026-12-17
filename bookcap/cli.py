@@ -242,7 +242,7 @@ def parse_pages(spec: str) -> list[int]:
     return sorted(out)
 
 
-def _redo_photo_options(b, a, route) -> None:
+def _redo_photo_options(b, a, route, opts: dict) -> None:
     """`redo --order-file` / `--expected-range`: a photo book's reading order, applied by --stage acquire."""
     order_file = getattr(a, "order_file", None)
     rng = getattr(a, "expected_range", None)
@@ -253,7 +253,6 @@ def _redo_photo_options(b, a, route) -> None:
         raise BookcapError(f"{given} is for a photo book (add-photos)")
     if a.stage != "acquire":
         raise BookcapError(f"{given} changes the photos' order: use it with --stage acquire")
-    opts = b.m.setdefault("options", {})
     if rng is not None:
         from .queue import check_page_range
 
@@ -266,83 +265,84 @@ def _redo_photo_options(b, a, route) -> None:
         if not f.is_file():
             raise BookcapError(f"--order-file: no such file: {f}")
         opts["order_file"] = _check_order_file(str(f), (b.m.get("source") or {}).get("path") or "")
-    b.save()
+
+
+def _redo_options(b, a) -> dict:
+    """The book's options with every `redo` option applied, each one checked; nothing is saved here, so an
+    option that is refused leaves all of them unsaved."""
+    import copy
+
+    opts = copy.deepcopy(b.m.get("options") or {})
+    rescan = (b.m.get("source") or {}).get("type") == "pdf" and opts.get("rescan")
+    if getattr(a, "clean_scan", False):
+        if not rescan:
+            raise BookcapError("--clean-scan is for a rescanned PDF (add-pdf --rescan)")
+        opts["clean_scan"] = True
+    if getattr(a, "swap_pages", None):
+        if not rescan:
+            raise BookcapError("--swap-pages is for a rescanned PDF (add-pdf --rescan)")
+        sw = []
+        for x in a.swap_pages:
+            try:
+                p1, p2 = (int(v) for v in x.split(","))
+            except ValueError:
+                raise BookcapError(f"--swap-pages wants two page numbers like 59,60 (got {x!r})") from None
+            sw.append([p1, p2])
+        opts["swap_pages"] = sw
+    if getattr(a, "ocr_passes", None) is not None:
+        if a.ocr_passes < 0:
+            raise BookcapError("--ocr-passes wants 0 (off) or a number of extra passes")
+        if a.ocr_passes:
+            opts["ocr_passes"] = a.ocr_passes
+        else:
+            opts.pop("ocr_passes", None)
+    if getattr(a, "reread_suspects", None) is not None:
+        words = [w.strip() for w in a.reread_suspects.split(",") if w.strip()]
+        if a.reread_suspects.strip().lower() == "off":
+            opts.pop("reread_suspects", None)
+            opts.pop("reread_words", None)
+        else:
+            opts["reread_suspects"] = True
+            opts["reread_words"] = words
+    if getattr(a, "labels_last", None) is not None:
+        if a.labels_last == "on":
+            opts["labels_last"] = True
+        else:
+            opts.pop("labels_last", None)
+    if getattr(a, "ocr_corrections", None) is not None:
+        if a.ocr_corrections in ("", "off"):
+            opts.pop("ocr_corrections", None)
+        else:
+            try:
+                corr = json.loads(Path(a.ocr_corrections).read_text())
+            except (OSError, ValueError) as ex:
+                raise BookcapError(f"--ocr-corrections wants a JSON list file ({ex})") from ex
+            if not valid_corrections(corr):
+                raise BookcapError(
+                    "--ocr-corrections: each entry needs page and find/replace, below/text, drop, keep, label or at/text"
+                )
+            opts["ocr_corrections"] = corr
+    if getattr(a, "handwriting_pages", None) is not None:
+        opts["handwriting_pages"] = parse_pages(a.handwriting_pages)
+    route = (b.m.get("source") or {}).get("type")
+    _redo_photo_options(b, a, route, opts)
+    if a.stage == "acquire" and route not in ("pdf", "epub", "photos"):
+        # a PDF, EPUB or photo book's acquire only reads its source again: nothing is captured
+        raise BookcapError(
+            f"redo never re-captures: use `bookcap recapture {b.book_id} --from N` to capture again from "
+            "screen N (it keeps the committed screens before it)"
+        )
+    return opts
 
 
 def cmd_redo(cfg, a):
     b = library.resolve(cfg, a.book)
     with b.locked():
         refuse_if_slimmed(b)
-        rescan = (b.m.get("source") or {}).get("type") == "pdf" and (b.m.get("options") or {}).get("rescan")
-        if getattr(a, "clean_scan", False):
-            if not rescan:
-                raise BookcapError("--clean-scan is for a rescanned PDF (add-pdf --rescan)")
-            b.m.setdefault("options", {})["clean_scan"] = True
+        opts = _redo_options(b, a)  # every option checked before any is saved
+        if opts != (b.m.get("options") or {}):
+            b.m["options"] = opts
             b.save()
-        if getattr(a, "swap_pages", None):
-            if not rescan:
-                raise BookcapError("--swap-pages is for a rescanned PDF (add-pdf --rescan)")
-            sw = []
-            for x in a.swap_pages:
-                try:
-                    p1, p2 = (int(v) for v in x.split(","))
-                except ValueError:
-                    raise BookcapError(f"--swap-pages wants two page numbers like 59,60 (got {x!r})") from None
-                sw.append([p1, p2])
-            b.m.setdefault("options", {})["swap_pages"] = sw
-            b.save()
-        if getattr(a, "ocr_passes", None) is not None:
-            if a.ocr_passes < 0:
-                raise BookcapError("--ocr-passes wants 0 (off) or a number of extra passes")
-            opts = b.m.setdefault("options", {})
-            if a.ocr_passes:
-                opts["ocr_passes"] = a.ocr_passes
-            else:
-                opts.pop("ocr_passes", None)
-            b.save()
-        if getattr(a, "reread_suspects", None) is not None:
-            opts = b.m.setdefault("options", {})
-            words = [w.strip() for w in a.reread_suspects.split(",") if w.strip()]
-            if a.reread_suspects.strip().lower() == "off":
-                opts.pop("reread_suspects", None)
-                opts.pop("reread_words", None)
-            else:
-                opts["reread_suspects"] = True
-                opts["reread_words"] = words
-            b.save()
-        if getattr(a, "labels_last", None) is not None:
-            opts = b.m.setdefault("options", {})
-            if a.labels_last == "on":
-                opts["labels_last"] = True
-            else:
-                opts.pop("labels_last", None)
-            b.save()
-        if getattr(a, "ocr_corrections", None) is not None:
-            opts = b.m.setdefault("options", {})
-            if a.ocr_corrections in ("", "off"):
-                opts.pop("ocr_corrections", None)
-            else:
-                try:
-                    corr = json.loads(Path(a.ocr_corrections).read_text())
-                except (OSError, ValueError) as ex:
-                    raise BookcapError(f"--ocr-corrections wants a JSON list file ({ex})") from ex
-                if not valid_corrections(corr):
-                    raise BookcapError(
-                        "--ocr-corrections: each entry needs page and find/replace, below/text, drop, keep, label or at/text"
-                    )
-                opts["ocr_corrections"] = corr
-            b.save()
-        if getattr(a, "handwriting_pages", None) is not None:
-            b.m.setdefault("options", {})["handwriting_pages"] = parse_pages(a.handwriting_pages)
-            b.save()
-        route = (b.m.get("source") or {}).get("type")
-        _redo_photo_options(b, a, route)
-        if a.stage == "acquire" and route not in ("pdf", "epub", "photos"):
-            # a PDF, EPUB or photo book's acquire only reads its source again: nothing is captured
-            raise BookcapError(
-                f"redo never re-captures: use `bookcap recapture {b.book_id} --from N` to capture again from "
-                "screen N (it keeps the committed screens before it)"
-            )
         b.reset_stage(a.stage)
         if b.state in (
             "PDF_READY",
