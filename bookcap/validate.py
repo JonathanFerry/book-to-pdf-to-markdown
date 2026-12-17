@@ -158,7 +158,10 @@ def photo_completeness(pl, ana: dict) -> dict:
             evidence.append("every gap in the read numbers is filled by an unnumbered page")
         status = "failed" if problems else "verified"
     else:
-        problems.append("ends of the book unproven: set expected_printed_range in the job to verify by page count")
+        problems.append(
+            "ends of the book unproven: give the printed page range to verify by page count "
+            "(add-photos --expected-range FIRST LAST, or expected_printed_range in a batch job)"
+        )
     return {"status": status, "evidence": evidence, "problems": problems}
 
 

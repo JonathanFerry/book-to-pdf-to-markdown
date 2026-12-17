@@ -170,6 +170,18 @@ class TestEpub(TempWorkspace):
                 self.assertIn("not decrypted", b.m["state_history"][-1]["reason"])
 
 
+class ShortPageMap(TempWorkspace):
+    def test_a_short_page_map_says_why_it_is_not_used(self):
+        from bookcap.routes import epub_source
+
+        src = self.tmp / "short.epub"
+        make_epub(src, pages=[1, 2, 3, 4])
+        pm = epub_source.print_page_map(src)
+        self.assertTrue(pm["present"])
+        self.assertFalse(pm["complete"])
+        self.assertEqual(pm["problems"], ["only 4 arabic page number(s); citing printed pages needs at least 10"])
+
+
 class EpubMemberCap(unittest.TestCase):
     def test_a_member_over_the_cap_is_refused_before_it_is_read(self):
         import tempfile

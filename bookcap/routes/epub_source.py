@@ -330,6 +330,8 @@ def print_page_map(path: Path) -> dict:
     odd = [t["label"] for t in targets if not t["label"].isdigit() and not ROMAN.match(t["label"])]
     if odd:
         problems.append(f"{len(odd)} label(s) are neither arabic nor roman, e.g. {odd[:3]}")
+    if raw and len(arabic) < 10:
+        problems.append(f"only {len(arabic)} arabic page number(s); citing printed pages needs at least 10")
     complete = bool(len(arabic) >= 10 and not problems)
     return {
         "present": bool(raw),
