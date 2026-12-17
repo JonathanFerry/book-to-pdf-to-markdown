@@ -106,6 +106,25 @@ class RefreshInputs(unittest.TestCase):
         self.assertIn("missing column(s) category, entry_id, state, tab, title_line", r.stderr)
         self.assertNotIn("Traceback", r.stderr)
 
+    def test_inventory_with_a_non_integer_entry_id_or_missing_arguments(self):
+        bad = self.ws / "inventory.csv"
+        bad.write_text(
+            "tab,entry_id,title_line,category,state,words\nTab 1,12a,The Glass Orchard,Fiction,read,10\n",
+            encoding="utf-8",
+        )
+        hl = str(HL / "inventory_ibooks.py")
+        r = subprocess.run(
+            [sys.executable, "-I", hl, "a.sqlite", "b.sqlite", str(bad), "out.json"],
+            capture_output=True,
+            text=True,
+            env=self.env,
+        )
+        self.assertIn("entry_id and words must be whole numbers (rows with entry_id '12a')", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        r = subprocess.run([sys.executable, "-I", hl, "a.sqlite"], capture_output=True, text=True, env=self.env)
+        self.assertIn("usage: inventory_ibooks.py", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

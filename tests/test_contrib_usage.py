@@ -1,0 +1,41 @@
+"""The library scripts explain a missing input or a wrong command line instead of ending in a traceback."""
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+LIB = Path(__file__).resolve().parent.parent / "contrib" / "library"
+
+
+class ContribUsage(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        ws = Path(self.tmp.name)
+        (ws / "library.toml").write_text(f'cache = "{ws}/cache"\ndrive_library = "{ws}/nope"\n', encoding="utf-8")
+        self.env = {**os.environ, "BOOKCAP_HOME": str(ws)}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_script(self, name, *args):
+        r = subprocess.run(
+            [sys.executable, str(LIB / name), *args], capture_output=True, text=True, env=self.env, timeout=60
+        )
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertNotEqual(r.returncode, 0)
+        return r.stderr
+
+    def test_page_and_check_without_arguments(self):
+        self.assertIn("usage: page.py BOOK_ID PAGE", self.run_script("page.py"))
+        self.assertIn("usage: page.py BOOK_ID PAGE", self.run_script("page.py", "glass-orchard", "twelve"))
+        self.assertIn("usage: check.py BOOK_ID PAGE", self.run_script("check.py", "glass-orchard", "12"))
+
+    def test_master_before_any_build(self):
+        self.assertIn("run build_library.py first", self.run_script("build_master.py"))
+
+
+if __name__ == "__main__":
+    unittest.main()

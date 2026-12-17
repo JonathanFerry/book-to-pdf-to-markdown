@@ -16,6 +16,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "library"))
 import settings as S  # noqa: E402
 
 OUT = S.CACHE / "build"  # where build_library.py writes (throwaway)
+if not (OUT / "manifest.json").is_file():
+    sys.exit(f"no library build found: {OUT / 'manifest.json'} is missing; run build_library.py first")
 M = json.load(open(OUT / "manifest.json"))
 LOCAL = S.tilde(S.REPO / "contrib" / "library")  # the search tools; they read the Drive files, not local copies
 MOUNT = S.tilde(S.DRIVE_LIBRARY)

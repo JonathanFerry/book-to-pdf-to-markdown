@@ -6,8 +6,10 @@ import sys
 sys.path.insert(0, __import__("os").path.dirname(__file__))
 from _lib import db, norm
 
-c = db()
 a = sys.argv[1:]
+if not a or len(a) % 3 or not all(a[i + 1].isdigit() for i in range(0, len(a), 3)):
+    sys.exit('usage: check.py BOOK_ID PAGE "quote" [BOOK_ID PAGE "quote" ...]   (PAGE: a [p. N] number)')
+c = db()
 bad = 0
 for i in range(0, len(a), 3):
     b, p, q = a[i], int(a[i + 1]), norm(a[i + 2])
