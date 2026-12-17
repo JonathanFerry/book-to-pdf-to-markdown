@@ -96,3 +96,22 @@ class EndState(TempWorkspace):
         b.load()
         self.assertEqual(b.state, "PENDING")
         self.assertNotIn("summary", b.m)
+
+
+class RegressionKey(TempWorkspace):
+    book = EndState.book
+    run_book = EndState.run_book
+
+    def test_a_book_ending_at_pdf_ready_matches_its_key(self):
+        """The regression key names a converted book SUMMARY_PENDING; without the hand-off (and with no
+        config.toml at all, which the rebuild copied and failed on) a rebuild is no difference."""
+        if not native.is_macos():
+            self.skipTest("needs macOS PDFKit")
+        from bookcap import regress
+
+        b, st, _ = self.run_book("Regressed")
+        self.assertEqual(st, "PDF_READY")
+        self.assertFalse((self.cfg.home / "config.toml").exists())
+        key = regress.workspace_snapshot(self.cfg, b.book_id)
+        self.assertEqual(key["state"], "SUMMARY_PENDING")
+        self.assertEqual(regress._diff(key, regress.rebuild_copy(self.cfg, b.book_id, log=lambda s: None)), [])
