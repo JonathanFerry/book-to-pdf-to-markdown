@@ -20,6 +20,7 @@ import tempfile
 import zipfile
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
 from ..util import BookcapError, Skip, run
@@ -156,6 +157,12 @@ class _Text(HTMLParser):
         self._page_pending = []
 
 
+def _resolve(base: str, href: str) -> str:
+    """The zip member an EPUB href names, relative to `base`. Hrefs are URLs: "chapter%201.xhtml" names
+    the file "chapter 1.xhtml" (spaces and non-ASCII names are percent-encoded)."""
+    return posixpath.normpath(posixpath.join(base, unquote(href)))
+
+
 def inspect_epub(path: Path) -> dict:
     r = EpubReader(path)
     try:
@@ -181,7 +188,7 @@ def inspect_epub(path: Path) -> dict:
             if item is None:
                 missing.append(ref.get("idref"))
                 continue
-            href = posixpath.normpath(posixpath.join(base, item.get("href")))
+            href = _resolve(base, item.get("href"))
             if href not in names:
                 missing.append(href)
             spine.append({"idref": ref.get("idref"), "href": href, "linear": ref.get("linear", "yes")})
@@ -210,18 +217,18 @@ def _toc_targets(r, opf, manifest, base, names) -> list[str]:
     out = []
     nav = next((it for it in manifest.values() if "nav" in (it.get("properties") or "").split()), None)
     if nav is not None:
-        href = posixpath.normpath(posixpath.join(base, nav.get("href")))
+        href = _resolve(base, nav.get("href"))
         doc = r.read(href).decode("utf-8", errors="replace")
         for m in re.finditer(r'<a[^>]+href="([^"#]+)', doc):
-            out.append(posixpath.normpath(posixpath.join(posixpath.dirname(href), m.group(1))))
+            out.append(_resolve(posixpath.dirname(href), m.group(1)))
         return out
     ncx_id = opf.find("opf:spine", NS).get("toc")
     if ncx_id and ncx_id in manifest:
-        href = posixpath.normpath(posixpath.join(base, manifest[ncx_id].get("href")))
+        href = _resolve(base, manifest[ncx_id].get("href"))
         ncx = ET.fromstring(r.read(href))
         for c in ncx.iter("{http://www.daisy.org/z3986/2005/ncx/}content"):
             src = c.get("src", "").split("#")[0]
-            out.append(posixpath.normpath(posixpath.join(posixpath.dirname(href), src)))
+            out.append(_resolve(posixpath.dirname(href), src))
     return out
 
 
@@ -268,7 +275,7 @@ def print_page_map(path: Path) -> dict:
         source = None
         nav = next((it for it in manifest.values() if "nav" in (it.get("properties") or "").split()), None)
         if nav is not None:
-            href = posixpath.normpath(posixpath.join(base, nav.get("href")))
+            href = _resolve(base, nav.get("href"))
             doc = r.read(href).decode("utf-8", errors="replace")
             m = re.search(r'<nav\b[^>]*epub:type="[^"]*\bpage-list\b[^"]*"[^>]*>(.*?)</nav>', doc, re.S)
             if m:
@@ -276,7 +283,7 @@ def print_page_map(path: Path) -> dict:
                 for a in re.finditer(r'<a\b[^>]*href="([^"]+)"[^>]*>(.*?)</a>', m.group(1), re.S):
                     raw.append(
                         (
-                            posixpath.normpath(posixpath.join(posixpath.dirname(href), a.group(1).split("#")[0]))
+                            _resolve(posixpath.dirname(href), a.group(1).split("#")[0])
                             + "#"
                             + (a.group(1).split("#", 1)[1] if "#" in a.group(1) else ""),
                             re.sub(r"<[^>]+>|\s+", "", a.group(2)),
@@ -285,7 +292,7 @@ def print_page_map(path: Path) -> dict:
         if not raw:
             ncx_id = opf.find("opf:spine", NS).get("toc")
             if ncx_id and ncx_id in manifest:
-                href = posixpath.normpath(posixpath.join(base, manifest[ncx_id].get("href")))
+                href = _resolve(base, manifest[ncx_id].get("href"))
                 ncx = ET.fromstring(r.read(href))
                 q = "{http://www.daisy.org/z3986/2005/ncx/}"
                 for pt in ncx.iter(q + "pageTarget"):
@@ -293,7 +300,7 @@ def print_page_map(path: Path) -> dict:
                     lab = "".join((pt.findtext(f"{q}navLabel/{q}text") or "").split())
                     raw.append(
                         (
-                            posixpath.normpath(posixpath.join(posixpath.dirname(href), src.split("#")[0]))
+                            _resolve(posixpath.dirname(href), src.split("#")[0])
                             + "#"
                             + (src.split("#", 1)[1] if "#" in src else ""),
                             lab,

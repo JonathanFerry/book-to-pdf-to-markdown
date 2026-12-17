@@ -127,6 +127,11 @@ def split_spreads(items: list[dict], work: Path) -> list[dict]:
         g = imaging.load_gray(it["normalized"])
         small = np.asarray(Image.fromarray(g).resize((max(1, g.shape[1] // 4), max(1, g.shape[0] // 4))))
         gut = imaging.find_gutter(small)
+        if gut and imaging.lines_run_vertically(small):
+            # a single page photographed sideways (no EXIF orientation): the space between two paragraphs,
+            # turned upright, looks like a spread's gutter. Not split; the page is turned by its text angle
+            # after OCR (deskew_candidates), as a tilted photo is
+            gut = None
         if gut:
             x = gut[0] * 4
             with Image.open(it["normalized"]) as im:

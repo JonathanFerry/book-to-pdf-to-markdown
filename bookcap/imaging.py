@@ -526,19 +526,30 @@ def blur_score(arr: np.ndarray) -> float:
     return float(lap.var())
 
 
-def row_profile(arr: np.ndarray) -> np.ndarray:
-    """Fraction of ink per row; used to find text bands and gutters."""
-    a = arr.astype(np.float32)
-    bg = float(np.median(a))
-    ink = (bg - a) > 60
-    return ink.mean(axis=1)
-
-
 def col_profile(arr: np.ndarray) -> np.ndarray:
     a = arr.astype(np.float32)
     bg = float(np.median(a))
     ink = (bg - a) > 60
     return ink.mean(axis=0)
+
+
+def lines_run_vertically(arr: np.ndarray) -> bool:
+    """The text on this image runs up or down, not across: a page photographed sideways (and stored without
+    the EXIF orientation that would turn it). Lines of type make the ink stripe across the lines' direction:
+    across the rows for upright text (the row profile rises and falls, the column profile is even), across
+    the columns for text on its side. Measured in each half of the image, away from a centre gutter; true
+    only when both halves say so."""
+    h, w = arr.shape
+    a = arr.astype(np.float32)
+    ink = (float(np.median(a)) - a) > 60
+    votes = []
+    for x0, x1 in ((0.08, 0.40), (0.60, 0.92)):
+        reg = ink[int(h * 0.1) : int(h * 0.9), int(w * x0) : int(w * x1)]
+        if reg.size == 0 or reg.mean() < 0.005:
+            return False  # (nearly) no ink: nothing to tell the direction by
+        rows, cols = reg.mean(axis=1), reg.mean(axis=0)
+        votes.append(cols.std() / (cols.mean() + 1e-6) > 1.5 * rows.std() / (rows.mean() + 1e-6))
+    return all(votes)
 
 
 def find_gutter(arr: np.ndarray, lo: float = 0.35, hi: float = 0.65) -> tuple[int, float] | None:

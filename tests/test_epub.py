@@ -101,6 +101,24 @@ class TestEpub(TempWorkspace):
         self.assertIn("⟦¶ 2.3⟧", draft)
         self.assertIn("location_scheme: paragraph", draft)
 
+    def test_percent_encoded_paths_are_decoded(self):
+        """An href is a URL: `chapter%201.xhtml` names the member "chapter 1.xhtml". It was looked up
+        as written, so every spine file "was missing" and the book could not be converted."""
+        plain = self.tmp / "plain.epub"
+        make_epub(plain)
+        src = self.tmp / "spaces.epub"
+        with zipfile.ZipFile(plain) as zin, zipfile.ZipFile(src, "w") as zout:
+            for info in zin.infolist():
+                data = zin.read(info)
+                name = info.filename.replace("/ch", "/chapter ")
+                if info.filename.endswith((".opf", ".xhtml")):
+                    data = data.replace(b'href="ch', b'href="chapter%20')
+                zout.writestr(name, data, compress_type=info.compress_type)
+        b, st = self.run_epub(src)
+        self.assertEqual(st, "PDF_READY", b.m["validation"])
+        draft = Path(b.m["artifacts"]["full_text_draft"]["path"]).read_text()
+        self.assertIn("⟦¶ 3.4⟧", draft)
+
     def test_print_page_map_is_the_default_scheme(self):
         """With a complete print page map the derived text cites printed pages: ⟦p. n⟧ where each page
         begins (inside paragraphs too), a single skipped number is a blank page at the next page's spot,
