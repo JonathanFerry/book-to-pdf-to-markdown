@@ -123,6 +123,21 @@ class SlimApply(unittest.TestCase):
         self.assertTrue(self.rescan.is_file())
         self.assertFalse(self.pdf.exists())
 
+    def test_an_epub_book_is_logged_as_an_epub(self):
+        """An EPUB book keeps its EPUB on Drive; the log called it "PDF on Drive as X.epub"."""
+        d = self.books / "lantern-river-0000bbbb" / "output"
+        d.mkdir(parents=True)
+        epub = d / "Lantern River by B. Author.epub"
+        epub.write_bytes(b"PK invented epub " + bytes(range(256)) * 4)
+        (d.parent / "manifest.json").write_text(json.dumps({"state": "PDF_READY", "pdf": {"path": str(epub)}}))
+        (self.drive / "Lantern River.epub").write_bytes(epub.read_bytes())
+        r = self.apply("--book", "lantern-river-0000bbbb")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        log = (self.books.parent / "SLIMMED.md").read_text()
+        self.assertIn("lantern-river-0000bbbb", log)
+        self.assertIn("EPUB on Drive as Lantern River.epub", log)
+        self.assertNotIn("PDF on Drive", log)
+
     def test_a_prefix_must_fit_one_record(self):
         r = self.apply("--book", "glass-orchard")
         self.assertEqual(r.returncode, 1)
@@ -141,7 +156,9 @@ class SlimApply(unittest.TestCase):
 
         with file_lock(self.books / "glass-orchard-0000aaaa" / "lock"):
             r = self.apply("--book", "glass-orchard-0000aaaa")
-        self.assertEqual(r.returncode, 0, r.stderr)
+        # the named book was skipped: the run says so in its exit status, not only in its output
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("1 of the books named with --book were skipped", r.stderr)
         self.assertIn("glass-orchard-0000aaaa: a bookcap command is working on it; run slim.py again", r.stdout)
         self.assertEqual((self.slimmed(), list(self.trash.iterdir())), ([], []))
         self.assertEqual(self.apply("--book", "glass-orchard-0000aaaa").returncode, 0)

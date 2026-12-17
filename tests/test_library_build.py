@@ -213,6 +213,7 @@ class LibraryBuild(unittest.TestCase):
             with self.subTest(registered_first=first):
                 for d in self.books.iterdir():
                     shutil.rmtree(d)
+                shutil.rmtree(self.ws / "cache" / "build", ignore_errors=True)  # a first build: no names given yet
                 early, late = "2026-11-01T10:00:00+00:00", "2026-11-02T10:00:00+00:00"
                 self.same_title(early, late) if first == "original" else self.same_title(late, early)
                 out = self.build()
@@ -294,6 +295,33 @@ class LibraryBuild(unittest.TestCase):
         finally:
             os.environ.pop("BOOK_LIBRARY_DIR", None)
             sys.modules.pop("_lib", None)
+
+    def test_ids_and_names_stay_with_the_book_that_had_them(self):
+        """A same-title book registered first but finished later took the other's Book id and plain file
+        name at the next build, so links and Drive names made from the first build pointed at the wrong book.
+        Once given, an id and a name stay; the book that finished later is the one told apart."""
+        first, second = "glass-orchard-0000aaaa", "glass-orchard-0000bbbb"
+        for rec, created, state in (
+            (first, "2026-11-01T10:00:00+00:00", "OCR"),
+            (second, "2026-11-02T10:00:00+00:00", "PDF_READY"),
+        ):
+            d = self.pdf_book(rec, state=state)
+            m = json.loads((d / "manifest.json").read_text())
+            m["created"] = created
+            (d / "manifest.json").write_text(json.dumps(m))
+
+        def built():
+            manifest = json.loads((self.ws / "cache" / "build" / "manifest.json").read_text())
+            return {b["record"]: (b["id"], b["files"][0]["file"]) for b in manifest}
+
+        self.build()  # the book registered first is still being converted
+        plain = ("glass-orchard", "The Glass Orchard - A. Author.md")
+        self.assertEqual(built(), {second: plain})
+        m = json.loads((self.books / first / "manifest.json").read_text())
+        m["state"] = "PDF_READY"
+        (self.books / first / "manifest.json").write_text(json.dumps(m))
+        self.build()
+        self.assertEqual(built(), {second: plain, first: (first, "The Glass Orchard - A. Author (0000aaaa).md")})
 
     def test_pin_with_no_pages_leaves_highlights_unplaced(self):
         hl = [{"kind": "text", "chapter": "", "text": sentence(1)}, {"kind": "picture", "chapter": "", "text": "x"}]

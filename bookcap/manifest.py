@@ -388,6 +388,11 @@ class Book:
         self.save()
 
 
+def drive_file_kind(name: str | None) -> str:
+    """What a slimmed book's file on Drive is, from its name: an EPUB book keeps its EPUB, others a PDF."""
+    return "EPUB" if (name or "").lower().endswith(".epub") else "PDF"
+
+
 def slimmed_notice(book: Book) -> str:
     """Why bookcap leaves a slimmed book as it is, and how to work on it again."""
     try:
@@ -398,8 +403,8 @@ def slimmed_notice(book: Book) -> str:
     folder = rec.get("folder") if isinstance(rec, dict) else None
     where = f" as {name}" + (f" in {folder}" if folder else "") if name else ""
     return (
-        f"{book.book_id} was slimmed: its PDF is on Drive{where}, and its working files (source copy, page "
-        f"images, OCR, local PDF) went to the Mac Trash, so bookcap leaves it as it is ({book.state}). "
+        f"{book.book_id} was slimmed: its {drive_file_kind(name)} is on Drive{where}, and its working files "
+        f"(source copy, page images, OCR, local copy) went to the Mac Trash, so bookcap leaves it as it is ({book.state}). "
         f"To work on it again, put those files back from the Trash (Finder: Put Back), delete "
         f"{book.root / SLIM_MARKER} and run the command again; or move the folder {book.root} out of the "
         f"books folder and add the source again."
