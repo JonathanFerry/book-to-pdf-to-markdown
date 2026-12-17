@@ -17,7 +17,7 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-from . import analysis, imaging, native, ocr as ocr_mod, ocrfix, pdfbuild, strip as strip_mod
+from . import analysis, imaging, native, ocr as ocr_mod, ocrfix, pdfbuild, pdfverify, strip as strip_mod
 from .config import Config
 from .manifest import NEEDS_HUMAN, Book, refuse_if_slimmed, slimmed_notice
 from .routes import epub_source, pdf_source, photos as photos_route
@@ -60,6 +60,16 @@ def _garbled(line: str) -> bool:
 
 
 RESCAN_DPI = 200  # a rescanned PDF page: about the size of a Books capture
+# A text layer that reads in another order than OCR is kept when this share of its word pairs (within lines,
+# in any order) agree: a correct layer in two columns agrees at 0.98-1.0; a layer saying something else, even
+# in the same words shuffled, at about 0.2.
+LAYOUT_AGREEMENT_MIN = 0.6
+# why a book that needs the screen is not run while another process captures (the workspace's GUI lock)
+GUI_BUSY = "another bookcap process is capturing a book on screen (one capture at a time)"
+HANDOFF_OFF_UNTIL = (
+    "note: --until SUMMARY_PENDING needs the summary hand-off, which is off (summary_handoff in config.toml): "
+    "books stop at PDF_READY"
+)
 # the conversion stages that run on the OCR text; with all of them done, a book's conversion is finished
 POST_OCR_STAGES = ("analyze", "pdf", "validate", "structure", "text")
 
@@ -206,6 +216,11 @@ class Pipeline:
         rec = st.get("languages")
         if all(self.book.stage_done(s) for s in POST_OCR_STAGES):
             return
+        for lang in ocr_mod.unsupported_languages(self.cfg.ocr_languages):
+            self.log(
+                f"warning: ocr_languages names {lang}, which Apple Vision on this Mac doesn't read: scanned pages "
+                f"in its script can't be read (a text layer in it is kept without an OCR check)"
+            )
         if (
             self.book.stage_done("ocr")
             and rec is not None
@@ -352,12 +367,52 @@ class Pipeline:
             self.cfg.ocr_languages,
             self.cfg.limits.max_ocr_workers,
         )
-        agree = pdf_source.text_layer_agreement(
-            [p["layer"] for p in per_page], {p: ocr_res[renders[p]] for p in sample}
-        )
+        layers = [p["layer"] for p in per_page]
+        agree = pdf_source.text_layer_agreement(layers, {p: ocr_res[renders[p]] for p in sample})
         st["text_layer_agreement"] = agree
         med = sorted(agree.values())[len(agree) // 2] if agree else 1.0
+        replace_layer = False
         if agree and med < 0.85:
+            # The layer and OCR disagree in reading order. Two columns (or any other layout) read in another
+            # order still have the same lines: compare word pairs within lines, in any order. Only a layer that
+            # says something else than the page fails that too.
+            layout = pdf_source.text_layer_agreement(
+                layers, {p: ocr_res[renders[p]] for p in agree}, pdfverify.layout_agreement
+            )
+            lmed = sorted(layout.values())[len(layout) // 2]
+            st["text_layer_layout_agreement"] = layout
+            layer_text = "\n".join(ln["text"] for p in agree for ln in layers[p - 1]["lines"])
+            unreadable = ocr_mod.unreadable_script(layer_text, self.cfg.ocr_languages)
+            if lmed >= LAYOUT_AGREEMENT_MIN:
+                self.log(
+                    f"text layer kept: it reads in another order than OCR (two columns or another layout), "
+                    f"and the same lines agree (word pairs {lmed:.3f}; in order {med:.3f})"
+                )
+            elif unreadable:
+                # Vision can't read this script: OCR is no evidence against the layer, and would replace a
+                # correct layer with junk. The layer is kept, unchecked, and the book says so.
+                st["text_layer_unchecked"] = unreadable
+                b.suspect(
+                    "text_layer_unchecked",
+                    "info",
+                    f"the text layer is in {unreadable} script, which Apple Vision can't read with OCR languages "
+                    f"{self.cfg.ocr_languages}: the layer was kept without an OCR check",
+                    stage="acquire",
+                )
+                self.log(
+                    f"text layer kept without an OCR check: it is in {unreadable} script, which Apple Vision "
+                    f"doesn't read with ocr_languages = {self.cfg.ocr_languages}"
+                )
+            else:
+                replace_layer = True
+                why = (
+                    f"the text layer says something else than the printed page: OCR agrees with it on "
+                    f"{lmed:.0%} of word pairs (median of {len(layout)} sampled page(s)); it was replaced by OCR "
+                    f"of the page images"
+                )
+                b.suspect("text_layer_replaced", "info", why, stage="acquire")
+                self.log(f"text layer replaced: {why}")
+        if replace_layer:
             mode = "rebuild"
         elif need_ocr:
             mode = "repair"

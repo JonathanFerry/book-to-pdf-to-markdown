@@ -16,6 +16,7 @@ import html
 import json
 import re
 import threading
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -45,6 +46,77 @@ CYRILLIC_LANGUAGES = {"ru", "uk", "be", "bg", "sr", "mk", "kk", "ky", "mn", "tg"
 def cyrillic_expected(languages: str | list[str]) -> bool:
     """The OCR languages include a Cyrillic-script language (ru-RU, uk-UA ...)."""
     return any(x.split("-")[0].lower() in CYRILLIC_LANGUAGES for x in language_list(languages))
+
+
+# The script each OCR language is written in, for the languages whose script is not Latin. Apple Vision reads
+# Latin and Cyrillic letters with every language it supports (tested: a Russian page is read the same with
+# en-US as with ru-RU); it reads another script only with one of that script's languages, and only if this
+# Mac's Vision supports that language (`native.vision_languages`). It reads no Greek or Hebrew at all.
+LANGUAGE_SCRIPTS = {
+    **{code: "Cyrillic" for code in CYRILLIC_LANGUAGES},
+    "zh": "Han",
+    "yue": "Han",
+    "ja": "Han Kana",
+    "ko": "Hangul Han",
+    "th": "Thai",
+    "ar": "Arabic",
+    "ars": "Arabic",
+    "fa": "Arabic",
+    "ur": "Arabic",
+    "he": "Hebrew",
+    "el": "Greek",
+    "hi": "Devanagari",
+    "mr": "Devanagari",
+}
+
+
+def script_of(c: str) -> str:
+    """The script of one letter, by its Unicode name: Latin, Cyrillic, Greek, Han, Kana, Hangul, Arabic ..."""
+    first = unicodedata.name(c, "").split(" ", 1)[0]
+    return {"CJK": "Han", "KANGXI": "Han", "HIRAGANA": "Kana", "KATAKANA": "Kana"}.get(first, first.title())
+
+
+def main_script(text: str) -> tuple[str | None, float]:
+    """The script most of `text`'s letters are in, and its share of the letters (None, 0.0: no letters)."""
+    counts: dict[str, int] = {}
+    for c in text:
+        if c.isalpha():
+            sc = script_of(c)
+            counts[sc] = counts.get(sc, 0) + 1
+    if not counts:
+        return None, 0.0
+    best = max(counts, key=lambda k: counts[k])
+    return best, counts[best] / sum(counts.values())
+
+
+def unsupported_languages(languages: str | list[str]) -> list[str]:
+    """The OCR languages Apple Vision on this Mac does not read (it then reads the page as if they weren't
+    named: Greek or Hebrew come out as Latin letters, or not at all). Empty when Vision can't be asked."""
+    supported = native.vision_languages()
+    if supported is None:
+        return []
+    known = {x.lower() for x in supported} | {x.split("-")[0].lower() for x in supported}
+    return [x for x in language_list(languages) if x.lower() not in known]
+
+
+def readable_scripts(languages: str | list[str]) -> set[str]:
+    """The scripts Apple Vision reads with these OCR languages: Latin, Cyrillic, and each supported language's
+    script."""
+    missing = set(unsupported_languages(languages))
+    out = {"Latin", "Cyrillic"}
+    for x in language_list(languages):
+        if x not in missing:
+            out.update(LANGUAGE_SCRIPTS.get(x.split("-")[0].lower(), "Latin").split())
+    return out
+
+
+def unreadable_script(text: str, languages: str | list[str]) -> str | None:
+    """The script `text` is mostly written in (half its letters or more), when Apple Vision can't read it with
+    these OCR languages (Greek and Hebrew always; Chinese without a Chinese language); None when it can."""
+    script, share = main_script(text)
+    if script is None or share < 0.5 or script in readable_scripts(languages):
+        return None
+    return script
 
 
 def cache_key(image_sha: str, languages: str | list[str]) -> str:

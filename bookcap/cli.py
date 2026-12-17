@@ -24,6 +24,12 @@ def _print(obj) -> None:
     print(json.dumps(obj, indent=2, ensure_ascii=False, default=str))
 
 
+UNREAD_HELP = (
+    "scanned pages in its script can't be read (a text layer in it is kept without an OCR check); "
+    "see Scripts and languages in docs/OPERATOR_GUIDE.md"
+)
+
+
 def cmd_doctor(cfg, a) -> int:
     ok = True
     print(f"workspace: {cfg.home}")
@@ -52,6 +58,10 @@ def cmd_doctor(cfg, a) -> int:
             f"  {'ok ' if s['screen_capture_access'] else 'NO '} Screen Recording permission (needed for Apple Books capture)"
         )
         print(f"  {'ok ' if s['accessibility_trusted'] else 'NO '} Accessibility permission (needed for page turns)")
+        from . import ocr as ocr_mod
+
+        for lang in ocr_mod.unsupported_languages(cfg.ocr_languages):
+            print(f"  WARN ocr_languages names {lang}, which Apple Vision on this Mac doesn't read: {UNREAD_HELP}")
         print(
             f"  {'ok ' if not s['screen_locked'] else 'NO '} screen unlocked; display {'asleep' if s['display_asleep'] else 'awake'}"
         )

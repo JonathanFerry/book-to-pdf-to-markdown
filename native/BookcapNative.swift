@@ -448,6 +448,14 @@ func cmdPDFText(_ args: [String]) {
 
 // MARK: - Spelling (flags only; never used to change text)
 
+// The languages Vision's accurate text recognition reads on this Mac (they vary with the macOS version).
+func cmdOCRLanguages() {
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    let langs = (try? request.supportedRecognitionLanguages()) ?? []
+    emit(["languages": langs])
+}
+
 func cmdSpell(_ args: [String]) {
     // Words on stdin, one per line; prints the ones macOS's spell checker does not know.
     let checker = NSSpellChecker.shared
@@ -750,6 +758,7 @@ case "cursor": cmdCursor()
 case "ax-dismiss": cmdAXDismiss(rest)
 case "move-cursor": cmdMoveCursor(rest)
 case "spell": cmdSpell(rest)
+case "ocr-languages": cmdOCRLanguages()
 case "version": emit(["version": "1.0.0"])
 default: fail("unknown command \(cmd)")
 }
