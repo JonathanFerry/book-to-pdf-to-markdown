@@ -549,11 +549,7 @@ def evaluate_epub(pl, idx: dict) -> dict:
     else:
         evidence.append(f"all {idx.get('toc_entries', 0)} contents entries resolve to spine files")
     art = b.m["artifacts"].get("permanent_source", {})
-    if (
-        art
-        and art.get("sha256")
-        and art["sha256"] == sha256_file(art["path"])
-    ):
+    if art and art.get("sha256") and art["sha256"] == sha256_file(art["path"]):
         evidence.append("EPUB preserved; artifact hash recorded")
     comp = {"status": "verified" if not problems else "failed", "evidence": evidence, "problems": problems}
     blocking = [] if not problems else ["completeness failed: " + "; ".join(problems)]
