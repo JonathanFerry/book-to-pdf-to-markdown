@@ -75,6 +75,7 @@ from .lines import (
     fix_line_edges,
     fix_lookalikes,
     ink_softness,
+    margin_numbers,
     mark_labels,
     mark_running_heads,
     measure_baselines,

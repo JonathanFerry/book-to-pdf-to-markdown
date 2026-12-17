@@ -5,6 +5,7 @@ candidates are invented dicts; no image is read."""
 import unittest
 from unittest import mock
 
+from bookcap import native
 from bookcap.routes import photos
 
 
@@ -85,11 +86,11 @@ class UnnumberedPhotos(unittest.TestCase):
 
 
 class Duplicates(unittest.TestCase):
-    def dups(self, nums, texts):
+    def dups(self, nums, texts, margin_reader=None):
         c = [{"image": f"i{k}", "printed_num": n, "blur": 10.0 - k} for k, n in enumerate(nums)]
         ocr = {x["image"]: {} for x in c}
         with mock.patch.object(photos.analysis, "page_text_key", side_effect=lambda _o, pa: pa):
-            return photos.find_duplicates(c, ocr, texts)
+            return photos.find_duplicates(c, ocr, texts, margin_reader)
 
     FORM = "name date signature of the applicant witness address and the office stamp " * 4
 
@@ -99,6 +100,24 @@ class Duplicates(unittest.TestCase):
     def test_a_reshot_page_is_still_dropped(self):
         self.assertEqual(self.dups([10, 10], [self.FORM, self.FORM]), [(0, 1)])
         self.assertEqual(self.dups([10, None], [self.FORM, self.FORM]), [(0, 1)])
+
+    def test_alike_pages_with_one_number_unread_are_told_apart_by_a_margin_re_read(self):
+        """Two alike pages (a form) where the first OCR pass missed one page's number: a magnified re-read of
+        that page's margins finding another number keeps both; finding the same number, or none, still merges."""
+        asked = []
+
+        def reader(numbers):
+            return lambda cand: asked.append(cand["image"]) or numbers
+
+        self.assertEqual(self.dups([10, None], [self.FORM, self.FORM], reader({11})), [])
+        self.assertEqual(asked, ["i1"])  # only the page whose number was not read
+        self.assertEqual(self.dups([None, 11], [self.FORM, self.FORM], reader({10})), [])
+        self.assertEqual(self.dups([10, None], [self.FORM, self.FORM], reader({10})), [(0, 1)])
+        self.assertEqual(self.dups([10, None], [self.FORM, self.FORM], reader(set())), [(0, 1)])
+        asked.clear()
+        self.assertEqual(self.dups([None, None], [self.FORM, self.FORM], reader({3})), [(0, 1)])
+        self.assertEqual(self.dups([10, 10], [self.FORM, self.FORM], reader({3})), [(0, 1)])
+        self.assertEqual(asked, [])  # (both or neither read: the margins are not read again)
 
 
 class OrderFile(unittest.TestCase):
@@ -166,6 +185,24 @@ class OrderFile(unittest.TestCase):
             [("IMG_1.jpg", "left"), ("IMG_1.jpg", "right"), ("IMG_2.jpg", None)],
         )
         self.assertEqual((unknown, unlisted), ([], []))
+
+
+@unittest.skipUnless(native.is_macos(), "needs macOS Vision")
+class MarginNumbers(unittest.TestCase):
+    def test_a_standalone_folio_is_read_and_a_running_head_number_is_not(self):
+        import tempfile
+        from pathlib import Path
+
+        from bookcap import ocrfix
+        from tests.helpers import text_page, wrap
+
+        lines = wrap("The orchard road wound past the mill where the ferryman kept his ledgers of grain. " * 6)
+        with tempfile.TemporaryDirectory() as td:
+            img = Path(td) / "page.png"
+            text_page(lines, number="17", header="Chapter 3 The Ferryman").save(img)
+            self.assertEqual(ocrfix.margin_numbers(img, native.ensure_built()), {17})
+            text_page(lines, header="Chapter 3 The Ferryman").save(img)
+            self.assertEqual(ocrfix.margin_numbers(img, native.ensure_built()), set())
 
 
 if __name__ == "__main__":

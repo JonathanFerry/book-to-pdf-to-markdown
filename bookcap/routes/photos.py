@@ -406,8 +406,10 @@ def infer_order(
     }
 
 
-def find_duplicates(cands: list[dict], ocr: dict[str, dict], analyses) -> list[tuple[int, int]]:
-    """Pairs (keep, drop) of candidates showing the same page."""
+def find_duplicates(cands: list[dict], ocr: dict[str, dict], analyses, margin_reader=None) -> list[tuple[int, int]]:
+    """Pairs (keep, drop) of candidates showing the same page. When only one of two alike photos has a read page
+    number, margin_reader(cand) (a magnified re-read of the other's margins: a set of numbers) can tell them
+    apart: a different number read there means two pages, however alike (forms, worksheets)."""
     keys = [analysis.page_text_key(ocr[c["image"]], pa) for c, pa in zip(cands, analyses, strict=False)]
     sh = [analysis.shingles(k) for k in keys]
     pairs = []
@@ -423,6 +425,11 @@ def find_duplicates(cands: list[dict], ocr: dict[str, dict], analyses) -> list[t
                 continue  # two different printed numbers are two pages, however alike (forms, worksheets)
             same_num = a is not None and a == b
             jac = len(sh[i] & sh[j]) / max(1, len(sh[i] | sh[j]))
+            if jac > 0.80 and margin_reader is not None and (a is None) != (b is None):
+                read, unread = (a, j) if a is not None else (b, i)
+                again = margin_reader(cands[unread])
+                if again and read not in again:
+                    continue  # the unread page's number, read magnified, is another one: two pages
             if jac > 0.80 or (same_num and jac > 0.5):
                 keep, drop = (i, j) if cands[i]["blur"] >= cands[j]["blur"] else (j, i)
                 pairs.append((keep, drop))

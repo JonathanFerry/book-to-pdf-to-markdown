@@ -507,7 +507,12 @@ class Pipeline:
         for f in inf["flags"]:
             if f["kind"] == "order_file_mismatch":
                 self.log(f"warning: {f['detail']}")
-        dups = photos_route.find_duplicates(cands, ocr_by, inf["analyses"])
+        dups = photos_route.find_duplicates(
+            cands,
+            ocr_by,
+            inf["analyses"],
+            lambda c: ocrfix.margin_numbers(Path(c["image"]), native.ensure_built()),
+        )
         dropped = {d for _, d in dups}
         for i, j, dist in photos_route.visual_duplicates(cands, dropped, ocr_by):
             b.suspect(

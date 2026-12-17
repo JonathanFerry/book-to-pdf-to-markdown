@@ -104,6 +104,31 @@ def recover_folio(ocr: dict, image: Path, expected: int, native_exe: Path, bands
     return False
 
 
+def margin_numbers(image: Path, native_exe: Path, bands=((0.0, 0.09), (0.91, 1.0))) -> set[int]:
+    """Page numbers printed alone on a line in the top or bottom margin, read again magnified (as
+    recover_folio does). Empty when none is read."""
+    out: set[int] = set()
+    with Image.open(image) as im:
+        im.load()
+        for t0, t1 in bands:
+            crop = im.crop((0, int(t0 * im.height), im.width, int(t1 * im.height)))
+            big = crop.resize((crop.width * 3, crop.height * 3), Image.Resampling.LANCZOS)
+            with tempfile.TemporaryDirectory() as td:
+                p = Path(td) / "band.png"
+                big.save(p)
+                r = subprocess.run([str(native_exe), "ocr", str(p), "--lang", "en-US"], capture_output=True, text=True)
+            if r.returncode != 0:
+                continue
+            res = json.loads(r.stdout.strip().split("\n")[-1])
+            for ln in res.get("lines", []):
+                toks = ln.get("text", "").split()
+                if len(toks) == 1:
+                    fixed = _folio_token(toks[0]) or (toks[0] if toks[0].isdigit() else None)
+                    if fixed and fixed.isdigit():
+                        out.add(int(fixed))
+    return out
+
+
 # ---------------------------------------------------------------- glyph confusions (measured on a live capture)
 # Vision reads this family of book fonts' "1" as "I" (and sometimes "0" as "O") inside numbers, and an initial
 # "J" as "F". Both are repaired only where the result is certain: a token that already contains a digit, or a
