@@ -114,3 +114,53 @@ class RedoSourceOptions(TempWorkspace):
         with mock.patch.object(Pipeline, "_acquire_photos", lambda self, st: None):
             pl.stage_acquire({})
         self.assertEqual([s["detail"] for s in b.m["suspects"]], ["kept"])
+
+    # Registration checks: inputs that can only fail later are refused when given; an order file's stray or
+    # missing names are warned about.
+    def test_order_file_names_checked_against_the_folder(self):
+        self.order.write_text("IMG_2.png\nIMG_9999.png\nIMG_0.png\n")
+        code, out = self.cli(
+            "add-photos", str(self.photos), "--title", "The Glass Orchard", "--order-file", str(self.order)
+        )
+        self.assertEqual(code, 0, out)
+        self.assertIn("warning: the order file names photo(s) not in", out)
+        self.assertIn("IMG_9999.png", out)
+        self.assertIn("warning: photo(s) not in the order file go to the end of the book: IMG_1.png", out)
+        b = library.resolve(self.cfg, "the-glass-orchard")
+        none = self.tmp / "none.txt"
+        none.write_text("img-a.jpeg\nimg-b.jpeg\n")
+        b.m["stages"]["acquire"] = {"status": "done"}
+        b.save()
+        code, out = self.cli("redo", b.book_id, "--stage", "acquire", "--order-file", str(none))
+        self.assertEqual(code, 2)
+        self.assertIn("the order file names none of the 3 photos", out)
+        self.assertEqual(library.resolve(self.cfg, b.book_id).m["options"]["order_file"], str(self.order.resolve()))
+
+    def test_order_file_that_matches_nothing_or_is_missing_is_refused(self):
+        none = self.tmp / "none.txt"
+        none.write_text("IMG_0.jpg#left\n")
+        for f, why in ((none, "names none of the 3 photos"), (self.tmp / "gone.txt", "order file not found")):
+            code, out = self.cli("add-photos", str(self.photos), "--title", "The Glass Orchard", "--order-file", str(f))
+            self.assertEqual(code, 2)
+            self.assertIn(why, out)
+        self.assertEqual(library.all_books(self.cfg), [])
+
+    def test_empty_photo_folder_and_non_epub_are_refused(self):
+        empty = self.tmp / "empty"
+        empty.mkdir()
+        code, out = self.cli("add-photos", str(empty), "--title", "The Glass Orchard")
+        self.assertEqual(code, 2)
+        self.assertIn("no photos in", out)
+        fake = self.tmp / "orchard.epub"
+        fake.write_text("not a zip")
+        code, out = self.cli("add-epub", str(fake), "--title", "The Glass Orchard")
+        self.assertEqual(code, 2)
+        self.assertIn("is not an EPUB (an EPUB is a zip file)", out)
+        self.assertEqual(library.all_books(self.cfg), [])
+
+    def test_range_example_fits_the_flag(self):
+        code, out = self.cli(
+            "add-photos", str(self.photos), "--title", "The Glass Orchard", "--expected-range", "5", "2"
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("(for example: --expected-range 1 240)", out)

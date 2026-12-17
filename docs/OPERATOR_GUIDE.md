@@ -34,7 +34,9 @@ bin/bookcap add-books --title "Title as shown in Books" --author "…" \
 * Registering the same source twice returns the existing book (no duplicate job).
 * Photos: JPEG, HEIC, PNG, TIFF, WebP; any file names. `--expected-range` lets the system prove the
   first and last pages are there; without it the book ends in NEEDS_REVIEW. `--order-file` gives an
-  explicit order (one photo name per line, `name#left` / `name#right` for spread halves). Photos with no
+  explicit order (one photo name per line, `name#left` / `name#right` for spread halves); names that match
+  no photo, and photos it leaves out (they go to the end), are printed as warnings and flagged, and an order
+  file that names none of the photos is refused. Photos with no
   readable page number stay where capture order puts them among the numbered ones (a title or contents
   page shot before page 1 stays before it) and take a missing number between their neighbours when there
   is one; each one left without a number is flagged with where it went. To change a registered photo

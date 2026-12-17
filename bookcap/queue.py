@@ -99,8 +99,9 @@ def check_page_range(rng, name: str = "expected range") -> None:
         and 1 <= rng[0] <= rng[1]
     )
     if not ok:
+        example = f"{name} 1 240" if name.startswith("--") else "[1, 240]"
         raise BookcapError(
-            f"{name} must be two page numbers, first at least 1 and not after last (for example: [1, 240])"
+            f"{name} must be two page numbers, first at least 1 and not after last (for example: {example})"
         )
 
 

@@ -111,10 +111,43 @@ def cmd_add_pdf(cfg, a):
 
 
 def cmd_add_epub(cfg, a):
+    import zipfile
+
+    p = Path(os.path.expanduser(a.path))
+    if p.is_file() and not zipfile.is_zipfile(p):  # (an unpacked EPUB folder is checked at `run`)
+        raise BookcapError(f"{p} is not an EPUB (an EPUB is a zip file)")
     return _register(cfg, {"type": "epub", "path": a.path, "title": a.title, "author": a.author}, {}, None)
 
 
+def _check_order_file(path: str, folder: str) -> str:
+    """The order file's full path, once it is found and names at least one photo in the folder; names that
+    match nothing, and photos it leaves out (they go to the end of the book), are printed as warnings."""
+    from .routes import photos as photos_route
+
+    f = Path(path).expanduser().resolve()
+    entries = photos_route.read_order_file(f)
+    src = Path(folder).expanduser()
+    if src.is_dir():
+        bare = [e.removesuffix("#left").removesuffix("#right") for e in entries]
+        unknown, unlisted = photos_route.order_file_mismatch(
+            bare, [(p.name, None) for p in photos_route.list_photos(src)]
+        )
+        if unknown:
+            print(f"warning: the order file names photo(s) not in {src}: {', '.join(unknown[:20])}", file=sys.stderr)
+        if unlisted:
+            print(
+                f"warning: photo(s) not in the order file go to the end of the book: {', '.join(unlisted[:20])}",
+                file=sys.stderr,
+            )
+    return str(f)
+
+
 def cmd_add_photos(cfg, a):
+    from .routes import photos as photos_route
+
+    src = Path(os.path.expanduser(a.dir))
+    if src.is_dir() and not photos_route.list_photos(src):
+        raise BookcapError(f"no photos in {src} (JPEG, HEIC, PNG, TIFF or WebP files)")
     opts = {}
     if a.expected_range:
         from .queue import check_page_range
@@ -122,7 +155,7 @@ def cmd_add_photos(cfg, a):
         check_page_range(a.expected_range, "--expected-range")
         opts["expected_printed_range"] = a.expected_range
     if a.order_file:
-        opts["order_file"] = str(Path(a.order_file).resolve())
+        opts["order_file"] = _check_order_file(a.order_file, a.dir)
     return _register(cfg, {"type": "photos", "path": a.dir, "title": a.title, "author": a.author}, opts, None)
 
 
@@ -232,7 +265,7 @@ def _redo_photo_options(b, a, route) -> None:
         f = Path(order_file).expanduser().resolve()
         if not f.is_file():
             raise BookcapError(f"--order-file: no such file: {f}")
-        opts["order_file"] = str(f)
+        opts["order_file"] = _check_order_file(str(f), (b.m.get("source") or {}).get("path") or "")
     b.save()
 
 

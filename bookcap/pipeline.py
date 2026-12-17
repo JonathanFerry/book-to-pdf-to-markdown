@@ -502,10 +502,11 @@ class Pipeline:
             b.event("deskewed", photos=len(tilted))
         order_file = None
         if b.m["options"].get("order_file"):
-            order_file = [
-                ln.strip() for ln in Path(b.m["options"]["order_file"]).read_text().splitlines() if ln.strip()
-            ]
+            order_file = photos_route.read_order_file(b.m["options"]["order_file"])
         inf = photos_route.infer_order(cands, ocr_by, order_file, b.m["options"].get("expected_printed_range"))
+        for f in inf["flags"]:
+            if f["kind"] == "order_file_mismatch":
+                self.log(f"warning: {f['detail']}")
         dups = photos_route.find_duplicates(cands, ocr_by, inf["analyses"])
         dropped = {d for _, d in dups}
         for i, j, dist in photos_route.visual_duplicates(cands, dropped, ocr_by):
