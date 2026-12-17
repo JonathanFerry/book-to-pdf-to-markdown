@@ -3,8 +3,9 @@
 A book is slimmed only when it is finished (PDF_READY or later) and its searchable PDF is in the Drive PDF folder
 (library.toml drive_pdfs): one file there with the same byte size and the same SHA-256, read through the Drive mount.
 --size-only skips the SHA-256 check (faster, but a different file of the same size would pass). Kept per book: every top-level *.json / *.jsonl
-(manifest.json, pages.json, ...), output/*.json (structure.json, validation.json, ...), production/ (trial
-summaries) and a new drive_pdf.json naming the Drive PDF. Everything else (page images, OCR, review renders,
+(manifest.json, pages.json, ...), output/*.json (structure.json, validation.json, ...), an EPUB book's
+"Full Text draft - *.md" (the library build reads its text from it), production/ (trial summaries) and a new
+drive_pdf.json naming the Drive PDF. Everything else (page images, OCR, review renders,
 QA files, work files, source copies, local PDFs) goes to the Mac trash with /usr/bin/trash, never deleted.
 
   python3 slim.py                       # dry run: what would go, per book, and the total
@@ -69,9 +70,24 @@ def drive_by_size():
     return m
 
 
+def library_inputs(rec):
+    """Files in output/ besides *.json that the library build reads: an EPUB book's page-marked Markdown
+    (build_library.epub_markdown). A PDF, photo or Apple Books book needs only pages.json, output/*.json and
+    its PDF, which after slimming is read from Drive (drive_pdf.json)."""
+    man = json.load(open(W / rec / "manifest.json"))
+    if (man.get("source") or {}).get("type") != "epub":
+        return set()
+    keep = set((W / rec / "output").glob("Full Text draft - *.md"))
+    art = ((man.get("artifacts") or {}).get("full_text_draft") or {}).get("path")
+    if art:
+        keep.add(pathlib.Path(art))
+    return keep
+
+
 def victims(rec):
     """Paths to trash for one book (everything not needed by the library build)."""
     out = []
+    needed = library_inputs(rec)
     for p in sorted((W / rec).iterdir()):
         if p.is_file():
             if p.suffix in (".json", ".jsonl") or p.name == "lock":
@@ -80,7 +96,7 @@ def victims(rec):
         elif p.name in KEEP_DIRS:
             continue
         elif p.name == "output":
-            out += [q for q in sorted(p.iterdir()) if not (q.is_file() and q.suffix == ".json")]
+            out += [q for q in sorted(p.iterdir()) if not (q.is_file() and (q.suffix == ".json" or q in needed))]
         else:
             out.append(p)
     return out
@@ -120,13 +136,18 @@ def main():
     a = ap.parse_args()
     if a.apply and not (a.all or a.book or a.archive):
         ap.error("--apply needs --all, --book <record> or --archive: nothing was trashed")
+    if not W.is_dir():
+        sys.exit(f"bookcap books folder not found: {W} (library.toml books, or BOOKCAP_HOME)")
     recs = sorted(r for r in os.listdir(W) if (W / r / "manifest.json").exists())
     if a.book:
         recs = [r for r in recs if any(r.startswith(b) for b in a.book)] or sys.exit(f"no record matches {a.book}")
     by_size = drive_by_size()
     total, trashed, done, skipped, log = 0, 0, 0, [], []
     for rec in recs:
-        vs, why = plan(rec, by_size, not a.size_only)
+        try:
+            vs, why = plan(rec, by_size, not a.size_only)
+        except (OSError, ValueError) as e:  # a damaged manifest.json: leave the book alone
+            vs, why = None, f"manifest.json could not be read ({type(e).__name__}: {e})"
         if vs is None:
             skipped.append((rec, why))
             continue
