@@ -105,10 +105,10 @@ class SlimmedBooks(TempWorkspace):
         self.assertEqual(r.returncode, 0, r.stderr)
         return r
 
-    def cli(self, *args):
+    def cli(self, *args, main=cli.main):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.main(list(args))
+            code = main(list(args))
         return code, out.getvalue() + err.getvalue()
 
     def test_slim_then_run_leaves_the_book_finished(self):
@@ -189,13 +189,13 @@ class SlimmedBooks(TempWorkspace):
         self.slim(b)
         files = sorted(p.relative_to(b.root) for p in b.root.rglob("*"))
         before = (b.root / "manifest.json").read_bytes()
-        code, out = self.cli("summary", "prepare", b.book_id)
+        code, out = self.cli("summary", "prepare", b.book_id, main=contrib_cli.main)
         self.assertEqual(code, 2, out)
         self.assertIn("was slimmed", out)
         self.assertEqual((b.root / "manifest.json").read_bytes(), before)
         summary = self.tmp / "summary.md"
         summary.write_text("---\ndoc_type: book_summary\n---\nAn invented summary.\n")
-        code, out = self.cli("summary", "record", b.book_id, "--summary", str(summary))
+        code, out = self.cli("summary", "record", b.book_id, "--summary", str(summary), main=contrib_cli.main)
         self.assertEqual(code, 0, out)
         self.assertIn("recorded; book is COMPLETE", out)
         self.assertEqual(sorted(p.relative_to(b.root) for p in b.root.rglob("*")), files)

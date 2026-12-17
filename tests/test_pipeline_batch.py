@@ -86,7 +86,7 @@ class TestPhotos(TempWorkspace):
         self.assertEqual(idx["order_method"], "printed_page_numbers")
         self.assertTrue(idx["disagreements"])
         self.assertTrue(idx["duplicates"])
-        self.assertEqual(st, "SUMMARY_PENDING", b.m["validation"])
+        self.assertEqual(st, "PDF_READY", b.m["validation"])
         self.assertTrue((b.output_dir / "order-preview.html").exists())
         from bookcap import pdfverify
 
@@ -132,12 +132,12 @@ class TestPipeline(TempWorkspace):
     def test_end_recheck_confirms_a_real_end_and_changes_nothing(self):
         fac = SimFactory()
         b = self.sim_book()
-        self.assertEqual(Pipeline(self.cfg, b, lambda s: None, fac).run(), "SUMMARY_PENDING")
+        self.assertEqual(Pipeline(self.cfg, b, lambda s: None, fac).run(), "PDF_READY")
         attempts = {k: v.get("attempts") for k, v in b.m["stages"].items()}
         pdf_sha = b.m["artifacts"]["searchable_pdf"]["sha256"]
         self.assertEqual(Pipeline(self.cfg, b, lambda s: None, fac).recheck_end(), "confirmed")
         b.load()
-        self.assertEqual(b.state, "SUMMARY_PENDING")
+        self.assertEqual(b.state, "PDF_READY")
         self.assertEqual({k: v.get("attempts") for k, v in b.m["stages"].items()}, attempts)
         self.assertEqual(b.m["artifacts"]["searchable_pdf"]["sha256"], pdf_sha)
         self.assertEqual(b.m["capture"]["end_recheck"]["result"], "confirmed")
@@ -147,13 +147,13 @@ class TestPipeline(TempWorkspace):
         the last saved page, captures the rest and rebuilds the book from every screen."""
         fac = SimFactory(n=6)
         b = self.sim_book()
-        self.assertEqual(Pipeline(self.cfg, b, lambda s: None, fac).run(), "SUMMARY_PENDING")
+        self.assertEqual(Pipeline(self.cfg, b, lambda s: None, fac).run(), "PDF_READY")
         seed = zlib.crc32(b.book_id.encode()) % 1000
         longer, _ = make_text_screens(8, size=(900, 1200), seed=seed)
         fac.sims[b.book_id] = SimReader(longer, Faults(), start_index=5)
         self.assertEqual(Pipeline(self.cfg, b, lambda s: None, fac).recheck_end(), "more pages")
         b.load()
-        self.assertEqual(b.state, "SUMMARY_PENDING")
+        self.assertEqual(b.state, "PDF_READY")
         self.assertEqual(len(read_jsonl(b.captures_journal)), 8)
         self.assertEqual(len(json.loads((b.root / "pages.json").read_text())["pages"]), 8)
         self.assertEqual(b.m["capture"]["end_recheck"]["result"], "more pages")
@@ -163,16 +163,16 @@ class TestPipeline(TempWorkspace):
         artifacts. Deleting the PDF rebuilds only the PDF and what depends on it."""
         fac = SimFactory()
         b = self.sim_book()
-        self.assertEqual(Pipeline(self.cfg, b, lambda s: None, fac).run(), "SUMMARY_PENDING")
+        self.assertEqual(Pipeline(self.cfg, b, lambda s: None, fac).run(), "PDF_READY")
         attempts = {k: v["attempts"] for k, v in b.m["stages"].items()}
         pdf_sha = b.m["artifacts"]["searchable_pdf"]["sha256"]
         with mock.patch.object(ocr_mod.native, "ocr_batch", side_effect=AssertionError("OCR must not run")):
-            self.assertEqual(Pipeline(self.cfg, b, lambda s: None, fac).run(), "SUMMARY_PENDING")
+            self.assertEqual(Pipeline(self.cfg, b, lambda s: None, fac).run(), "PDF_READY")
             self.assertEqual({k: v["attempts"] for k, v in b.m["stages"].items()}, attempts)
             Path(b.m["artifacts"]["searchable_pdf"]["path"]).unlink()
             b.transition("PDF_READY", "test", force=True)
             st = Pipeline(self.cfg, b, lambda s: None, fac).run()
-        self.assertEqual(st, "SUMMARY_PENDING")
+        self.assertEqual(st, "PDF_READY")
         self.assertEqual(b.m["artifacts"]["searchable_pdf"]["sha256"], pdf_sha)  # deterministic rebuild
         self.assertEqual(b.m["stages"]["acquire"]["attempts"], 1)
 
@@ -185,7 +185,7 @@ class TestPipeline(TempWorkspace):
         fac.sims[b.book_id].faults.crash_at_press.clear()
         b.load()
         self.assertEqual(b.state, "CAPTURING")
-        self.assertEqual(Pipeline(self.cfg, b, lambda s: None, fac).run(), "SUMMARY_PENDING")
+        self.assertEqual(Pipeline(self.cfg, b, lambda s: None, fac).run(), "PDF_READY")
         self.assertEqual(len(read_jsonl(b.captures_journal)), 10)
 
     def test_18_batch_with_one_failed_book(self):
@@ -222,9 +222,7 @@ author = "B"
         out = Runner(self.cfg, log=lambda s: None, driver_factory=fac, sleep=lambda s: None).run(ids, approved=True)
         states = out["results"]
         detail = {bid: library.resolve(self.cfg, bid).m["validation"].get("blocking") for bid in states}
-        self.assertEqual(
-            sorted(states.values()), ["FAILED", "SUMMARY_PENDING", "SUMMARY_PENDING", "SUMMARY_PENDING"], detail
-        )
+        self.assertEqual(sorted(states.values()), ["FAILED", "PDF_READY", "PDF_READY", "PDF_READY"], detail)
         status = json.loads((self.cfg.home / "status.json").read_text())
         self.assertEqual(status["counts"].get("FAILED"), 1)
         self.assertIn("Waiting for you", (self.cfg.home / "status.md").read_text())
@@ -346,7 +344,7 @@ author = "B"
             out = Runner(self.cfg, log=lambda s: None, driver_factory=fac, sleep=sleeps.append).run(
                 [b.book_id], approved=True
             )
-        self.assertEqual(out["results"][b.book_id], "SUMMARY_PENDING")
+        self.assertEqual(out["results"][b.book_id], "PDF_READY")
         self.assertEqual(len(sleeps), 2)
         self.assertLess(sleeps[0], sleeps[1] * 1.01 + self.cfg.limits.backoff_base_s)
         self.assertTrue(all(s <= self.cfg.limits.backoff_max_s for s in sleeps))

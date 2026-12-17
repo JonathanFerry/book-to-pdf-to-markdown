@@ -130,7 +130,10 @@ class Pipeline:
             )
 
     # ------------------------------------------------------------------ run
-    def run(self, until: str = "SUMMARY_PENDING") -> str:
+    def run(self, until: str | None = None) -> str:
+        """Take the book as far as `until` (default: config's end state, PDF_READY unless the summary hand-off
+        is on). SUMMARY_PENDING is reached only with the hand-off on; without it the book stops at PDF_READY."""
+        until = until or self.cfg.end_state
         b = self.book
         with b.locked():
             if b.slimmed:
@@ -169,7 +172,7 @@ class Pipeline:
                         b.transition("NEEDS_REVIEW", "; ".join(v.get("blocking", [])[:5]) or "validation needs review")
                         return b.state
                     b.advance_to("PDF_READY", "validation passed")
-                if until in ("SUMMARY_PENDING", "COMPLETE") and b.state == "PDF_READY":
+                if self.cfg.summary_handoff and until in ("SUMMARY_PENDING", "COMPLETE") and b.state == "PDF_READY":
                     with b.running_stage("summary") as st:
                         self.stage_summary_prepare(st)
                     b.advance_to("SUMMARY_PENDING", "summary handoff prepared")
@@ -1725,10 +1728,23 @@ class Pipeline:
         st["file"] = out.name
 
     def stage_summary_prepare(self, st: dict) -> None:
-        from .summary_iface import prepare_handoff
-
-        out = prepare_handoff(self)
+        """The optional summary hand-off (config `summary_handoff`), from contrib/bookcap_contrib/handoff.py."""
+        out = contrib_module("handoff").prepare_handoff(self)
         st["handoff"] = str(out)
+
+
+def contrib_module(name: str):
+    """A module of the optional personal workflow in contrib/bookcap_contrib, which is not packaged with
+    bookcap: imported from this checkout's contrib/ folder."""
+    import importlib
+    import sys
+
+    from .config import REPO_ROOT
+
+    path = str(REPO_ROOT / "contrib")
+    if path not in sys.path:
+        sys.path.append(path)
+    return importlib.import_module(f"bookcap_contrib.{name}")
 
 
 def _set_metadata(pdf_path: Path, title: str, author: str, source_fp: str) -> None:

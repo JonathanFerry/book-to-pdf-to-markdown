@@ -1,7 +1,8 @@
 """A normal conversion stays on this Mac: no model runner and no Drive call.
 
 Every entry point to an agent (the Claude CLI) or to Drive is replaced by a function that fails the
-test if called, and a generated PDF is converted to SUMMARY_PENDING (the default end of `bookcap run`).
+test if called, and a generated PDF is converted to SUMMARY_PENDING (the end of `bookcap run` with the
+optional summary hand-off on, the furthest a conversion goes).
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ class LocalConversionBoundary(TempWorkspace):
         make_text_pdf(
             pdf, [f"Page {i}. An ordinary page of text with enough words to count as text." * 3 for i in range(3)]
         )
+        self.cfg.summary_handoff = True
         book, _ = library.register(self.cfg, {"type": "pdf", "path": str(pdf), "title": "Local"})
         real_run = subprocess.run
 
@@ -56,7 +58,8 @@ class LocalConversionBoundary(TempWorkspace):
         self.assertFalse((book.root / "tasks").exists())  # no agent task folder was made
 
     def test_the_converter_never_imports_contrib(self):
-        """bookcap/ is the converter; contrib/ may import it, never the other way round."""
+        """bookcap/ is the converter; contrib/ may import it, never the other way round. The one way in is
+        pipeline.contrib_module, by name, for the optional summary hand-off config.toml turns on."""
         import re
         from pathlib import Path
 

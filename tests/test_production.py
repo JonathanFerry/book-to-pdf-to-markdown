@@ -20,6 +20,11 @@ class ProdBase(TempWorkspace):
         super().setUp()
         self.state = prodfix.install_fake_cli(self.tmp)
         self.cfg.summary_framework_dir = prodfix.framework_dir(self.tmp)
+        # the summary workflow runs with the hand-off on, here and for the CLI (which reads config.toml)
+        self.cfg.summary_handoff = True
+        self.cfg.home.mkdir(parents=True, exist_ok=True)
+        with open(self.cfg.home / "config.toml", "a", encoding="utf-8") as f:
+            f.write("summary_handoff = true\n")
         self.book = prodfix.make_book(self.cfg, self.tmp)
         os.environ.pop("FAKE_MODE", None)
         self.logs = []

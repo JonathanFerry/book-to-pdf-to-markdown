@@ -1,16 +1,18 @@
-"""Interface to the summary framework (config.toml `summary_framework_dir`, default <workspace>/summary-framework).
+"""The optional summary hand-off to a summary framework (config.toml `summary_framework_dir`, default
+<workspace>/summary-framework). Off unless config.toml says `summary_handoff = true`.
 
-This project does not summarize. It prepares a handoff the framework's
-WORKFLOW.md can start from (step 1 "Source" is satisfied; step 2 can begin
-from the derived text) and records the summary when the framework reports it
-done. It never reads, passes on or modifies highlight notes.
+bookcap does not summarize. With the hand-off on, every converted book gets a hand-off the framework's
+WORKFLOW.md can start from (step 1 "Source" is satisfied; step 2 can begin from the derived text) and ends at
+SUMMARY_PENDING; `bin/bookcap summary record` records the summary when the framework reports it done. It never
+reads, passes on or modifies highlight notes.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from .util import BookcapError, atomic_write_json, atomic_write_text, now_iso, sha256_file
+from bookcap.manifest import TERMINAL_OK
+from bookcap.util import BookcapError, atomic_write_json, atomic_write_text, now_iso, sha256_file
 
 
 def prepare_handoff(pl) -> Path:
@@ -48,19 +50,26 @@ def prepare_handoff(pl) -> Path:
         f"- Validation: {b.m['validation'].get('status')} (completeness {b.m['validation'].get('completeness')})\n"
         f"- Review queue: `{b.review_dir / 'tasks.json'}`\n\n"
         f"Next: follow `{fw / 'WORKFLOW.md'}` from step 2. When the framework's summary is approved, record it with\n\n"
-        f'```bash\nbookcap summary record {b.book_id} --summary "<path to the approved summary>"\n```\n',
+        f'```bash\nbin/bookcap summary record {b.book_id} --summary "<path to the approved summary>"\n```\n',
     )
     return out
 
 
 def record_summary(book, summary_path: Path, status: str = "production") -> None:
-    p = Path(summary_path)
+    """Record a finished book's approved summary (its absolute path and digest). Takes the book's lock, so a
+    `run` or `redo` on the book can't overwrite the record; refuses a book that is not finished."""
+    p = Path(summary_path).expanduser().resolve()
     if not p.exists():
         raise BookcapError(f"summary not found: {p}")
     text = p.read_text(encoding="utf-8", errors="replace")
     if "doc_type: book_summary" not in text[:2000]:
         raise BookcapError("that file is not a summary-framework summary (no 'doc_type: book_summary' front matter)")
-    book.m["summary"] = {"path": str(p), "sha256": sha256_file(p), "status": status, "recorded": now_iso()}
-    book.save()
-    if book.state == "SUMMARY_PENDING":
-        book.transition("COMPLETE", "summary recorded")
+    with book.locked():
+        if book.state not in TERMINAL_OK:
+            raise BookcapError(
+                f"{book.book_id} is {book.state}, not finished: a summary is recorded once its conversion is done"
+            )
+        book.m["summary"] = {"path": str(p), "sha256": sha256_file(p), "status": status, "recorded": now_iso()}
+        book.save()
+        if book.state == "SUMMARY_PENDING":
+            book.transition("COMPLETE", "summary recorded")

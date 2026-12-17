@@ -97,6 +97,11 @@ class Config:
     agent_model: str = "claude-opus-5-5"  # the same capable model for writing, validation and correction
     agent_effort: str = ""  # empty = the CLI's default effort
     drive: dict = field(default_factory=dict)  # folder ids, from config.toml [drive]; never in Git
+    # The optional summary hand-off (contrib/bookcap_contrib/handoff.py): off by default, so a converted book
+    # ends at PDF_READY. `summary_handoff = true` in config.toml turns it on: every converted book then gets
+    # output/SUMMARY_HANDOFF.md, its Markdown header names the summary framework, and it ends at
+    # SUMMARY_PENDING, ready for `bin/bookcap produce`.
+    summary_handoff: bool = False
     summary_framework_dir: Path | None = (
         None  # config.toml summary_framework_dir; default <workspace>/summary-framework
     )
@@ -217,6 +222,8 @@ def load_config(home: Path | None = None) -> Config:
                 raise ConfigError(f"{path}: '{k}' must be a quoted string")
         if "ocr_languages" in data:
             cfg.ocr_languages = data["ocr_languages"]
+        if "summary_handoff" in data:
+            cfg.summary_handoff = require_bool(path, "summary_handoff", data["summary_handoff"])
         if "uploads_enabled" in data:
             cfg.uploads_enabled = require_bool(path, "uploads_enabled", data["uploads_enabled"])
         if "drive" in data:

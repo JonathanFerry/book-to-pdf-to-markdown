@@ -424,7 +424,7 @@ def _recovery_md(book: Book, reason: str, instructions: str) -> str:
         f"- Paused at: {now_iso()}\n"
         f"- Reason: {reason}\n\n"
         f"## What to do\n\n{instructions}\n\n"
-        f"Then run:\n\n```bash\nbookcap resume {book.book_id}\n```\n\n"
+        f"Then run:\n\n```bash\nbin/bookcap resume {book.book_id}\n```\n\n"
         "Nothing already captured is lost: the manifest and captures journal record every committed step.\n"
     )
 
@@ -433,7 +433,7 @@ def _failure_md(book: Book, stage: str, error: str) -> str:
     bid = book.book_id
     redo = (
         f"- If the same stage fails again on a damaged working file, start that stage over:\n"
-        f"  `bookcap redo {bid} --stage {stage}` (finished earlier stages are kept).\n"
+        f"  `bin/bookcap redo {bid} --stage {stage}` (finished earlier stages are kept).\n"
         if stage in STAGES and stage != "acquire"
         else ""
     )
@@ -444,10 +444,10 @@ def _failure_md(book: Book, stage: str, error: str) -> str:
         f"- Stage: {stage}\n"
         f"- Reason: {error}\n\n"
         "## What to do\n\n"
-        "- Fix the cause the reason names: a missing tool (`bookcap doctor` lists what is needed), a source file\n"
+        "- Fix the cause the reason names: a missing tool (`bin/bookcap doctor` lists what is needed), a source file\n"
         "  that moved or changed, a full disk.\n"
         f"- The full error, with the traceback, is the last `traceback` entry in `{book.events_path}`.\n"
         f"{redo}\n"
-        f"Then run:\n\n```bash\nbookcap resume {bid}\n```\n\n"
+        f"Then run:\n\n```bash\nbin/bookcap resume {bid}\n```\n\n"
         "`resume` retries the stage that failed. Stages that finished before it are kept.\n"
     )

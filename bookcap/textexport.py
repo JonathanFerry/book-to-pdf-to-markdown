@@ -1,8 +1,8 @@
-"""Derived full-text draft in the summary framework's part-A shape.
+"""Derived full-text draft: the book's text in Markdown, with page citations.
 
 This file is *derived* (local, regenerable) — the permanent artifact is the
-PDF. It exists so the summary framework's step 2 starts from the validated
-source text with stable location markers instead of re-extracting. It never
+PDF. It gives the validated source text with stable location markers, so
+nothing downstream (search, the optional summary hand-off) re-extracts it. It never
 invents text: unreadable or uncertain passages carry `⟦issue: …⟧` markers, and
 figures without a reviewed description are marked `figure-not-represented`; ones
 written up as decorative (logos, ornaments, covers, author photos) are left out.
@@ -138,7 +138,7 @@ def export_epub_text(pl, idx: dict) -> Path:
             f'method: "book-to-pdf-to-markdown {__version__}, epub spine via html.parser"',
             "extraction_status: unverified",
             "open_issues: 0",
-            'framework: "summary-framework 3.2"',
+            *(['framework: "summary-framework 3.2"'] if pl.cfg.summary_handoff else []),
             "---",
         ]
     )
@@ -421,6 +421,7 @@ def export_full_text(pl) -> Path:  # noqa: C901
         **{k: v for k, v in b.m.get("meta", {}).items() if v not in ("", None)},
     }
     permanent = b.m["artifacts"].get("searchable_pdf") or b.m["artifacts"].get("permanent_source") or {}
+    handoff = pl.cfg.summary_handoff  # the summary framework's fields, only for the optional hand-off
     fm = "\n".join(
         [
             "---",
@@ -431,7 +432,8 @@ def export_full_text(pl) -> Path:  # noqa: C901
             f'published: "{meta.get("published", "")}"',
             f'edition: "{meta.get("edition", "")}"',
             f'isbn: "{meta.get("isbn", "")}"',
-            f'category: "{meta.get("category", "")}"                      # from the Book List; never invented',
+            f'category: "{meta.get("category", "")}"'
+            + ("                      # from the Book List; never invented" if handoff else ""),
             f'read: "{meta.get("read", "")}"',
             f'book_id: "{b.book_id}"',
             f'source_file: "{Path(permanent.get("path", "")).name}"',
@@ -442,9 +444,9 @@ def export_full_text(pl) -> Path:  # noqa: C901
             f'structure: "{struct.get("method", "none")}, {len(struct.get("divisions", []))} divisions, {struct.get("confirmed", 0)} confirmed"',
             f"extracted: {date.today().isoformat()}",
             f'method: "book-to-pdf-to-markdown {__version__}, {route}{"/" + idx.get("mode", "") if idx.get("mode") else ""}"',
-            "extraction_status: unverified      # set by the source gate (bookcap produce)",
+            "extraction_status: unverified" + ("      # set by the source gate (bookcap produce)" if handoff else ""),
             f"open_issues: {len(issues)}",
-            'framework: "summary-framework 3.2"',
+            *(['framework: "summary-framework 3.2"'] if handoff else []),
             "---",
         ]
     )

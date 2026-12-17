@@ -162,7 +162,7 @@ class Runner:
         log: Callable[[str], None] | None = None,
         driver_factory=None,
         sleep: Callable[[float], None] = time.sleep,
-        until: str = "SUMMARY_PENDING",
+        until: str | None = None,
     ):
         self.cfg = cfg
         self.log = log or print

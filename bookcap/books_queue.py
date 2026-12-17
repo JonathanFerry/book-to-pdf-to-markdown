@@ -111,7 +111,7 @@ def run_queue(
 
     q = json.loads(Path(queue_path).read_text())
     note = q.get("authorized") or ""
-    runner = runner or (lambda b: Pipeline(cfg, b, log=log).run(until="SUMMARY_PENDING"))
+    runner = runner or (lambda b: Pipeline(cfg, b, log=log).run())
     rechecker = rechecker or (lambda b: Pipeline(cfg, b, log=log).recheck_end())
     results: list[dict] = []
     # keep the Mac awake for the whole run, not only while a book is being captured: between captures (a

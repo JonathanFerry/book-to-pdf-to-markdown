@@ -94,7 +94,7 @@ class TestEpub(TempWorkspace):
         src = self.tmp / "book.epub"
         make_epub(src)
         b, st = self.run_epub(src)
-        self.assertEqual(st, "SUMMARY_PENDING", b.m["validation"])
+        self.assertEqual(st, "PDF_READY", b.m["validation"])
         art = Path(b.m["artifacts"]["permanent_source"]["path"])
         self.assertEqual(art.read_bytes(), src.read_bytes())
         draft = Path(b.m["artifacts"]["full_text_draft"]["path"]).read_text()
@@ -128,7 +128,7 @@ class TestEpub(TempWorkspace):
         src = self.tmp / "paged.epub"
         make_epub(src, pages=[1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13])  # 6 is a blank page
         b, st = self.run_epub(src)
-        self.assertEqual(st, "SUMMARY_PENDING", b.m["validation"])
+        self.assertEqual(st, "PDF_READY", b.m["validation"])
         pm = b.stage("acquire")["print_page_map"]
         self.assertTrue(pm["complete"], pm)
         self.assertEqual(pm["blank_pages"], [6])
@@ -161,7 +161,7 @@ class TestEpub(TempWorkspace):
         src = self.tmp / "gappy.epub"
         make_epub(src, pages=[1, 2, 3, 4, 5, 9, 10, 11, 12, 13, 14, 15])
         b, st = self.run_epub(src)
-        self.assertEqual(st, "SUMMARY_PENDING")
+        self.assertEqual(st, "PDF_READY")
         pm = b.stage("acquire")["print_page_map"]
         self.assertFalse(pm["complete"])
         draft = Path(b.m["artifacts"]["full_text_draft"]["path"]).read_text()
@@ -171,7 +171,7 @@ class TestEpub(TempWorkspace):
         src = self.tmp / "fonts.epub"
         make_epub(src, extra={"META-INF/encryption.xml": enc_xml("http://www.idpf.org/2008/embedding")})
         _, st = self.run_epub(src)
-        self.assertEqual(st, "SUMMARY_PENDING")
+        self.assertEqual(st, "PDF_READY")
 
     def test_protected_epubs_are_skipped(self):
         """FairPlay (sinf.xml), Adobe ADEPT (rights.xml) and encrypted content are skipped, not decrypted."""
