@@ -29,7 +29,8 @@ Everything personal stays in the workspace (`$BOOKCAP_HOME`, else the `workspace
 repository), outside Git:
 
 - `config.toml`: `summary_framework_dir`, `uploads_enabled` and the `[drive]` folder ids and paths.
-- `library.toml`: the library's paths, Drive mount, names and per-book lists.
+- `library.toml`: the library's paths, Drive mount, names and per-book lists. `cache` sets where the
+  library build and the search index are written (throwaway; default `<workspace>/library-cache`).
 - `library-text.toml` (optional): the wording of the generated library files. Without it, the
   scripts use [library/library-text.example.toml](library/library-text.example.toml).
 

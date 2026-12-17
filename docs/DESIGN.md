@@ -93,7 +93,8 @@ Nobody kept a ledger that winter. ‚ü¶issue: ocr-uncertain: PDF 42, line reads ‚Ä
 your PATH instead, install the checkout in editable mode (`pip install -e .`, or `pip install -e ".[dev]"`
 for the linters and test tools). Without a `.venv`, `bin/bookcap` uses `$BOOKCAP_PYTHON`, the active
 virtualenv or `python3`, whichever can import bookcap, and says how to set one up if none can. The native
-helper and workspace are found relative to the checkout, so a non-editable install isn't supported. The
+helper and workspace are found relative to the checkout, so a non-editable install isn't supported: a
+plain `pip install .` gives a `bookcap` command that refuses to run and says to install the checkout instead. The
 package holds the converter only: the optional `contrib/` workflow runs from the checkout through
 `bin/bookcap` (or `contrib/bin/bookcap-contrib`).
 

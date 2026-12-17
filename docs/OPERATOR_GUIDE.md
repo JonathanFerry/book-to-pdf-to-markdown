@@ -49,7 +49,7 @@ bin/bookcap show <book>       # one book's stages, flags and artifacts
 bin/bookcap resume <book>     # after you fixed the cause of a PAUSED (or FAILED) book
 ```
 
-A paused book has `<workspace>/books/<book>/RECOVERY.md` saying exactly what to do. For a capture
+A paused or failed book has `<workspace>/books/<book>/RECOVERY.md` saying what happened and what to do. For a capture
 that lost its place it also has `RECOVERY_TARGET.png`: open the book at (or near) that screen and
 resume; the engine finds its position by itself.
 
@@ -134,6 +134,8 @@ in, a state it was already held in, or `DEFERRED` when it was not started, e.g. 
 lists the ones that need you under `needs_attention`. For each of those, and after every `run` or `resume`, it prints what to do next:
 the finished files' paths, or the `bin/bookcap` command that fits the state (`bookcap/hints.py`). Exit codes: **0** every book reached the requested
 stage or was already done; **1** at least one book needs attention; **2** an error stopped the batch.
+`run`, `resume` and `redo` (one book) exit **0** when the book is converted, **3** when it is held
+(PAUSED, NEEDS_REVIEW, FAILED, SKIPPED) and **2** on an error; `produce` does the same.
 
 Limits (concurrency, retries, timeouts, disk, batch size, AI token budget) are in
 `<workspace>/config.toml` under `[limits]`; defaults in `bookcap/config.py`.
@@ -177,7 +179,7 @@ compatibility.
 APPROVED → COMPLETE` (COMPLETE = both permanent files uploaded and verified). Since summaries closed,
 `PDF_READY` is where a book normally stops; the library build takes it from there. Also
 `PAUSED` (needs you; see RECOVERY.md), `NEEDS_REVIEW` (validation could not prove completeness or
-quality; see `show`), `FAILED` (permanent error; `resume` retries), `SKIPPED` (not processable:
+quality; see `show`), `FAILED` (permanent error; RECOVERY.md gives the reason; `resume` retries), `SKIPPED` (not processable:
 encrypted, capture blocked, no authorization).
 
 ## Where files are

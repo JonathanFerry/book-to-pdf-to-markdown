@@ -261,6 +261,12 @@ class Book:
         self.save()
         atomic_write_text(self.root / "RECOVERY.md", _recovery_md(self, reason, instructions))
 
+    def fail(self, stage: str, error: str) -> None:
+        """Stop the book at FAILED: record the failure and write RECOVERY.md with the reason and what to do."""
+        self.record_failure(stage, error)
+        self.transition("FAILED", error)
+        atomic_write_text(self.root / "RECOVERY.md", _failure_md(self, stage, error))
+
     def leave_hold(self, reason: str) -> str:
         """Operator resume/accept: return from PAUSED/FAILED/NEEDS_REVIEW to the
         pipeline state the book was in. Returns that state."""
@@ -370,4 +376,28 @@ def _recovery_md(book: Book, reason: str, instructions: str) -> str:
         f"## What to do\n\n{instructions}\n\n"
         f"Then run:\n\n```bash\nbookcap resume {book.book_id}\n```\n\n"
         "Nothing already captured is lost: the manifest and captures journal record every committed step.\n"
+    )
+
+
+def _failure_md(book: Book, stage: str, error: str) -> str:
+    bid = book.book_id
+    redo = (
+        f"- If the same stage fails again on a damaged working file, start that stage over:\n"
+        f"  `bookcap redo {bid} --stage {stage}` (finished earlier stages are kept).\n"
+        if stage in STAGES and stage != "acquire"
+        else ""
+    )
+    return (
+        f"# Failed: {book.m['source'].get('title') or bid}\n\n"
+        f"- Book id: `{bid}`\n"
+        f"- Failed at: {now_iso()}\n"
+        f"- Stage: {stage}\n"
+        f"- Reason: {error}\n\n"
+        "## What to do\n\n"
+        "- Fix the cause the reason names: a missing tool (`bookcap doctor` lists what is needed), a source file\n"
+        "  that moved or changed, a full disk.\n"
+        f"- The full error, with the traceback, is the last `traceback` entry in `{book.events_path}`.\n"
+        f"{redo}\n"
+        f"Then run:\n\n```bash\nbookcap resume {bid}\n```\n\n"
+        "`resume` retries the stage that failed. Stages that finished before it are kept.\n"
     )

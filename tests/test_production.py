@@ -315,3 +315,42 @@ class TestApprovalAndUpload(ProdBase):
         self.book.m["approval"]["names"]["summary"] = "Markdown: Test Book"
         with self.assertRaises(Exception):
             upload.plan(self.book, self.cfg)
+
+
+class TestPlanNotesAndExitCodes(ProdBase):
+    """An empty upload plan says why; `produce` exits like `run` (3 when the book is held); a missing framework
+    file is an error message, not a traceback."""
+
+    def test_empty_plan_says_why(self):
+        notes = upload.plan_notes(self.book, self.cfg, upload.plan(self.book, self.cfg))
+        self.assertTrue(any("only approved books are planned" in n for n in notes), notes)
+        self.assertIn("uploads are off: uploads_enabled = false in config.toml", notes)
+
+    def test_plan_names_a_missing_folder_id(self):
+        self.assertEqual(self.produce(), "READY_FOR_APPROVAL")
+        Producer(self.cfg, self.book).approve("ok")
+        items = upload.plan(self.book, self.cfg)
+        self.assertEqual(len(items), 2)
+        notes = upload.plan_notes(self.book, self.cfg, items)
+        self.assertTrue(any("no Drive folder id for 'Read Books'" in n for n in notes), notes)
+
+    def test_produce_exit_codes(self):
+        import contextlib
+        import io
+        from unittest import mock
+
+        from bookcap_contrib import cli as contrib_cli, produce as produce_mod
+
+        for state, code in (("READY_FOR_APPROVAL", 0), ("NEEDS_REVIEW", 3), ("FAILED", 3)):
+            with (
+                mock.patch.object(produce_mod, "produce", return_value=state),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(contrib_cli.main(["produce", self.book.book_id]), code, state)
+
+    def test_missing_framework_file_is_a_clear_error(self):
+        self.cfg.summary_framework_dir = self.tmp / "no-framework"
+        with self.assertRaises(Exception) as cm:
+            self.produce()
+        self.assertIn("summary_framework_dir", str(cm.exception))
+        self.assertIn("SUMMARY_POLICY.md", str(cm.exception))

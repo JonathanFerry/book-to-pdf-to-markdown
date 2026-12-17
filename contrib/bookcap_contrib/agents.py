@@ -101,6 +101,12 @@ class Task:
         return self.root / "PROMPT.txt"
 
     def prepare(self) -> str:
+        missing = [str(src) for src in [*(self.seed or {}).values(), *self.inputs.values()] if not Path(src).is_file()]
+        if missing:
+            raise BookcapError(
+                f"input file(s) for this task not found: {', '.join(missing)}. The summary framework's files come "
+                "from config.toml summary_framework_dir (default <workspace>/summary-framework)"
+            )
         self.in_dir.mkdir(parents=True, exist_ok=True)
         self.out_dir.mkdir(parents=True, exist_ok=True)
         (self.root / "scratch").mkdir(exist_ok=True)

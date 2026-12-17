@@ -62,11 +62,17 @@ def normalize_all(photos: list[Path], work: Path, max_dim: int = 4000) -> list[d
     for i, p in enumerate(photos):
         sha = sha256_file(p)
         dst = work / f"{sha[:16]}.png"
-        if dst.exists():
+        if imaging.is_complete_image(dst):
             info = native.exif(p)
             info.update({"out_width": None})
         else:
-            info = native.normalize(p, dst, max_dim=max_dim)
+            # written under a temporary name and renamed when complete: a stopped run leaves no cut-off copy
+            tmp = imaging.partial_path(dst)
+            try:
+                info = native.normalize(p, tmp, max_dim=max_dim)
+                tmp.replace(dst)
+            finally:
+                tmp.unlink(missing_ok=True)
         g = imaging.load_gray(dst)
         st = imaging.stats(imaging.crop_page(g))
         out.append(
@@ -105,8 +111,8 @@ def split_spreads(items: list[dict], work: Path) -> list[dict]:
                 ]
                 for side, part in halves:
                     dst = work / f"{it['sha256'][:16]}-{side}.png"
-                    if not dst.exists():
-                        part.save(dst)
+                    if not imaging.is_complete_image(dst):
+                        imaging.save_image_atomic(part, dst)
                     cands.append(
                         {**it, "half": side, "image": str(dst), "spread": True, "gutter_strength": round(gut[1], 3)}
                     )
@@ -135,16 +141,17 @@ def deskew_candidates(cands: list[dict], ocr_by: dict[str, dict], work: Path, mi
         c["tilt_deg"] = round(ang, 2)
         if abs(ang) >= min_deg:
             dst = work / f"{Path(c['image']).stem}-deskew.png"
-            if not dst.exists():
+            if not imaging.is_complete_image(dst):
                 with Image.open(c["image"]) as im:
                     im.load()
                     fill = int(np.median(np.asarray(im.convert("L"))))
-                    im.rotate(
+                    rotated = im.rotate(
                         ang,
                         resample=Image.Resampling.BICUBIC,
                         expand=True,
                         fillcolor=fill if im.mode == "L" else (fill, fill, fill),
-                    ).save(dst)
+                    )
+                    imaging.save_image_atomic(rotated, dst)
             c["original_image"] = c["image"]
             c["image"] = str(dst)
             c["deskewed_deg"] = round(ang, 2)

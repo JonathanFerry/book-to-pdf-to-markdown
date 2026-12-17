@@ -21,6 +21,7 @@ Encrypted PDFs are skipped, not decrypted.
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
 from typing import Any
 
@@ -150,30 +151,43 @@ def page_text_and_ink(pdf: Path, workdir: Path, dpi: int = 40) -> list[dict]:
     return out
 
 
+def render_page(pdf: Path, page: int, dst: Path, dpi: int = 300) -> None:
+    """Render one PDF page to the PNG `dst` (annotations hidden). pdftoppm writes to a temporary name that
+    is renamed onto `dst` only once the render is complete, so a run stopped mid-render never leaves a
+    cut-off page behind for the next run to reuse."""
+    tmp = imaging.partial_path(dst)
+    try:
+        run(
+            [
+                "pdftoppm",
+                "-hide-annotations",
+                "-r",
+                str(dpi),
+                "-f",
+                str(page),
+                "-l",
+                str(page),
+                "-png",
+                "-singlefile",
+                str(pdf),
+                str(tmp.with_suffix("")),
+            ],
+            timeout=600,
+        )
+        os.replace(tmp, dst)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def render_pages(pdf: Path, pages: list[int], out_dir: Path, dpi: int = 300) -> dict[int, Path]:
+    """Render the given pages, reusing earlier renders that are complete (a resumed run) and redoing any
+    that are not (a cut-off file from a run that was stopped by an older version)."""
     out_dir.mkdir(parents=True, exist_ok=True)
     res = {}
     for p in pages:
-        prefix = out_dir / f"page_{p:04d}"
-        target = prefix.with_suffix(".png")
-        if not target.exists():
-            run(
-                [
-                    "pdftoppm",
-                    "-hide-annotations",
-                    "-r",
-                    str(dpi),
-                    "-f",
-                    str(p),
-                    "-l",
-                    str(p),
-                    "-png",
-                    "-singlefile",
-                    str(pdf),
-                    str(prefix),
-                ],
-                timeout=600,
-            )
+        target = out_dir / f"page_{p:04d}.png"
+        if not imaging.is_complete_image(target):
+            render_page(pdf, p, target, dpi)
         res[p] = target
     return res
 

@@ -34,7 +34,6 @@ from .util import (
     now_iso,
     read_json,
     read_jsonl,
-    run,
     safe_filename,
     sha256_file,
 )
@@ -183,8 +182,7 @@ class Pipeline:
             except TransientError:
                 raise
             except Exception as e:  # permanent failure of this book; the batch continues
-                b.record_failure(self._current_stage(), f"{type(e).__name__}: {e}")
-                b.transition("FAILED", f"{type(e).__name__}: {e}")
+                b.fail(self._current_stage(), f"{type(e).__name__}: {e}")
                 self.log(f"FAILED: {type(e).__name__}: {e}")
                 import traceback
 
@@ -258,25 +256,8 @@ class Pipeline:
         for i in range(1, n + 1):
             srcp = order[i - 1]
             dst = out / f"page_{i:04d}.png"
-            if not dst.exists() or prev.get(i, i) != srcp:
-                prefix = out / f"page_{i:04d}"
-                run(
-                    [
-                        "pdftoppm",
-                        "-hide-annotations",
-                        "-r",
-                        str(RESCAN_DPI),
-                        "-f",
-                        str(srcp),
-                        "-l",
-                        str(srcp),
-                        "-png",
-                        "-singlefile",
-                        str(base),
-                        str(prefix),
-                    ],
-                    timeout=600,
-                )
+            if prev.get(i, i) != srcp or not imaging.is_complete_image(dst):
+                pdf_source.render_page(base, srcp, dst, RESCAN_DPI)
             # the printed label belongs to the position: the swapped pages were bound in the wrong order
             lab = labels.get(i) if isinstance(labels, dict) else (labels[i - 1] if i - 1 < len(labels) else None)
             pages.append(
@@ -767,7 +748,7 @@ class Pipeline:
         for r in recs:
             src = b.captures_dir / r["file"]
             dst = b.pages_dir / f"page_{r['seq']:04d}.png"
-            if force or not dst.exists() or dst.stat().st_mtime < src.stat().st_mtime:
+            if force or not imaging.is_complete_image(dst) or dst.stat().st_mtime < src.stat().st_mtime:
                 if crop and imaging.mask_cuts_text(src, crop):
                     cut.append(r["seq"])
                 imaging.save_page_from_capture(src, dst, crop, aspect=aspect)
@@ -777,7 +758,7 @@ class Pipeline:
                         im.load()
                         recolored, nv = imaging.recolor_visited_links(im)
                     if nv:
-                        recolored.save(dst, format="PNG")
+                        imaging.save_image_atomic(recolored, dst, format="PNG")
                         hl.setdefault("visited_links_recolored", []).append(r["seq"])
             page_dpi = dpi
             with imaging.Image.open(dst) as im:

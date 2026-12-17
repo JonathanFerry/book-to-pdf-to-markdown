@@ -1,12 +1,17 @@
 """Build the Drive library from every captured book.
 
-Output goes to <cache>/build/ (throwaway; library.toml cache, default ~/Library/Caches/book-library).
+Output goes to <cache>/build/ (throwaway; library.toml cache, default <workspace>/library-cache).
 Per book: one page-marked Markdown file in Drive/Text (MAX_CHARS can split a long book into parts),
 with the owner's highlights pinned to their PDF pages as ★ lines. Also: manifest.json, and briefs/<id>.md (contents + chapter openings, the input for the per-book
 thesis and index entries kept in meta/<id>.json). build_master.py turns manifest + meta into the master and index MDs.
 
-Read-only inputs: bookcap workspace (pages.json, output/structure.json, manifest.json), Book List.xlsx ("Have Read"),
-and the current highlight notes (located by the SHA-256s in <highlights_data>/books_sha.tsv).
+Read-only inputs: bookcap workspace (pages.json, output/structure.json, manifest.json; for an EPUB book, the
+converter's page-marked Markdown), Book List.xlsx ("Have Read"), and the current highlight notes (located by the
+SHA-256s in <highlights_data>/books_sha.tsv).
+
+Only finished books are built (state PDF_READY or later); any other record is reported as SKIPPED and left
+out. The new Text/ files are written to a staging folder and replace the old ones only once every book is
+done, so a build that stops part way leaves the previous build in place.
 """
 
 import bisect
@@ -15,12 +20,15 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import sqlite3
 import sys
 import unicodedata
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "library"))
 import settings as S  # noqa: E402
+
+from bookcap.manifest import TERMINAL_OK  # noqa: E402  (the states a finished book can be in)
 
 BN = S.NOTES  # notes: source/ (Book List export), highlight notes
 W = S.BOOKS  # bookcap records (LIBRARY_WORKSPACE overrides, for dry runs)
@@ -30,6 +38,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 META = S.LIBRARY_META  # hand-made per-book theses and index entries
 DRIVE = OUT / "Drive"
 TEXT = DRIVE / "Text"
+TEXT_NEW = OUT / ".Text.partial"  # this run's Text/ files; moved onto TEXT when the build completes
 BRIEFS = OUT / "briefs"
 MAX_CHARS = 10**9  # effectively one file per book
 EXCLUDE = S.EXCLUDE  # record: reason (library.toml [exclude])
@@ -48,7 +57,10 @@ def slug_id(rec):
 # ---------- inputs ----------
 def book_list_xlsx():
     """The newest Book List export: source/booklist-YYYY-MM-DD/Book List.xlsx (add-book saves a fresh one per run)."""
-    return sorted((BN / "source").glob("booklist-*/Book List.xlsx"))[-1]
+    found = sorted((BN / "source").glob("booklist-*/Book List.xlsx"))
+    if not found:
+        sys.exit(f"No Book List export found: expected {BN / 'source'}/booklist-YYYY-MM-DD/Book List.xlsx")
+    return found[-1]
 
 
 def have_read():
@@ -285,11 +297,79 @@ def load_pages(rec):
     return out, fallback
 
 
-def divisions(rec, npages):
+EPUB_MARK = re.compile(r"⟦(?:p\. ([^⟧]+)|¶ (\d+)\.\d+)⟧")
+
+
+def epub_markdown(rec, man):
+    """The converter's page-marked Markdown of an EPUB book (its full_text_draft artifact)."""
+    p = pathlib.Path(((man.get("artifacts") or {}).get("full_text_draft") or {}).get("path") or "/nonexistent")
+    if p.is_file():
+        return p
+    found = sorted((W / rec / "output").glob("Full Text draft - *.md"))
+    if not found:
+        raise FileNotFoundError(f"no Full Text draft Markdown in {W / rec / 'output'}")
+    return found[0]
+
+
+def load_epub(md):
+    """An EPUB book's converter Markdown -> (pages, divisions), in the shape load_pages and divisions give.
+
+    With a print page map (`⟦p. X⟧` markers) each printed page is one library page: N counts them from 1 and
+    X is the printed number. Without one (`⟦¶ c.n⟧` paragraph markers) each spine item c is one page. The
+    book's `##` headings become its divisions; a heading belongs to the page that follows it."""
+    body = md.split("\n---\n", 1)[1] if md.startswith("---\n") else md  # past the YAML front matter
+    body = body.split("\n## Transcription notes\n", 1)[0]
+    pages, divs, heads = [], [], []
+
+    def start(label, key):
+        pages.append({"page": len(pages) + 1 if key is None else key, "label": label, "paras": [], "key": key})
+        divs.extend({"title": h, "kind": kind_of(h), "pdf_page": pages[-1]["page"]} for h in heads)
+        heads.clear()
+
+    def add(text):
+        text = re.sub(r"\s+", " ", text).strip()
+        if not text:
+            return
+        if not pages or heads:  # text before any marker, or right after a heading inside a page
+            if not pages:
+                start("", None)
+            else:
+                divs.extend({"title": h, "kind": kind_of(h), "pdf_page": pages[-1]["page"]} for h in heads)
+                heads.clear()
+        pages[-1]["paras"].append(text)
+
+    for block in body.split("\n\n"):
+        block = block.strip()
+        if not block or block.startswith("# ") or block.startswith("*Conventions of this machine draft"):
+            continue
+        if block.startswith("## "):
+            heads.append(block[3:].strip())
+            continue
+        pos = 0
+        for m in EPUB_MARK.finditer(block):
+            add(block[pos : m.start()])
+            if m.group(1) is not None:
+                start(m.group(1), None)
+            elif not pages or pages[-1]["key"] != int(m.group(2)):
+                start("", int(m.group(2)))
+            pos = m.end()
+        add(block[pos:])
+    for p in pages:
+        del p["key"]
+        p["text"] = " ".join(p["paras"])
+    return pages, divs
+
+
+def kind_of(title):
+    return "back" if title.strip().lower() in ("index", "general index", "subject index") else "chapter"
+
+
+def divisions(rec, npages, found=None):
+    """The book's divisions (structure.json, or `found` for an EPUB book), each with its last page."""
     # keep named front sections (preface, foreword, introduction); drop only title/copyright/contents-type pages
     divs = [
         d
-        for d in json.load(open(W / rec / "output/structure.json"))["divisions"]
+        for d in (json.load(open(W / rec / "output/structure.json"))["divisions"] if found is None else found)
         if d["kind"] != "front_matter"
         or not re.match(
             r"(front matter|(table of )?contents|copyright|dedication|title page|also by|praise)\b",
@@ -362,12 +442,12 @@ def is_index(d):
 def main():  # noqa: C901
     for d in (TEXT, BRIEFS):
         d.mkdir(parents=True, exist_ok=True)
-    for f in TEXT.glob("*.md"):
-        f.unlink()  # Text/ is generated; rebuilt whole every run
+    shutil.rmtree(TEXT_NEW, ignore_errors=True)  # left by a build that stopped part way
+    TEXT_NEW.mkdir(parents=True)
     sheet = have_read()
     notes = notes_by_file()
     recs = sorted(r for r in os.listdir(W) if (W / r / "manifest.json").exists() and r not in EXCLUDE)
-    manifest, problems = [], []
+    manifest, problems, skipped = [], [], []
     db = sqlite3.connect(":memory:")  # built only as a check; search uses _lib.py's index of the Drive files
     for t in ("p", "h", "hf"):
         db.execute(f"drop table if exists {t}")
@@ -380,6 +460,20 @@ def main():  # noqa: C901
     for rec in recs:
         bid = slug_id(rec)
         man = json.load(open(W / rec / "manifest.json"))
+        if man.get("state") not in TERMINAL_OK:
+            skipped.append(f"{bid}: not finished (state {man.get('state')}); run bookcap on it first")
+            continue
+        try:
+            if (man.get("source") or {}).get("type") == "epub":
+                pages, epub_divs = load_epub(epub_markdown(rec, man).read_text())
+                fb = 0
+            else:
+                pages, fb = load_pages(rec)
+                epub_divs = None
+            divs = divisions(rec, pages[-1]["page"] if pages else 0, epub_divs)
+        except (OSError, ValueError, KeyError) as e:
+            skipped.append(f"{bid}: its bookcap output could not be read ({type(e).__name__}: {e})")
+            continue
         src = man.get("source", {})
         short = re.sub(r"\s*\(rescan\)\s*", "", src.get("title", bid))
         author = src.get("author", "")
@@ -403,8 +497,6 @@ def main():  # noqa: C901
         if nfile:
             fm, body = front_matter(notes[nfile].read_text())
             used_notes.add(nfile)
-        pages, fb = load_pages(rec)
-        divs = divisions(rec, pages[-1]["page"])
         skip = set()
         for d in divs:
             if is_dropped(d):
@@ -483,7 +575,7 @@ def main():  # noqa: C901
             contents = "\n".join(f"- {b[1]['title']}: p. {b[1]['pdf_page']}" for b in part if b[0] == "div")
             head = (
                 f"# {title}{suffix}\n\n"
-                f"**Author:** {author} · **Book id:** `{bid}` · **PDF pages in this file:** {pp[0]}–{pp[-1]}"
+                f"**Author:** {author} · **Book id:** `{bid}` · **{'Pages' if epub_divs is not None else 'PDF pages'} in this file:** {pp[0]}–{pp[-1]}"
                 f" of {pages[-1]['page']}\n\n"
                 + S.text("book_file_intro")
                 + (S.text("book_highlights_first", where="This file" if i == 1 else "Part 1") if hsec else "")
@@ -495,7 +587,7 @@ def main():  # noqa: C901
                 head += S.text("own_notes_intro") + re.sub(r"^# .*\n", "", outline) + "\n\n---\n"
                 db.execute("insert into h values (?,?,?,?)", (bid, 0, "notes", outline))
             text = head + "".join(b[2] for b in part)
-            (TEXT / fname).write_text(text)
+            (TEXT_NEW / fname).write_text(text)
             files.append(
                 {
                     "file": fname,
@@ -545,12 +637,24 @@ def main():  # noqa: C901
     db.commit()
     db.close()
     unused = sorted(set(notes) - used_notes)
-    json.dump(manifest, open(OUT / "manifest.json", "w"), indent=1, ensure_ascii=False)
+    # every book is built: only now does this run's Text/ replace the previous one
+    old = OUT / ".Text.old"
+    shutil.rmtree(old, ignore_errors=True)
+    if TEXT.exists():
+        TEXT.rename(old)
+    TEXT_NEW.rename(TEXT)
+    shutil.rmtree(old, ignore_errors=True)
+    tmp = OUT / ".manifest.json.tmp"
+    with open(tmp, "w") as f:
+        json.dump(manifest, f, indent=1, ensure_ascii=False)
+    tmp.replace(OUT / "manifest.json")
     print(
         f"\n{len(manifest)} books, {sum(len(b['files']) for b in manifest)} Text files, "
-        f"{sum(b['highlights'] for b in manifest)} highlights",
+        f"{sum(b['highlights'] for b in manifest)} highlights, {len(skipped)} skipped",
         file=sys.stderr,
     )
+    for p in skipped:
+        print("SKIPPED", p, file=sys.stderr)
     for p in problems:
         print("PROBLEM", p, file=sys.stderr)
     shown, accepted, stale = split_accepted(checks, S.STRUCTURE_OK)

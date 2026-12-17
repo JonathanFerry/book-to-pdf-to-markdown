@@ -32,6 +32,39 @@ class ImageInvalid(Exception):
     pass
 
 
+def is_complete_image(path: Path | str) -> bool:
+    """True when `path` is a whole, readable image file. A run stopped while an image was being written
+    (killed, crashed, power lost, timed out) can leave a cut-off file behind; callers that reuse earlier
+    work check with this and make the image again instead of trusting that the file exists."""
+    try:
+        with Image.open(path) as im:
+            im.verify()  # walks every chunk and checks its checksum, without decoding the pixels
+        return True
+    except (OSError, SyntaxError, ValueError):
+        return False
+
+
+def partial_path(dst: Path | str) -> Path:
+    """Where an image is written before it is moved onto `dst`: same folder (so the move is atomic), a
+    hidden name no `page_*` glob matches, and the same extension (so the writer picks the same format)."""
+    dst = Path(dst)
+    return dst.with_name(f".{dst.stem}.partial{dst.suffix}")
+
+
+def save_image_atomic(im: Image.Image, dst: Path | str, **kwargs) -> None:
+    """Save `im` to `dst` through a temporary file and a rename, so `dst` is either the old file or the
+    whole new image, never a cut-off one."""
+    import os
+
+    dst = Path(dst)
+    tmp = partial_path(dst)
+    try:
+        im.save(tmp, **kwargs)
+        os.replace(tmp, dst)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 @dataclass
 class ImageStats:
     width: int

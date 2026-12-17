@@ -15,16 +15,24 @@ import unicodedata
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "library"))
 import settings as S  # noqa: E402
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import extracted_date  # noqa: E402
+
 DATA = str(S.HIGHLIGHTS_DATA)  # hand-approved fixes and lists: private, outside Git
 import xml.etree.ElementTree as ET
 
 import openpyxl
 
 ANN, LIB, TOCDIR, XLSX, INV_CSV, INV_JSON, DOC_MD, OUT, REPORT = sys.argv[1:10]
-EXTRACTED = "2026-11-21"  # final rebuild
 EPOCH = 978307200
 con = sqlite3.connect(f"file:{LIB}?mode=ro", uri=True)
 con.execute(f"ATTACH 'file:{ANN}?mode=ro' AS a")
+
+
+def write_note(name, text):
+    """Write one built note into OUT, its `extracted:` date filled in (see extracted_date.py)."""
+    with open(os.path.join(OUT, name), "w", encoding="utf-8") as fh:
+        fh.write(extracted_date.stamp(text, S.HIGHLIGHT_NOTES / name))
 
 
 def q(s, *p):
@@ -551,7 +559,7 @@ def render(aid, hl, title, author, category, read, slug, header_extra=None, head
         f"highlight_count: {len(keep)}",
         f"note_count: {sum(1 for h in keep if h['note'] and h['note'].strip() and not is_skip(h))}",
         "source: apple_books",
-        f"extracted: {EXTRACTED}",
+        "extracted:",  # filled in by extracted_date.stamp when the note is written
         "---",
         "",
     ]
@@ -649,8 +657,7 @@ def render(aid, hl, title, author, category, read, slug, header_extra=None, head
         h["_disp"] = disp
         para(h)
     uns = [h for h in keep if not h["chap"]]
-    with open(os.path.join(OUT, f"{slug}.md"), "w", encoding="utf-8") as fh:
-        fh.write("\n".join(out).rstrip("\n") + "\n")
+    write_note(f"{slug}.md", "\n".join(out).rstrip("\n") + "\n")
     return {
         "file": f"{slug}.md",
         "asset_id": aid,
@@ -811,13 +818,13 @@ if GD_T:
         "highlight_count:",
         "note_count:",
         "source: gdoc",
-        f"extracted: {EXTRACTED}",
+        "extracted:",  # filled in by extracted_date.stamp when the note is written
         "---",
         "",
         f"# {GD_T} by {GD_A}",
         "",
     ] + body
-    open(os.path.join(OUT, f"{sw_slug}.md"), "w", encoding="utf-8").write("\n".join(sw) + "\n")
+    write_note(f"{sw_slug}.md", "\n".join(sw) + "\n")
     sw_words = sum(len(re.sub(r"\\(.)", r"\1", re.sub(r"^\s*\* ", "", ln)).split()) for ln in body if ln.strip())
     rep["files"].append(
         {

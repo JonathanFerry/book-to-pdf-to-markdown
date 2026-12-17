@@ -32,12 +32,22 @@ drive_pdfs_folder = ""                          # Drive folder recorded by slim.
 notes_skip_dirs = []                            # folders under notes_root not searched for highlight notes
 summaries_doc = ""                              # older summaries file the extractor reads; default <notes_root>/archive/source/Book Summaries.md
 text_template = ""                              # wording of the generated files; default <workspace>/library-text.toml
+cache = ""                                      # build output and search index (throwaway); default <workspace>/library-cache
+inventory_csv = ""                              # Apple Books inventory export the highlight refresh needs; default <notes_root>/../inventory.csv
+sideloaded_books = ""                           # optional: copies of side-loaded books, for the new-book contents check
+image_highlight_rows = ""                       # optional: TSV of picture highlights already written up
+toc_baseline = ""                               # optional: JSON of chapter headings already checked against contents
 
 [exclude]       # bookcap record -> why it is left out of the library
 [sheet_title]   # bookcap record -> its reading-list title, where the Apple Books title differs
 [gdoc_book]     # optional: one book whose notes were typed into a Google Doc (title, author, doc_words)
 [structure_ok]  # exact CHECK line from build_library.py -> why it was checked and is fine (stops it repeating)
 ```
+
+An EPUB book has no PDF pages: its file is cut at the printed pages of the EPUB's print page map
+(`[p. N · printed X]`, N counting from 1), or, when it has none, at its spine items (`[p. N]` is item N,
+the `c` of the converter's `⟦¶ c.n⟧` markers). Only finished books (PDF_READY or later) are built; the
+build lists any other record as SKIPPED.
 
 `contrib/library/settings.py` reads this file; every script imports it. The master file names its Drive
 folder from `config.toml` (`[drive] summaries_folder_path`), else from the `drive_library` mount.
@@ -54,14 +64,14 @@ bash contrib/highlights/ibooks_backup.sh                      # quit Books first
 python3 -I contrib/highlights/refresh_highlights.py <backup dir> --install none   # dry run: identical / new / changed
 python3 -I contrib/highlights/refresh_highlights.py <backup dir> --install new    # install notes for newly finished books
 
-python3 contrib/library/build_library.py      # one file per book -> ~/Library/Caches/book-library/build
+python3 contrib/library/build_library.py      # one file per book -> <cache>/build (default <workspace>/library-cache/build)
 python3 contrib/library/build_master.py       # master + index
 python3 contrib/library/changed.py            # what differs from the Drive copies (via Drive for desktop)
 python3 contrib/library/changed.py --remote <dir>   # same, but against direct Drive downloads in <dir> (Drive for desktop can be stale)
 python3 contrib/library/search.py "habit loop" -k 5
 python3 contrib/library/page.py <book id> 51
 python3 contrib/library/check.py <book id> 51 "a quote to verify"
-python3 contrib/library/slim.py               # dry run: trim finished books down to what the build needs
+python3 contrib/library/slim.py               # dry run: trim finished books whose PDF is on Drive (same SHA-256)
 ```
 
 ## Leak guard

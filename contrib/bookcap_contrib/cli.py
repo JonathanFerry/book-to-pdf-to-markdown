@@ -23,15 +23,19 @@ def _print(obj) -> None:
     print(json.dumps(obj, indent=2, ensure_ascii=False, default=str))
 
 
+def _plan_report(cfg, b, with_state: bool = False) -> dict:
+    items = upload.plan(b, cfg)
+    return {
+        "uploads_enabled": cfg.uploads_enabled,
+        **({"state": b.state} if with_state else {}),
+        "plan": items,
+        "ledger": list(upload.ledger_state(b).values()),
+        "notes": upload.plan_notes(b, cfg, items),
+    }
+
+
 def cmd_upload_plan(cfg, a):
-    b = library.resolve(cfg, a.book)
-    _print(
-        {
-            "uploads_enabled": cfg.uploads_enabled,
-            "plan": upload.plan(b, cfg),
-            "ledger": list(upload.ledger_state(b).values()),
-        }
-    )
+    _print(_plan_report(cfg, library.resolve(cfg, a.book)))
     return 0
 
 
@@ -90,14 +94,7 @@ def cmd_approve(cfg, a):
 def cmd_upload(cfg, a):
     b = library.resolve(cfg, a.book)
     if a.action == "plan":
-        _print(
-            {
-                "uploads_enabled": cfg.uploads_enabled,
-                "state": b.state,
-                "plan": upload.plan(b, cfg),
-                "ledger": list(upload.ledger_state(b).values()),
-            }
-        )
+        _print(_plan_report(cfg, b, with_state=True))
     elif a.action == "prepare":
         with b.locked():
             _print(upload.prepare_connector(b, cfg, a.i_authorize_upload))

@@ -4,6 +4,30 @@ All notable changes, newest first.
 
 ## Unreleased
 
+- Resuming after a run was stopped mid-render works: page images (PDF renders, photo copies, capture pages)
+  are written under a temporary name and renamed when complete, and a cut-off image left by an older
+  version is made again instead of failing the book.
+- A FAILED book gets a `RECOVERY.md` with the stage, the reason and what to do; the printed hint gives the
+  reason too. `resume` files it away as before.
+- The Apple Books capture commands (`add-books`, `books-queue`, `recapture`) stop at once off macOS with
+  "Apple Books capture requires macOS"; a `bookcap` installed with a plain `pip install .`
+  refuses to run and says to install the checkout. `doctor` says when it is not on macOS.
+- `contrib/library`: the build skips books that aren't finished (listed as SKIPPED, counted in the summary)
+  and replaces `Text/` only once every book is built; EPUB books are now in the library (cut at the EPUB's
+  printed pages, or at its spine items). The cache defaults to `<workspace>/library-cache` (`library.toml`
+  `cache` still overrides it). A missing Book List export is a message, not a traceback.
+- `slim.py` compares the Drive copy's SHA-256 by default (`--size-only` for the old size match), never slims
+  an unfinished book, and `--apply` with nothing selected refuses instead of reporting "total trashed".
+- `refresh_highlights.py`: the new-book checks' optional inputs come from `library.toml`
+  (`sideloaded_books`, `image_highlight_rows`, `toc_baseline`) or flags; a check whose input isn't set is
+  skipped and the report says so. A missing backup, Book List or `inventory_csv` is a clear error.
+- Highlight notes carry the date they were extracted (an unchanged note keeps its installed date).
+- `upload-plan` and `upload plan` list `notes` saying why something isn't planned. `produce` exit codes are
+  documented (0, 3 when held, 2 on an error); a missing summary-framework file is a message, not a traceback.
+- Leak guard: titles written in CamelCase, with dots, or with a straight instead of a curly apostrophe (or
+  the other way round) are caught.
+- A short EPUB page map says why it isn't used; the photos range hint names `--expected-range FIRST LAST`.
+
 - `CLAUDE.md`, `.claude/` and `docs/history/` are no longer tracked; they stay as local files. The
   page-reviewer agent definition is now `examples/page-reviewer.md`.
 - `contrib/library` reads its Drive names, folders and the wording of the generated files from the

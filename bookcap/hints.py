@@ -25,6 +25,14 @@ def outputs(book) -> list[str]:
     return lines
 
 
+def _last_error(book) -> str:
+    """Why the book stopped at FAILED or SKIPPED: the last recorded failure, else the state change's reason."""
+    failures = book.m.get("failures") or []
+    if failures and failures[-1].get("error"):
+        return str(failures[-1]["error"]).strip()
+    return str((book.m.get("state_history") or [{}])[-1].get("reason") or "").strip()
+
+
 def next_steps(book, state: str | None = None, batch: str | None = None) -> list[str]:
     """Lines to print after an operation left `book` in `state` (default: its current state)."""
     st = state or book.state
@@ -51,9 +59,11 @@ def next_steps(book, state: str | None = None, batch: str | None = None) -> list
             f"read {recovery}, fix the cause it names, then `bin/bookcap resume {bid}`",
         ]
     if st == "FAILED":
+        error = _last_error(book) or why
+        where = recovery if recovery.exists() else book.events_path
         return [
-            f"failed{': ' + why if why else ''}",
-            f"read {recovery} and the event log {book.events_path}; once the cause is fixed, `bin/bookcap resume {bid}`",
+            f"failed{': ' + error if error else ''}",
+            f"read {where}; once the cause is fixed, `bin/bookcap resume {bid}`",
         ]
     if st == "NEEDS_REVIEW":
         return [
@@ -62,8 +72,9 @@ def next_steps(book, state: str | None = None, batch: str | None = None) -> list
             f'or `bin/bookcap redo-page`, or accept what you checked with `bin/bookcap accept {bid} --note "what you checked"`',
         ]
     if st == "SKIPPED":
+        reason = _last_error(book) or why
         return [
-            f"skipped{': ' + why if why else ''}",
+            f"skipped{': ' + reason if reason else ''}",
             "nothing will be done with this source; register another copy if you have one",
         ]
     if st == "DEFERRED":

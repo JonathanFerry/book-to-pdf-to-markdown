@@ -99,6 +99,30 @@ def plan(book, cfg=None) -> list[dict]:
     return items
 
 
+def plan_notes(book, cfg, items: list[dict]) -> list[str]:
+    """Why `plan` left something out (or everything): printed with the plan so an empty plan is never silent."""
+    bid, notes = book.book_id, []
+    arts = book.m.get("artifacts", {})
+    if book.state not in ("APPROVED", "COMPLETE") or not book.m.get("approval"):
+        notes.append(
+            f"only approved books are planned: {bid} is {book.state}; run `bin/bookcap produce {bid}`, "
+            f'then `bin/bookcap approve {bid} --note "…"`'
+        )
+    elif not (arts.get("searchable_pdf") or arts.get("permanent_source")):
+        notes.append(f"{bid} has no PDF or kept source to upload")
+    elif not any(it["kind"] == "summary" for it in items):
+        notes.append(f"{bid} has no production summary, so only the book file is planned")
+    done = ledger_state(book)
+    if items and all((done.get(it["sha256"]) or {}).get("status") == "verified" for it in items):
+        notes.append("everything planned is already uploaded and verified (see the ledger)")
+    for it in items:
+        if not it["folder"]["id"]:
+            notes.append(f"no Drive folder id for {it['folder']['path']!r}: set it under [drive] in config.toml")
+    if not cfg.uploads_enabled:
+        notes.append("uploads are off: uploads_enabled = false in config.toml")
+    return list(dict.fromkeys(notes))
+
+
 def _gate(book, cfg, authorized: bool) -> None:
     if not cfg.uploads_enabled or not authorized:
         raise BookcapError(

@@ -33,6 +33,12 @@ class Settings(unittest.TestCase):
             self.assertEqual(s.TEXT_FILE.name, "library-text.example.toml")
             self.assertIn("the reader's highlights (2)", s.text("highlights_intro", count=2))
 
+    def test_cache_lives_in_the_workspace(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(load(d).CACHE, Path(d) / "library-cache")  # a second workspace never shares it
+            (Path(d) / "library.toml").write_text('cache = "/x/cache"\n', encoding="utf-8")
+            self.assertEqual(load(d).CACHE, Path("/x/cache"))
+
     def test_values_from_file(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "library.toml").write_text(

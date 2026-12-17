@@ -2,9 +2,13 @@
 from one Apple Books backup and says what changed. Read-only on the backup; works on copies in a scratch folder.
 
   python3 -I refresh_highlights.py <backup dir> [--booklist "<Book List.xlsx>"] [--work <dir>] [--install new|all]
+                                   [--sideloaded <dir>] [--image-rows <tsv>] [--toc-baseline <json>]
 
 <backup dir> is a folder made by ibooks_backup.sh (e.g. <backups>/2026-12-10).
 Book List: the newest <notes_root>/source/booklist-*/Book List.xlsx unless --booklist is given.
+Also needed: library.toml inventory_csv (default <notes_root>/../inventory.csv), the Apple Books inventory export.
+Optional inputs of the new-book checks, from library.toml (sideloaded_books, image_highlight_rows, toc_baseline)
+or the flags above; a check whose input is not set is skipped and the report says so.
 
 Result, printed and written to <work>/REFRESH.md:
   identical: notes that came out byte-identical to the current ones (books_sha.tsv)
@@ -51,19 +55,44 @@ def run(args, log):
     return r.stdout
 
 
+def optional_input(flag, configured, key):
+    """An optional input of the new-book checks: the flag, else library.toml; "" when neither sets it."""
+    p = pathlib.Path(flag).expanduser() if flag else configured
+    if p is None:
+        return ""
+    if not p.exists():
+        sys.exit(f"{p} not found (set by {'--' + key.replace('_', '-') if flag else 'library.toml ' + key})")
+    return p
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("backup")
     ap.add_argument("--booklist")
     ap.add_argument("--work")
     ap.add_argument("--install", choices=["none", "new", "all"], default="none")
+    ap.add_argument("--sideloaded", help="folder of side-loaded book copies (default: library.toml sideloaded_books)")
+    ap.add_argument(
+        "--image-rows", help="picture highlights already written up, TSV (library.toml image_highlight_rows)"
+    )
+    ap.add_argument("--toc-baseline", help="chapter headings checked before, JSON (library.toml toc_baseline)")
     a = ap.parse_args()
     bk = pathlib.Path(a.backup).expanduser()
-    xlsx = (
-        pathlib.Path(a.booklist).expanduser()
-        if a.booklist
-        else pathlib.Path(sorted(glob.glob(str(BN / "source/booklist-*/Book List.xlsx")))[-1])
-    )
+    if not (bk / "AEAnnotation").is_dir() or not (bk / "BKLibrary").is_dir():
+        sys.exit(f"{bk} is not an Apple Books backup (it needs AEAnnotation/ and BKLibrary/; see ibooks_backup.sh)")
+    if a.booklist:
+        xlsx = pathlib.Path(a.booklist).expanduser()
+    else:
+        found = sorted(glob.glob(str(BN / "source/booklist-*/Book List.xlsx")))
+        if not found:
+            sys.exit(f"No Book List export in {BN / 'source'}/booklist-*/ (give one with --booklist)")
+        xlsx = pathlib.Path(found[-1])
+    inv_csv = S.INVENTORY_CSV
+    if not inv_csv.is_file():
+        sys.exit(f"Apple Books inventory export not found: {inv_csv} (set library.toml inventory_csv)")
+    side = optional_input(a.sideloaded, S.SIDELOADED_BOOKS, "sideloaded_books")
+    img_rows = optional_input(a.image_rows, S.IMAGE_HIGHLIGHT_ROWS, "image_highlight_rows")
+    toc_base = optional_input(a.toc_baseline, S.TOC_BASELINE, "toc_baseline")
     # copies of the Books databases: a private (0700) folder unless --work names one
     work = pathlib.Path(
         a.work or tempfile.mkdtemp(prefix=f"highlight-refresh-{datetime.datetime.now():%Y%m%d-%H%M%S}-")
@@ -75,7 +104,6 @@ def main():
             shutil.copy2(f, work / "db" / f.name)
     ann = next((work / "db").glob("AEAnnotation*.sqlite"))
     lib = next((work / "db").glob("BKLibrary*.sqlite"))
-    inv_csv = S.INVENTORY_CSV
     out = work / "notes"
     run(["inventory_ibooks.py", ann, lib, inv_csv, work / "inv.json"], work / "inventory.log")
     run(
@@ -101,9 +129,9 @@ def main():
             out,
             work / "report.json",
             bk / "books",
-            BN / "source/sideloaded-book-files-2026-11-18",
-            BN / "archive/source/image-highlight-rows-2026-11-20.tsv",
-            BN / "archive/source/toc-check-2026-11-18-after.json",
+            side,
+            img_rows,
+            toc_base,
             work / "new_book_checks.md",
             work / "new_book_checks.json",
         ],

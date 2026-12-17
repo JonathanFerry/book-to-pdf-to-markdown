@@ -1,13 +1,14 @@
 """Slim finished books in the bookcap workspace down to what the library build needs.
 
-A book is slimmed only when its searchable PDF is in the Drive PDF folder (library.toml drive_pdfs), matched by exact byte size and,
-with --verify, by SHA-256 through the Drive mount. Kept per book: every top-level *.json / *.jsonl
+A book is slimmed only when it is finished (PDF_READY or later) and its searchable PDF is in the Drive PDF folder
+(library.toml drive_pdfs): one file there with the same byte size and the same SHA-256, read through the Drive mount.
+--size-only skips the SHA-256 check (faster, but a different file of the same size would pass). Kept per book: every top-level *.json / *.jsonl
 (manifest.json, pages.json, ...), output/*.json (structure.json, validation.json, ...), production/ (trial
 summaries) and a new drive_pdf.json naming the Drive PDF. Everything else (page images, OCR, review renders,
 QA files, work files, source copies, local PDFs) goes to the Mac trash with /usr/bin/trash, never deleted.
 
   python3 slim.py                       # dry run: what would go, per book, and the total
-  python3 slim.py --book <record> --verify --apply   # one book (add-book uses this after its upload)
+  python3 slim.py --book <record> --apply   # one book (add-book uses this after its upload)
   python3 slim.py --all --apply         # every finished book
   also: books/.archive (old superseded records) with --archive --apply
 
@@ -25,6 +26,8 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "library"))
 import settings as S  # noqa: E402
+
+from bookcap.manifest import TERMINAL_OK  # noqa: E402  (the states a finished book can be in)
 
 W = S.BOOKS
 DRIVE_PDFS = S.DRIVE_PDFS
@@ -87,6 +90,8 @@ def plan(rec, by_size, verify):
     man = json.load(open(W / rec / "manifest.json"))
     if (man.get("options") or {}).get("drive_hold"):
         return None, "held off Drive"
+    if man.get("state") not in TERMINAL_OK:
+        return None, f"not finished (state {man.get('state')})"
     if (W / rec / "drive_pdf.json").exists():
         return victims(rec), "already slimmed" if not victims(rec) else "slimmed before; leftovers"
     pdf = plain_pdf(rec)
@@ -101,20 +106,27 @@ def plan(rec, by_size, verify):
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--book", nargs="*", default=[])
-    ap.add_argument("--all", action="store_true")
-    ap.add_argument("--archive", action="store_true")
-    ap.add_argument("--verify", action="store_true")
-    ap.add_argument("--apply", action="store_true")
+    ap = argparse.ArgumentParser(description="Trim finished books whose PDF is on Drive (dry run unless --apply).")
+    ap.add_argument("--book", nargs="*", default=[], help="records to slim (a prefix of the record name is enough)")
+    ap.add_argument("--all", action="store_true", help="every finished book")
+    ap.add_argument("--archive", action="store_true", help="also books/.archive")
+    ap.add_argument(
+        "--size-only",
+        action="store_true",
+        help="match the Drive PDF by byte size alone, without comparing SHA-256 (faster, less safe)",
+    )
+    ap.add_argument("--verify", action="store_true", help=argparse.SUPPRESS)  # the default now; kept for old callers
+    ap.add_argument("--apply", action="store_true", help="move what would go to the Mac trash")
     a = ap.parse_args()
+    if a.apply and not (a.all or a.book or a.archive):
+        ap.error("--apply needs --all, --book <record> or --archive: nothing was trashed")
     recs = sorted(r for r in os.listdir(W) if (W / r / "manifest.json").exists())
     if a.book:
         recs = [r for r in recs if any(r.startswith(b) for b in a.book)] or sys.exit(f"no record matches {a.book}")
     by_size = drive_by_size()
-    total, done, skipped, log = 0, 0, [], []
+    total, trashed, done, skipped, log = 0, 0, 0, [], []
     for rec in recs:
-        vs, why = plan(rec, by_size, a.verify)
+        vs, why = plan(rec, by_size, not a.size_only)
         if vs is None:
             skipped.append((rec, why))
             continue
@@ -137,6 +149,7 @@ def main():
                 )
             if vs:
                 subprocess.run(["/usr/bin/trash", *map(str, vs)], check=True)
+            trashed += n
             done += 1
             log.append(f"- {rec}: {n / 1e9:.2f} GB ({len(vs)} items) → Mac trash; PDF on Drive as {why}")
     if a.archive:
@@ -147,13 +160,14 @@ def main():
             print(f"{n / 1e9:6.2f} GB  books/.archive")
             if a.apply:
                 subprocess.run(["/usr/bin/trash", str(arc)], check=True)
+                trashed += n
                 log.append(f"- books/.archive: {n / 1e9:.2f} GB → Mac trash")
     for rec, why in skipped:
         print(f"   skip   {rec}: {why}")
-    print(
-        f"total {'trashed' if a.apply else 'would go'}: {total / 1e9:.2f} GB"
-        + ("" if a.apply else "  (dry run; add --apply)")
-    )
+    if a.apply:
+        print(f"total trashed: {trashed / 1e9:.2f} GB")
+    else:
+        print(f"total would go: {total / 1e9:.2f} GB  (dry run; add --apply)")
     if a.apply and log:
         with open(LOG, "a") as f:
             f.write(f"\n## {datetime.datetime.now():%Y-%m-%d %H:%M}\n" + "\n".join(log) + "\n")

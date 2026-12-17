@@ -178,8 +178,7 @@ class Runner:
                 attempt += 1
                 if attempt > L.max_retries or time.monotonic() - t0 > L.stage_timeout_s:
                     book.load()
-                    book.record_failure("batch", f"gave up after {attempt} attempts: {e}")
-                    book.transition("FAILED", f"transient error persisted: {e}")
+                    book.fail("batch", f"transient error persisted after {attempt} attempts: {e}")
                     self._status()
                     return book.state
                 backoff = min(L.backoff_max_s, L.backoff_base_s * 2 ** (attempt - 1)) * random.uniform(0.5, 1.0)
