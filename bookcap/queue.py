@@ -169,6 +169,7 @@ class Runner:
         self.driver_factory = driver_factory
         self.sleep = sleep
         self.until = until
+        self.busy: dict[str, str] = {}  # book id -> why it was not run (BUSY)
         self._status_lock = threading.Lock()
         ocr_mod.GLOBAL_OCR_SLOTS = threading.BoundedSemaphore(max(1, cfg.limits.max_ocr_workers))
 
@@ -185,10 +186,12 @@ class Runner:
                 st = fn()
                 self._status()
                 return st
-            except LockBusy:
+            except LockBusy as e:
                 # another bookcap process (a second batch run, a `run` in another terminal) is working on
-                # this book: leave it to that process and report it, rather than stop the whole batch
-                self.log(f"[{book.book_id}] busy: another bookcap process is working on it; left to that process")
+                # this book, or is capturing another book on screen: report it, rather than stop the whole batch
+                why = e.reason or "another bookcap process is working on it"
+                self.busy[book.book_id] = why
+                self.log(f"[{book.book_id}] busy: {why}; not run")
                 return "BUSY"
             except TransientError as e:
                 attempt += 1
@@ -276,6 +279,7 @@ class Runner:
             "deferred": deferred,
             "outcome": outcome,
             "needs_attention": attention,
+            **({"busy": dict(self.busy)} if self.busy else {}),
         }
         atomic_write_json(self.cfg.queue_dir / "last_run.json", report)
         return report

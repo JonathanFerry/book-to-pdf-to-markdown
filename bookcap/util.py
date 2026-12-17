@@ -41,7 +41,11 @@ class TransientError(BookcapError):
 
 
 class LockBusy(BookcapError):
-    """Another bookcap process holds the lock (a book's, or the workspace's)."""
+    """Another bookcap process holds the lock (a book's, or the workspace's). `reason` says which, in words."""
+
+    def __init__(self, message: str, reason: str = ""):
+        super().__init__(message)
+        self.reason = reason
 
 
 class NeedsIntervention(BookcapError):
@@ -365,9 +369,9 @@ def md5_file(path: Path | str) -> str:
 
 
 @contextlib.contextmanager
-def file_lock(path: Path | str, blocking: bool = False) -> Iterator[None]:
+def file_lock(path: Path | str, blocking: bool = False, busy: str = "") -> Iterator[None]:
     """Exclusive advisory lock. Non-blocking by default: a second runner on the
-    same book fails fast instead of interleaving writes."""
+    same book fails fast instead of interleaving writes. `busy` is the reason a held lock gives (LockBusy)."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     f = open(path, "a+")  # noqa: SIM115  (held for the lock's lifetime)
@@ -377,7 +381,7 @@ def file_lock(path: Path | str, blocking: bool = False) -> Iterator[None]:
             fcntl.flock(f.fileno(), flags)
         except OSError as e:
             if e.errno in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
-                raise LockBusy(f"another bookcap process holds {path}") from e
+                raise LockBusy(f"{busy} ({path})" if busy else f"another bookcap process holds {path}", busy) from e
             raise
         f.seek(0)
         f.truncate()

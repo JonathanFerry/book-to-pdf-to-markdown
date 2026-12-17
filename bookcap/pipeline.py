@@ -23,6 +23,7 @@ from .manifest import NEEDS_HUMAN, Book, refuse_if_slimmed, slimmed_notice
 from .routes import epub_source, pdf_source, photos as photos_route
 from .util import (
     BookcapError,
+    LockBusy,
     NeedsIntervention,
     Skip,
     TransientError,
@@ -199,8 +200,8 @@ class Pipeline:
                 b.transition("SKIPPED", str(e))
                 self.log(f"SKIPPED: {e}")
                 return b.state
-            except TransientError:
-                raise
+            except (TransientError, LockBusy):
+                raise  # (LockBusy: the screen is in use by another process's capture; the caller says BUSY)
             except Exception as e:  # permanent failure of this book; the batch continues
                 b.fail(self._current_stage(), f"{type(e).__name__}: {e}")
                 self.log(f"FAILED: {type(e).__name__}: {e}")
@@ -741,7 +742,7 @@ class Pipeline:
 
                 awake = keep_awake(os.getpid())
             try:
-                with file_lock(self.cfg.gui_lock):
+                with file_lock(self.cfg.gui_lock, busy=GUI_BUSY):
                     CaptureEngine(
                         b, driver, self.cfg.limits, log=self.log, start_policy=b.m["options"].get("start", "beginning")
                     ).run()
@@ -821,7 +822,7 @@ class Pipeline:
 
             awake = keep_awake(os.getpid())
         try:
-            with file_lock(self.cfg.gui_lock):
+            with file_lock(self.cfg.gui_lock, busy=GUI_BUSY):
                 engine = CaptureEngine(
                     b, driver, self.cfg.limits, log=self.log, start_policy=b.m["options"].get("start", "beginning")
                 )

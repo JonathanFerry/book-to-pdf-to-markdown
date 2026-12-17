@@ -600,7 +600,10 @@ def cmd_batch_run(cfg, a):
         for bid in rep["needs_attention"]:
             book = library.resolve(cfg, bid)
             print(f"{bid}: {rep['outcome'][bid]}", file=sys.stderr)
-            for line in hints.next_steps(book, rep["outcome"][bid], batch=a.name):
+            busy = (rep.get("busy") or {}).get(bid, "")
+            for line in hints.next_steps(
+                book, rep["outcome"][bid], batch=a.name, handoff=cfg.summary_handoff, busy=busy
+            ):
                 print(f"  {line}", file=sys.stderr)
         return 1
     return 0

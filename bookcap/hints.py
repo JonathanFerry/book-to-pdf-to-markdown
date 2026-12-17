@@ -94,7 +94,7 @@ def next_steps(
         ]
     if st == "BUSY":
         return [
-            "not run: another bookcap process was working on this book",
+            f"not run: {busy or 'another bookcap process was working on this book'}",
             f"when it has finished, `bin/bookcap batch run {batch}`"
             if batch
             else f"when it has finished, `bin/bookcap run {bid}`",
