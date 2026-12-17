@@ -4,6 +4,29 @@ All notable changes, newest first.
 
 ## Unreleased
 
+- `slim.py` keeps an EPUB book's "Full Text draft" Markdown, which the library build reads its text from;
+  before, an EPUB book dropped out of the library after upload-then-slim. (A book slimmed by an older
+  version is reported as SKIPPED with the reason: put the Markdown back from the Mac Trash.)
+- `contrib/library`: a finished book whose PDF can't be read (gone, or slimmed while the Drive mount is
+  offline) or whose `manifest.json` is damaged is SKIPPED with the reason and counted, instead of stopping
+  the build with a traceback. If the last build has its library file, that file is kept unchanged.
+  `build_master.py`, `page.py`, `check.py`, `slim.py` and `inventory_ibooks.py` explain a missing input or a
+  wrong command line; `build_library.py` writes nothing until its inputs are found.
+- Photos: a photo with no readable page number stays where capture order puts it among the numbered ones,
+  so a title or contents page shot before page 1 stays before it instead of going to the end of the book or
+  into a missing page later on; a run of such photos fills the missing numbers between its neighbours in
+  capture order. The flag says where an unnumbered photo was put. Two photos with different printed page
+  numbers are never merged as duplicates, however alike they look.
+- `redo --stage acquire` reads a PDF, EPUB or photo book's source again (only an Apple Books capture is sent
+  to `recapture`), and takes `--order-file` and `--expected-range` for a photo book, as the refusal to
+  register the same photos again with other values says.
+- Off macOS, `add-pdf`, `add-epub`, `add-photos`, `run`, `resume`, `redo`, `redo-page`, `rebuild-pages` and
+  `batch add`/`run` stop at once (converting needs Apple Vision, PDFKit and textutil) instead of registering
+  a book that can only fail.
+- `upload-plan` on an approved book whose file is gone says which file and why, instead of a traceback.
+- Leak guard: a PDF, image, zip or database is refused by its content whatever it is named, and a NUL byte
+  anywhere in a file (not only in its first 4 KB) marks it as binary.
+
 - Resuming after a run was stopped mid-render works: page images (PDF renders, photo copies, capture pages)
   are written under a temporary name and renamed when complete, and a cut-off image left by an older
   version is made again instead of failing the book.
