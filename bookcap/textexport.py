@@ -10,27 +10,44 @@ written up as decorative (logos, ornaments, covers, author photos) are left out.
 
 from __future__ import annotations
 
+import functools
 import re
 import statistics
 from datetime import date
 from pathlib import Path
 
 from . import __version__
-from .util import atomic_write_json, atomic_write_text, read_json, read_jsonl
+from .util import atomic_write_json, atomic_write_text, is_cjk, read_json, read_jsonl, words
 
 TERMINAL = (".", "!", "?", '"', "”", "’", ":", ";", ")", "…")
 
 
-WORD = re.compile(r"[a-z0-9]+")
 STOPW = {"the", "a", "an", "and", "of", "to", "in", "on", "for", "with", "how", "what", "why", "your", "you", "is"}
 
 
 # a list item's opening: a bullet or dash, or a number or letter with a point or bracket ("1.", "(a)", "iv)")
-_LIST_ITEM = re.compile(r"^(?:[•·▪◦‣*–—-]|\(?(?:\d{1,3}|[a-z]|[ivxlc]{1,5})[.)])\s", re.I)
+_LIST_ITEM = re.compile(r"^(?:[•·▪◦‣*–—-]|\(?(?:\d{1,3}|[^\W\d_]|[ivxlc]{1,5})[.)])\s", re.I)
+
+
+# a word for the hyphenation vocabulary: letters of any script, with apostrophes and hyphens inside
+_VOCAB_WORD = re.compile(r"[^\W\d_](?:[^\W\d_]|['-])*[^\W\d_]")
+
+
+def _join_lines(a: str, b: str) -> str:
+    """Two printed lines of one paragraph: with a space between, except between two Chinese or Japanese
+    characters (written without spaces: a line break there is not a word break)."""
+    if a and b and _cjk_side(a[-1]) and _cjk_side(b[0]):
+        return a + b
+    return a + " " + b
+
+
+def _cjk_side(c: str) -> bool:
+    """A Chinese or Japanese character, or their punctuation (。，「」 and the full-width forms)."""
+    return is_cjk(c) or 0x3000 <= ord(c) <= 0x303F or 0xFF00 <= ord(c) <= 0xFF65
 
 
 def sig(s: str) -> set[str]:
-    return {w for w in WORD.findall(s.lower().replace("’", "'")) if w not in STOPW and len(w) > 1}
+    return {w for w in words(s.replace("’", "'"), cjk_pairs=True) if w not in STOPW and len(w) > 1}
 
 
 def copyright_meta(front: str) -> dict:
@@ -48,7 +65,7 @@ def copyright_meta(front: str) -> dict:
 def _vocab(all_lines: list[str]) -> set[str]:
     v = set()
     for t in all_lines:
-        for w in re.findall(r"[A-Za-z][A-Za-z'-]*[A-Za-z]", t):
+        for w in _VOCAB_WORD.findall(t):
             v.add(w.lower())
     return v
 
@@ -329,7 +346,7 @@ def export_full_text(pl) -> Path:  # noqa: C901
                 continue
             dropping = False
             if display:
-                paras.append("### " + " ".join(display))
+                paras.append("### " + functools.reduce(_join_lines, display))
                 display = []
             if dropcap:
                 text = dropcap + text if text[:1].islower() else dropcap + " " + text
@@ -365,8 +382,8 @@ def export_full_text(pl) -> Path:  # noqa: C901
             if not cur:
                 cur = text
             elif cur.endswith("-") and len(cur) > 1 and cur[-2].isalpha() and text[:1].islower():
-                head = re.findall(r"[A-Za-z'-]+$", cur[:-1])
-                tail = re.findall(r"^[A-Za-z'-]+", text)
+                head = re.findall(r"(?:[^\W\d_]|['-])+$", cur[:-1])
+                tail = re.findall(r"^(?:[^\W\d_]|['-])+", text)
                 joined = (head[0] if head else "") + (tail[0] if tail else "")
                 if joined.lower() in vocab:
                     cur = cur[:-1] + text
@@ -378,10 +395,10 @@ def export_full_text(pl) -> Path:  # noqa: C901
                     cur = cur[:-1] + text
                     joins["unverified"] += 1
             else:
-                cur = cur + " " + text
+                cur = _join_lines(cur, text)
             prev_bottom = y + h
         if display:
-            paras.append("### " + " ".join(display))
+            paras.append("### " + functools.reduce(_join_lines, display))
         if dropcap:
             cur = (cur + " " + dropcap).strip()
         if cur:

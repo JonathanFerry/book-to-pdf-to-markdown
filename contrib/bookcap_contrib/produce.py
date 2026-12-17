@@ -36,6 +36,7 @@ from bookcap.util import (
     read_json,
     read_jsonl,
     sha256_file,
+    word_chars,
 )
 
 from .agents import AgentFailed, AwaitingAgent, NeedsAudit, Task, checker_command, run_task
@@ -1056,7 +1057,7 @@ class Producer:
 
 def _ckey(s) -> str:
     """Chapter keys compared loosely: 'Chapter 2: Big Leaps', 'chapter 2 big leaps' and 'Chapter 2 – Big Leaps' match."""
-    return re.sub(r"[^a-z0-9]", "", str(s).lower())
+    return word_chars(str(s))
 
 
 def substantive_words(source_text: Path) -> int:

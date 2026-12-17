@@ -33,7 +33,7 @@ from PIL import Image, ImageDraw
 
 from . import native
 from .imaging import BOOKS_HIGHLIGHTS
-from .util import BookcapError, atomic_write_json
+from .util import BookcapError, atomic_write_json, word_chars
 
 logger = logging.getLogger(__name__)
 
@@ -225,7 +225,7 @@ def check_page(  # noqa: C901
         ink = _letters(reg)
         rows = np.where(ink.sum(axis=1) >= max(2, 0.004 * (x1 - x0)))[0]
         if not len(rows):
-            if re.search(r"[A-Za-z0-9]", t):
+            if word_chars(t):
                 add("empty selection", (x, y, w, h), f'"{t[:40]}" selects blank space')
             continue
         # where the selection should sit: centred half a body height above the baseline (the body is the

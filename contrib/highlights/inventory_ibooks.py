@@ -13,6 +13,10 @@ import json
 import re
 import sqlite3
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # the repository: bookcap.util
+from bookcap.util import words as util_words  # noqa: E402
 
 if len(sys.argv) != 5:
     sys.exit("usage: inventory_ibooks.py <AEAnnotation.sqlite> <BKLibrary.sqlite> <inventory.csv> <out.json>")
@@ -143,7 +147,7 @@ def unesc(s):
 def key(t):
     t = unesc(str(t or "")).lstrip("*").strip().replace("’", "'")
     t = re.split(r"\s+[Bb]y\s+", t)[0].split(":")[0]
-    return re.sub(r"[^a-z0-9]+", " ", t.lower()).strip()
+    return " ".join(util_words(t))
 
 
 def score(a, b):

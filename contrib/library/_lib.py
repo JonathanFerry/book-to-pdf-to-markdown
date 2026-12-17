@@ -7,10 +7,11 @@ import pathlib
 import re
 import sqlite3
 import sys
-import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import settings as S  # noqa: E402
+
+from bookcap.util import words as util_words  # noqa: E402  (settings put the repository on sys.path)
 
 LIB = pathlib.Path(
     os.environ.get("BOOK_LIBRARY_DIR", S.DRIVE_LIBRARY)
@@ -22,7 +23,8 @@ ID_RE = re.compile(r"\*\*Book id:\*\* `([^`]+)`")
 
 
 def norm(s):
-    return re.sub(r"[^a-z0-9]+", "", unicodedata.normalize("NFKD", s).lower())
+    """Letters and digits of any script, lower-cased, accents dropped ("Мельница", "磨坊", "André" -> "andre")."""
+    return "".join(util_words(s, fold_accents=True))
 
 
 def book_files():

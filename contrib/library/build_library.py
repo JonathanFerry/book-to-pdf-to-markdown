@@ -24,12 +24,12 @@ import re
 import shutil
 import sqlite3
 import sys
-import unicodedata
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "library"))
 import settings as S  # noqa: E402
 
 from bookcap.manifest import TERMINAL_OK  # noqa: E402  (the states a finished book can be in)
+from bookcap.util import is_cjk, normalize_text, words as util_words  # noqa: E402  (settings put the repository on sys.path)
 
 BN = S.NOTES  # notes: source/ (Book List export), highlight notes
 W = S.BOOKS  # bookcap records (LIBRARY_WORKSPACE overrides, for dry runs)
@@ -46,8 +46,17 @@ EXCLUDE = S.EXCLUDE  # record: reason (library.toml [exclude])
 SHEET_TITLE = S.SHEET_TITLE  # record -> its "Have Read" title where the Apple Books title differs (library.toml)
 
 
+def _long_words(s):
+    """The words of four letters or more (any script; Chinese and Japanese as pairs of characters), for
+    finding a highlight's page by the words it shares with it."""
+    out = set()
+    for run in re.findall(r"[^\W\d_]+", normalize_text(s).lower()):
+        out.update(w for w in util_words(run, cjk_pairs=True) if len(w) >= 4 or is_cjk(w[0]))
+    return out
+
+
 def norm(s):
-    return re.sub(r"[^a-z0-9]+", "", unicodedata.normalize("NFKD", s).lower())
+    return "".join(util_words(s, fold_accents=True))  # letters and digits of any script, accents dropped
 
 
 def slug_id(rec):
@@ -247,14 +256,14 @@ def pin(highlights, pages):
             prev = next((x["page"] for x in reversed(highlights[:i]) if "page" in x and not x.get("approx")), None)
             nxt = next((x["page"] for x in highlights[i + 1 :] if "page" in x), None)
             lo, hi = (prev or nxt or 1) - 2, (nxt or prev or pages[-1]["page"]) + 2
-            words = set(re.findall(r"[a-z]{4,}", h["text"].lower()))
+            hw = _long_words(h["text"])
             best, bs = None, 0.0
             for pg in pages:
-                if lo <= pg["page"] <= hi and words:
-                    sc = len(words & set(re.findall(r"[a-z]{4,}", pg["text"].lower()))) / len(words)
+                if lo <= pg["page"] <= hi and hw:
+                    sc = len(hw & _long_words(pg["text"])) / len(hw)
                     if sc > bs:
                         best, bs = pg["page"], sc
-            if best and bs >= 0.6 and len(words) >= 4:
+            if best and bs >= 0.6 and len(hw) >= 4:
                 h["page"] = best
                 stats["fuzzy"] += 1
             elif prev or nxt:
@@ -272,11 +281,11 @@ def pin(highlights, pages):
             + " "
             + " ".join(ln for ln in h["text"].splitlines() if ln.startswith("|"))
         )
-        words = set(re.findall(r"[a-z]{4,}", quoted.lower()))
+        hw = _long_words(quoted)
         best, bs = None, 0
         for pg in pages:
             if lo - 1 <= pg["page"] <= hi + 1:
-                sc = len(words & set(re.findall(r"[a-z]{4,}", pg["text"].lower())))
+                sc = len(hw & _long_words(pg["text"]))
                 if sc > bs:
                     best, bs = pg["page"], sc
         h["page"] = best if best and bs >= 3 else prev

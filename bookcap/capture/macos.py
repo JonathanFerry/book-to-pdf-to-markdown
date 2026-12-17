@@ -20,7 +20,7 @@ from pathlib import Path
 
 from .. import native
 from ..imaging import ImageInvalid
-from ..util import NeedsIntervention, applescript_string, run
+from ..util import NeedsIntervention, applescript_string, run, words as util_words
 from .driver import Clock, Context, Location, Preflight
 
 logger = logging.getLogger(__name__)
@@ -192,7 +192,7 @@ class MacReaderDriver:
             return True
 
         def norm(s):
-            return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+            return " ".join(util_words(s))
 
         return norm(self.expected_title)[:40] in norm(title) or norm(title)[:40] in norm(self.expected_title)
 

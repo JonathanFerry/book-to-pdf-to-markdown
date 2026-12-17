@@ -32,7 +32,7 @@ from typing import Any
 from . import library
 from .config import load_config
 from .manifest import SLIM_MARKER
-from .util import BookcapError, atomic_write_json
+from .util import BookcapError, atomic_write_json, normalize_text
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +86,7 @@ def _reader_pages(b, pdf: Path) -> dict | None:
 def _words(path: Path) -> list[str]:
     t = path.read_text(errors="ignore").split("## Transcription notes")[0]
     t = re.sub(r"⟦[^⟧]*⟧|\{[^}]*\}|^---.*?---", " ", t, flags=re.S)
-    return re.findall(r"[a-z]+", t.lower())
+    return re.findall(r"[^\W\d_]+", normalize_text(t).lower())  # letters of any script
 
 
 def _key_state(state: str) -> str:
