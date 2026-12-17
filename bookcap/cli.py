@@ -374,8 +374,11 @@ def cmd_qa(cfg, a):
     r = qa.run(b, pdf, out, sample=a.sample)
     kinds = ", ".join(f"{k} {v}" for k, v in sorted(r["kinds"].items())) or "none"
     print(f"{r['pages']} pages, {r['flagged']} flagged ({kinds}); sample {r['sample']}")
+    print(f"report: {b.root / 'qa' / 'report.json'}")
     if out:
         print(f"review: {out}")
+    elif r["flagged"]:
+        print(f"to look at the flagged pages side by side: `bin/bookcap qa {b.book_id} --out review.html`")
     return 0
 
 
@@ -920,7 +923,7 @@ def _add_check_commands(sub) -> None:
     """Checks on finished PDFs."""
     s = sub.add_parser("qa", help="check every page of a built book; write a review file of flagged pages")
     s.add_argument("book")
-    s.add_argument("--out")
+    s.add_argument("--out", help="also write an HTML review page of the flagged pages to this file")
     s.add_argument("--sample", type=int, default=8)
     s.add_argument("--accept", help="pages whose current problems you checked and passed (e.g. '188 263')")
     s.add_argument("--note")
