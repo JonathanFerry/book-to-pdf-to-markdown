@@ -1,6 +1,6 @@
 """Shared code for the library tools. The Drive files are the only source (no reliance on local
 copies). Reads the book files through Google Drive for desktop, read-only. The search index is a throwaway cache in
-~/Library/Caches/book-library/, rebuilt automatically whenever any book file on Drive changes; deleting it is safe."""
+<cache>/index.sqlite (library.toml cache, default <workspace>/library-cache), rebuilt automatically whenever any book file on Drive changes; deleting it is safe."""
 
 import os
 import pathlib

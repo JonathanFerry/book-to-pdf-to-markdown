@@ -47,7 +47,7 @@ DRIVE_LIBRARY = _path(
     "drive_library", WORKSPACE / "drive" / "library"
 )  # the library folder, via Google Drive for desktop
 DRIVE_PDFS = _path("drive_pdfs", WORKSPACE / "drive" / "pdfs")  # the book PDFs on Drive
-CACHE = _path("cache", pathlib.Path.home() / "Library/Caches/book-library")
+CACHE = _path("cache", WORKSPACE / "library-cache")  # build output and search index: throwaway, rebuilt as needed
 DRIVE_FOLDER_ID = _c.get("drive_folder_id", "")
 MASTER_ID = _c.get("master_id", "")
 OWNER = _c.get("owner", "the reader")

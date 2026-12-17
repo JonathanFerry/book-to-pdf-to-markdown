@@ -32,6 +32,7 @@ drive_pdfs_folder = ""                          # Drive folder recorded by slim.
 notes_skip_dirs = []                            # folders under notes_root not searched for highlight notes
 summaries_doc = ""                              # older summaries file the extractor reads; default <notes_root>/archive/source/Book Summaries.md
 text_template = ""                              # wording of the generated files; default <workspace>/library-text.toml
+cache = ""                                      # build output and search index (throwaway); default <workspace>/library-cache
 
 [exclude]       # bookcap record -> why it is left out of the library
 [sheet_title]   # bookcap record -> its reading-list title, where the Apple Books title differs
@@ -54,7 +55,7 @@ bash contrib/highlights/ibooks_backup.sh                      # quit Books first
 python3 -I contrib/highlights/refresh_highlights.py <backup dir> --install none   # dry run: identical / new / changed
 python3 -I contrib/highlights/refresh_highlights.py <backup dir> --install new    # install notes for newly finished books
 
-python3 contrib/library/build_library.py      # one file per book -> ~/Library/Caches/book-library/build
+python3 contrib/library/build_library.py      # one file per book -> <cache>/build (default <workspace>/library-cache/build)
 python3 contrib/library/build_master.py       # master + index
 python3 contrib/library/changed.py            # what differs from the Drive copies (via Drive for desktop)
 python3 contrib/library/changed.py --remote <dir>   # same, but against direct Drive downloads in <dir> (Drive for desktop can be stale)

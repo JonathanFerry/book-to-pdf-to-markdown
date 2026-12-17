@@ -1,6 +1,6 @@
 """Build the Drive library from every captured book.
 
-Output goes to <cache>/build/ (throwaway; library.toml cache, default ~/Library/Caches/book-library).
+Output goes to <cache>/build/ (throwaway; library.toml cache, default <workspace>/library-cache).
 Per book: one page-marked Markdown file in Drive/Text (MAX_CHARS can split a long book into parts),
 with the owner's highlights pinned to their PDF pages as ★ lines. Also: manifest.json, and briefs/<id>.md (contents + chapter openings, the input for the per-book
 thesis and index entries kept in meta/<id>.json). build_master.py turns manifest + meta into the master and index MDs.
