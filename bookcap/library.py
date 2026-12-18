@@ -90,9 +90,9 @@ def resolve(cfg: Config, ref: str) -> Book:
 # refused (it would otherwise be dropped silently); _CHANGE_WITH says how to change an existing book.
 _INTENT_OPTIONS = ("clean_scan", "expected_printed_range", "order_file", "rtl", "capture_dpi")
 _CHANGE_WITH = {
-    "clean_scan": "`bookcap redo {id} --stage acquire --clean-scan`",
-    "expected_printed_range": "`bookcap redo {id} --stage acquire --expected-range FIRST LAST`",
-    "order_file": "`bookcap redo {id} --stage acquire --order-file FILE`",
+    "clean_scan": "`bin/bookcap redo {id} --stage acquire --clean-scan`",
+    "expected_printed_range": "`bin/bookcap redo {id} --stage acquire --expected-range FIRST LAST`",
+    "order_file": "`bin/bookcap redo {id} --stage acquire --order-file FILE`",
 }
 
 

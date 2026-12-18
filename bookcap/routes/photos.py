@@ -40,7 +40,7 @@ def read_order_file(path: Path | str) -> list[str]:
     if not f.is_file():
         raise BookcapError(
             f"order file not found: {f}; put it back, or give another with "
-            "`bookcap redo BOOK --stage acquire --order-file FILE` (`off` orders by page numbers again)"
+            "`bin/bookcap redo BOOK --stage acquire --order-file FILE` (`off` orders by page numbers again)"
         )
     return [ln.strip() for ln in f.read_text().splitlines() if ln.strip()]
 

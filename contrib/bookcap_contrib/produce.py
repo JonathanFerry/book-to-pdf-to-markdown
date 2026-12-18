@@ -229,7 +229,7 @@ class Producer:
         b, s = self.book, self.st("source")
         draft = b.m["artifacts"].get("full_text_draft")
         if not draft:
-            return self.hold("no source text has been derived", "Run `bookcap run` to finish the source stages.")
+            return self.hold("no source text has been derived", "Run `bin/bookcap run` to finish the source stages.")
         struct = read_json(b.output_dir / "structure.json") or {}
         if (
             s.get("status") == "done"

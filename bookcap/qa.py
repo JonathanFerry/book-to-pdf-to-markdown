@@ -477,13 +477,13 @@ def page_image(root: Path, e: dict) -> Path:
     if not rel:
         raise BookcapError(
             f"page {e.get('index')}: no page image recorded in pages.json; "
-            f"rebuild the book (bookcap redo <book> --stage acquire) to make one"
+            f"rebuild the book (bin/bookcap redo <book> --stage acquire) to make one"
         )
     path = root / rel
     if not path.is_file():
         raise BookcapError(
             f"page {e.get('index')}: page image {rel} is missing; "
-            f"rebuild the book (bookcap redo <book> --stage acquire) to make it again"
+            f"rebuild the book (bin/bookcap redo <book> --stage acquire) to make it again"
         )
     return path
 
@@ -525,7 +525,7 @@ def run(book, pdf_path: Path, out_html: Path | None = None, sample: int = 8, see
     if len(pdfl) != len(idx):
         raise BookcapError(
             f"the PDF has {len(pdfl)} page(s) but the book has {len(idx)}: "
-            f"rebuild the PDF (bookcap redo <book> --stage pdf) before QA"
+            f"rebuild the PDF (bin/bookcap redo <book> --stage pdf) before QA"
         )
     try:
         analysis = json.loads((root / "output" / "analysis.json").read_text())["pages"]

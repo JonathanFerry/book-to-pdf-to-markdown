@@ -503,7 +503,7 @@ class Pipeline:
         if now != self.src["fingerprint"]:
             raise BookcapError(
                 f"the source at {self.src['path']} changed since it was registered ({when}); nothing "
-                f"was taken from it. Register it again as a new book (bookcap add-{self.src['type']} …); "
+                f"was taken from it. Register it again as a new book (bin/bookcap add-{self.src['type']} …); "
                 f"this book's existing output is unchanged"
             )
 
