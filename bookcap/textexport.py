@@ -17,7 +17,7 @@ from datetime import date
 from pathlib import Path
 
 from . import __version__
-from .util import atomic_write_json, atomic_write_text, is_cjk, read_json, read_jsonl, words
+from .util import atomic_write_json, atomic_write_text, is_cjk, read_json, read_jsonl, rtl_letters, words
 
 TERMINAL = (".", "!", "?", '"', "”", "’", ":", ";", ")", "…")
 
@@ -323,12 +323,20 @@ def export_full_text(pl) -> Path:  # noqa: C901
         dropping = bool(starts)  # leading display lines that repeat the division title are dropped
         display: list[str] = []  # a run of other large-type lines (sub-headings, pull quotes)
         dropcap = ""
+        rtl_marked = False  # a page's first right-to-left line carries the page's marker
         for i in body:
             ln = lines[i]
             text = ln["text"].strip()
             rid = f"p{n:04d}-l{i:03d}"
             if rid in reviewed and reviewed[rid].get("text"):
                 text = reviewed[rid]["text"].strip()
+            elif not rtl_marked and rtl_letters(text) >= 3:
+                # Arabic or Hebrew: the text layer and OCR give its letters and words in an order the Markdown
+                # can't rely on (validate names these pages; below 5% of the book they don't stop it)
+                rtl_marked = True
+                m = f"⟦issue: right-to-left: PDF {n}, Arabic or Hebrew text, its letters or words may be in reverse order; see the PDF page⟧"  # fmt: skip
+                issues.append(m)
+                text = text + " " + m
             elif float(ln.get("confidence", 1)) < low_line:
                 m = f"⟦issue: ocr-uncertain: PDF {n}, line reads “{text[:50]}” (confidence {float(ln['confidence']):.2f})⟧"
                 issues.append(m)
