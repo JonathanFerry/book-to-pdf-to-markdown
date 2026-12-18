@@ -13,6 +13,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "library"))
 import settings as S  # noqa: E402
+from pageref import printed_range  # noqa: E402
 
 from bookcap.util import words as util_words  # noqa: E402  (settings put the repository on sys.path)
 
@@ -26,6 +27,12 @@ MOUNT = S.tilde(S.DRIVE_LIBRARY)
 
 def short(b):
     return re.split(r"[:–—]", b["title"])[0].strip()
+
+
+def pages_of(b, first, last):
+    """PDF pages first..last of a book as cited: in its printed numbers when it has them."""
+    labels = {int(p): x for p, x in (b.get("labels") or {}).items()}
+    return printed_range(first, last, labels, b.get("page_unit", "PDF"))
 
 
 def key(s):
@@ -53,7 +60,7 @@ s = S.text(
     tools=LOCAL,
 )
 for b in sorted(M, key=lambda b: b["title"].lower().removeprefix("the ")):
-    files = "; ".join(f"*{f['drive']}* (pp. {f['pages'][0]}–{f['pages'][1]})" for f in b["files"])
+    files = "; ".join(f"*{f['drive']}* ({pages_of(b, *f['pages'])})" for f in b["files"])
     hl = (
         f"{b['highlights']} highlights"
         if b["highlights"]
@@ -78,11 +85,16 @@ for bid, m in meta.items():
             continue
         k = key(t)
         terms[k]["label"] = terms[k]["label"] or t
-        terms[k]["refs"].append(f"{short(b)} {p}")
+        cited = re.sub(
+            r"(?:pp?\.\s*)?(\d+)(?:\s*[-–]\s*(\d+))?",
+            lambda m, b=b: pages_of(b, int(m[1]), int(m[2] or m[1])),
+            p,
+        )
+        terms[k]["refs"].append(f"{short(b)} {cited}")
 idx = [
     "# Library Index",
     "",
-    "Concepts, people, studies, stories and named frameworks → books and PDF pages (cite as p. N). "
+    "Concepts, people, studies, stories and named frameworks → books and pages, as cited. "
     "Part A (the master) names each book's file. Starting points only: for exact words, search the book files.",
     "",
 ]

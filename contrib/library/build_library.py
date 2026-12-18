@@ -34,6 +34,7 @@ if __name__ == "__main__":  # --help before anything is read (the workspace's li
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "library"))
 import settings as S  # noqa: E402
+from pageref import marker, ref  # noqa: E402
 
 from bookcap.manifest import TERMINAL_OK  # noqa: E402  (the states a finished book can be in)
 from bookcap.util import is_cjk, normalize_text, read_jsonl, words as util_words  # noqa: E402  (settings put the repository on sys.path)
@@ -308,12 +309,13 @@ def pin(highlights, pages):
     return stats
 
 
-def highlights_section(hl):
-    """All of a book's highlights in note order, grouped by the note's chapter headings, each with its PDF page."""
+def highlights_section(hl, labels, unit="PDF"):
+    """All of a book's highlights in note order, grouped by the note's chapter headings, each with its page.
+    labels: the book's printed page numbers, {PDF page: label}; empty when it has none."""
     if not hl:
         return ""
     out, chap = (
-        [S.text("highlights_intro", count=len(hl))],
+        [S.text("highlights_intro_printed" if labels else "highlights_intro", count=len(hl))],
         None,
     )
     for h in hl:
@@ -321,7 +323,10 @@ def highlights_section(hl):
             chap = h["chapter"]
             if chap:
                 out.append(f"\n### {chap}\n")
-        pg = (f"p. {h['page']}" + (", approximate" if h.get("approx") else "")) if "page" in h else "page unknown"
+        pg = "page unknown"
+        if "page" in h:
+            pg = ref(h["page"], labels.get(h["page"], ""), bool(labels), unit)
+            pg += ", approximate" if h.get("approx") else ""
         if h["kind"] == "text":
             out.append(f"\n- ({pg}) " + h["text"].replace("\n", " / "))
         else:
@@ -439,7 +444,7 @@ def load_epub(md):
     """An EPUB book's converter Markdown -> (pages, divisions), in the shape load_pages and divisions give.
 
     With a print page map (`⟦p. X⟧` markers) each printed page is one library page: N counts them from 1 and
-    X is the printed number. Without one (`⟦¶ c.n⟧` paragraph markers) each spine item c is one page. The
+    the label is the printed number. Without one (`⟦¶ c.n⟧` paragraph markers) each spine item c is one page. The
     book's `##` headings become its divisions; a heading belongs to the page that follows it."""
     body = md.split("\n---\n", 1)[1] if md.startswith("---\n") else md  # past the YAML front matter
     body = body.split("\n## Transcription notes\n", 1)[0]
@@ -716,6 +721,13 @@ def main():  # noqa: C901
         checks += structure_checks(bid, divs, pages)
         first = min((d["pdf_page"] for d in divs), default=1)
         keep = [p for p in pages if p["page"] >= first and p["page"] not in skip and p["paras"]]
+        labels = {p["page"]: p["label"] for p in pages if p["label"]}  # the printed page numbers
+        unit = "PDF" if epub_divs is None else "file page"
+        intro = "book_file_intro"
+        if labels:
+            intro = "book_file_intro_printed"
+        elif epub_divs is None and reader_numbers_only(rec):
+            intro = "book_file_intro_reader"
         outline = body.strip() if fm.get("source") == "gdoc" else ""
         hl = parse_highlights(body) if body and not outline else []
         stats = pin(hl, keep) if hl else {}
@@ -730,8 +742,7 @@ def main():  # noqa: C901
                 d = pending.pop(0)
                 cur = d
                 blocks.append(("div", d, f"\n## {d['title']}\n"))
-            lbl = f" · printed {p['label']}" if p["label"] else ""
-            s = f"\n[p. {p['page']}{lbl}]\n\n" + "\n\n".join(p["paras"]) + "\n"
+            s = f"\n{marker(p['page'], p['label'], bool(labels), unit)}\n\n" + "\n\n".join(p["paras"]) + "\n"
             for h in by_page.get(p["page"], []):
                 if h["kind"] == "text":
                     s += (
@@ -749,7 +760,7 @@ def main():  # noqa: C901
             )
             for h in by_page.get(p["page"], []):
                 db.execute("insert into h values (?,?,?,?)", (bid, p["page"], h["kind"], h["text"]))
-        hsec = highlights_section(hl)
+        hsec = highlights_section(hl, labels, unit)
         total = sum(len(b[2]) for b in blocks) + len(hsec)
         nparts = max(1, -(-total // MAX_CHARS))
 
@@ -786,15 +797,15 @@ def main():  # noqa: C901
             pp = [b[1]["page"] for b in part if b[0] == "page"]
             suffix = f" (Part {i} of {len(parts)})" if len(parts) > 1 else ""
             fname = f"{fshort} - {fauthor}{tag}{suffix}.md".replace("/", "-").replace("?", "")
-            contents = "\n".join(f"- {b[1]['title']}: p. {b[1]['pdf_page']}" for b in part if b[0] == "div")
-            # an older template may have no passage for books without print numbers
-            no_print = reader_numbers_only(rec) and "book_file_intro_reader" in S.TEXT
-            intro = "book_file_intro_reader" if no_print else "book_file_intro"
+            contents = "\n".join(
+                f"- {d['title']}: {ref(d['pdf_page'], labels.get(d['pdf_page'], ''), bool(labels), unit)}"
+                for d in (b[1] for b in part if b[0] == "div")
+            )
             head = (
                 f"# {title}{suffix}\n\n"
                 f"**Author:** {author} · **Book id:** `{bid}` · **{'Pages' if epub_divs is not None else 'PDF pages'} in this file:** {pp[0]}–{pp[-1]}"
                 f" of {pages[-1]['page']}\n\n"
-                + S.text(intro)
+                + S.text(intro, unit=unit)
                 + (S.text("book_highlights_first", where="This file" if i == 1 else "Part 1") if hsec else "")
                 + f"## Contents of this file\n\n{contents}\n\n---\n"
             )
@@ -841,6 +852,8 @@ def main():  # noqa: C901
             "pin": stats,
             "files": files,
             "pdf_pages": pages[-1]["page"],
+            "page_unit": unit,
+            "labels": labels,
             "words": sum(len(p["text"].split()) for p in keep),
             "pdftext_pages": fb,
         }

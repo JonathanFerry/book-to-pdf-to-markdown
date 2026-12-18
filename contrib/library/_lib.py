@@ -10,6 +10,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import settings as S  # noqa: E402
+from pageref import PAGE_RE, marker_page, ref  # noqa: E402
 
 from bookcap.util import words as util_words  # noqa: E402  (settings put the repository on sys.path)
 
@@ -18,7 +19,6 @@ LIB = pathlib.Path(
 )  # the library folder, via Google Drive for desktop
 CACHE = S.CACHE / "index.sqlite"
 NOT_BOOKS = {S.MASTER_NAME}
-PAGE_RE = re.compile(r"^\[p\. (\d+)(?: · printed ([^\]]*))?\]\n", re.M)
 ID_RE = re.compile(r"\*\*Book id:\*\* `([^`]+)`")
 
 
@@ -64,8 +64,8 @@ def parse(path):
         pos = mk.end() + (cut.start() if cut else len(raw))
         lines = body.rstrip("\n").split("\n")
         text = "\n".join(ln for ln in lines if not ln.startswith("★ ")).strip()
-        page = int(mk.group(1))
-        yield ("page", book, page, mk.group(2) or "", chapter, text, (mk.group(0) + body).strip())
+        page, label = marker_page(mk)
+        yield ("page", book, page, label, chapter, text, (mk.group(0) + body).strip())
         for ln in lines:
             if ln.startswith("★ "):
                 t = ln[2:].removeprefix("(page approximate) ")
@@ -111,6 +111,17 @@ def db():
     c.close()
     tmp.replace(CACHE)
     return sqlite3.connect(CACHE)
+
+
+def page_labels(c, book):
+    """{PDF page: printed label or ""} of a book, as resolve() wants it; empty when the library has no such book."""
+    return dict(c.execute("select page, label from p where book=?", (book,)))
+
+
+def cite(page, labels):
+    """A page as the tools print it: its citation, with the PDF page beside a printed number."""
+    label, numbered = labels.get(page, ""), any(labels.values())
+    return ref(page, label, numbered) + (f" (PDF {page})" if label else "")
 
 
 def page_block(book, page):

@@ -8,6 +8,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -354,15 +355,72 @@ class LibraryBuild(unittest.TestCase):
                 self.assertNotIn("printed", text)
                 self.assertIn("no print-edition page numbers", text)
 
-    def test_print_edition_numbers_keep_their_label(self):
+    def test_print_edition_numbers_come_first(self):
         for kinds in (("print", "print"), ("print", "reader"), (None,), ()):
             with self.subTest(kinds=kinds):
-                self.assertIn("[p. 2 · printed 2]\n", self.captured_book(*kinds))
+                self.assertIn("[p. 2 · PDF 2]\n", self.captured_book(*kinds))
 
-    def test_a_template_without_the_reader_passage_still_builds(self):
-        with mock.patch.dict(self.bl.S.TEXT):
-            del self.bl.S.TEXT["book_file_intro_reader"]
-            self.assertIn("[p. 2]\n", self.captured_book("reader"))
+    def printed_book(self):
+        """Five PDF pages: no number, "xi", "1-2", then printed page 3 over two PDF pages; built and "on Drive"."""
+        d = self.pdf_book()
+        labels = [None, "xi", "1-2", "3", "3"]
+        pages = [{"index": i, "page_text": sentence(i), "print_label": x} for i, x in enumerate(labels, 1)]
+        (d / "pages.json").write_text(json.dumps({"pages": pages}))
+        divs = [
+            {"title": "Preface", "kind": "chapter", "pdf_page": 1},
+            {"title": "Chapter 1", "kind": "chapter", "pdf_page": 3},
+        ]
+        (d / "output" / "structure.json").write_text(json.dumps({"divisions": divs}))
+        self.build()
+        lib = self.ws / "drive-lib"
+        lib.mkdir(exist_ok=True)
+        (b,) = json.loads((self.ws / "cache" / "build" / "manifest.json").read_text())
+        shutil.copy(self.text_dir / b["files"][0]["file"], lib / b["files"][0]["drive"])
+        return (self.text_dir / b["files"][0]["file"]).read_text()
+
+    def tool(self, name, *args):
+        r = subprocess.run(
+            [sys.executable, str(REPO / "contrib" / "library" / name), *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env={**os.environ, "BOOK_LIBRARY_DIR": str(self.ws / "drive-lib"), "PYTHONIOENCODING": "utf-8"},
+        )
+        return r.returncode, r.stdout + r.stderr
+
+    def test_pages_are_cited_by_their_printed_number(self):
+        text = self.printed_book()
+        for m in ("[PDF 1]", "[p. xi · PDF 2]", "[p. 1-2 · PDF 3]", "[p. 3 · PDF 4]", "[p. 3 · PDF 5]"):
+            self.assertIn(f"\n{m}\n", text)
+        self.assertIn("- Preface: PDF 1\n- Chapter 1: p. 1-2\n", text)
+
+    def test_lookup_tools_take_the_page_as_cited(self):
+        self.printed_book()
+        ok = [("2", 3), ("xi", 2), ("3", 4), ("3", 5), ("PDF1", 1)]
+        for page, n in ok:
+            with self.subTest(page=page, n=n):
+                self.assertEqual(self.tool("check.py", "glass-orchard", page, sentence(n))[0], 0)
+        code, out = self.tool("check.py", "glass-orchard", "xi", sentence(5))
+        self.assertEqual(code, 1)
+        self.assertIn("WRONG PAGE glass-orchard p. xi (PDF 2) → p. 3 (PDF 5)", out)
+        out = self.tool("page.py", "glass-orchard", "3")[1]
+        self.assertIn(sentence(4), out)
+        self.assertIn(sentence(5), out)
+        self.assertNotIn(sentence(3), out)
+        self.assertIn("77: no such page", self.tool("page.py", "glass-orchard", "77")[1])
+        self.assertIn("p. 1-2 (PDF 3) — Chapter 1", self.tool("search.py", '"marker 3"')[1])
+
+    def test_index_gives_printed_pages(self):
+        self.printed_book()
+        meta = self.ws / "notes" / "library-meta"
+        meta.mkdir(parents=True)
+        entries = [{"term": "Lanterns", "pages": "pp. 3–5"}, {"term": "River", "pages": "p. 1"}]
+        (meta / "glass-orchard.json").write_text(json.dumps({"thesis": "T.", "entries": entries}))
+        code, out = self.tool("build_master.py")
+        self.assertEqual(code, 0, out)
+        master = (self.ws / "cache" / "build" / "Drive" / "Book Summaries.md").read_text()
+        self.assertIn("- **Lanterns** — The Glass Orchard pp. 1–3\n", master)
+        self.assertIn("- **River** — The Glass Orchard PDF 1\n", master)
 
     def test_epub_book_gets_library_text(self):
         for paged in (False, True):
@@ -381,8 +439,8 @@ class LibraryBuild(unittest.TestCase):
                 self.assertIn("## Chapter 2", text)
                 self.assertNotIn("⟦", text)
                 if paged:
-                    self.assertIn(f"[p. 1 · printed 10]\n\n{sentence(1)}\n\n{sentence(11)}\n", text)
-                    self.assertIn(f"[p. 2 · printed 13]\n\n{sentence(21)}\n", text)
+                    self.assertIn(f"[p. 10 · file page 1]\n\n{sentence(1)}\n\n{sentence(11)}\n", text)
+                    self.assertIn(f"[p. 13 · file page 2]\n\n{sentence(21)}\n", text)
                     self.assertIn("of 6", text)
                 else:
                     self.assertIn(f"[p. 2]\n\n{sentence(2)}\n\n{sentence(12)}\n", text)

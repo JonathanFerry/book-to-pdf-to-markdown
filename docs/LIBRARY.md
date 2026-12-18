@@ -44,11 +44,15 @@ toc_baseline = ""                               # optional: JSON of chapter head
 [structure_ok]  # exact CHECK line from build_library.py -> why it was checked and is fine (stops it repeating)
 ```
 
-A page starts with `[p. N · printed X]`, or `[p. N]` when no printed number is known. A captured book whose reader
-app showed only its own page numbers (they follow the window and font size, not a print edition) has none.
+Pages are cited by their printed number where the book has them: `[p. 105 · PDF 93]` starts PDF page 93, cited as
+p. 105. One PDF page can hold several printed ones (`[p. 1-2 · PDF 10]`), and one printed page can spread over
+several PDF pages. `[PDF 5]` is a page of such a book with no printed number. A book without printed numbers has
+`[p. N]`, its PDF page; so has a captured book whose reader app showed only its own page numbers (they follow the
+window and font size, not a print edition). `page.py` and `check.py` take the page as cited (`105`, `xi`), or
+`PDF93` for a PDF page. `<library_meta>/<id>.json` holds PDF pages, as the briefs give them; the index converts them.
 
 An EPUB book has no PDF pages: its file is cut at the printed pages of the EPUB's print page map
-(`[p. N · printed X]`, N counting from 1), or, when it has none, at its spine items (`[p. N]` is item N,
+(`[p. X · file page N]`, N counting from 1), or, when it has none, at its spine items (`[p. N]` is item N,
 the `c` of the converter's `⟦¶ c.n⟧` markers). Only finished books (PDF_READY or later) are built; the
 build lists any other record as SKIPPED.
 
