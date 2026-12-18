@@ -444,7 +444,7 @@ class CheckQuotes(unittest.TestCase):
         code, out = self.check(5, "Старый мельник считал")
         self.assertEqual((code, out.split("→")[-1].strip()), (1, "p. 1"))
         code, out = self.check(1, "数着苍鹭")
-        self.assertEqual((code, out.split("→")[-1].strip()), (1, "p.4"))
+        self.assertEqual((code, out.split("→")[-1].strip()), (1, "p. 4"))
 
     def test_an_absent_quote_is_not_found(self):
         code, out = self.check(5, "Этой фразы нет в книге")
