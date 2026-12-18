@@ -1,3 +1,4 @@
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,6 +19,7 @@ def make_page(path: Path, blocks):
 class StripLines(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     def test_stamp_on_its_own_line_is_painted_out_and_dropped(self):
         img = self.tmp / "page_0001.png"

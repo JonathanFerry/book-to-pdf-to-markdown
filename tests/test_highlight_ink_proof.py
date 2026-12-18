@@ -2,6 +2,7 @@
 together once the fill between them is gone) keeps its cleaned picture when the picture provably lost no
 ink; its searchable text is then read from the original capture."""
 
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -44,6 +45,7 @@ class InkProof(unittest.TestCase):
 class CleanHighlights(unittest.TestCase):
     def run_clean(self, read_cleaned):
         td = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
         (td / "pages").mkdir()
         dst = td / "pages" / "page_0001.png"
         Image.fromarray(highlighted()).save(dst)

@@ -3,6 +3,7 @@ a clean summary passes, and each injected defect is caught."""
 
 import io
 import json
+import shutil
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -15,6 +16,7 @@ from tests import prodfix
 class TestCheckSummary(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="cs-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.pdf = self.tmp / "book.pdf"
         self.pdf.write_bytes(b"%PDF invented")
         self.src = self.tmp / "source.md"
