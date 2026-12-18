@@ -201,15 +201,19 @@ headings right. Notes:
   the macOS version). `bin/bookcap doctor` and each `run` warn about one it doesn't read; Greek (`el-GR`) and
   Hebrew (`he-IL`) are among them.
 - **A text layer Vision can't check.** A PDF's text layer is compared with OCR of the page, and a layer that
-  says something else than the page is replaced by OCR, and the run says so and why. When the layer is in a
-  script Vision can't read with your `ocr_languages` (Greek always; Chinese without `zh-Hans`), OCR is no
-  evidence, so the layer is kept as it is, and the run and `show` say it was not checked.
-- **Layout.** The layer is compared with OCR line by line, in any order, so a correct layer in two columns
-  (or any layout OCR reads in another order) is kept.
+  says something else than the page, on any compared page, is replaced by OCR, and the run says so and why.
+  When the layer is in a script Vision can't read with your `ocr_languages` (Greek always; Chinese without
+  `zh-Hans`) and Vision reads the page only as junk, OCR is no evidence, so the layer is kept as it is, and
+  the run and `show` say it was not checked. When Vision reads the page confidently (an English page under a
+  layer of Greek or Chinese letters, as a broken font encoding gives), the layer is replaced.
+- **Layout.** Each compared page must have the same words as OCR both ways (9 in 10 or more), in OCR's
+  order or in the same places on the page, so a correct layer in two columns (or any layout OCR reads in
+  another order) is kept, and a layer with missing, extra, doubled, foreign or misplaced lines is not.
 - **Right to left.** The Markdown would give Arabic or Hebrew lines in the wrong order, so a book in which
   right-to-left letters are 5% of the text or more stops at `NEEDS_REVIEW` with "right-to-left text is not
   supported". A shorter passage (an epigraph, a quotation) doesn't stop the book: its pages are named in the
-  run's log and in `validation.json` (`rtl_passages`) for you to check.
+  run's log and in `validation.json` (`rtl_passages`) for you to check, and the Markdown marks each such page
+  with `⟦issue: right-to-left: …⟧` (its letters or words may be in reverse order).
 - **Chinese text** is joined across line ends without a space, as it is printed. A Chinese PDF typeset by
   macOS (Pages, Preview) gives CJK radicals to one text extractor and the ideographs to another (⺠ and 民);
   the checks fold the radicals to their ideographs before comparing.

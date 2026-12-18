@@ -27,7 +27,7 @@ $ bin/bookcap add-pdf $TMP/work/demo.pdf --title Demo Book --author A. Author
     next:   bin/bookcap run demo-book-55ed8c6c
 
 $ bin/bookcap run demo-book-55ed8c6c
-  PDF route: 3 pages, mode repair, 2 page(s) need OCR, text-layer agreement median 1.000
+  PDF route: 3 pages, mode repair, 2 page(s) need OCR, text layer checked on 1 page(s), 1 agree
   OCR: 2 page(s) via Vision, 1 from the text layer; 0 garbled quote(s) repaired; 0 skipped line(s) re-read; 1 band(s) of ink still unread
   PDF: Demo Book by A. Author.pdf (0.1 MB)
   demo-book-55ed8c6c: PDF_READY
