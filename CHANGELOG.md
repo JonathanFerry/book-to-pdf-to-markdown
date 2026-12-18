@@ -2,6 +2,13 @@
 
 All notable changes, newest first.
 
+## Unreleased
+
+- Fixed: `contrib/library/build_library.py` called a reader app's own page numbers "printed" (`[p. 5 · printed 5]`)
+  in a captured book whose reader showed no print-edition numbers. Such a book's pages are now `[p. N]`, and its
+  file says so (template passage `book_file_intro_reader`; a template without it keeps the old passage). Books
+  with print-edition numbers, scans and EPUBs are unchanged.
+
 ## v1.3.6 — 2026-12-18
 
 - Fixed: a correct text layer was replaced by OCR for the whole book when a cover or byline was set in
