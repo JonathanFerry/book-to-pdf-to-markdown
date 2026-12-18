@@ -48,7 +48,7 @@ class Letters(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertTrue(has_letter(text))
                 self.assertGreaterEqual(len(word_chars(text)), 10)
-        self.assertEqual(word_chars("ﬁnd ²"), "find2")  # a ligature and a superscript digit, normalized
+        self.assertEqual(word_chars("ﬁnd ²"), "find")  # a ligature normalized; a superscript mark is no digit
         self.assertFalse(has_letter("— * · 1905 ~"))
 
     def test_right_to_left_letters(self):
