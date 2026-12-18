@@ -50,6 +50,7 @@ BLOCKING = {
     "dark_photo",
     "journal_truncated",
     "possible_duplicate_photo",
+    "text_layer_figure_pages",
 }
 ROUTE_INFO_ONLY = {
     "pdf": {

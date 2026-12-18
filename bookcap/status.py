@@ -16,6 +16,9 @@ def book_status(b) -> dict:
     stage = next((n for n, s in m["stages"].items() if s.get("status") == "running"), None)
     if stage is None:
         stage = next((n for n, s in m["stages"].items() if s.get("status") != "done"), "done")
+        if stage == "summary" and m["state"] == "PDF_READY":
+            # every stage of the run is done; the summary is not run with the hand-off off (or --until PDF_READY)
+            stage = "done"
     progress = {}
     if m["source"]["type"] in ("apple_books", "sim"):
         progress["screens_committed"] = len(read_jsonl(b.captures_journal))

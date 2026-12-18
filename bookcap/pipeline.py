@@ -387,7 +387,8 @@ class Pipeline:
         need_ocr = [p["page"] for p in per_page if p["chars"] < 20 and (p["ink"] or 0) > 0.002]
         blank = [p["page"] for p in per_page if p["chars"] < 20 and (p["ink"] or 0) <= 0.002]
         # Compare the text layer with OCR of the rendered page: an even spread of pages, and every page whose
-        # layer is short for its ink. Each compared page must agree (pdfverify.layer_check).
+        # layer is short for its ink. Each compared page must agree (pdfverify.layer_check), without OCR's words
+        # on its figures (pdf_source.figure_regions: no text layer has the words of a picture).
         sample = pdf_source.layer_sample(per_page)
         renders = pdf_source.render_pages(base, sample + need_ocr, b.d("work") / "render300", dpi=300)
         ocr_res = ocr_mod.ocr_images(
@@ -400,43 +401,15 @@ class Pipeline:
         sampled = {p: ocr_res[renders[p]] for p in sample}
         agree = pdf_source.text_layer_agreement(layers, sampled)
         st["text_layer_agreement"] = agree
-        checks = pdf_source.text_layer_checks(layers, sampled)
+        images = pdf_source.page_images(base, sample)
+        figures = {
+            p: f for p, im in images.items() if (f := pdf_source.figure_regions(im["boxes"], layers[p - 1], im["turn"]))
+        }
+        checks = pdf_source.text_layer_checks(layers, sampled, figures)
         st["text_layer_check"] = checks
         layer_texts = {p: "\n".join(ln["text"] for ln in layers[p - 1]["lines"]) for p in checks}
         verdict = pdf_source.layer_verdict(checks, layer_texts, self.cfg.ocr_languages)
-        replace_layer = bool(verdict["bad"])
-        if replace_layer:
-            faults = "; ".join(f"p. {p}: {pdfverify.layer_fault(checks[p])}" for p in verdict["bad"][:5])
-            more = f" (and {len(verdict['bad']) - 5} more)" if len(verdict["bad"]) > 5 else ""
-            why = (
-                f"the text layer says something else than the printed page on {len(verdict['bad'])} of "
-                f"{len(checks)} compared page(s) ({faults}{more}); it was replaced by OCR of the page images"
-            )
-            st["text_layer_bad_pages"] = verdict["bad"]
-            b.suspect("text_layer_replaced", "info", why, stage="acquire")
-            self.log(f"text layer replaced: {why}")
-        elif verdict["unchecked"]:
-            # Vision can't read this script, and read the page as junk: OCR is no evidence against the layer, and
-            # would replace a correct layer with junk. The layer is kept, unchecked, and the book says so.
-            unreadable = sorted(set(verdict["unchecked"].values()))[0]
-            st["text_layer_unchecked"] = unreadable
-            b.suspect(
-                "text_layer_unchecked",
-                "info",
-                f"the text layer is in {unreadable} script, which Apple Vision can't read with OCR languages "
-                f"{self.cfg.ocr_languages}: the layer was kept without an OCR check",
-                stage="acquire",
-            )
-            self.log(
-                f"text layer kept without an OCR check: it is in {unreadable} script, which Apple Vision "
-                f"doesn't read with ocr_languages = {self.cfg.ocr_languages}"
-            )
-        elif any("placed" in c for c in checks.values()):
-            placed = min(c["placed"] for c in checks.values() if "placed" in c)
-            self.log(
-                f"text layer kept: it reads in another order than OCR (two columns or another layout), and has "
-                f"the same words in the same places (at least {placed:.1%} of them)"
-            )
+        replace_layer = self._text_layer_decision(st, checks, verdict)
         if replace_layer:
             mode = "rebuild"
         elif need_ocr:
@@ -492,6 +465,82 @@ class Pipeline:
             else "text layer not compared"
         )
         self.log(f"PDF route: {len(pages)} pages, mode {mode}, {len(need_ocr)} page(s) need OCR, {agreement}")
+
+    def _text_layer_decision(self, st: dict, checks: dict[int, dict], verdict: dict) -> bool:
+        """Whether a PDF's text layer is replaced by OCR of its pages (`pdf_source.layer_verdict`), said in the
+        run and the book's suspects. The book's `text_layer` option (`redo --text-layer`) can keep the layer, or
+        replace it, whatever the check says."""
+        b = self.book
+        choice = (b.m.get("options") or {}).get("text_layer")
+        bad, figp = verdict["bad"], verdict["figures"]
+        if choice == "keep":
+            if bad or figp:
+                pages = sorted(bad + figp)
+                st["text_layer_kept_by_request"] = pages
+                b.suspect(
+                    "text_layer_kept",
+                    "info",
+                    f"the text layer was kept as asked (redo --text-layer keep), although it disagrees with OCR on "
+                    f"{len(pages)} of {len(checks)} compared page(s) ({', '.join(f'p. {p}' for p in pages[:10])})",
+                    stage="acquire",
+                )
+                self.log(f"text layer kept as asked, although it disagrees with OCR on page(s) {pages[:10]}")
+            return False
+        if choice == "replace":
+            why = "it was replaced by OCR of the page images, as asked (redo --text-layer replace)"
+            st["text_layer_bad_pages"] = bad
+            b.suspect("text_layer_replaced", "info", why, stage="acquire")
+            self.log(f"text layer replaced: {why}")
+            return True
+        if bad:
+            faults = "; ".join(f"p. {p}: {pdfverify.layer_fault(checks[p])}" for p in bad[:5])
+            more = f" (and {len(bad) - 5} more)" if len(bad) > 5 else ""
+            why = (
+                f"the text layer says something else than the printed page on {len(bad)} of "
+                f"{len(checks)} compared page(s) ({faults}{more}); it was replaced by OCR of the page images"
+            )
+            st["text_layer_bad_pages"] = bad
+            b.suspect("text_layer_replaced", "info", why, stage="acquire")
+            self.log(f"text layer replaced: {why}")
+            return True
+        if figp:
+            # Only pages with a figure disagree, after OCR's words on the figure were left out. The rest of the
+            # book agrees: the layer is kept, and the book stops for review rather than passing or being rebuilt.
+            faults = "; ".join(f"p. {p}: {pdfverify.layer_fault(checks[p])}" for p in figp[:5])
+            st["text_layer_figure_pages"] = figp
+            b.suspect(
+                "text_layer_figure_pages",
+                "review",
+                f"the text layer was kept, but on {len(figp)} page(s) with a figure it disagrees with OCR of the "
+                f"page outside the figure ({faults}). Compare those pages with the PDF; then `bookcap redo "
+                f"{b.book_id} --stage acquire --text-layer keep` keeps the layer, `--text-layer replace` rebuilds "
+                f"the book from OCR of its pages",
+                stage="acquire",
+            )
+            self.log(f"text layer kept, for review: it disagrees with OCR on figure page(s) {figp[:10]}")
+        if verdict["unchecked"]:
+            # Vision can't read this script, and read the page as junk: OCR is no evidence against the layer, and
+            # would replace a correct layer with junk. The layer is kept, unchecked, and the book says so.
+            unreadable = sorted(set(verdict["unchecked"].values()))[0]
+            st["text_layer_unchecked"] = unreadable
+            b.suspect(
+                "text_layer_unchecked",
+                "info",
+                f"the text layer is in {unreadable} script, which Apple Vision can't read with OCR languages "
+                f"{self.cfg.ocr_languages}: the layer was kept without an OCR check",
+                stage="acquire",
+            )
+            self.log(
+                f"text layer kept without an OCR check: it is in {unreadable} script, which Apple Vision "
+                f"doesn't read with ocr_languages = {self.cfg.ocr_languages}"
+            )
+        elif any("placed" in c for c in checks.values()):
+            placed = min(c["placed"] for c in checks.values() if "placed" in c)
+            self.log(
+                f"text layer kept: it reads in another order than OCR (two columns or another layout), and has "
+                f"the same words in the same places (at least {placed:.1%} of them)"
+            )
+        return False
 
     def _source_unchanged(self, when: str) -> None:
         """The source still is what was registered (its fingerprint: the file's digest, or for an unpacked

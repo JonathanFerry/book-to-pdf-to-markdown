@@ -60,8 +60,9 @@ other sources. The [operator guide](docs/OPERATOR_GUIDE.md) covers every command
 - **Scripts.** Tuned mostly on Latin-script books. Cyrillic and Simplified Chinese are tested end to end
   (EPUB, text PDF, scan); Chinese scans need `ocr_languages = "zh-Hans,en-US"` in config.toml. Greek is not
   supported for scans (Apple Vision can't read it); a Greek PDF's text layer is kept without an OCR check.
-  Right-to-left text (Arabic, Hebrew) is not supported: a book written in it stops at `NEEDS_REVIEW` and
-  says so. [What is tested](docs/OPERATOR_GUIDE.md#scripts-and-languages).
+  Right-to-left text (Arabic, Hebrew) is supported only in EPUBs, whose text is kept in its logical order: a
+  PDF, scan or photo book written in it stops at `NEEDS_REVIEW` and says so.
+  [What is tested](docs/OPERATOR_GUIDE.md#scripts-and-languages).
 
 ## How it works
 

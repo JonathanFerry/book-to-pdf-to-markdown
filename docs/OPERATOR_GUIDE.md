@@ -83,6 +83,7 @@ bin/bookcap redo <book> --stage ocr      # re-run OCR and everything after it (n
 bin/bookcap redo <book> --stage pdf      # rebuild/repair the searchable PDF, then re-validate
 bin/bookcap redo <book> --stage validate # re-run validation
 bin/bookcap redo <book> --stage acquire  # a PDF, EPUB or photo book: read its source again, then everything after
+bin/bookcap redo <book> --stage acquire --text-layer keep     # a PDF: keep its own text layer (replace; check: the default)
 bin/bookcap recapture <book> --from 120  # keep screens 1–119, capture again from there
 bin/bookcap check-pdf "/any/file.pdf" --find word1 word2   # independent text-layer check of any PDF
 ```
@@ -153,9 +154,9 @@ bin/bookcap batch run batch-1
 bin/bookcap batch list
 ```
 
-`batch run` prints a report with an `outcome` for every book in the batch (the state this run left it
-in, a state it was already held in, or `DEFERRED` when it was not started, e.g. for low disk space) and
-lists the ones that need you under `needs_attention`. For each of those, and after every `run` or `resume`, it prints what to do next:
+`batch run` prints a JSON report on standard output (its log goes to standard error), with an `outcome`
+for every book in the batch (the state this run left it in, a state it was already held in, or `DEFERRED`
+when it was not started, e.g. for low disk space) and lists the ones that need you under `needs_attention`. For each of those, and after every `run` or `resume`, it prints what to do next:
 the finished files' paths, or the `bin/bookcap` command that fits the state (`bookcap/hints.py`). Exit codes: **0** every book reached the requested
 stage or was already done; **1** at least one book needs attention; **2** an error stopped the batch.
 `run`, `resume` and `redo` (one book) exit **0** when the book is converted, **3** when it is held
@@ -209,11 +210,22 @@ headings right. Notes:
 - **Layout.** Each compared page must have the same words as OCR both ways (9 in 10 or more), in OCR's
   order or in the same places on the page, so a correct layer in two columns (or any layout OCR reads in
   another order) is kept, and a layer with missing, extra, doubled, foreign or misplaced lines is not.
-- **Right to left.** The Markdown would give Arabic or Hebrew lines in the wrong order, so a book in which
-  right-to-left letters are 5% of the text or more stops at `NEEDS_REVIEW` with "right-to-left text is not
-  supported". A shorter passage (an epigraph, a quotation) doesn't stop the book: its pages are named in the
-  run's log and in `validation.json` (`rtl_passages`) for you to check, and the Markdown marks each such page
-  with `⟦issue: right-to-left: …⟧` (its letters or words may be in reverse order).
+  That tolerance of about 10% per page means small differences can pass: a layer with 5% of its words
+  changed, every number changed, or one to three lines missing per page is kept, so check numbers that
+  matter against the page.
+- **Figures.** Words inside a picture (a chart's labels, a map, a facsimile, a screenshot, code shown as an
+  image) can't be in any text layer, so OCR's words on a placed image that isn't the whole page don't count
+  against the layer; nine in ten of the layer's own words must still be on the page. A scan, whose layer lies on its
+  image, is compared with every word. When only pages with a figure disagree, the layer is kept and the book
+  stops at `NEEDS_REVIEW` (`text_layer_figure_pages`) naming them: look at those pages, then run `bin/bookcap
+  redo <book> --stage acquire --text-layer keep` to keep the layer, or `--text-layer replace` to rebuild the
+  book from OCR of its pages. The same option overrides the check for any PDF (`check` goes back to it).
+- **Right to left.** From a PDF's text layer or OCR, the Markdown would give Arabic or Hebrew lines in the
+  wrong order, so a PDF, scan or photo book in which right-to-left letters are 5% of the text or more stops at
+  `NEEDS_REVIEW` with "right-to-left text is not supported". An EPUB is not stopped: its text comes from the
+  XHTML in logical order. A shorter passage (an epigraph, a quotation) doesn't stop the book: its pages are
+  named in the run's log and in `validation.json` (`rtl_passages`) for you to check, and the Markdown marks
+  each such page with `⟦issue: right-to-left: …⟧` (its letters or words may be in reverse order).
 - **Chinese text** is joined across line ends without a space, as it is printed. A Chinese PDF typeset by
   macOS (Pages, Preview) gives CJK radicals to one text extractor and the ideographs to another (⺠ and 民);
   the checks fold the radicals to their ideographs before comparing.
