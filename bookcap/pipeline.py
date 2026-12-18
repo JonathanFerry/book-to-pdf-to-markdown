@@ -1634,6 +1634,11 @@ class Pipeline:
             if sha256_file(final) == sha256_file(built):
                 built.unlink()
                 return final
+            if _same_but_pdf_id(final, built):
+                # the same PDF, its /ID random (a PDF that repaired a scan before 1.3.1): replaced in place
+                os.replace(built, final)
+                self.book.set_artifact(key, final, sha256_file(final))
+                return final
             stem, ext = final.stem, final.suffix
             k = 2
             while (self.book.output_dir / f"{stem} (r{k}){ext}").exists():
@@ -1835,6 +1840,17 @@ def contrib_module(name: str):
     if path not in sys.path:
         sys.path.append(path)
     return importlib.import_module(f"bookcap_contrib.{name}")
+
+
+_PDF_ID = re.compile(rb"/ID\s*\[\s*<[0-9A-Fa-f]*>\s*<[0-9A-Fa-f]*>\s*\]")
+
+
+def _same_but_pdf_id(a: Path, b: Path) -> bool:
+    """Two PDF files are byte for byte the same except their /ID (the file identifier in the trailer)."""
+    if a.suffix.lower() != ".pdf" or a.stat().st_size != b.stat().st_size:
+        return False
+    x, y = a.read_bytes(), b.read_bytes()
+    return x != y and _PDF_ID.sub(b"/ID[]", x) == _PDF_ID.sub(b"/ID[]", y)
 
 
 def _set_metadata(pdf_path: Path, title: str, author: str, source_fp: str) -> None:
