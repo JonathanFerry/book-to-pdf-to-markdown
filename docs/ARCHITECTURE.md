@@ -181,14 +181,21 @@ layer is short for its ink (under 40% of the book's median letters per ink), wha
 (`pdf_source.layer_sample`). Each compared page must agree (`pdfverify.layer_check`): 90% of the layer's words
 are on the page and 90% of the page's words are in the layer, and the words come in OCR's order or stand where
 OCR read them (two columns read across instead of down pass on places). Words that are pixels of a figure
-can't be in any layer: OCR's words on a placed image are left out of the page's words (recall, order and
-places) when the image covers 1% of the page or more, has at most two of the layer's words on it, and the
-page's images cover less than 80% of it (`pdf_source.figure_regions`, from the images' placement in the
-content stream, `page_image_boxes`). A scan, its layer on its image, is compared with every word, and the
-layer's own words are always looked for among all of OCR's. One page without a figure that disagrees with
-confident OCR rebuilds the whole book from OCR (`text_layer_replaced`, with the pages and why). When only pages
-with a figure disagree, the layer is kept and the book stops for review (`text_layer_figure_pages`). The
-book's `text_layer` option (`redo --stage acquire --text-layer keep|replace`) overrides the check. Only when
+can't be in any layer, and are left out of the page's words (recall, order and places): each compared page
+with an image of 1% of the page or more is rendered three times more at 150 dpi, as it is, without its images
+(on a grey ground, so white lettering shows) and without its text (`pdf_source.page_inks`). An OCR word is left
+out when its centre is on such an image and its ink leaves the render without images, or what stays there is
+not what the page shows (`pdf_source.figure_test`). Text or shapes drawn over or under a picture (a tint, a
+texture, a faint image, a white strip) stay in that render and still count. An image with more than two of
+the layer's words on it unseen (invisible, as an OCR layer is, or covered by the image: taking the text away
+doesn't change the page there) is the page itself, a scan, and is compared with every word
+(`pdf_source.figure_regions`). The layer's own words are always looked for among all of OCR's. One page that
+disagrees with confident OCR rebuilds the whole book from OCR (`text_layer_replaced`, with the pages, why, and
+the command that keeps the layer), except a page whose every layer word is printed and whose disagreement a
+figure or drawn lettering explains: the words it lacks are mostly drawn as shapes (outlined lettering, which a
+correct layer lacks too), or OCR's words on a figure were left out and it still reads in another order
+(`pdf_source.layer_verdict`). Then the layer is kept and the book stops for review (`text_layer_figure_pages`).
+The book's `text_layer` option (`redo --stage acquire --text-layer keep|replace`) overrides the check. Only when
 OCR itself is weak (confidence under 0.8: Vision reading Greek or Hebrew as junk) and the layer is in a script
 Vision can't read is the layer kept unchecked (`text_layer_unchecked`). Pages not sampled are not compared.
 

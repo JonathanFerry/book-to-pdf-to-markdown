@@ -2,11 +2,10 @@
 
 Words that are pixels of a picture (labels in a chart or a map, a facsimile, a screenshot, code shown as an
 image) are on the page, but no text layer can have them. They used to count as printed words the layer was
-missing, so one figure page rebuilt a correct book from OCR. OCR's words on a placed image that is not the
-page itself are now left out of recall; precision still looks for the layer's words among all of OCR's, and a
-scan (an image that covers the page, with the layer's words on it) is compared with every word. Pages with a
-figure that still disagree stop the book for review instead of rebuilding it, and `redo --text-layer` can keep
-or replace the layer. Every text here is invented, and every PDF is generated here."""
+missing, so one figure page rebuilt a correct book from OCR. OCR's words that are pixels of a figure are now
+left out of recall (how they are told from drawn text: test_layer_ink); precision still looks for the layer's
+words among all of OCR's, and a scan (an image with the layer's unseen words on it) is compared with every
+word. `redo --text-layer` can keep or replace the layer. Every text here is invented, and every PDF is generated here."""
 
 from __future__ import annotations
 
@@ -24,6 +23,12 @@ from tests.test_layer_check import BANK, OTHER, PX, body, column, reading
 
 MAC = native.is_macos()
 FIG = (0.125, 0.37, 0.875, 0.70)  # a half-page figure, as shares of the page
+
+
+def on_fig(box) -> bool:
+    """The test `layer_check` leaves words out by, here: the word's centre is on the figure (the renders that
+    tell pixels of a picture from drawn text are tested in test_layer_ink)."""
+    return pdfverify.inside(((box[0] + box[2]) / 2, (box[1] + box[3]) / 2), FIG)
 
 
 def figure_words(n: int, box=FIG, seed: int = 5) -> list[tuple[str, float, float]]:
@@ -55,14 +60,14 @@ class FigureCheck(unittest.TestCase):
 
     def test_a_correct_layer_of_a_figure_page_agrees(self):
         layer, printed = figure_page()
-        c = pdfverify.layer_check(reading(layer), reading(printed, PX), [FIG])
+        c = pdfverify.layer_check(reading(layer), reading(printed, PX), on_fig)
         self.assertTrue(c["agrees"], c)
         self.assertGreaterEqual(c["figure_words"], 25)
         self.assertEqual(c["recall"], 1.0)
 
     def test_missing_lines_outside_the_figure_still_disagree(self):
         layer, printed = figure_page()
-        c = pdfverify.layer_check(reading(layer[: round(len(layer) * 0.65)]), reading(printed, PX), [FIG])
+        c = pdfverify.layer_check(reading(layer[: round(len(layer) * 0.65)]), reading(printed, PX), on_fig)
         self.assertLess(c["recall"], pdfverify.LAYER_MATCH_MIN)
         self.assertFalse(c["agrees"])
 
@@ -70,14 +75,14 @@ class FigureCheck(unittest.TestCase):
         layer, printed = figure_page()
         rng = random.Random(3)
         wrong = [(" ".join(rng.choice(OTHER) for _ in t.split()) if k % 3 == 0 else t, x, y) for k, (t, x, y) in enumerate(layer)]  # fmt: skip
-        c = pdfverify.layer_check(reading(wrong), reading(printed, PX), [FIG])
+        c = pdfverify.layer_check(reading(wrong), reading(printed, PX), on_fig)
         self.assertFalse(c["agrees"])
 
     def test_precision_counts_every_word_ocr_read(self):
         """A layer word that is printed only in the figure is still a printed word (a vector label)."""
         layer, printed = figure_page()
         label = figure_words(30)[:1]
-        c = pdfverify.layer_check(reading(layer + label), reading(printed, PX), [FIG])
+        c = pdfverify.layer_check(reading(layer + label), reading(printed, PX), on_fig)
         self.assertEqual(c["precision"], 1.0)
         self.assertTrue(c["agrees"])
 
@@ -85,16 +90,23 @@ class FigureCheck(unittest.TestCase):
         """Words the layer has on the figure that nothing prints (a doubled or foreign layer) are not forgiven."""
         layer, printed = figure_page()
         extra = [("lantern basket falcon thistle orchard pebble", 60, 250 + 12 * k) for k in range(8)]
-        c = pdfverify.layer_check(reading(layer + extra), reading(printed, PX), [FIG])
+        c = pdfverify.layer_check(reading(layer + extra), reading(printed, PX), on_fig)
         self.assertLess(c["precision"], pdfverify.LAYER_MATCH_MIN)
         self.assertFalse(c["agrees"])
 
     def test_without_figures_the_check_is_what_it_was(self):
         page = column(body())
-        self.assertEqual(
-            pdfverify.layer_check(reading(page), reading(page, PX)),
-            pdfverify.layer_check(reading(page), reading(page, PX), ()),
-        )
+        with_test = pdfverify.layer_check(reading(page), reading(page, PX), lambda box: False)
+        self.assertEqual(with_test.pop("figure_words"), 0)
+        self.assertEqual(pdfverify.layer_check(reading(page), reading(page, PX)), with_test)
+
+    def test_the_words_the_layer_lacks(self):
+        """Where OCR read the words a layer lacks: what `layer_verdict` asks the renders about."""
+        layer, printed = figure_page()
+        lacking = pdfverify.missing_words(reading(layer[:-3]), reading(printed, PX))
+        self.assertEqual(len(lacking), 30 + 3 * 9)
+        self.assertEqual(pdfverify.missing_words(reading(layer[:-3]), reading(printed, PX), on_fig), lacking[:27])
+        self.assertTrue(all(b[1] > 0.7 for b in lacking[:27]))  # the last lines, below the figure
 
 
 class Regions(unittest.TestCase):
@@ -103,13 +115,15 @@ class Regions(unittest.TestCase):
     def test_a_figure_without_layer_words_is_a_region(self):
         self.assertEqual(pdf_source.figure_regions([FIG], self.LAYER), [FIG])
 
-    def test_a_full_page_image_is_never_a_region(self):
-        """A scan, or a page image under a hidden layer: every word OCR reads counts."""
-        self.assertEqual(pdf_source.figure_regions([(0, 0, 1, 1)], reading([("one line", 40, 60)])), [])
+    def test_a_scan_is_never_a_region(self):
+        """A page image under a hidden layer (without renders, every layer word on an image is taken as unseen):
+        every word OCR reads counts."""
+        self.assertEqual(pdf_source.figure_regions([(0, 0, 1, 1)], reading([("one line of the scan", 40, 60)])), [])
 
-    def test_tiles_covering_the_page_are_not_regions(self):
+    def test_tiles_of_a_scan_are_not_regions(self):
         tiles = [(0, k / 4, 1, (k + 1) / 4) for k in range(4)]
-        self.assertEqual(pdf_source.figure_regions(tiles, reading([("one line", 40, 60)])), [])
+        layer = reading(column(body(30), 60))
+        self.assertEqual(pdf_source.figure_regions(tiles, layer), [])
 
     def test_an_image_with_the_layers_words_on_it_is_not_a_region(self):
         """A scan set smaller than the page, its OCR layer on it: compared with every word, so a short or wrong
@@ -333,31 +347,18 @@ class EndToEnd(TempWorkspace):
         self.assertNotIn("text_layer_replaced", [s["kind"] for s in b.m["suspects"]])
         self.assertEqual(b.state, "PDF_READY", b.m.get("validation"))
 
-    def test_a_figure_page_that_still_disagrees_stops_for_review(self):
-        """Only a page with a figure disagrees (here its layer has lines nothing prints): the layer is kept, not
-        thrown away for the whole book, and the book stops for review, not at PDF_READY. `redo --text-layer
-        keep` then keeps it, and says so."""
-        import contextlib
-        import io
-
-        from bookcap import cli, library
-
+    def test_a_figure_page_whose_layer_has_unprinted_words_is_rebuilt(self):
+        """A plate page whose layer also has lines nothing prints (invisible text of another text): a figure can't
+        explain words the page doesn't print, so the page is bad and the book is rebuilt, not held for review.
+        (A figure page held for review, and `redo --text-layer keep`: test_layer_ink.ReviewRun.)"""
         pdf = illustrated_pdf(self.tmp / "hidden.pdf", {4: (12, "plate")}, hidden=frozenset({4}))
         b, logs = self.run_book(pdf, "Hidden Lines")
         acq = b.stage("acquire")
-        self.assertEqual(acq["mode"], "preserve", logs)
-        self.assertEqual(acq["text_layer_figure_pages"], [4])
-        self.assertEqual(b.state, "NEEDS_REVIEW")
-        self.assertTrue(any("text_layer_figure_pages" in x for x in b.m["validation"]["blocking"]))
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            code = cli.main(["redo", b.book_id, "--stage", "acquire", "--text-layer", "keep"])
-        self.assertEqual(code, 0, out.getvalue())
-        b = library.resolve(self.cfg, b.book_id)
-        self.assertEqual(b.m["options"]["text_layer"], "keep")
-        self.assertEqual(b.stage("acquire")["text_layer_kept_by_request"], [4])
-        self.assertIn("text_layer_kept", [s["kind"] for s in b.m["suspects"]])
-        self.assertEqual(b.state, "PDF_READY", b.m.get("validation"))
+        self.assertEqual(acq["mode"], "rebuild", logs)
+        self.assertEqual(acq["text_layer_bad_pages"], [4])
+        self.assertNotIn("text_layer_figure_pages", acq)
+        why = next(s["detail"] for s in b.m["suspects"] if s["kind"] == "text_layer_replaced")
+        self.assertIn(f"`bin/bookcap redo {b.book_id} --stage acquire --text-layer keep` keeps it", why)
 
 
 if __name__ == "__main__":

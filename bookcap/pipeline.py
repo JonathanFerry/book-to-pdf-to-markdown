@@ -170,6 +170,7 @@ class Pipeline:
                     with b.running_stage(name) as st:
                         fn(st)
                     if b.state == "NEEDS_REVIEW":
+                        self._drop_stale_text()
                         return b.state
                     if until == "CAPTURED_ONLY" and name == "acquire":
                         return b.state
@@ -178,6 +179,7 @@ class Pipeline:
                     if v.get("status") not in (None, "PDF_READY") and not v.get("accepted_by_operator"):
                         # a later stage redone on a book validation stopped: the stop still stands
                         b.transition("NEEDS_REVIEW", "; ".join(v.get("blocking", [])[:5]) or "validation needs review")
+                        self._drop_stale_text()
                         return b.state
                     b.advance_to("PDF_READY", "validation passed")
                 if self.cfg.summary_handoff and until in ("SUMMARY_PENDING", "COMPLETE") and b.state == "PDF_READY":
@@ -261,6 +263,31 @@ class Pipeline:
                 p.unlink(missing_ok=True)
         b.reset_stage("text")
         b.transition("VALIDATING", f"summary hand-off turned {'on' if on else 'off'}", force=True)
+
+    def _drop_stale_text(self) -> None:
+        """A book stopped for review before its text stage ran again keeps no Markdown of an earlier run: the
+        Markdown (if it is still as this tool wrote it), its uncertain.json and the summary hand-off files are
+        removed from output/, as a turned-off hand-off's files are (`_follow_handoff_setting`). They describe a
+        PDF and a text the book no longer has; the text stage writes them again once the review is done."""
+        b = self.book
+        if b.stage_done("text"):
+            return
+        art = (b.m.get("artifacts") or {}).pop("full_text_draft", None)
+        if art is None:
+            return
+        md = Path(art["path"])
+        removed = []
+        if md.exists() and sha256_file(md) == art["sha256"]:
+            md.unlink()
+            removed.append(md.name)
+        for p in (b.output_dir / n for n in ("uncertain.json", "SUMMARY_HANDOFF.md", "summary-handoff.json")):
+            if p.exists():
+                p.unlink()
+                removed.append(p.name)
+        b.event("stale_text_removed", files=removed)
+        b.save()
+        if removed:
+            self.log(f"removed the earlier run's text from output/ (the book stopped for review): {', '.join(removed)}")
 
     def _current_stage(self) -> str:
         for name, st in self.book.m["stages"].items():
@@ -388,7 +415,7 @@ class Pipeline:
         blank = [p["page"] for p in per_page if p["chars"] < 20 and (p["ink"] or 0) <= 0.002]
         # Compare the text layer with OCR of the rendered page: an even spread of pages, and every page whose
         # layer is short for its ink. Each compared page must agree (pdfverify.layer_check), without OCR's words
-        # on its figures (pdf_source.figure_regions: no text layer has the words of a picture).
+        # that are pixels of a figure (pdf_source.check_text_layer: no text layer has the words of a picture).
         sample = pdf_source.layer_sample(per_page)
         renders = pdf_source.render_pages(base, sample + need_ocr, b.d("work") / "render300", dpi=300)
         ocr_res = ocr_mod.ocr_images(
@@ -401,11 +428,8 @@ class Pipeline:
         sampled = {p: ocr_res[renders[p]] for p in sample}
         agree = pdf_source.text_layer_agreement(layers, sampled)
         st["text_layer_agreement"] = agree
-        images = pdf_source.page_images(base, sample)
-        figures = {
-            p: f for p, im in images.items() if (f := pdf_source.figure_regions(im["boxes"], layers[p - 1], im["turn"]))
-        }
-        checks = pdf_source.text_layer_checks(layers, sampled, figures)
+        with tempfile.TemporaryDirectory(dir=work) as td:
+            checks = pdf_source.check_text_layer(base, layers, sampled, Path(td))
         st["text_layer_check"] = checks
         layer_texts = {p: "\n".join(ln["text"] for ln in layers[p - 1]["lines"]) for p in checks}
         verdict = pdf_source.layer_verdict(checks, layer_texts, self.cfg.ocr_languages)
@@ -472,7 +496,8 @@ class Pipeline:
         replace it, whatever the check says."""
         b = self.book
         choice = (b.m.get("options") or {}).get("text_layer")
-        bad, figp = verdict["bad"], verdict["figures"]
+        bad, figp = verdict["bad"], verdict["review"]
+        keep_hint = f"`bin/bookcap redo {b.book_id} --stage acquire --text-layer keep`"
         if choice == "keep":
             if bad or figp:
                 pages = sorted(bad + figp)
@@ -497,27 +522,30 @@ class Pipeline:
             more = f" (and {len(bad) - 5} more)" if len(bad) > 5 else ""
             why = (
                 f"the text layer says something else than the printed page on {len(bad)} of "
-                f"{len(checks)} compared page(s) ({faults}{more}); it was replaced by OCR of the page images"
+                f"{len(checks)} compared page(s) ({faults}{more}); it was replaced by OCR of the page images. "
+                f"If the layer is right after all, {keep_hint} keeps it"
             )
             st["text_layer_bad_pages"] = bad
             b.suspect("text_layer_replaced", "info", why, stage="acquire")
             self.log(f"text layer replaced: {why}")
             return True
         if figp:
-            # Only pages with a figure disagree, after OCR's words on the figure were left out. The rest of the
-            # book agrees: the layer is kept, and the book stops for review rather than passing or being rebuilt.
+            # Every word of the layer is printed on those pages, and what it lacks or reads in another order is
+            # explained by a figure or by lettering drawn as shapes. The rest of the book agrees: the layer is
+            # kept, and the book stops for review rather than passing or being rebuilt.
             faults = "; ".join(f"p. {p}: {pdfverify.layer_fault(checks[p])}" for p in figp[:5])
+            more = f" (and {len(figp) - 5} more)" if len(figp) > 5 else ""
             st["text_layer_figure_pages"] = figp
             b.suspect(
                 "text_layer_figure_pages",
                 "review",
-                f"the text layer was kept, but on {len(figp)} page(s) with a figure it disagrees with OCR of the "
-                f"page outside the figure ({faults}). Compare those pages with the PDF; then `bookcap redo "
-                f"{b.book_id} --stage acquire --text-layer keep` keeps the layer, `--text-layer replace` rebuilds "
-                f"the book from OCR of its pages",
+                f"the text layer was kept, but on {len(figp)} page(s) it disagrees with OCR in a way a figure or "
+                f"lettering drawn as shapes (not text) can explain; every word it has there is printed "
+                f"({faults}{more}). Compare those pages with the PDF; then {keep_hint} keeps the layer, "
+                f"`--text-layer replace` rebuilds the book from OCR of its pages",
                 stage="acquire",
             )
-            self.log(f"text layer kept, for review: it disagrees with OCR on figure page(s) {figp[:10]}")
+            self.log(f"text layer kept, for review: it disagrees with OCR on page(s) {figp[:10]}")
         if verdict["unchecked"]:
             # Vision can't read this script, and read the page as junk: OCR is no evidence against the layer, and
             # would replace a correct layer with junk. The layer is kept, unchecked, and the book says so.
@@ -1677,26 +1705,56 @@ class Pipeline:
         return pages
 
     def _place_artifact(self, built: Path, key: str) -> Path:
-        """Move a freshly built file into output/ without overwriting a different previous result."""
-        final = self.book.output_dir / built.name
-        if final.exists():
-            if sha256_file(final) == sha256_file(built):
-                built.unlink()
-                return final
-            if _same_but_pdf_id(final, built):
-                # the same PDF, its /ID random (a PDF that repaired a scan before 1.3.1): replaced in place
-                os.replace(built, final)
-                self.book.set_artifact(key, final, sha256_file(final))
-                return final
-            stem, ext = final.stem, final.suffix
-            k = 2
-            while (self.book.output_dir / f"{stem} (r{k}){ext}").exists():
-                k += 1
-            final = self.book.output_dir / f"{stem} (r{k}){ext}"
-            self.book.event("artifact_version", previous=built.name, new=final.name)
-        os.replace(built, final)
-        self.book.set_artifact(key, final, sha256_file(final))
-        return final
+        """Move a freshly built file into output/ under its name (`built.name`), and record it as the book's `key`
+        artifact. A file there with the same content is used as it is (the plain name or an earlier "(rN)"
+        version). The book's own previous `key` artifact under that name, or one of its "(rN)" versions, as this
+        tool wrote it (its digest is the one recorded), is replaced in place, atomically. Any other file is never
+        touched: the new one is then written beside it as "name (rN).ext"."""
+        b = self.book
+        final = b.output_dir / built.name
+        stem, ext = final.stem, final.suffix
+        versions = re.compile(re.escape(stem) + r" \(r(\d+)\)" + re.escape(ext))
+        family = [final] if final.exists() else []
+        family += sorted(
+            (f for f in b.output_dir.iterdir() if versions.fullmatch(f.name)),
+            key=lambda f: int(versions.fullmatch(f.name).group(1)),  # type: ignore[union-attr]
+        )
+        if not family:
+            os.replace(built, final)
+            b.set_artifact(key, final, sha256_file(final))
+            return final
+        new_sha = sha256_file(built)
+        prev = (b.m.get("artifacts") or {}).get(key) or {}
+        same = next(
+            (f for f in sorted(family, key=lambda f: str(f) != prev.get("path")) if sha256_file(f) == new_sha), None
+        )
+        if same is not None:
+            built.unlink()
+            b.set_artifact(key, same, new_sha)
+            return same
+        if final.exists() and _same_but_pdf_id(final, built):
+            # the same PDF, its /ID random (a PDF that repaired a scan before 1.3.1): replaced in place
+            os.replace(built, final)
+            b.set_artifact(key, final, sha256_file(final))
+            return final
+        own = next(
+            (f for f in family if str(f) == prev.get("path") and sha256_file(f) == prev.get("sha256")),
+            None,
+        )
+        if own is not None:
+            # this book's previous result, as the tool wrote it: the new one takes its place
+            os.replace(built, own)
+            b.set_artifact(key, own, new_sha)
+            b.event("artifact_replaced", name=own.name, previous_sha256=prev.get("sha256"))
+            return own
+        k = 2
+        while (b.output_dir / f"{stem} (r{k}){ext}").exists():
+            k += 1
+        target = b.output_dir / f"{stem} (r{k}){ext}"
+        b.event("artifact_version", previous=final.name, new=target.name)
+        os.replace(built, target)
+        b.set_artifact(key, target, sha256_file(target))
+        return target
 
     def stage_pdf(self, st: dict) -> None:
         b = self.book
