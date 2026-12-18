@@ -702,9 +702,15 @@ class Decisions(TempWorkspace):
                 verdict, checks = self.decide(f"has{k}", banner(colour, "text", 60 + k))
                 self.assertEqual(verdict, "keep", checks)
 
-    def test_white_text_in_the_layer_over_a_busy_picture_is_kept(self):
-        verdict, checks = self.decide("busy", banner("1 g", "text", 70, busy()))
-        self.assertEqual(verdict, "keep", checks)
+    def test_white_text_over_a_busy_picture(self):
+        """White lettering over a busy photograph, which OCR reads only in part (how much depends on the Vision
+        version): a layer that has it is kept, one that lacks it stops for review, on every picture."""
+        for k in range(3):
+            with self.subTest(k):
+                verdict, checks = self.decide(f"has{k}", banner("1 g", "text", 70 + k, busy(7 + k)))
+                self.assertEqual(verdict, "keep", checks)
+                verdict, checks = self.decide(f"lacks{k}", banner("1 g", "outline", 70 + k, busy(7 + k)))
+                self.assertEqual(verdict, "review", checks)
 
     def test_a_scan_in_strips_with_a_layer_on_some_of_them(self):
         """The strips are one page picture: a layer on every other strip is rebuilt; one on all of them is kept."""

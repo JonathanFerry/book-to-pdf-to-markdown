@@ -197,7 +197,11 @@ layer is short for its ink (under 40% of the book's median letters per ink), wha
 are on the page and 90% of the page's words are in the layer, and the words come in OCR's order or stand where
 OCR read them (two columns read across instead of down pass on places). Words that are pixels of a figure
 can't be in any layer, and are left out of the page's words (recall, order and places) when the layer lacks
-them; a word the layer has where OCR read it is always compared. Images that touch or overlap (a shared edge
+them; a word the layer has where OCR read it is always compared. The layer's words that the page shows as
+lettering over a figure (seen: taking the text away changes the page there) and that OCR read nowhere on the
+page are left out of the comparison (`pdf_source.lettering_on_figures`): how much of white lettering over a busy
+photograph Vision reads differs between macOS versions, and OCR is no evidence against what the page itself
+draws. An invisible layer (OCR's over a scan) is never seen, so its words are always compared. Images that touch or overlap (a shared edge
 within about 1 pt, their spans along it overlapping by half or more) are one picture: a scan cut into strips
 or tiles, or a figure in pieces (`pdf_source.picture_regions`). Each compared page with a picture of 1% of the
 page or more is rendered four times more at 150 dpi: as it is, without its images on a white and on a black

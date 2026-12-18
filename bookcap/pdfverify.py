@@ -221,7 +221,41 @@ def _unmatched(layer: dict, ocr: dict) -> list[tuple[float, float, float, float]
     return best or []
 
 
-def layer_check(layer: dict, ocr: dict, excuse=None) -> dict | None:
+def _without_unread(layer: dict, every: Counter, unread: set[int]) -> tuple[dict, int]:
+    """The layer without those of its words at `unread` (their indices, lines then words, a line without word
+    boxes being one word) that OCR read nowhere on the page (`every`: OCR's words, the layer's other words
+    taking theirs first), and how many words were left out."""
+    rest = every - Counter(
+        t
+        for i, wd in enumerate(_layer_words(layer))
+        if i not in unread
+        for t in words(wd.get("text", ""), cjk_pairs=True)
+    )
+    lines, dropped, i = [], 0, 0
+    for ln in layer.get("lines", []):
+        kept = []
+        for wd in ln.get("words") or [None]:
+            toks = words((wd or ln).get("text", ""), cjk_pairs=True)
+            if i in unread and any(rest[t] <= 0 for t in toks):
+                dropped += len(toks)
+            else:
+                if i in unread:
+                    rest.subtract(toks)
+                kept.append(wd)
+            i += 1
+        if len(kept) == len(ln.get("words") or [None]):
+            lines.append(ln)
+        elif kept:
+            lines.append({**ln, "text": " ".join(wd.get("text", "") for wd in kept), "words": kept})
+    return {**layer, "lines": lines}, dropped
+
+
+def _layer_words(page: dict) -> list[dict]:
+    """A page reading's words, lines then words; a line without word boxes is one word."""
+    return [wd for ln in page.get("lines", []) for wd in (ln.get("words") or [ln])]
+
+
+def layer_check(layer: dict, ocr: dict, excuse=None, unread: set[int] | None = None) -> dict | None:
     """How one page's text layer agrees with OCR of the page: None when OCR read too little to compare.
     `precision`: the share of the layer's words that OCR read on the page; `recall`: the share of OCR's words
     that the layer has (both as multisets, in any order); `in_order`: the letters' in-order similarity;
@@ -233,12 +267,19 @@ def layer_check(layer: dict, ocr: dict, excuse=None) -> dict | None:
     of a picture, which no text layer can have (`pdf_source.figure_test`). Those of them the layer lacks
     (`missing_words`) are left out of recall, order and places (`figure_words` counts them, when `excuse` is
     given); a word the layer has in that place is compared like any other. Precision still looks for the
-    layer's words among all of OCR's."""
-    lt = "\n".join(ln.get("text", "") for ln in layer.get("lines", []))
+    layer's words among all of OCR's.
+    `unread`: the indices (as `_layer_words` lists them) of the layer's words that the page shows as lettering
+    over a figure (`pdf_source.text_layer_checks`): white or light lettering over a busy photograph, which OCR
+    may not read at all. Those of them OCR read nowhere on the page are left out of the comparison
+    (`unread_words` counts them): OCR is no evidence against what the page itself draws there."""
     ot = "\n".join(ln.get("text", "") for ln in ocr.get("lines", []))
     if len(letters(ot)) < COMPARE_MIN_LETTERS:
         return None
     every = _placed_words(ocr) or [(t, 0.0, 0.0, 0.0) for t in words(ot, cjk_pairs=True)]
+    unread_words = 0
+    if unread:
+        layer, unread_words = _without_unread(layer, Counter(t for t, *_ in every), unread)
+    lt = "\n".join(ln.get("text", "") for ln in layer.get("lines", []))
     ocr, dropped = _off_figures(ocr, _lacking_only(layer, ocr, excuse))
     if dropped:
         ot = "\n".join(ln.get("text", "") for ln in ocr.get("lines", []))
@@ -258,6 +299,8 @@ def layer_check(layer: dict, ocr: dict, excuse=None) -> dict | None:
     }
     if excuse is not None:
         res["figure_words"] = dropped
+    if unread_words:
+        res["unread_words"] = unread_words
     content = precision >= LAYER_MATCH_MIN and recall >= LAYER_MATCH_MIN
     if content and in_order < LAYER_ORDER_MIN and placeable:
         hit = _placed_matches(lw, ow)

@@ -16,7 +16,10 @@ All notable changes, newest first.
   layer, has no figures. Such a layer is now replaced.
 - Fixed: a correct layer with light or white text over a picture stopped for review ("its lines are not where
   the page prints them"): OCR's words there were left out of the comparison although the layer had them. Only
-  OCR's words that the layer lacks are left out now.
+  OCR's words that the layer lacks are left out now. And the layer's words that the page shows as lettering
+  over a figure, which OCR read nowhere on the page, are left out of the comparison: how much of white
+  lettering over a busy photograph Vision reads differs between macOS versions, and a correct layer whose
+  lettering OCR missed in part could be replaced. An invisible layer (OCR's over a scan) is always compared.
 - Fixed: a figure painted through a tiling pattern was not found as an image, so a correct layer of its page
   stopped for review. An area filled with a tiling pattern whose cell draws an image is now an image, and the
   renders without images leave it out.
@@ -43,8 +46,8 @@ All notable changes, newest first.
   kept within it (the same 15 as 1.3.3), 26 stop for review and 67 are replaced or repaired. On 83 generated
   correct layers the same 5 are replaced (vector text Vision misreads) and 1 stops for review (a diagram with
   outlined labels); 1.3.3 also stopped 3 more (two with light or white text over a picture, and the pattern
-  figure). The figure test took 111.1 s on the 208 books measured, against 108.0 s for 1.3.3: 0.01 s more for
-  the median book, at most 0.64 s more (a 120-page book).
+  figure). The figure test took 114.0 s on the 208 books measured, against 108.0 s for 1.3.3: 0.02 s more for
+  the median book, at most 0.49 s more (a 120-page book).
 
 ## v1.3.3 — 2026-12-18
 

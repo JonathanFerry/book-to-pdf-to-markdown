@@ -786,7 +786,22 @@ def check_text_layer(
     figures = {
         p: figure_regions(images[p]["boxes"], layer_pages[p - 1], images[p]["turn"], inks.get(p)) for p in pictured
     }
-    return text_layer_checks(layer_pages, ocr_results, figures, inks)
+    turns = {p: images[p]["turn"] for p in pictured}
+    return text_layer_checks(layer_pages, ocr_results, figures, inks, turns)
+
+
+def lettering_on_figures(layer: dict, regions: list[Box], inks: PageInks | None, turn: int = 0) -> set[int]:
+    """The indices (as `pdfverify.layer_check` counts them) of the layer's words that are lettering the page
+    shows over one of its figures: the centre on a figure and the word seen (`PageInks.seen`: taking the text
+    away changes the page there). Such lettering is the page's own; an invisible layer (OCR's over a scan) is
+    never seen, so its words are never among them."""
+    if not regions or inks is None:
+        return set()
+    return {
+        i
+        for i, box in enumerate(_layer_boxes(layer, turn))
+        if any(pdfverify.inside(_centre(box), r) for r in regions) and inks.seen(box)
+    }
 
 
 def text_layer_checks(
@@ -794,18 +809,21 @@ def text_layer_checks(
     ocr_results: dict[int, dict],
     figures: dict[int, list[Box]] | None = None,
     inks: dict[int, PageInks] | None = None,
+    turns: dict[int, int] | None = None,
 ) -> dict[int, dict]:
     """`pdfverify.layer_check` of each OCR'd page against its text layer (pages OCR read too little of are
     left out); OCR's words that are pixels of a page's `figures` (`figure_test`) don't count against the layer.
     A page whose layer lacks words but has only printed ones also says what share of the missing words are
-    drawn as shapes (`drawn`; 1 on a page without images, whose every mark is drawn)."""
+    drawn as shapes (`drawn`; 1 on a page without images, whose every mark is drawn). The layer's words seen on
+    the page over a figure (`lettering_on_figures`) that OCR read nowhere are left out (`unread_words`)."""
     out = {}
     for p, o in ocr_results.items():
         layer = layer_pages[p - 1]
         ink = (inks or {}).get(p)
         regions = (figures or {}).get(p)
         excuse = figure_test(regions or [], ink)
-        c = pdfverify.layer_check(layer, o, excuse)
+        unread = lettering_on_figures(layer, regions or [], ink, (turns or {}).get(p, 0))
+        c = pdfverify.layer_check(layer, o, excuse, unread)
         if c is None:
             continue
         if regions is not None and "figure_words" not in c:
