@@ -40,10 +40,11 @@ def prepare_handoff(pl) -> Path:
             "The framework's files are changed only with the operator's approval.",
         ],
     }
-    out = b.output_dir / "summary-handoff.json"
-    atomic_write_json(out, handoff)
+    work = b.d("work") / "handoff"
+    work.mkdir(exist_ok=True)
+    atomic_write_json(work / "summary-handoff.json", handoff)
     atomic_write_text(
-        b.output_dir / "SUMMARY_HANDOFF.md",
+        work / "SUMMARY_HANDOFF.md",
         f"# Summary handoff: {title}\n\n"
         f"- Permanent source (PDF or EPUB): `{(arts.get('searchable_pdf') or arts.get('permanent_source') or {}).get('path')}`\n"
         f"- Derived full-text draft (input to framework step 2): `{(arts.get('full_text_draft') or {}).get('path')}`\n"
@@ -52,7 +53,9 @@ def prepare_handoff(pl) -> Path:
         f"Next: follow `{fw / 'WORKFLOW.md'}` from step 2. When the framework's summary is approved, record it with\n\n"
         f'```bash\nbin/bookcap summary record {b.book_id} --summary "<path to the approved summary>"\n```\n',
     )
-    return out
+    # placed in output/ as the book's files (a changed or foreign file there is left, and these go beside it)
+    pl._place_artifact(work / "SUMMARY_HANDOFF.md", "summary_handoff_note")
+    return pl._place_artifact(work / "summary-handoff.json", "summary_handoff")
 
 
 def record_summary(book, summary_path: Path, status: str = "production") -> None:

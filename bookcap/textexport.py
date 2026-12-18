@@ -92,6 +92,13 @@ def _page_map_note(b, page_marks) -> str:
     return "- The EPUB has no print page map; paragraph markers are used.\n"
 
 
+def _draft_dir(b) -> Path:
+    """Where the text stage writes its files before they are placed in output/ (`Pipeline._place_artifact`)."""
+    d = b.d("work") / "text"
+    d.mkdir(exist_ok=True)
+    return d
+
+
 def export_epub_text(pl, idx: dict) -> Path:
     b = pl.book
     title, author = pl.title_author()
@@ -171,7 +178,7 @@ def export_epub_text(pl, idx: dict) -> Path:
         + f"\n\n## Transcription notes\n\n- Source: preserved EPUB, fingerprint {fp}.\n"
         + _page_map_note(b, page_marks)
     )
-    dst = b.output_dir / f"Full Text draft - {pl.artifact_name('.md')}"
+    dst = _draft_dir(b) / f"Full Text draft - {pl.artifact_name('.md')}"
     atomic_write_text(dst, fm + "\n\n" + body)
     return dst
 
@@ -229,11 +236,13 @@ def print_label_starts(labels: list[str | None]) -> list[list[str]]:
     return out
 
 
-def export_full_text(pl) -> Path:  # noqa: C901
+def export_full_text(pl) -> tuple[Path, Path | None]:  # noqa: C901
+    """The book's page-cited Markdown and its uncertain.json (None for an EPUB book, which has none), written in
+    the book's work folder; the text stage places them in output/."""
     b = pl.book
     idx = pl.pages_index()
     if idx["route"] == "epub":
-        return export_epub_text(pl, idx)
+        return export_epub_text(pl, idx), None
     ana = read_json(b.output_dir / "analysis.json")
     title, author = pl.title_author()
     low_line = pl.cfg.limits.low_confidence_line
@@ -514,7 +523,8 @@ def export_full_text(pl) -> Path:  # noqa: C901
     ]
     notes += [f"  - {m.strip('⟦⟧')}" for m in issues[:500]]  # listed without brackets: the body markers are the count
     text = fm + "\n\n" + conventions + "\n" + "\n".join(out) + "\n" + "\n".join(notes) + "\n"
-    dst = b.output_dir / f"Full Text draft - {pl.artifact_name('.md')}"
+    dst = _draft_dir(b) / f"Full Text draft - {pl.artifact_name('.md')}"
     atomic_write_text(dst, text)
-    atomic_write_json(b.output_dir / "uncertain.json", {"issues": issues, "hyphenation": joins})
-    return dst
+    uncertain = _draft_dir(b) / "uncertain.json"
+    atomic_write_json(uncertain, {"issues": issues, "hyphenation": joins})
+    return dst, uncertain

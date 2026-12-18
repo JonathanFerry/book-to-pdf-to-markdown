@@ -54,7 +54,10 @@ def cmd_summary(cfg, a):
     if a.action == "prepare":
         refuse_if_slimmed(b)  # its handoff would point at the PDF and text in the Trash
         _require_handoff(cfg)
-        print(handoff.prepare_handoff(Pipeline(cfg, b)))
+        pl = Pipeline(cfg, b)
+        with b.locked():  # it records its files in the book's manifest
+            pl.settle_outputs()
+            print(handoff.prepare_handoff(pl))
     else:
         if not a.summary:
             raise BookcapError("summary record needs --summary <path to the approved summary>")

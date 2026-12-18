@@ -92,11 +92,26 @@ PENDING → CAPTURING → OCR → VALIDATING → PDF_READY [→ SUMMARY_PENDING 
 | pdf | VALIDATING | deterministic bytes (fixed dates, deterministic /ID, an OCR font with a fixed date); never overwrites a different result (`(r2)`) |
 | validate | VALIDATING | pure; writes validation.json |
 | structure | VALIDATING | pure; writes structure.json (an operator override wins); resets `text` |
-| text | VALIDATING | derived file, regenerated |
+| text | VALIDATING | derived file, regenerated; placed like the PDF (below) |
 | summary | SUMMARY_PENDING | only with `summary_handoff = true` (contrib `handoff.py`): handoff file; COMPLETE only when an approved summary is recorded |
 
 A stage is marked done in the manifest only after its outputs are written atomically. On every
 run, artifacts are re-hashed; a changed or missing artifact resets the stage that produced it.
+
+The files a book's run puts in `output/` for the owner (the PDF or preserved EPUB, the Markdown, its
+`uncertain.json`, and the summary hand-off's `SUMMARY_HANDOFF.md` and `summary-handoff.json`) are built in the
+book's `work/` folder and moved in by one rule (`Pipeline._place_artifact`). A file there with the same content
+is used as it is. The book's own previous file (the path and digest it recorded, unchanged) is replaced in
+place by an atomic rename. Any other file, one the owner edited, wrote or renamed into place, is never touched,
+and the new file goes beside it as `name (r2).ext` (the next free number); the record, and so the hand-off and
+the library build, name that file. A symlink is never the book's own file, whatever it points to: the link and
+its target are left, and the new file is written as `(rN)`. Each move is recorded in the manifest as pending
+before it is made, so a run killed between the move and its record still finds the file is its own on resume.
+A book stopped for review removes its earlier Markdown, `uncertain.json` and hand-off files only as it wrote
+them. Versions before 1.3.4 wrote `uncertain.json` and the hand-off files without recording them: a book whose
+Markdown such a version recorded takes them as its own on its next run (once), so they are replaced in place. The tool's own working records
+(`analysis.json`, `validation.json`, `structure.json`, `order.tsv`, `order-preview.html`) are rewritten under
+their names on every run.
 Leaving PAUSED / NEEDS_REVIEW / FAILED needs an operator command (`resume`, `accept`, `redo`).
 
 Rebuilding a book gives the same PDF bytes, in its own workspace or a copy of it in another one: the PDF's
