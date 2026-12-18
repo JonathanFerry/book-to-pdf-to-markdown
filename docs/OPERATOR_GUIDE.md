@@ -235,8 +235,8 @@ headings right. Notes:
   page's layer words are printed but the layer lacks words that are mostly drawn as shapes (or, on a page with
   a figure, reads in another order), the layer is kept and the book stops at `NEEDS_REVIEW`
   (`text_layer_figure_pages`) naming those pages. A layer that misses lines of text drawn as outlines stops
-  the same way, and so does a page that would agree but for more lettering over a picture than may be left
-  out (see Figures). A known case of a correct layer stopped this way: a raster map with words in it under
+  the same way, and so does a page that disagrees in more lettering over a picture than may be left out (see
+  Figures) while nine in ten of the layer's other words, at least half of its words, are printed. A known case of a correct layer stopped this way: a raster map with words in it under
   dense vector line work (a grid every 18 pt or closer, or hatching), whose lines count as drawn marks in the
   boxes of the map's words, so those words are not taken for the picture's pixels; a sparser grid (every
   36 pt or more) is kept. Look at the pages, then run `bin/bookcap redo <book> --stage acquire --text-layer

@@ -397,9 +397,10 @@ def layer_check(layer: dict, ocr: dict, excuse=None, unread: set[int] | None = N
     (`unread_words`, `misread_words` count them): OCR is no evidence against what the page itself draws there.
     Only while they are few (MISREAD_MAX_SHARE of the page's layer words, MISREAD_MAX_LETTERING of the
     lettering), and not when one letter substitution explains most misreadings (`substitution`: a broken font
-    encoding); otherwise the page is compared whole. When the whole page disagrees but would agree without
-    them, `lettering_held` counts them: too many to leave out, and too many to call the layer wrong for.
-    `precision` is always the whole layer's, before anything is left out. A layer that lacks such lettering is
+    encoding); otherwise the page is compared whole. When it then disagrees, but nine in ten of the layer's
+    other words are printed and they are at least half of its words, `lettering_held` counts the lettering
+    left out: too much to pass the page for, too little evidence to call the layer wrong (the page stops for
+    review). `precision` is always the whole layer's, before anything is left out. A layer that lacks such lettering is
     caught only as far as OCR reads it: when OCR reads (almost) none of it, nothing shows the layer lacks it."""
     if len(letters(_text(ocr))) < COMPARE_MIN_LETTERS:
         return None
@@ -419,20 +420,23 @@ def layer_check(layer: dict, ocr: dict, excuse=None, unread: set[int] | None = N
     excused = _compare(trimmed, ocr, every, excuse)
     toks = [len(words(wd.get("text", ""), cjk_pairs=True)) for wd in _layer_words(layer)]
     lettering = sum(n for i, n in enumerate(toks) if i in unread)
-    if left_out > MISREAD_MAX_SHARE * sum(toks) or left_out > MISREAD_MAX_LETTERING * lettering:
-        return {**whole, "lettering_held": left_out} if excused["agrees"] else whole
-    res = {**excused, "precision": whole["precision"], "unread_words": left_out}
-    if misreadings:
-        res["misread_words"] = len(misreadings)
-    return res
+    few = left_out <= MISREAD_MAX_SHARE * sum(toks) and left_out <= MISREAD_MAX_LETTERING * lettering
+    if few and excused["agrees"]:
+        res = {**excused, "precision": whole["precision"], "unread_words": left_out}
+        if misreadings:
+            res["misread_words"] = len(misreadings)
+        return res
+    if excused["precision"] >= LAYER_MATCH_MIN and 2 * left_out <= sum(toks):
+        return {**whole, "lettering_held": left_out}
+    return whole
 
 
 def layer_fault(c: dict) -> str:
     """What is wrong with a page's layer (a `layer_check` that doesn't agree), in a few words."""
     if c.get("lettering_held"):
         return (
-            f"OCR misread or didn't find {c['lettering_held']} of its words of lettering over a picture, "
-            "too many to leave out; the rest agrees"
+            f"OCR misread or didn't find {c['lettering_held']} of its words of lettering over a picture, too many "
+            "to leave out (or the page disagrees without them too); nine in ten or more of its other words are printed"
         )
     fault = _fault(c)
     if c.get("substitution"):

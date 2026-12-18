@@ -892,8 +892,8 @@ def layer_verdict(checks: dict[int, dict], layer_texts: dict[int, str], language
     a broken font encoding), and the page is bad. `review`: pages whose every layer word is printed (precision)
     and whose disagreement a figure or drawn lettering can explain: OCR's words on a figure were left out and the
     layer still reads in another order, or the words the layer lacks are mostly drawn as shapes (`drawn`, lettering
-    turned into outlines), or the page would agree but for more lettering over a picture than may be left out
-    (`lettering_held`: OCR misread or didn't find it). Those alone don't rebuild the book: a correct layer lacks such words too, and
+    turned into outlines), or the page disagrees in more lettering over a picture than may be left out while the
+    layer's other words are printed (`lettering_held`: OCR misread or didn't find it). Those alone don't rebuild the book: a correct layer lacks such words too, and
     rebuilding would throw away every other page's correct layer. The book stops for review instead
     (`text_layer_figure_pages`). A page whose layer has words the page doesn't print is bad, figure or not."""
     bad, unchecked, review = [], {}, []

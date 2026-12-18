@@ -147,14 +147,18 @@ class FigureCheck(unittest.TestCase):
         self.assertEqual(pdf_source.layer_verdict({2: c}, {2: ""}, "en-US")["review"], [2])
         self.assertIn("too many to leave out", pdfverify.layer_fault(c))
 
-    def test_a_page_of_lettering_is_compared_whole(self):
-        """Lettering that is most of the page (a page set on a picture), read nowhere: far past 15% of the page,
-        and the rest doesn't agree either (OCR read words the layer lacks): compared whole, the layer is wrong."""
+    def test_a_layer_of_mostly_unread_lettering_is_compared_whole(self):
+        """A layer whose words are mostly lettering over the figure that OCR read nowhere (garbage over a picture
+        the page is printed on: OCR read the page's own text there): far past 15% of the page, and the rest is
+        less than half the layer. Compared whole, the layer is wrong, and the book is rebuilt."""
         layer, shown = self.lettering_page()
-        lay = reading(shown)
-        c = pdfverify.layer_check(lay, reading(layer, PX), lambda box: False, self.lettering(lay))
+        rng = random.Random(9)
+        garbage = [(" ".join(rng.choice(OTHER) for _ in range(8)), x, y) for _t, x, y in shown]
+        lay = reading(layer[:8] + garbage)
+        c = pdfverify.layer_check(lay, reading(layer[:8] + shown, PX), lambda box: False, self.lettering(lay))
         self.assertFalse(c["agrees"])
         self.assertNotIn("lettering_held", c)
+        self.assertLess(c["precision"], pdfverify.LAYER_MATCH_MIN)
         self.assertEqual(pdf_source.layer_verdict({2: c}, {2: ""}, "en-US")["bad"], [2])
 
     def test_lettering_ocr_misreads_is_left_out(self):

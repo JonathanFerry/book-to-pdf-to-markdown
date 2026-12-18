@@ -205,8 +205,8 @@ of white lettering over a busy photograph Vision reads, and how well, differs be
 is no evidence against what the page itself draws. That is done only when the page compared whole disagrees,
 and only while what is left out is a minority: 15% of the page's layer words at most and a third of the
 lettering at most (`pdfverify.MISREAD_MAX_SHARE`, `MISREAD_MAX_LETTERING`); past that the page is compared whole,
-and a page that would agree without the lettering stops for review (`lettering_held`) instead of being kept or
-rebuilt. Misreadings are never left out when one letter substitution explains most of them (`pdfverify.substitution`:
+and a page that then disagrees, while nine in ten of the layer's other words (at least half of its words) are
+printed, stops for review (`lettering_held`) instead of being kept or rebuilt. Misreadings are never left out when one letter substitution explains most of them (`pdfverify.substitution`:
 "c" in the layer for every "e" OCR reads, a broken font encoding). A figure that covers half the page or more with
 most of the page's layer words on it (a paper texture, a tint, a scan's image under traced text, a full-bleed
 photograph) is the page's background (`pdf_source.backgrounds`): its words are never lettering. A page's

@@ -764,6 +764,25 @@ class Yields(TempWorkspace):
                     verdict, checks = verdict_of(lacks, lacking, ocr, self.tmp / "i-lacks")
                     self.assertEqual(verdict, "keep" if share <= 0.05 else "review", checks)
 
+    def test_lettering_ocr_reads_as_other_words(self):
+        """OCR reads the lettering as words unlike it (the picture's light and dark read as letters): the layer
+        that has the lettering is never rebuilt for it, since its other words are printed. A few such words
+        pass; a third of the lettering or more stops for review."""
+        has, truth = self.layers("has", banner("1 g", "text", 70, busy()))
+        for every, want in ((20, "keep"), (3, "review"), (1, "review")):
+            with self.subTest(every=every):
+                reading = ocr_like(truth[1])
+                k = 0
+                for ln in reading["lines"]:
+                    for wd in ln["words"]:
+                        if _on(_share_box(wd["box"], reading), BANNER):
+                            if k % every == 0:
+                                wd["text"] = "qzxv"
+                            k += 1
+                    ln["text"] = " ".join(wd["text"] for wd in ln["words"])
+                verdict, checks = verdict_of(has, truth, {1: ocr_like(truth[0]), 2: reading}, self.tmp / "i-g")
+                self.assertEqual(verdict, want, checks)
+
     def test_a_page_set_on_a_texture(self):
         """Every page on a paper texture (an image under all of its text): a correct layer is kept, also when OCR
         misreads a word in twenty; a layer that reads "c" for every "e", or whose letters are all shifted
@@ -815,6 +834,11 @@ class Yields(TempWorkspace):
         allp, layers = self.layers("all", [scan_in_strips(6, lambda r: True), scan_in_strips(3, lambda r: True)])
         verdict, checks = verdict_of(allp, layers, ocr, self.tmp / "i-all")
         self.assertEqual(verdict, "keep", checks)
+
+
+def _share_box(box, reading: dict):
+    w, h = float(reading["width"]), float(reading["height"])
+    return (box[0] / w, box[1] / h, (box[0] + box[2]) / w, (box[1] + box[3]) / h)
 
 
 def _on_pts(box, layer: dict) -> bool:
