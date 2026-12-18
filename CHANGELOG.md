@@ -2,6 +2,50 @@
 
 All notable changes, newest first.
 
+## v1.3.4 — 2026-12-18
+
+- Fixed: a text layer that lacked light or coloured lettering set over a dark picture (grey 0.6–0.85, yellow)
+  was kept with no flag. The page without its images was rendered on one grey ground (0.75), so lettering
+  close to that grey left no ink there and was taken for the picture's pixels. That page is now rendered on a
+  white and on a black ground: a pixel is drawn where the two renders agree, whatever its colour, and is
+  picture or ground where they differ. Such a book now stops for review, as one with dark lettering did.
+- Fixed: a scan cut into strips or tiles, with an OCR layer over only some of them, was kept with no flag:
+  each image was judged alone, so a strip without layer words counted as a figure and its words were left
+  out. Images that touch or overlap (a shared edge within about 1 pt, their spans along it overlapping by half
+  or more) are now one picture, and a page whose pictures cover half of it or more, one of them read by the
+  layer, has no figures. Such a layer is now replaced.
+- Fixed: a correct layer with light or white text over a picture stopped for review ("its lines are not where
+  the page prints them"): OCR's words there were left out of the comparison although the layer had them. Only
+  OCR's words that the layer lacks are left out now.
+- Fixed: a figure painted through a tiling pattern was not found as an image, so a correct layer of its page
+  stopped for review. An area filled with a tiling pattern whose cell draws an image is now an image, and the
+  renders without images leave it out.
+- Fixed: an edited or foreign Markdown in output/ was overwritten by the next run, while a PDF in the same case
+  was kept. The Markdown, its `uncertain.json` and the summary hand-off files are now written in the book's
+  `work/` folder and placed in output/ by the PDF's rules: the book's own unchanged file is replaced in place,
+  and any other file is left, the new one going beside it as "(r2)". The manifest, the hand-off files and
+  `run` name the file the book has now; the regression check (`bookcap/regress.py`) reads that file too. A book
+  stopped for review removes those files only if they are as it wrote them. Earlier versions wrote
+  `uncertain.json` and the hand-off files without recording them: a book whose Markdown an earlier version
+  recorded takes them as its own on its next run.
+- Fixed: a run killed right after it replaced a file in output/ left that file unrecorded, so the next run took
+  it for a file the tool didn't write: after a killed `redo --text-layer replace`, `redo --text-layer keep` left
+  the rejected PDF under the plain name and wrote the kept one as "(r2)". Each move of a PDF, EPUB, Markdown,
+  `uncertain.json` or hand-off file into output/ is now recorded in the manifest as pending before it is made,
+  and the next run takes the file with that digest as the book's own.
+- Fixed: a symlink at the PDF's name (the PDF moved elsewhere and linked back) was replaced by a regular file. A
+  symlink is never the book's own file now: the link and its target are left, and the new file is written as
+  "(rN)".
+- Fixed: four test classes left a temporary folder behind for each of their tests.
+- Measured with OCR of every compared page, on 108 generated wrong layers (those 1.3.3 was measured on, and 22
+  more: light, coloured or white lettering over dark or busy pictures, veils, scans in strips, images of
+  text): none is kept beyond the check's tolerance of one wrong word in ten of a page (1.3.3 kept 9); 15 are
+  kept within it (the same 15 as 1.3.3), 26 stop for review and 67 are replaced or repaired. On 83 generated
+  correct layers the same 5 are replaced (vector text Vision misreads) and 1 stops for review (a diagram with
+  outlined labels); 1.3.3 also stopped 3 more (two with light or white text over a picture, and the pattern
+  figure). The figure test took 111.1 s on the 208 books measured, against 108.0 s for 1.3.3: 0.01 s more for
+  the median book, at most 0.64 s more (a 120-page book).
+
 ## v1.3.3 — 2026-12-18
 
 - Fixed: a text layer missing part of a page was kept, with no flag, when an image lay under or over the
