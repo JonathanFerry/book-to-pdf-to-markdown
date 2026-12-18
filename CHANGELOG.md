@@ -2,7 +2,7 @@
 
 All notable changes, newest first.
 
-## Unreleased
+## v1.5.0 — 2026-12-18
 
 - Added: a public OCR accuracy benchmark (`contrib/tools/benchmark.py`, [docs/BENCHMARK.md](docs/BENCHMARK.md)). It
   converts 180 randomly drawn pages of 12 public-domain books and scores the Markdown against proofread
