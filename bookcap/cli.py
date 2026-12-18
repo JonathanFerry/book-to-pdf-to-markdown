@@ -345,6 +345,15 @@ def _redo_options(b, a) -> dict:
     if getattr(a, "handwriting_pages", None) is not None:
         opts["handwriting_pages"] = parse_pages(a.handwriting_pages)
     route = (b.m.get("source") or {}).get("type")
+    if getattr(a, "text_layer", None) is not None:
+        if route != "pdf" or rescan:
+            raise BookcapError("--text-layer is for a PDF added without --rescan (its own text layer)")
+        if a.stage != "acquire":
+            raise BookcapError("--text-layer is used with --stage acquire")
+        if a.text_layer == "check":
+            opts.pop("text_layer", None)
+        else:
+            opts["text_layer"] = a.text_layer
     _redo_photo_options(b, a, route, opts)
     if a.stage == "acquire" and route not in ("pdf", "epub", "photos"):
         # a PDF, EPUB or photo book's acquire only reads its source again: nothing is captured
@@ -853,6 +862,12 @@ def _add_processing_commands(sub) -> None:
         metavar="PAGES",
         help="pages carrying a reader's handwriting (e.g. 198-202): kept on the page images, left out "
         'of the text layer (use with --stage ocr; "" clears)',
+    )
+    s.add_argument(
+        "--text-layer",
+        choices=["check", "keep", "replace"],
+        help="a PDF's own text layer: keep it whatever the OCR check says, replace it with OCR of the pages, "
+        "or check it (the default; use with --stage acquire)",
     )
     s.add_argument(
         "--order-file",

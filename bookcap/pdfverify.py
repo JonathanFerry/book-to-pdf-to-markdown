@@ -74,6 +74,11 @@ def _placed_words(page: dict) -> list[tuple[str, float, float, float]]:
     return out
 
 
+def inside(pt: tuple[float, float], box: tuple[float, float, float, float]) -> bool:
+    """A point (x, y) is in a box (x0, y0, x1, y1), all as shares of the page."""
+    return box[0] <= pt[0] <= box[2] and box[1] <= pt[1] <= box[3]
+
+
 # a page turned a quarter, half or three quarters (/Rotate) may be read in another frame than its text layer
 _TURNS = (
     lambda x, y: (x, y),
@@ -127,24 +132,52 @@ def ocr_confidence(ocr: dict) -> float:
     return num / den if den else 0.0
 
 
-def layer_check(layer: dict, ocr: dict) -> dict | None:
+def _off_figures(ocr: dict, figures) -> tuple[dict, int]:
+    """OCR's reading of a page without its words on the figures (boxes as shares of the page), and how many
+    words were left out. A line without word boxes goes by its own box."""
+    w, h = float(ocr.get("width") or 0), float(ocr.get("height") or 0)
+    if not figures or w <= 0 or h <= 0:
+        return ocr, 0
+    lines, dropped = [], 0
+    for ln in ocr.get("lines", []):
+        kept = []
+        for wd in ln.get("words") or [{"text": ln.get("text", ""), "box": ln.get("box") or [0, 0, 0, 0]}]:
+            x0, y0, bw, bh = (float(v) for v in (wd.get("box") or [0, 0, 0, 0]))
+            if any(inside(((x0 + bw / 2) / w, (y0 + bh / 2) / h), f) for f in figures):
+                dropped += len(words(wd.get("text", ""), cjk_pairs=True))
+            else:
+                kept.append(wd)
+        if kept:
+            lines.append({**ln, "text": " ".join(wd.get("text", "") for wd in kept), "words": kept})
+    return {**ocr, "lines": lines}, dropped
+
+
+def layer_check(layer: dict, ocr: dict, figures=()) -> dict | None:
     """How one page's text layer agrees with OCR of the page: None when OCR read too little to compare.
     `precision`: the share of the layer's words that OCR read on the page; `recall`: the share of OCR's words
     that the layer has (both as multisets, in any order); `in_order`: the letters' in-order similarity;
     `placed`: the smaller of the two shares counting only words in the same place on the page. The layer
     `agrees` when precision and recall are both LAYER_MATCH_MIN or more, and it reads in OCR's order or has
     its words in OCR's places. So missing lines, extra or doubled lines, lines from another text, and lines
-    moved elsewhere on the page all fail; two columns read across instead of down each column pass."""
+    moved elsewhere on the page all fail; two columns read across instead of down each column pass.
+    `figures`: boxes (x0, y0, x1, y1, as shares of the page) of pictures whose words can't be in a text layer
+    (`pdf_source.figure_regions`). OCR's words on them are left out of recall, order and places (`figure_words`
+    counts them); precision still looks for the layer's words among all of OCR's."""
     lt = "\n".join(ln.get("text", "") for ln in layer.get("lines", []))
     ot = "\n".join(ln.get("text", "") for ln in ocr.get("lines", []))
     if len(letters(ot)) < COMPARE_MIN_LETTERS:
         return None
+    every = _placed_words(ocr) or [(t, 0.0, 0.0, 0.0) for t in words(ot, cjk_pairs=True)]
+    ocr, dropped = _off_figures(ocr, figures)
+    if dropped:
+        ot = "\n".join(ln.get("text", "") for ln in ocr.get("lines", []))
     lw, ow = _placed_words(layer), _placed_words(ocr)
     placeable = bool(lw and ow)  # both readings say where their words are
     lw = lw or [(t, 0.0, 0.0, 0.0) for t in words(lt, cjk_pairs=True)]
     ow = ow or [(t, 0.0, 0.0, 0.0) for t in words(ot, cjk_pairs=True)]
-    common = sum((Counter(t for t, *_ in lw) & Counter(t for t, *_ in ow)).values())
-    precision, recall = _share(common, len(lw)), _share(common, len(ow))
+    layer_bag = Counter(t for t, *_ in lw)
+    precision = _share(sum((layer_bag & Counter(t for t, *_ in every)).values()), len(lw))
+    recall = _share(sum((layer_bag & Counter(t for t, *_ in ow)).values()), len(ow))
     in_order = similarity(lt, ot)
     res = {
         "precision": round(precision, 4),
@@ -152,6 +185,8 @@ def layer_check(layer: dict, ocr: dict) -> dict | None:
         "in_order": round(in_order, 4),
         "ocr_confidence": round(ocr_confidence(ocr), 4),
     }
+    if figures:
+        res["figure_words"] = dropped
     content = precision >= LAYER_MATCH_MIN and recall >= LAYER_MATCH_MIN
     if content and in_order < LAYER_ORDER_MIN and placeable:
         hit = _placed_matches(lw, ow)
