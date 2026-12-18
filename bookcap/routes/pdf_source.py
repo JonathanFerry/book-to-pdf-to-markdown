@@ -327,7 +327,10 @@ def page_images(pdf: Path, pages: list[int]) -> dict[int, dict]:
                 continue
             cx0, cx1, cy0, cy1 = min(cx0, cx1), max(cx0, cx1), min(cy0, cy1), max(cy0, cy1)
             w, h = cx1 - cx0, cy1 - cy0
-            boxes = []
+            boxes: list[Box] = []
+            if w <= 0 or h <= 0:
+                out[n] = {"boxes": boxes, "turn": turn}
+                continue
             for x0, y0, x1, y1 in rects:
                 fx0, fx1 = max(0.0, (x0 - cx0) / w), min(1.0, (x1 - cx0) / w)
                 fy0, fy1 = max(0.0, (cy1 - y1) / h), min(1.0, (cy1 - y0) / h)  # from the top

@@ -166,9 +166,10 @@ class ImageBoxes(TempWorkspace):
                 {"content": half, "crop": [50, 100, 350, 500]},
                 {"content": half, "rotate": 90},
                 {"content": "BT ET"},
+                {"content": half, "crop": [50, 100, 50, 500]},  # a crop box with no width
             ],
         )
-        boxes = pdf_source.page_image_boxes(f, [1, 2, 3, 4, 5, 6, 7])
+        boxes = pdf_source.page_image_boxes(f, [1, 2, 3, 4, 5, 6, 7, 8])
         want = (0.125, 0.5, 0.875, 0.8333)
         self.assertEqual(boxes[1], [want])
         self.assertEqual(boxes[2], [(0.0, 0.0, 1.0, 1.0)])
@@ -177,6 +178,7 @@ class ImageBoxes(TempWorkspace):
         self.assertEqual(boxes[5], [(0.0, 0.5, 1.0, 1.0)])  # the crop box is the page
         self.assertEqual(boxes[6], [(0.1667, 0.125, 0.5, 0.875)])  # turned clockwise: (x, y) to (1 - y, x)
         self.assertEqual(boxes[7], [])
+        self.assertEqual(boxes[8], [])
 
 
 def plate(path: Path, n: int, rng: random.Random, words: int, size=(900, 600)) -> Path:
