@@ -2855,6 +2855,40 @@ def add_links(pdf, pages: list[dict]) -> dict | None:  # noqa: C901
     }
 
 
+# pdftotext reading the words under one link: a few seconds at most; past this it is stuck
+LINK_TEXT_TIMEOUT = 60
+
+
+def _text_in_box(pdf_path: Path, n: int, r: list[float], ph: float, m: int) -> str:
+    """What pdftotext reads on page n inside a link's rectangle `r` (PDF points, from the bottom; page height
+    `ph`), widened by m points up and down."""
+    import subprocess
+
+    res = subprocess.run(
+        [
+            "pdftotext",
+            "-f",
+            str(n),
+            "-l",
+            str(n),
+            "-x",
+            str(int(r[0]) - 2),
+            "-y",
+            str(int(ph - r[3]) - m),
+            "-W",
+            str(int(r[2] - r[0]) + 5),
+            "-H",
+            str(int(r[3] - r[1]) + 1 + 2 * m),
+            str(pdf_path),
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=LINK_TEXT_TIMEOUT,
+    )
+    return res.stdout
+
+
 def verify_links(pdf_path, expected: dict) -> list[str]:
     """Read the finished PDF back: every placed link is there, sits on its own words (the PDF's text
     layer under the link box matches the link text) and points at an existing page or a URL."""
@@ -2886,33 +2920,17 @@ def verify_links(pdf_path, expected: dict) -> list[str]:
                 # a few points of margin: the invisible text layer draws a word a little taller than the
                 # scanned word the link box was fitted to, and pdftotext only returns words fully inside
                 m = 6
-                res = subprocess.run(
-                    [
-                        "pdftotext",
-                        "-f",
-                        str(n),
-                        "-l",
-                        str(n),
-                        "-x",
-                        str(int(r[0]) - 2),
-                        "-y",
-                        str(int(ph - r[3]) - m),
-                        "-W",
-                        str(int(r[2] - r[0]) + 5),
-                        "-H",
-                        str(int(r[3] - r[1]) + 1 + 2 * m),
-                        str(pdf_path),
-                        "-",
-                    ],
-                    capture_output=True,
-                    text=True,
-                )
-                under = _norm_words(res.stdout)
+                try:
+                    under_text = _text_in_box(pdf_path, n, r, ph, m)
+                except subprocess.TimeoutExpired:
+                    problems.append(f"page {n}: pdftotext took too long to read under link '{e['text'][:40]}'")
+                    continue
+                under = _norm_words(under_text)
                 want_t = _norm_words(e["text"])
                 if e.get("over_picture") and not under:
                     pass  # a link over a picture's own words (kept out of the text layer)
                 elif difflib.SequenceMatcher(None, want_t, under).ratio() < 0.6 and want_t not in under:
-                    problems.append(f"page {n}: link '{e['text'][:40]}' sits on '{res.stdout.strip()[:40]}'")
+                    problems.append(f"page {n}: link '{e['text'][:40]}' sits on '{under_text.strip()[:40]}'")
                 if "/Dest" in a:
                     if index.get(a.Dest[0].objgen) != e["target"]:
                         problems.append(f"page {n}: link '{e['text'][:40]}' points to the wrong page")

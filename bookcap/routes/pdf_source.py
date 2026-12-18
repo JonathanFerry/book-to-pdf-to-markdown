@@ -310,13 +310,12 @@ def _pattern_draws_image(pattern, depth: int) -> bool:
     return bool(_image_rects(ops, pattern.get("/Resources"), (1, 0, 0, 1, 0, 0), depth + 1))
 
 
-def _image_rects(ops, resources, ctm: tuple, depth: int = 0) -> list[Box]:  # noqa: C901
+def _image_rects(ops, resources, ctm: tuple, depth: int = 0) -> list[Box]:
     """User-space boxes (x0, y0, x1, y1) of the images a content stream draws: image XObjects, inline images,
     those of form XObjects it draws (a few levels deep), and areas filled with a tiling pattern whose cell
     draws an image (the filled path's box)."""
     out: list[Box] = []
     stack: list[tuple] = []
-    xobjects = resources.get("/XObject") if resources is not None else None
     patterns = resources.get("/Pattern") if resources is not None else None
     fill_image = False  # the fill colour is a pattern that draws an image
     path: list[tuple[float, float]] = []
@@ -328,48 +327,63 @@ def _image_rects(ops, resources, ctm: tuple, depth: int = 0) -> list[Box]:  # no
             ctm, fill_image = stack.pop() if stack else (ctm, fill_image)
         elif op == "cm" and len(ins.operands) == 6:
             ctm = _mul(tuple(float(v) for v in ins.operands), ctm)
-        elif op in ("cs", "sc", "g", "rg", "k"):
-            fill_image = False
-        elif op == "scn":
-            last = ins.operands[-1] if ins.operands else None
-            fill_image = (
-                isinstance(last, pikepdf.Name)
-                and patterns is not None
-                and _pattern_draws_image(patterns.get(str(last)), depth)
-            )
+        elif op in ("cs", "sc", "g", "rg", "k", "scn"):
+            fill_image = op == "scn" and _pattern_fill(ins.operands, patterns, depth)
         elif op == "re" or op in _PATH_OPS:
-            if not fill_image:  # (paths filled otherwise, glyph outlines among them, are not followed)
-                continue
-            vals = [float(v) for v in ins.operands]
-            if op == "re" and len(vals) == 4:
-                path += [(vals[0], vals[1]), (vals[0] + vals[2], vals[1] + vals[3])]
-            elif op != "re" and len(vals) == _PATH_OPS[op]:
-                path += list(zip(vals[::2], vals[1::2], strict=True))
+            if fill_image:  # (paths filled otherwise, glyph outlines among them, are not followed)
+                path += _path_points(op, [float(v) for v in ins.operands])
         elif op in _FILL_OPS or op in ("S", "s", "n"):
             if op in _FILL_OPS and fill_image and path:
-                a, b, c, d, e, f = ctm
-                pts = [(a * x + c * y + e, b * x + d * y + f) for x, y in path]
-                out.append(
-                    (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
-                )
+                out.append(_bounds([_apply(ctm, x, y) for x, y in path]))
             path = []
         elif op in ("INLINE IMAGE", "BI"):
             out.append(_unit_square(ctm))
-        elif op == "Do" and xobjects is not None and ins.operands:
-            xo = xobjects.get(ins.operands[0])
-            if xo is None:
-                continue
-            sub = str(xo.get("/Subtype"))
-            if sub == "/Image":
-                out.append(_unit_square(ctm))
-            elif sub == "/Form" and depth < 4:
-                m = tuple(float(v) for v in xo.get("/Matrix", [1, 0, 0, 1, 0, 0]))
-                try:
-                    inner = pikepdf.parse_content_stream(xo)
-                except pikepdf.PdfError:
-                    continue
-                out += _image_rects(inner, xo.get("/Resources", resources), _mul(m, ctm), depth + 1)
+        elif op == "Do" and ins.operands:
+            out += _xobject_rects(resources, ins.operands[0], ctm, depth)
     return out
+
+
+def _pattern_fill(operands, patterns, depth: int) -> bool:
+    """`scn` sets the fill colour to a tiling pattern whose cell draws an image."""
+    last = operands[-1] if operands else None
+    return (
+        isinstance(last, pikepdf.Name) and patterns is not None and _pattern_draws_image(patterns.get(str(last)), depth)
+    )
+
+
+def _path_points(op: str, vals: list[float]) -> list[tuple[float, float]]:
+    """The points a path operator adds (a rectangle's two corners)."""
+    if op == "re":
+        return [(vals[0], vals[1]), (vals[0] + vals[2], vals[1] + vals[3])] if len(vals) == 4 else []
+    return list(zip(vals[::2], vals[1::2], strict=True)) if len(vals) == _PATH_OPS[op] else []
+
+
+def _apply(m: tuple, x: float, y: float) -> tuple[float, float]:
+    a, b, c, d, e, f = m
+    return (a * x + c * y + e, b * x + d * y + f)
+
+
+def _bounds(pts: list[tuple[float, float]]) -> Box:
+    return (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
+
+
+def _xobject_rects(resources, name, ctm: tuple, depth: int) -> list[Box]:
+    """The image boxes of drawing the XObject `name`: an image's own, or those a form draws (a few levels deep)."""
+    xobjects = resources.get("/XObject") if resources is not None else None
+    xo = xobjects.get(name) if xobjects is not None else None
+    if xo is None:
+        return []
+    sub = str(xo.get("/Subtype"))
+    if sub == "/Image":
+        return [_unit_square(ctm)]
+    if sub != "/Form" or depth >= 4:
+        return []
+    m = tuple(float(v) for v in xo.get("/Matrix", [1, 0, 0, 1, 0, 0]))
+    try:
+        inner = pikepdf.parse_content_stream(xo)
+    except pikepdf.PdfError:
+        return []
+    return _image_rects(inner, xo.get("/Resources", resources), _mul(m, ctm), depth + 1)
 
 
 def _unit_square(m: tuple) -> Box:
