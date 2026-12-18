@@ -2,6 +2,21 @@
 
 All notable changes, newest first.
 
+## v1.3.6 — 2026-12-18
+
+- Fixed: a correct text layer was replaced by OCR for the whole book when a cover or byline was set in
+  letter-spaced capitals ("T H E  C O P P E R  S H O R E"). Some PDFs store such type one letter (or letter pair) at a
+  time, so the check compared single letters against OCR's words: on a real book's front and back covers
+  54-57% of the layer's words were "printed", two pages disagreed, and the whole book was rebuilt from OCR (a
+  file 7x larger, with OCR's misreadings in place of the publisher's text). The layer's letters are now put back
+  into words by its own spacing before the comparison (`pdfverify.join_spaced_letters`): letters of one word
+  stand about 0.08 of the line's height apart, the gaps between words two or more times that. Only runs of four
+  or more short pieces, at least half of them single letters and set tighter than an ordinary word space, are
+  joined; a list of single letters with ordinary spaces ("A B C D") is left as it is, and the PDF's layer itself
+  is not changed. A wrong layer set in spaced letters still disagrees. The check records `spaced_letters` (the
+  pieces joined) on the page. Measured on that book: 9 of 9 compared pages agree and its PDF comes out
+  byte-identical to the one its first conversion made.
+
 ## v1.3.5 — 2026-12-18
 
 - Fixed: on pages set on a picture (a paper texture, a tint, a scan's image under traced text), a visible text

@@ -334,6 +334,90 @@ def _without_unread(layer: dict, every: Counter, unread: set[int], misread: set[
     return {**layer, "lines": lines}, dropped
 
 
+# Letter-spaced type (a cover's "T H E  C O P P E R  S H O R E", tracked capitals in a byline) is stored in some
+# text layers as one word per letter or letter pair, so the layer's words are single letters that OCR, which
+# reads the page's words, never has: a correct cover read 54% precision. Such a run is put back into words by
+# the spacing the layer itself gives: within a word the letters stand SPACED_LETTER_GAP times closer than the
+# gaps between words. A run is SPACED_RUN_MIN or more short pieces (SPACED_PIECE_MAX letters or fewer, at least
+# half of them single letters) in one line, left to right, whose typical gap is under SPACED_GAP_MAX of the
+# line's height: tracked letters stand about 0.08 of it apart, a word space in running text 0.13-0.27, so a
+# list of single letters set with ordinary spaces ("A B C D") is left as it is.
+SPACED_RUN_MIN = 4
+SPACED_PIECE_MAX = 3
+SPACED_LETTER_GAP = 2.0
+SPACED_GAP_MAX = 0.1
+
+
+def _gaps(piece: list[dict]) -> list[float]:
+    """The gaps between neighbouring pieces of a line, left to right, in the layer's units."""
+    return [float(b["box"][0]) - (float(a["box"][0]) + float(a["box"][2])) for a, b in itertools.pairwise(piece)]
+
+
+def _spaced_runs(ws: list[dict]) -> list[tuple[int, int]]:
+    """The (start, end) index ranges of a line's words that are letter-spaced type (see SPACED_RUN_MIN)."""
+    runs, i = [], 0
+    while i < len(ws):
+        j = i
+        while j < len(ws) and len(letters(ws[j].get("text", ""))) <= SPACED_PIECE_MAX and ws[j].get("box"):
+            j += 1
+        piece = ws[i:j]
+        singles = sum(len(letters(wd.get("text", ""))) == 1 for wd in piece)
+        xs = [float(wd["box"][0]) for wd in piece]
+        if len(piece) >= SPACED_RUN_MIN and 2 * singles >= len(piece) and xs == sorted(xs):
+            gaps = sorted(_gaps(piece))
+            height = max(float(wd["box"][3]) for wd in piece)
+            if height > 0 and gaps[len(gaps) // 2] < SPACED_GAP_MAX * height:
+                runs.append((i, j))
+        i = max(j, i + 1)
+    return runs
+
+
+def _join_run(piece: list[dict]) -> list[dict]:
+    """A run of letter-spaced pieces as its words: a gap SPACED_LETTER_GAP times the run's typical (median)
+    gap between letters, or wider, starts a new word."""
+    gaps = _gaps(piece)
+    typical = max(sorted(gaps)[len(gaps) // 2], 0.0)
+    height = max(float(wd["box"][3]) for wd in piece)
+    cut = max(SPACED_LETTER_GAP * typical, typical + 0.1 * height)
+    groups, cur = [], [piece[0]]
+    for g, wd in zip(gaps, piece[1:], strict=True):
+        if g >= cut:
+            groups.append(cur)
+            cur = []
+        cur.append(wd)
+    groups.append(cur)
+    out = []
+    for grp in groups:
+        x0 = min(float(wd["box"][0]) for wd in grp)
+        y0 = min(float(wd["box"][1]) for wd in grp)
+        x1 = max(float(wd["box"][0]) + float(wd["box"][2]) for wd in grp)
+        y1 = max(float(wd["box"][1]) + float(wd["box"][3]) for wd in grp)
+        out.append({**grp[0], "text": "".join(wd.get("text", "") for wd in grp), "box": [x0, y0, x1 - x0, y1 - y0]})
+    return out
+
+
+def join_spaced_letters(layer: dict) -> tuple[dict, int]:
+    """The layer with its letter-spaced runs (`_spaced_runs`) put back into words (`_join_run`), and how many
+    pieces were joined. Only the comparison with OCR reads it; the layer in the PDF is not changed."""
+    lines, joined = [], 0
+    for ln in layer.get("lines", []):
+        ws = ln.get("words") or []
+        runs = _spaced_runs(ws)
+        if not runs:
+            lines.append(ln)
+            continue
+        new, k = [], 0
+        for i, j in runs:
+            new.extend(ws[k:i])
+            grouped = _join_run(ws[i:j])
+            joined += (j - i) - len(grouped)
+            new.extend(grouped)
+            k = j
+        new.extend(ws[k:])
+        lines.append({**ln, "text": " ".join(wd.get("text", "") for wd in new), "words": new})
+    return ({**layer, "lines": lines} if joined else layer), joined
+
+
 def _layer_words(page: dict) -> list[dict]:
     """A page reading's words, lines then words; a line without word boxes is one word."""
     return [wd for ln in page.get("lines", []) for wd in (ln.get("words") or [ln])]

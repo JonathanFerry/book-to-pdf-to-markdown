@@ -858,10 +858,12 @@ def text_layer_checks(
     A page whose layer lacks words but has only printed ones also says what share of the missing words are
     drawn as shapes (`drawn`; 1 on a page without images, whose every mark is drawn). The layer's words seen on
     the page over a figure (`lettering_on_figures`) that OCR read nowhere or misread are left out as
-    `pdfverify.layer_check` allows (`unread_words`, or `lettering_held` past its share)."""
+    `pdfverify.layer_check` allows (`unread_words`, or `lettering_held` past its share). A layer storing
+    letter-spaced type one letter at a time is compared with those letters put back into words
+    (`pdfverify.join_spaced_letters`; `spaced_letters` counts the pieces joined)."""
     out = {}
     for p, o in ocr_results.items():
-        layer = layer_pages[p - 1]
+        layer, spaced = pdfverify.join_spaced_letters(layer_pages[p - 1])
         ink = (inks or {}).get(p)
         regions = (figures or {}).get(p)
         excuse = figure_test(regions or [], ink)
@@ -879,6 +881,8 @@ def text_layer_checks(
                 else:
                     drawn = sum(ink.drawn(box) for box in missing) / len(missing)
                 c["drawn"] = round(drawn, 4)
+        if spaced:
+            c["spaced_letters"] = spaced
         out[p] = c
     return out
 
