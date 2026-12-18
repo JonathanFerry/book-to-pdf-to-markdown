@@ -191,6 +191,45 @@ class TestTextThatLooksLikeAMargin(unittest.TestCase):
         self.assert_kept(ps[2:4], ["A SAMPLE TITLE"] * 2)
         self.assert_kept(ps, [[], [], "A SAMPLE TITLE", "A SAMPLE TITLE", [], []])
 
+    def test_a_row_of_two_short_pieces_is_not_one_head(self):
+        """A table's heads or two columns of verse, printed on three pages only."""
+        ps = [page() for _ in range(7)]
+        for n in (2, 3, 4):
+            ps[n] = page([ln("YEAR", 250, 165), ln("COST", 700, 165)])
+        self.assert_kept(ps[2:5], [["YEAR", "COST"]] * 3)
+
+    def test_a_last_line_close_to_the_text(self):
+        ps = [page(bottom=[ln("THE COPPER SHORE", 380, 1308)]) for _ in range(6)]
+        self.assert_kept(ps, ["THE COPPER SHORE"] * 6)
+
+    def test_titles_at_different_heights(self):
+        ps = [page([ln("A SAMPLE TITLE", 350, y)]) for y in (40, 110, 180, 40, 110, 180)]
+        for p in ps:
+            p["lines"][1:] = [ln(SENTENCE, 100, 330 + 45 * k, 800) for k in range(22)]
+        pairs = [(o, analysis.analyze_page(n, o)) for n, o in enumerate(ps, 1)]
+        for _, pa in pairs:
+            pa.roles[0] = "body"  # as where one page alone can't tell
+        self.assertEqual(analysis.recover_margin_lines(pairs), {})
+
+    def test_a_refrain_in_the_middle_of_the_page(self):
+        ps = [page(rows=0) for _ in range(6)]
+        for p in ps:
+            p["lines"] = [ln("SING, RIVER", 400, 640), *[ln(SENTENCE, 100, 760 + 45 * k, 800) for k in range(6)]]
+        self.assert_kept(ps, ["SING, RIVER"] * 6)
+
+    def test_short_labels_with_a_number_number_no_page(self):
+        for label in ("Rule", "Night"):
+            with self.subTest(label):
+                tops = [f"{label} {k}" for k in range(31, 37)]
+                pairs, _ = analyzed([page([ln(t, 100, 165)]) for t in tops])
+                self.assertEqual([pa.printed for _, pa in pairs], [None] * 6)
+
+    def test_two_pages_that_count_on_are_not_enough(self):
+        ps = [page() for _ in range(6)]
+        for n in (2, 3):
+            ps[n] = page([ln(str(1914 + n), 480, 165, 60)])
+        self.assert_kept(ps[:], [[], [], "1916", "1917", [], []])
+
     def test_a_page_of_lines_without_height(self):
         flat = {"width": W, "height": H, "lines": [ln("some words", 1, 50 * k, h=0) for k in range(8)]}
         analyzed([flat] * 3)
@@ -209,6 +248,30 @@ class TestHeadsWithAFlaw(unittest.TestCase):
         row = [ln("A Guide to Copper Shores", 100, 165), ln("Section I: Boats", 660, 165)]
         pairs, _ = analyzed([page(row, [ln(str(30 + k), 480, 1400, 40)]) for k in range(6)])
         self.assertEqual(set(kept(pairs[2])), {SENTENCE})
+
+    def test_one_numbered_neighbour_does_not_make_a_head(self):
+        tops = [
+            ("A SAMPLE TITLE", "42"),
+            ("THE SECOND CHAPTER", "43"),
+            ("OTHER MATTERS", "44"),
+            ("A SAMPLE TITLE", None),
+        ]
+        ps = [page([ln(t, 350, 165), *([ln(n, 860, 163, 40)] if n else [])]) for t, n in tops]
+        pairs, _ = analyzed([*ps, page(), page()])
+        self.assertIn("A SAMPLE TITLE", kept(pairs[3]))
+
+    def test_a_number_above_the_scanners_stamp(self):
+        stamp = ln("Digitized by Example", 350, 1480)
+        pairs, _ = analyzed([page(bottom=[ln(str(30 + k), 480, 1350, 40), stamp], rows=22) for k in range(6)])
+        self.assertEqual([pa.printed for _, pa in pairs], [str(30 + k) for k in range(6)])
+        self.assertEqual(set(kept(pairs[2])), {SENTENCE})
+
+    def test_a_recovered_head_is_no_heading(self):
+        pairs = [(o, analysis.analyze_page(n, o)) for n, o in enumerate([page(h) for h in heads()], 1)]
+        for _, pa in pairs:
+            pa.roles[0], pa.heading_lines = "heading", [0]
+        analysis.analyze_book(pairs, "pdf")
+        self.assertEqual([pa.heading_lines for _, pa in pairs], [[]] * 8)
 
     def test_the_number_is_part_of_the_heads_line(self):
         pairs, _ = analyzed([page([ln(f"A SAMPLE TITLE {60 + k}", 350, 165)]) for k in range(6)])
@@ -267,6 +330,9 @@ class TestMisreadText(unittest.TestCase):
     def test_numbers_with_letters_are_not_misreadings(self):
         s = "the 4th of the river and the 2d house to the old bridge where they waited 10s near the 3rd"
         self.assertEqual(self.flags([page(sentence=s) for _ in range(5)]), [])
+
+    def test_a_short_page_is_not_judged(self):
+        self.assertEqual(self.flags([page(sentence=self.BAD, rows=3) for _ in range(5)]), [])
 
     def test_two_pages_in_five_make_the_book(self):
         for bad, flagged in ((3, 0), (4, 1)):

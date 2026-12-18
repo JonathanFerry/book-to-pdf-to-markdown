@@ -1547,12 +1547,14 @@ def analyze_book(pages: list[tuple[dict, PageAnalysis]], route: str) -> dict:  #
                 t = ocr["lines"][i]["text"]
                 k = re.sub(r"\d+", "#", norm_letters(t))
                 has_num = bool(HEAD_NUM_RE.match(t.strip())) and any(c.isdigit() for c in t)
-                big = (
+                _, y0, _, h0 = _box(ocr["lines"][i])
+                # a scan's title in much bigger type than its running head, or a line set well down the page
+                title = (
                     route != "capture"
                     and role == "header"
-                    and _box(ocr["lines"][i])[3] > 1.5 * statistics.median(sizes[k])
+                    and (h0 > 1.5 * statistics.median(sizes[k]) or y0 > 0.25 * float(ocr.get("height", 1)))
                 )
-                if (k not in head_set or big) and not has_num:
+                if (k not in head_set or title) and not has_num:
                     pa.roles[i] = "heading" if len(t) < 90 else "body"
                     if pa.roles[i] == "heading":
                         pa.heading_lines.append(i)

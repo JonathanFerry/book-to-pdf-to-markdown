@@ -436,6 +436,13 @@ class LibraryBuild(unittest.TestCase):
         for n in (3, 4, 5):
             self.assertIn(sentence(n), out)
 
+    def test_highlights_are_cited_by_printed_number(self):
+        with mock.patch.object(self, "build", self.build_with_highlights):
+            text = self.printed_book()
+        self.assertIn(f"- (p. xi) {sentence(2)}", text)
+        found = self.tool("search.py", sentence(2).split()[-1], "--highlights")[1]
+        self.assertIn("★ glass-orchard p. xi (PDF 2)", found)
+
     def test_a_quote_may_start_on_the_page_before(self):
         self.printed_book()
         self.assertEqual(self.tool("check.py", "glass-orchard", "1", sentence(2))[0], 0)  # the page before
