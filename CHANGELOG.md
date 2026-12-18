@@ -2,8 +2,10 @@
 
 All notable changes, newest first.
 
-## Unreleased
+## v1.4.0 — 2026-12-18
 
+- Added: `[review_ok]` in `library.toml` names a book that stopped at NEEDS_REVIEW and was checked by hand, with the
+  reason; the library build then includes it. `bookcap accept` can't do this for a slimmed book.
 - Changed: library files cite a book by its printed page numbers where it has them. A page now starts
   `[p. 105 · PDF 93]` (was `[p. 93 · printed 105]`), and the contents list, the highlights list, the master file's
   index and the search results give printed pages. `page.py` and `check.py` take the page as cited (`105`, `xi`), or

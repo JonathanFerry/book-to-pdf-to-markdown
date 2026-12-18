@@ -108,6 +108,19 @@ class LibraryBuild(unittest.TestCase):
         self.assertIn("1 books, 1 Text files, 0 highlights, 1 skipped", out)
         self.assertEqual([p.name for p in self.text_dir.iterdir()], ["The Glass Orchard - A. Author.md"])
 
+    def test_reviewed_book_is_built_and_keeps_its_id(self):
+        self.pdf_book(state="NEEDS_REVIEW")
+        self.assertIn("SKIPPED", self.build())
+        ok = {"glass-orchard-0000aaaa": "pages checked against the PDF"}
+        with mock.patch.object(self.bl.S, "REVIEW_OK", ok):
+            self.assertIn("1 books, 1 Text files, 0 highlights, 0 skipped", self.build())
+            self.assertIn(
+                "**Book id:** `glass-orchard`", (self.text_dir / "The Glass Orchard - A. Author.md").read_text()
+            )
+            self.pdf_book(rec="lantern-river-0000bbbb", state="FAILED")
+            self.bl.S.REVIEW_OK["lantern-river-0000bbbb"] = "only a review can be settled"
+            self.assertIn("SKIPPED lantern-river", self.build())
+
     def test_book_with_missing_output_is_skipped(self):
         d = self.pdf_book()
         (d / "output" / "structure.json").unlink()
