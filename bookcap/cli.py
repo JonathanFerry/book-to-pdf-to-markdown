@@ -567,7 +567,7 @@ def cmd_strip_lines(cfg, a):
             b.event("strip_lines_set", texts=a.text, note=a.note)
         b.save()
     _print(b.m.get("strip_lines"))
-    print(f"now rebuild: bookcap redo {b.book_id} --stage pdf")
+    print(f"now rebuild: bin/bookcap redo {b.book_id} --stage pdf")
     return 0
 
 
@@ -745,7 +745,10 @@ def cmd_structure(cfg, a):
 
 def build_parser() -> argparse.ArgumentParser:
     """The command line: one helper per group of related commands, in the order `--help` lists them."""
+    from . import __version__
+
     p = argparse.ArgumentParser(prog="bookcap", description="Reliable, resumable book capture → searchable PDF")
+    p.add_argument("--version", action="version", version=f"bookcap {__version__}")
     p.add_argument(
         "-v", "--verbose", action="store_true", help="also log fallbacks and skipped optional checks to stderr"
     )

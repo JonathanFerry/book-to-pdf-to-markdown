@@ -25,6 +25,13 @@ import shutil
 import sqlite3
 import sys
 
+if __name__ == "__main__":  # --help before anything is read (the workspace's library.toml, the spreadsheet)
+    import argparse
+
+    argparse.ArgumentParser(
+        prog="build_library.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    ).parse_args()
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "library"))
 import settings as S  # noqa: E402
 
