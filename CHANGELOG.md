@@ -6,8 +6,15 @@ All notable changes, newest first.
 
 - Added: a public OCR accuracy benchmark (`contrib/tools/benchmark.py`, [docs/BENCHMARK.md](docs/BENCHMARK.md)). It
   converts 180 randomly drawn pages of 12 public-domain books and scores the Markdown against proofread
-  Wikisource transcriptions: 0.68% character errors, 1.89% word errors. The repository holds page ids only;
+  Wikisource transcriptions: 0.48% character errors, 1.70% word errors. The repository holds page ids only;
   scans and transcriptions are downloaded when it runs.
+- Fixed: in scanned PDFs and photographed books, running heads, page numbers and scanner stamps often stayed in the
+  Markdown, and the printed page number was missed. They are now recognised across neighbouring pages (the same
+  words, or numbers that count on): 6 of the benchmark's 177 pages keep one, down from 162, and 3 of 72
+  in six books the fix had not seen. Apple Books captures
+  are unchanged.
+- Added: a scanned or photographed English book whose words are mostly misread stops at `NEEDS_REVIEW`
+  (`misread_text`), even when OCR reports high confidence.
 
 ## v1.4.0 — 2026-12-18
 

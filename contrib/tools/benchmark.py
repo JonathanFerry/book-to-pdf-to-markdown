@@ -236,8 +236,15 @@ def convert(work: dict, out: Path) -> None:
     book = next((m.parent for m in books.glob("*/manifest.json")), None)
     if book is None:
         raise SystemExit(f"{work['index']}: add-pdf failed; see {d / 'bookcap.log'}")
-    bookcap("run", book.name)  # after a failure, the same command continues the registered book
+    said = bookcap("run", book.name)  # after a failure, the same command continues the registered book
     md = next((book / "output").glob("Full Text draft - *.md"), None)
+    if md is None and "NEEDS_REVIEW" in said:
+        # stopped for a person to look at: say so, then go on as they would, so that a book the converter
+        # doubts is scored like the others
+        (d / "stopped.txt").write_text(said, encoding="utf-8")
+        bookcap("accept", book.name, "--note", "benchmark: scored as it is")
+        bookcap("run", book.name)
+        md = next((book / "output").glob("Full Text draft - *.md"), None)
     if md is None:
         raise SystemExit(f"{work['index']}: no Markdown was written; see {d / 'bookcap.log'}; run this again to retry")
     (d / "got.md").write_bytes(md.read_bytes())
@@ -339,7 +346,10 @@ def score(works: list[dict], out: Path) -> dict:
             r = score_page(truth[n - 1], got.get(n, ""), carried[n - 1])
             rows.append({"page": n, "pageid": pageid, "revision": rev, **r})
         by_work.append(rows)
-        result["works"].append({"index": w["index"], "year": w["year"], "total": total(rows), "pages": rows})
+        stopped = (d / "stopped.txt").exists()
+        result["works"].append(
+            {"index": w["index"], "year": w["year"], "total": total(rows), "stopped": stopped, "pages": rows}
+        )
     allrows = [r for rows in by_work for r in rows]
     result["total"] = total(allrows)
     result["interval"] = {k: interval(by_work, k) for k in ("cer", "wer", "printed_cer")}
@@ -369,6 +379,8 @@ def report(res: dict) -> str:
     lines.append(
         f"\nRunning heads and page numbers left in the text: {t['margin_kept']} of the {t['margin']} pages that have them."
     )
+    stopped = [str(w["index"]) for w in res["works"] if w.get("stopped")]
+    lines.append(f"\nStopped for review before they were finished: {', '.join(stopped) or 'none'}.")
     return "\n".join(lines)
 
 
@@ -377,7 +389,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("command", choices=("fetch", "run", "score"))
     ap.add_argument("--out", required=True, type=Path, help="working folder, outside this repository")
     ap.add_argument("--work", type=int, action="append", help="only this index id (repeatable)")
-    ap.add_argument("--sample", type=Path, default=SAMPLE, help=argparse.SUPPRESS)
+    ap.add_argument("--sample", type=Path, default=SAMPLE, help="another list of works, such as benchmark-unseen.toml")
     a = ap.parse_args(argv)
     out = a.out.expanduser().resolve()
     if out == ROOT or ROOT in out.parents:

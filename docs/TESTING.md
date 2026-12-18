@@ -50,6 +50,7 @@ commits **exactly** the book's screens, once each, in order, with start and end 
 | — | `TestManifest` | torn journal tails skipped on read and moved to `<journal>.torn` before the next append (also mid-UTF-8, missing newline, repeated), corrupt middles refused, atomic writes leave no partial file, legal transitions only, one process per book |
 | — | `TestLeakGuard` | PDFs, images, manifests, journals, tokens, denylisted strings and fingerprinted book text are refused |
 | — | `TestQuoteRepair`, `TestFolioRepair`, `TestSuspectFlags` | garbled closing quotes are repaired only inside an open quotation and never eat a real letter ("If", "Jimi", hyphenated words); a folio is corrected only to the predicted number and never duplicated; italic misreads and unread drop caps are flagged, never changed |
+| — | `test_margins.py` | in a scanned book, running heads, page numbers and scanner stamps that repeat or count on across neighbouring pages leave the text; chapter titles, numbered openers and text level with a page number stay; a reader app's screens are untouched; a book whose words are mostly misread is stopped for review |
 | — | `TestEpub` | a DRM-free EPUB is preserved byte for byte with paragraph markers; FairPlay, Adobe ADEPT and encrypted EPUBs are skipped; font obfuscation alone is allowed |
 
 ## Failures these tests found in this implementation (and fixed)
