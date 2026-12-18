@@ -207,8 +207,8 @@ def text_layer_agreement(
     return agree
 
 
-# pages whose text layer is compared with OCR: evenly spread over the book, at least this many (all of a
-# shorter book's), one in 25 in a longer book, at most the larger number
+# pages whose text layer is compared with OCR: evenly spread over the book from its first page with a layer to
+# its last, at least this many (all of a shorter book's), one in 25 in a longer book, at most the larger number
 LAYER_SAMPLE_MIN, LAYER_SAMPLE_MAX = 8, 16
 # a page whose layer has less than this share of the letters its ink suggests (the book's median letters per
 # ink) is compared too: a layer holding a page's first line only, or nothing of a column
@@ -217,13 +217,17 @@ SHORT_LAYER_SHARE = 0.4
 
 def layer_sample(per_page: list[dict]) -> list[int]:
     """The pages to compare with OCR (`page_text_and_ink` rows): every page with a text layer (20 characters or
-    more) is a candidate. An even spread of them, plus every page whose layer is short for its ink."""
+    more) is a candidate. An even spread of them that starts at the first and ends at the last, plus every page
+    whose layer is short for its ink."""
     textp = [p for p in per_page if p["chars"] >= 20]
     if not textp:
         return []
     n = min(LAYER_SAMPLE_MAX, max(LAYER_SAMPLE_MIN, len(textp) // 25))
     pages = [p["page"] for p in textp]
-    sample = set(pages[:: max(1, len(pages) // n)][:n])
+    if len(pages) <= n:
+        sample = set(pages)
+    else:  # n picks, the first and last included, the gaps between them differing by one page at most
+        sample = {pages[round(i * (len(pages) - 1) / (n - 1))] for i in range(n)}
     inked = [p for p in textp if (p["ink"] or 0) > 0.002]
     if inked:
         rates = sorted(p["chars"] / p["ink"] for p in inked)

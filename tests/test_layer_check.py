@@ -4,8 +4,9 @@ order or in OCR's places. A layer with lines in the wrong places, a third of its
 another text, or many lines doubled used to be kept because its lines were compared as an unordered bag with a
 low bar, and a decision on the median page let a minority of wrong pages through; short pages were never
 compared; a layer in Greek or Chinese letters over an English page was kept unchecked because Vision can't
-read those scripts, although it read the page confidently. Every text here is invented, and every PDF is
-generated here."""
+read those scripts, although it read the page confidently; the spacing of the sampled pages was rounded down,
+so the last pages of a book were never compared. Every text here is invented, and every PDF is generated
+here."""
 
 from __future__ import annotations
 
@@ -222,10 +223,57 @@ class Sample(unittest.TestCase):
         chars[37] = 70  # its first line only
         sample = pdf_source.layer_sample(self.rows(chars))
         self.assertIn(38, sample)
-        self.assertEqual(len(sample), 9)  # 200 // 25 = 8 spread over the book, and that one
+        self.assertEqual(len(sample), 9)  # 200 // 25 = 8 spread from the first page to the last, and that one
 
     def test_a_long_book_is_sampled_more(self):
         self.assertEqual(len(pdf_source.layer_sample(self.rows([1600] * 1000))), pdf_source.LAYER_SAMPLE_MAX)
+
+    def test_the_sample_reaches_the_last_page(self):
+        """The stride was rounded down: a 12-page book was compared on pages 1-8 only."""
+        for n in (9, 12, 15, 30, 100, 200, 401, 600, 1000):
+            with self.subTest(pages=n):
+                s = pdf_source.layer_sample(self.rows([1600] * n))
+                self.assertEqual((s[0], s[-1]), (1, n))
+                self.assertEqual(len(s), min(pdf_source.LAYER_SAMPLE_MAX, max(pdf_source.LAYER_SAMPLE_MIN, n // 25)))
+                gaps = [b - a for a, b in zip(s, s[1:], strict=False)]
+                self.assertLessEqual(max(gaps) - min(gaps), 1)  # evenly spread
+
+    def test_a_twelve_page_book(self):
+        self.assertEqual(pdf_source.layer_sample(self.rows([1600] * 12)), [1, 3, 4, 6, 7, 9, 10, 12])
+
+    def test_the_last_page_with_a_layer_ends_the_spread(self):
+        rows = self.rows([1600] * 40)
+        for r in rows[35:]:
+            r["chars"] = 0  # blank pages at the end
+        self.assertEqual(pdf_source.layer_sample(rows)[-1], 35)
+
+
+def wrong_tail_scan(tmp: Path, pages: int = 12, wrong: tuple[int, ...] = (10, 11, 12)) -> Path:
+    """A scan of `pages` pages with an invisible text layer; the layer of the `wrong` pages has another text."""
+    from PIL import Image, ImageDraw
+
+    from bookcap import pdfbuild
+    from tests.helpers import _font
+
+    rng = random.Random(9)
+    f = _font(33)
+    out = []
+    for n in range(1, pages + 1):
+        im = Image.new("L", (1240, 1754), 252)
+        d = ImageDraw.Draw(im)
+        lines = []
+        for k in range(24):
+            t = " ".join(rng.choice(BANK) for _ in range(7))
+            y = 150 + 60 * k
+            d.text((120, y), t, fill=15, font=f)
+            shown = " ".join(rng.choice(OTHER) for _ in t.split()) if n in wrong else t
+            lines.append({"text": shown, "confidence": 1.0, "box": [120, y, d.textlength(t, font=f), 40], "words": []})
+        p = tmp / f"tail-{n}.png"
+        im.save(p)
+        out.append({"image": str(p), "ocr": {"width": 1240, "height": 1754, "lines": lines}, "dpi": 150})
+    pdf = tmp / "wrong-tail.pdf"
+    pdfbuild.build_searchable_pdf(pdf, out, "", "")
+    return pdf
 
 
 def body_lines(lines: list[dict]) -> list[dict]:
@@ -311,6 +359,16 @@ class WrongLayers(TempWorkspace):
         self.assert_rebuilt(b, md, logs)
         self.assertNotIn("text_layer_unchecked", b.stage("acquire"))
         self.assertIn("miller", md)
+
+    def test_wrong_pages_at_the_end_are_compared(self):
+        """A 12-page book whose last 3 pages have another text in their layer was compared on pages 1-8 only, and
+        reached PDF_READY with a fifth of its text wrong."""
+        self.cfg.ocr_languages = "en-US"
+        b, md, logs = self.run_book(wrong_tail_scan(self.tmp), "Wrong Tail")
+        acq = b.stage("acquire")
+        self.assertEqual(acq["mode"], "rebuild", logs)
+        self.assertEqual(acq["text_layer_bad_pages"], [10, 12])
+        self.assertNotIn("quartz", md)
 
     def test_the_correct_layer_is_kept(self):
         b, md, logs = self.run_wrong(lambda b: b)

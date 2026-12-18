@@ -175,8 +175,9 @@ Existing PDFs keep their page content streams byte for byte (verified by hash): 
 are removed from a copy, Title/Author are set, and image-only pages get an overlay text layer.
 
 A PDF's own text layer is kept only when it says what the page prints. Pages are compared with Vision OCR of
-the page rendered at 300 dpi: an even spread (8 pages, one in 25 in a longer book, at most 16), and every page
-whose layer is short for its ink (under 40% of the book's median letters per ink), whatever its length
+the page rendered at 300 dpi: pages spread evenly from the first page with a layer to the last (8 pages, one
+in 25 in a longer book, at most 16; the gaps between them differ by one page at most), and every page whose
+layer is short for its ink (under 40% of the book's median letters per ink), whatever its length
 (`pdf_source.layer_sample`). Each compared page must agree (`pdfverify.layer_check`): 90% of the layer's words
 are on the page and 90% of the page's words are in the layer, and the words come in OCR's order or stand where
 OCR read them (two columns read across instead of down pass on places). One page that disagrees with confident
