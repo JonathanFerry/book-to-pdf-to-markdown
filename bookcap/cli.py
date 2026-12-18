@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import logging
 import os
@@ -600,7 +601,10 @@ def cmd_batch_run(cfg, a):
     if not isinstance(stored, bool):
         raise BookcapError(f"batch {a.name}: its stored approval is not true or false; add the batch file again")
     _until_note(cfg, a)
-    rep = Runner(cfg, until=a.until).run(bt["books"], approved=stored or a.approve)
+    # stdout carries the JSON report only, so it can be piped to a JSON reader: the run's log (printed) and
+    # anything else printed while it runs go to stderr
+    with contextlib.redirect_stdout(sys.stderr):
+        rep = Runner(cfg, until=a.until).run(bt["books"], approved=stored or a.approve)
     _print(rep)
     # exit codes: 0 every book is where it was asked to go (or was already done); 1 at least one book
     # needs you (PAUSED, NEEDS_REVIEW, FAILED, SKIPPED or not started); 2 an error stopped the batch
