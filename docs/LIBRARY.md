@@ -49,8 +49,10 @@ Pages are cited by their printed number where the book has them: `[p. 105 · PDF
 p. 105. One PDF page can hold several printed ones (`[p. 1-2 · PDF 10]`), and one printed page can spread over
 several PDF pages. `[PDF 5]` is a page of such a book with no printed number. A book without printed numbers has
 `[p. N]`, its PDF page; so has a captured book whose reader app showed only its own page numbers (they follow the
-window and font size, not a print edition). `page.py` and `check.py` take the page as cited (`105`, `xi`), or
-`PDF93` for a PDF page. `<library_meta>/<id>.json` holds PDF pages, as the briefs give them; the index converts them.
+window and font size, not a print edition). The numbers come from the captured book's print-edition labels, or, for
+a PDF or photographed book, from the ones the converter read on its pages. `page.py` and `check.py` take the page as
+cited (`105`, `xi`, `104-105`, or a label such as `cover`), or `PDF93` for a PDF page; in a file built before 1.4.0
+(`[p. 93 · printed 105]`) a number is the PDF page, as that file says. `<library_meta>/<id>.json` holds PDF pages, as the briefs give them; the index converts them.
 
 An EPUB book has no PDF pages: its file is cut at the printed pages of the EPUB's print page map
 (`[p. X · file page N]`, N counting from 1), or, when it has none, at its spine items (`[p. N]` is item N,
