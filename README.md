@@ -15,7 +15,8 @@ its page**, using on-device Apple Vision OCR and a capture process that resumes 
 [scripts/readme_figure.py](scripts/readme_figure.py). Page 3 starts as an image with no text; after
 conversion the phrase is selectable in the PDF and sits under `⟦PDF 3⟧` in the Markdown.</sub>
 
-Designed, directed and verified by Jonathan Ferry; implemented with AI pair programming in [Claude Code](https://claude.com/claude-code).
+Jonathan Ferry designed, directed and verified this project. [Claude Code](https://claude.com/claude-code)
+(Anthropic's Claude) wrote most of the code as his co-author and is credited on the commits it worked on.
 
 ## Quick start
 

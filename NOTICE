@@ -1,8 +1,10 @@
 book-to-pdf-to-markdown
 Copyright 2026 Jonathan Ferry
 
-Designed, directed and verified by Jonathan Ferry; implemented with AI pair programming in Claude Code.
 https://github.com/JonathanFerry/book-to-pdf-to-markdown
+
+Designed, directed and verified by Jonathan Ferry. Most of the code was written by
+Claude Code (Anthropic's Claude) as co-author.
 
 Licensed under the Apache License, Version 2.0 (see LICENSE). If you redistribute this
 work or a derivative of it, the Apache License requires you to include this NOTICE file
