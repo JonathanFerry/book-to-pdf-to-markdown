@@ -7,6 +7,7 @@ import importlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -422,6 +423,71 @@ class LibraryBuild(unittest.TestCase):
         self.assertNotIn(sentence(3), out)
         self.assertIn("77: no such page", self.tool("page.py", "glass-orchard", "77")[1])
         self.assertIn("p. 1-2 (PDF 3) — Chapter 1", self.tool("search.py", '"marker 3"')[1])
+
+    def test_lookup_names_the_page_that_has_the_words(self):
+        self.printed_book()
+        for n in (4, 5):  # both are printed page 3
+            self.assertIn(
+                f"OK         glass-orchard p. 3 (PDF {n})\n",
+                self.tool("check.py", "glass-orchard", "3", sentence(n))[1],
+            )
+        self.assertEqual(self.tool("check.py", "glass-orchard", "pp. 1–3", sentence(5))[0], 0)
+        out = self.tool("page.py", "glass-orchard", "2-3")[1]
+        for n in (3, 4, 5):
+            self.assertIn(sentence(n), out)
+
+    def test_a_quote_may_start_on_the_page_before(self):
+        self.printed_book()
+        self.assertEqual(self.tool("check.py", "glass-orchard", "1", sentence(2))[0], 0)  # the page before
+        self.assertEqual(self.tool("check.py", "glass-orchard", "1", sentence(5))[0], 1)
+
+    def test_a_file_built_before_1_4_0_is_read_by_its_pdf_pages(self):
+        self.printed_book()
+        (f,) = (self.ws / "drive-lib").iterdir()
+        old = re.sub(r"\[p\. ([^\]]+) · PDF (\d+)\]", r"[p. \2 · printed \1]", f.read_text())
+        f.write_text(old.replace("[PDF 1]", "[p. 1]"))
+        self.assertIn("OK         glass-orchard p. 2\n", self.tool("check.py", "glass-orchard", "2", sentence(2))[1])
+        self.assertIn(sentence(3), self.tool("page.py", "glass-orchard", "3")[1])
+
+    def test_labels_that_are_not_numbers(self):
+        self.printed_book()
+        (f,) = (self.ws / "drive-lib").iterdir()
+        f.write_text(f.read_text().replace("[PDF 1]", "[p. cover · PDF 1]"))
+        self.assertIn(sentence(1), self.tool("page.py", "glass-orchard", "cover")[1])
+        self.assertEqual(self.tool("check.py", "glass-orchard", "cover", sentence(1))[0], 0)
+        self.assertIn("usage:", self.tool("page.py", "glass-orchard", "spine")[1])
+
+    def test_a_scans_page_numbers_come_from_the_converter(self):
+        """A PDF or photographed book has no reader app's labels: its numbers are in the Markdown, or the analysis."""
+        markers = "".join(
+            f"⟦PDF {n} · p. {n + 50}⟧\n\n{sentence(n)}\n\n" if n != 2 else "⟦PDF 2⟧\n\n" for n in (1, 2, 3)
+        )
+        analysis = {"pages": [{"page": n, "printed": None if n == 2 else str(n + 50)} for n in (1, 2, 3)]}
+        for kind, numbered in (("pdf", True), ("photos", True), ("apple_books", False)):
+            for left in ("markdown", "analysis"):
+                with self.subTest(kind=kind, left=left):
+                    for old in self.books.iterdir():
+                        shutil.rmtree(old)
+                    d = self.pdf_book()
+                    pages = [{"index": i, "page_text": sentence(i)} for i in (1, 2, 3)]
+                    (d / "pages.json").write_text(json.dumps({"pages": pages}))
+                    m = json.loads((d / "manifest.json").read_text())
+                    m["source"]["type"] = kind
+                    (d / "manifest.json").write_text(json.dumps(m))
+                    md = d / "output" / "Full Text draft - The Glass Orchard.md"
+                    if left == "markdown":
+                        md.write_text(markers, encoding="utf-8")
+                    else:
+                        (d / "output" / "analysis.json").write_text(json.dumps(analysis))
+                    self.build()
+                    text = (self.text_dir / "The Glass Orchard - A. Author.md").read_text()
+                    want = (
+                        ["[p. 51 · PDF 1]", "[PDF 2]", "[p. 53 · PDF 3]"]
+                        if numbered
+                        else ["[p. 1]", "[p. 2]", "[p. 3]"]
+                    )
+                    for w in want:
+                        self.assertIn(f"\n{w}\n", text)
 
     def test_index_gives_printed_pages(self):
         self.printed_book()

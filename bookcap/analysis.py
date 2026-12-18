@@ -1163,7 +1163,7 @@ def _edge_rows(ocr: dict, top: bool, depth: int) -> list[list[int]]:
     rows: list[list[int]] = []
     left = sorted(live, key=mid, reverse=not top)
     while left and len(rows) < depth:
-        row = [i for i in left if abs(mid(i) - mid(left[0])) < 0.6 * h]
+        row = [i for i in left if i == left[0] or abs(mid(i) - mid(left[0])) < 0.6 * h]
         rows.append(sorted(row, key=lambda i: _box(lines[i])[0]))
         left = [i for i in left if i not in row]
     return rows
@@ -1174,112 +1174,328 @@ def _folio(t: str) -> str:
     return fix_digits(re.sub(r"^[\s\[({\u2013\u2014-]+|[\s\])}\u2013\u2014-]+$", "", t))
 
 
+def _page_number(t: str) -> int | None:
+    """A margin number, arabic or roman ("[ 199 ]", "xiv")."""
+    t = _folio(t)
+    return int(t) if NUM_RE.match(t) else roman_to_int(t) if len(t) > 1 and t.islower() else None
+
+
+_COUNTING = re.compile(
+    r"^(?:[ivxlcdm]+|\d\S*|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\w*|\w*teen(?:th)?"
+    r"|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|first|second|third|\w+th)$"
+)
+
+
+def _same_head(a: list[str], b: list[str]) -> bool:
+    """Whether two margin texts are one running head, allowing for OCR slips. What counts in them must be equal:
+    "SONNET XII" and "SONNET XIII" are two titles."""
+    if len("".join(a)) < 4:
+        return False
+    if "".join(a) == "".join(b):
+        return True
+    if len(a) != len(b) or any(
+        x != y and (_COUNTING.match(x) or _COUNTING.match(y)) for x, y in zip(a, b, strict=True)
+    ):
+        return False
+    return (
+        SequenceMatcher(None, "".join(a), "".join(b)).ratio() >= 0.85
+        and min(SequenceMatcher(None, x, y).ratio() for x, y in zip(a, b, strict=True)) >= 0.6
+    )
+
+
 def recover_margin_lines(pages: list[tuple[dict, PageAnalysis]], reach: int = 4) -> dict[tuple[int, int], str | None]:
     """Running heads and page numbers that one page alone can't tell from its text: in a scan the head often
     stands well below the paper's edge with an ordinary gap under it. The neighbouring pages settle it:
-    * the same words (nearly: OCR varies) are the edge row of two other pages within `reach`, or
-    * the row has a number standing apart, and two neighbours' numbers count on with it.
+    * the same words (nearly: OCR varies), in type of the same size at the same height, are the edge row of two
+      other pages within `reach`, and the row looks like a head (`furniture` below), or
+    * the row has a number standing apart, two neighbours' numbers count on with it, and no better page number
+      does on that page.
+    Anything less stays in the text: a head left in is untidy, a title or a line of verse left out is lost.
     Such lines become header/footer/page number, and their numbers candidates for the printed page.
     Returns {(index in `pages`, line index): the role the page alone gave it}."""
-    found: dict[tuple[int, int], str | None] = {}
-    for top, depth in ((True, 1), (False, 2)):
-        rows: dict[tuple[int, int], dict] = {}
-        for n, (ocr, _) in enumerate(pages):
-            W, H = float(ocr.get("width", 1)), float(ocr.get("height", 1))
-            for d, row in enumerate(_edge_rows(ocr, top, depth)):
+    rows: dict[tuple[int, bool, int], dict] = {}
+    for n, (ocr, _) in enumerate(pages):
+        W, H = float(ocr.get("width", 1)), float(ocr.get("height", 1))
+        live = [ln for ln in ocr.get("lines", []) if ln.get("text", "").strip()]
+        lh = statistics.median(_box(ln)[3] for ln in live) if live else 0.0
+        if lh <= 0:
+            continue
+        left, right = min(_box(ln)[0] for ln in live), max(_box(ln)[0] + _box(ln)[2] for ln in live)
+        for top, depth in ((True, 1), (False, 2)):
+            edge = _edge_rows(ocr, top, depth + 1)
+            for d, row in enumerate(edge[:depth]):
                 lines = [ocr["lines"][i] for i in row]
                 texts = [ln["text"].strip() for ln in lines]
                 y = _box(lines[0])[1] / H
                 if len(" ".join(texts)) > 70 or (y > 0.2 if top else y < 0.7):
                     break  # a line of the text
-                toks = re.sub(r"[\[\](){}]", " ", " ".join(texts)).split() or [""]
-                nums = {}
-                for where, t in (("start", toks[0]), ("end", toks[-1])):
-                    if NUM_RE.match(_folio(t)):
-                        nums[where] = int(_folio(t))
-                key = norm_letters(re.sub(r"\d+", "", " ".join(texts)))
-                alone = any(NUM_RE.match(_folio(t)) for t in texts)
-                width = _box(lines[-1])[0] + _box(lines[-1])[2] - _box(lines[0])[0]
-                # "CHAPTER 2", "PART IV" and "Rule 3" open pages of their own: the number is part of the title,
-                # so only the very same words elsewhere make it a running head
                 words = re.findall(r"\w+", " ".join(texts).lower())
-                label = len(words) == 2 and bool(
-                    _LABEL_WORD.match(words[0]) or (nums and not alone and width < 0.35 * W)
+                toks = re.sub(r"[\[\](){}]", " ", " ".join(texts)).split() or [""]
+                nums = {w: v for w, t in (("start", toks[0]), ("end", toks[-1])) if (v := _page_number(t)) is not None}
+                alone = any(_page_number(t) is not None for t in texts)
+                x0, x1 = _box(lines[0])[0], _box(lines[-1])[0] + _box(lines[-1])[2]
+                # "CHAPTER 2", "PART IV" and "Rule 3" open pages of their own: the number is part of the title
+                title = len(words) == 2 and bool(
+                    _LABEL_WORD.match(words[0]) or (nums and not alone and x1 - x0 < 0.35 * W)
                 )
-                if label:
-                    key = " ".join(words)
-                rows[n, d] = {"row": row, "nums": nums, "key": key, "alone": alone, "label": label}
+                # the words of the head: not its number, even one that OCR misread ("14+")
+                main = [ln for ln in lines if len(word_chars(ln["text"])) > 3 and not re.match(r"\W*\d", ln["text"])]
+                letters = [c for ln in main for c in ln["text"] if c.isalpha()]
+                m0, m1 = (_box(main[0])[0], _box(main[0])[0] + _box(main[0])[2]) if main else (x0, x1)
+                centred = abs((m0 + m1) / 2 - (left + right) / 2) < 0.08 * W and m0 - left > 0.04 * W
+                gap = None
+                if not top and d + 1 < len(edge):
+                    above = max(_box(ocr["lines"][i])[1] + _box(ocr["lines"][i])[3] for i in edge[d + 1])
+                    gap = _box(lines[0])[1] - above
+                rows[n, top, d] = {
+                    "row": row, "nums": {} if title else nums, "words": words, "alone": alone, "y": y,
+                    "core": re.findall(r"\w+", re.sub(r"^\W*\d\S*\s|\s\S*\d\W*$", " ", " ".join(texts)).lower()),
+                    "h": statistics.median(_box(ln)[3] for ln in lines) / lh,
+                    # capitals or centred; a foot also stands clear of the text. A row of several pieces with no
+                    # number among them is a table's column heads, or verse in columns
+                    "furniture": len(main) == 1
+                    and (centred or sum(c.isupper() for c in letters) > 0.6 * len(letters))
+                    and (top or (gap or 0) > lh),
+                }  # fmt: skip
 
-        def near(n, rows=rows, depth=depth):
-            return [
-                (m, rows[m, d])
-                for m in range(n - reach, n + reach + 1)
-                for d in range(depth)
-                if m != n and (m, d) in rows
-            ]
+    def near(n, top):
+        return [(k[0], rows[k]) for m in range(n - reach, n + reach + 1) if m != n for k in by_page.get((m, top), ())]
 
-        for (n, _), r in rows.items():
-            others = near(n)
-            same = {
-                m
-                for m, o in others
-                if len(r["key"]) >= 4
-                and (
-                    o["key"] == r["key"]
-                    or not (o["label"] or r["label"])
-                    and SequenceMatcher(None, o["key"], r["key"]).ratio() >= 0.85
-                )
-            }
-            page = pages[n][1].page
-            counted = {
-                where: v
-                for where, v in r["nums"].items()
-                if len({m for m, o in others if v - page in {x - pages[m][1].page for x in o["nums"].values()}}) >= 2
-            }
-            if len(same) < 2 and not (r["alone"] and counted):
-                continue
-            ocr, pa = pages[n]
-            for i in r["row"]:
-                number = NUM_RE.match(_folio(ocr["lines"][i]["text"]))
-                if not number and not top and len(same) < 2:
-                    continue  # a column's last line, level with the page number
-                found[n, i] = pa.roles.get(i)
-                pa.roles[i] = (
-                    ("page_number_top" if top else "page_number") if number else ("header" if top else "footer")
-                )
-            pa.heading_lines = [i for i in pa.heading_lines if (n, i) not in found]
-            have = {c[0] for c in pa.printed_candidates}
-            side = "top" if top else "bottom"
-            for where, v in counted.items():
-                if str(v) not in have:
-                    kind = "alone" if r["alone"] else ("head-" if top else "foot-") + where
-                    pa.printed_candidates.append((str(v), 2 if r["alone"] else 1, f"{side}-{kind}"))
+    by_page: dict[tuple[int, bool], list] = {}
+    for k in rows:
+        by_page.setdefault(k[:2], []).append(k)
+    # the numbers that count on with the pages, and how many pages of the book each such count holds for
+    offsets: dict[tuple[int, bool, int], dict[str, int]] = {}
+    votes: dict[tuple[bool, int], set[int]] = {}
+    for (n, top, d), r in rows.items():
+        page = pages[n][1].page
+        offsets[n, top, d] = {
+            where: v - page
+            for where, v in r["nums"].items()
+            if len({m for m, o in near(n, top) if v - page in {x - pages[m][1].page for x in o["nums"].values()}}) >= 2
+        }
+        for off in offsets[n, top, d].values():
+            votes.setdefault((top, off), set()).add(n)
+    for (n, top, d), r in rows.items():
+        pa = pages[n][1]
+        # numbered poems, letters or years count on too: the page number is the count that most pages keep, or
+        # between equals the one the page itself showed to be in the margin
+        shown = {c[0] for c in pa.printed_candidates}
+        weight = {
+            (t, o): (len(votes[t, o]), str(o + pa.page) in shown)
+            for (m, t, _), os in offsets.items()
+            if m == n
+            for o in os.values()
+        }
+        r["counted"] = {
+            where: o + pa.page
+            for where, o in offsets[n, top, d].items()
+            if all(weight[top, o] > w for (_, q), w in weight.items() if q != o)
+        }
+        for where in r["counted"]:
+            r["words"] = r["words"][1:] if where == "start" else r["words"][:-1]
+    found: dict[tuple[int, int], str | None] = {}
+    for (n, top, _), r in rows.items():
+        ocr, pa = pages[n]
+        counted = r["counted"]
+        alike = [
+            (m, o) for m, o in near(n, top) if abs(o["y"] - r["y"]) < 0.04 and 0.7 < o["h"] / r["h"] < 1.4
+        ]  # fmt: skip
+        same = {m for m, o in alike if _same_head(r["words"], o["words"])}
+        # a head whose page number OCR misread or lost, among heads that have theirs
+        same_head = {m for m, o in alike if o["counted"] and _same_head(r["core"], o["core"])}
+        # a longer phrase at the top of three pages near this one is a running head wherever it stands
+        phrase = top and len(same) >= 3 and len(r["words"]) >= (3 if len(r["row"]) == 1 else 6) and len(r["row"]) <= 2
+        looks = r["furniture"] or bool(counted) or phrase
+        is_head = len(same_head) >= 2 or len(same) >= 2 and looks
+        if not is_head and not (r["alone"] and counted):
+            continue
+        for i in r["row"]:
+            number = _page_number(ocr["lines"][i]["text"]) in counted.values()
+            if not number and not is_head:
+                continue  # text level with the page number
+            found[n, i] = pa.roles.get(i)
+            pa.roles[i] = ("page_number_top" if top else "page_number") if number else ("header" if top else "footer")
+        pa.heading_lines = [i for i in pa.heading_lines if (n, i) not in found]
+        have = {c[0] for c in pa.printed_candidates}
+        for where, v in counted.items():
+            if v > 0 and str(v) not in have:
+                kind = "alone" if r["alone"] else ("head-" if top else "foot-") + where
+                pa.printed_candidates.append((str(v), 2 if r["alone"] else 1, f"{'top' if top else 'bottom'}-{kind}"))
+                have.add(str(v))
     return found
 
 
 # A page reads badly when more than 1 in 20 of its lower-case words are in no dictionary, and a book when 2 in 5 of
 # its pages do. Measured: 80% of the pages of a book set in script type; at most 19% in 75 ordinary books.
 BAD_PAGE_SHARE, BAD_BOOK_SHARE, MIN_PAGE_WORDS = 0.05, 0.4, 60
+_COMMON = {"the", "of", "and", "to"}
+_COMMON_MISREAD = {
+    "tbe",
+    "thc",
+    "tlie",
+    "tho",
+    "thé",
+    "tne",
+    "ihe",
+    "aud",
+    "aad",
+    "ond",
+    "anb",
+    "ot",
+    "ol",
+    "0f",
+    "t0",
+    "tu",
+}
+# words too new for the system's list (macOS's dates from 1934), or cut short
+_NEW_WORDS = frozenset(
+    [
+        "app",
+        "apps",
+        "backup",
+        "blog",
+        "blogs",
+        "broadband",
+        "browser",
+        "celebrity",
+        "click",
+        "clicked",
+        "clicks",
+        "config",
+        "database",
+        "databases",
+        "debug",
+        "debugger",
+        "desktop",
+        "dialog",
+        "digital",
+        "download",
+        "downloaded",
+        "downloads",
+        "email",
+        "emailed",
+        "emails",
+        "feedback",
+        "file",
+        "filename",
+        "folder",
+        "frontend",
+        "backend",
+        "gender",
+        "guy",
+        "guys",
+        "hardware",
+        "homepage",
+        "internet",
+        "keyboard",
+        "laptop",
+        "laptops",
+        "login",
+        "lifestyle",
+        "logo",
+        "mainstream",
+        "metadata",
+        "microchip",
+        "network",
+        "networking",
+        "offline",
+        "okay",
+        "ok",
+        "online",
+        "option",
+        "password",
+        "passwords",
+        "phone",
+        "photo",
+        "photos",
+        "plugin",
+        "podcast",
+        "programmer",
+        "programming",
+        "runtime",
+        "scenario",
+        "server",
+        "servers",
+        "smartphone",
+        "smartphones",
+        "software",
+        "spreadsheet",
+        "startup",
+        "teen",
+        "teenage",
+        "teenager",
+        "teenagers",
+        "teens",
+        "television",
+        "timeline",
+        "tuple",
+        "tv",
+        "update",
+        "updated",
+        "updates",
+        "upload",
+        "user",
+        "username",
+        "users",
+        "video",
+        "videos",
+        "web",
+        "webpage",
+        "website",
+        "websites",
+        "wifi",
+        "workflow",
+        "workplace",
+        "workout",
+    ]
+)
+
+
+def _reads_as_word(w: str) -> bool:
+    """A word of the system's list, or one it leaves out: an inflected form with its last letter doubled
+    ("planned"), a British spelling ("neighbour", "realise", "theatre"), or a word newer than the list."""
+    if wordlist.known_word(w) or w in _NEW_WORDS:
+        return True
+    forms = (
+        {re.sub(r"(.)\1(ed|ing|er|est)$", r"\1", w)} if re.search(r"([b-df-hj-np-tvz])\1(ed|ing|er|est)$", w) else set()
+    )
+    forms.add(re.sub(r"our(?=$|s$|ed$|ing$|er|ab|it|l|hood)", "or", w))
+    forms.add(re.sub(r"is(?=e$|es$|ed$|ing$|er$|ers$|ation)", "iz", w))
+    forms.add(re.sub(r"ys(?=e$|es$|ed$|ing$)", "yz", w))
+    forms.add(re.sub(r"tre(s?)$", r"ter\1", w))
+    forms.add(re.sub(r"ogue(s?)$", r"og\1", w))
+    forms.add(re.sub(r"(gram)me(s?)$", r"\1\2", w))
+    return any(f != w and wordlist.known_word(f) for f in forms)
 
 
 def misread_pages(pages: list[tuple[dict, PageAnalysis]]) -> tuple[list[int], int]:
     """(pages whose words are too often not words, pages judged). OCR's own confidence can be near 1.0 on type it
     misreads throughout, so the words themselves are the evidence. English only: pages without the usual share
-    of "the, of, and, to" aren't judged, nor any page where the system has no word list."""
+    of "the, of, and, to", or of their usual misreadings, aren't judged, nor any page where the system has no
+    word list."""
     if not wordlist.dictionary():
         return [], 0
     bad, judged = [], 0
     known: dict[str, bool] = {}
     for ocr, pa in pages:
         text = "\n".join(ocr["lines"][i].get("text", "") for i in pa.order if pa.roles.get(i) in ("body", "footnote"))
+        text = re.sub(r"\S*\w[-\u2010\u00ad]\n\S*", " ", text)  # a word broken over two lines: neither part is one
         ws = re.findall(r"(?<![\w'\u2019-])[a-z]{2,}(?![\w'\u2019-])", text)
-        if len(ws) < MIN_PAGE_WORDS or sum(w in ("the", "of", "and", "to") for w in ws) < 0.06 * len(ws):
+        # "l1ke", "0f": letters and digits mixed, other than "4th", "2d", "10s", "3pm"
+        mixed = re.findall(
+            r"(?<![\w'\u2019-])(?=[a-z0-9]*[a-z])(?=[a-z0-9]*[0-9])(?!\d+[a-z]{1,2}\b)[a-z0-9]{2,}(?![\w'\u2019-])",
+            text,
+        )
+        mixed += re.findall(r"(?<![\w'\u2019-])(?:0[fnr]|t0|1n|1t|1s)(?![\w'\u2019-])", text) if not mixed else []
+        n = len(ws) + len(mixed)
+        if n < MIN_PAGE_WORDS or sum(w in _COMMON or w in _COMMON_MISREAD for w in ws + mixed) < 0.06 * n:
             continue
         judged += 1
         for w in ws:
             if w not in known:
-                known[w] = wordlist.known_word(w)
-        if sum(not known[w] for w in ws) > BAD_PAGE_SHARE * len(ws):
+                known[w] = w not in _COMMON_MISREAD and _reads_as_word(w)
+        if sum(not known[w] for w in ws) + len(mixed) > BAD_PAGE_SHARE * n:
             bad.append(pa.page)
     return bad, judged
 
@@ -1319,13 +1535,24 @@ def analyze_book(pages: list[tuple[dict, PageAnalysis]], route: str) -> dict:  #
     # page number; otherwise it is the page's own text (a chapter or section title on top).
     # A chapter's title can have the words of its running head, so recovered heads are no evidence here.
     head_set = {k for k, n in on_page.items() if n >= 3}
+    sizes: dict[str, list[float]] = {}
+    for n, (ocr, pa) in enumerate(pages):
+        for i, role in pa.roles.items():
+            if role == "header" and recovered.get((n, i), role) == role:
+                k = re.sub(r"\d+", "#", norm_letters(ocr["lines"][i]["text"]))
+                sizes.setdefault(k, []).append(_box(ocr["lines"][i])[3])
     for n, (ocr, pa) in enumerate(pages):
         for i, role in list(pa.roles.items()):
             if role in ("header", "footer") and (n, i) not in recovered:
                 t = ocr["lines"][i]["text"]
                 k = re.sub(r"\d+", "#", norm_letters(t))
                 has_num = bool(HEAD_NUM_RE.match(t.strip())) and any(c.isdigit() for c in t)
-                if k not in head_set and not has_num:
+                big = (
+                    route != "capture"
+                    and role == "header"
+                    and _box(ocr["lines"][i])[3] > 1.5 * statistics.median(sizes[k])
+                )
+                if (k not in head_set or big) and not has_num:
                     pa.roles[i] = "heading" if len(t) < 90 else "body"
                     if pa.roles[i] == "heading":
                         pa.heading_lines.append(i)

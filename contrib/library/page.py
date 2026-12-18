@@ -7,10 +7,13 @@ sys.path.insert(0, __import__("os").path.dirname(__file__))
 from _lib import cite, db, page_block, page_labels
 from pageref import is_page, resolve
 
-if len(sys.argv) < 3 or not all(is_page(p) for p in sys.argv[2:]):
-    sys.exit("usage: page.py BOOK_ID PAGE [PAGE...]   (PAGE: a page as cited, or PDF93 for PDF page 93)")
+USAGE = "usage: page.py BOOK_ID PAGE [PAGE...]   (PAGE: a page as cited, or PDF93 for PDF page 93)"
+if len(sys.argv) < 3:
+    sys.exit(USAGE)
 b = sys.argv[1]
 labels = page_labels(db(), b)
+if not all(is_page(p) or resolve(p, labels) for p in sys.argv[2:]):
+    sys.exit(USAGE)
 for arg in sys.argv[2:]:
     pages = resolve(arg, labels)
     for p in pages:

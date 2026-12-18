@@ -4,7 +4,7 @@ A book with printed page numbers is cited by them: `[p. 105 · PDF 93]` starts P
 PDF page can hold several printed ones (`[p. 1-2 · PDF 10]`), and one printed page can spread over several PDF
 pages, so the PDF number stays in the marker as the page's own id. `[PDF 5]` is a page of such a book with no
 printed number. A book without printed numbers has `[p. N]`, its PDF page. An EPUB has no PDF: "file page"
-stands in for "PDF". Files built before 1.4.0 have `[p. N · printed X]`, which is still read."""
+stands in for "PDF". Files built before 1.4.0 have `[p. N · printed X]` and say to cite N, so they are looked up by N."""
 
 import re
 
@@ -53,32 +53,52 @@ def _value(s):
     return "roman", sum(-a if b > a else a for a, b in zip(v, v[1:] + [0], strict=True))
 
 
+def _same(a, b):
+    return a.replace("–", "-").strip().lower() == b.replace("–", "-").strip().lower()
+
+
+def _span(text):
+    """A printed page or range as (kind, first, last), or None: "104–105" -> ("arabic", 104, 105)."""
+    lo, hi = map(_value, _ends(text))
+    return (lo[0], lo[1], hi[1]) if lo and hi and lo[0] == hi[0] and lo[1] <= hi[1] else None
+
+
 def _covers(label, want):
-    if label.replace("–", "-").lower() == want.replace("–", "-").lower():
-        return True
-    w, lo, hi = _value(want), *(_value(e) for e in _ends(label))
-    if not w:
-        return False
-    if lo and hi and lo[0] == hi[0] == w[0]:
-        return lo[1] <= w[1] <= hi[1]
-    return w in (lo, hi)
+    """Whether a page labelled `label` holds the printed page `want`, or part of the range `want`."""
+    a, b = _span(label), _span(want)
+    if a and b and a[0] == b[0]:
+        return a[1] <= b[2] and b[1] <= a[2]
+    return bool(b) and b[1] == b[2] and b[:2] in map(_value, _ends(label))
 
 
 def is_page(text):
-    """Whether text has the form of a page as cited: "105", "p. 105", "xi", "1-2", "PDF93"."""
+    """Whether text has the form of a page as cited: "105", "p. 105", "xi", "1-2", "PDF93". A book can have other
+    labels ("cover", "A-12"); resolve() knows them."""
     t = re.sub(r"^pp?\.\s*", "", text.strip(), flags=re.I)
-    return bool(re.fullmatch(r"(?:pdf|file page)\s*(?:p\.\s*)?[0-9]+", t, re.I)) or all(map(_value, _ends(t)))
+    return bool(re.fullmatch(r"(?:pdf|file page)\s*(?:p\.\s*)?[0-9]+(?:\s*[-–]\s*[0-9]+)?", t, re.I)) or all(
+        map(_value, _ends(t))
+    )
 
 
 def resolve(text, labels):
     """The PDF pages a citation names. labels: {PDF page: printed label or ""} of one book. "105", "p. 105", "xi"
-    and "1-2" are printed pages in a book that has them, else PDF pages; "PDF 93" (or "pdf93") is always one."""
+    and "104–105" are printed pages in a book that has them, else PDF pages; "PDF 93" (or "pdf93") is always one. A
+    label the book has word for word ("cover", "3-12") comes first."""
     t = re.sub(r"^pp?\.\s*", "", text.strip(), flags=re.I)
-    m = re.fullmatch(r"(?:pdf|file page)\s*(?:p\.\s*)?([0-9]+)", t, re.I)
+    m = re.fullmatch(r"(?:pdf|file page)\s*(?:p\.\s*)?([0-9]+)(?:\s*[-–]\s*([0-9]+))?", t, re.I)
     if m or not any(labels.values()):
-        n = m[1] if m else t
-        return [int(n)] if re.fullmatch(r"[0-9]+", n) and int(n) in labels else []
-    return [p for p in sorted(labels) if labels[p] and _covers(labels[p], t)]
+        m = m or re.fullmatch(r"([0-9]+)(?:\s*[-–]\s*([0-9]+))?", t)
+        return [p for p in sorted(labels) if int(m[1]) <= p <= int(m[2] or m[1])] if m else []
+    exact = [p for p in sorted(labels) if labels[p] and _same(labels[p], t)]
+    parts = [tuple(map(_value, _ends(x))) for x in labels.values() if x]
+    if any(lo and hi and lo[0] == hi[0] and lo[1] > hi[1] for lo, hi in parts):
+        # "3-1", "3-2": chapter and page, not ranges, so "5" is not in "3-12"
+        return exact
+    if len(_ends(t)) == 2 and _value(_ends(t)[0]) and not _span(t):  # "ix–3" runs on from the front matter
+        first, last = ([p for p in sorted(labels) if labels[p] and _covers(labels[p], e)] for e in _ends(t))
+        if first and last and first[0] <= last[-1]:
+            return [p for p in sorted(labels) if first[0] <= p <= last[-1]]
+    return sorted({*exact, *(p for p in labels if labels[p] and _covers(labels[p], t))})
 
 
 def printed_range(first, last, labels, unit="PDF"):

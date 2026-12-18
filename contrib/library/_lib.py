@@ -65,6 +65,8 @@ def parse(path):
         lines = body.rstrip("\n").split("\n")
         text = "\n".join(ln for ln in lines if not ln.startswith("★ ")).strip()
         page, label = marker_page(mk)
+        if mk["old"] is not None:  # a file built before 1.4.0 says to cite its PDF page
+            label = ""
         yield ("page", book, page, label, chapter, text, (mk.group(0) + body).strip())
         for ln in lines:
             if ln.startswith("★ "):
@@ -73,8 +75,8 @@ def parse(path):
                 yield ("hl", book, page, kind, t)
 
 
-def _signature(files):
-    return "|".join(f"{p.name}:{p.stat().st_size}:{int(p.stat().st_mtime)}" for p in files)
+def _signature(files):  # "2": the index's own format, so an index built by older code is rebuilt
+    return "2|" + "|".join(f"{p.name}:{p.stat().st_size}:{int(p.stat().st_mtime)}" for p in files)
 
 
 def db():
