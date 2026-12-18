@@ -438,11 +438,11 @@ class CheckQuotes(unittest.TestCase):
         return r.returncode, r.stdout
 
     def test_a_russian_quote_on_its_page(self):
-        self.assertEqual(self.check(3, "Фонари медного колокола"), (0, "OK         epsilon-book p.3\n"))
+        self.assertEqual(self.check(3, "Фонари медного колокола"), (0, "OK         epsilon-book p. 3\n"))
 
     def test_a_quote_on_another_page(self):
         code, out = self.check(5, "Старый мельник считал")
-        self.assertEqual((code, out.split("→")[-1].strip()), (1, "p.1"))
+        self.assertEqual((code, out.split("→")[-1].strip()), (1, "p. 1"))
         code, out = self.check(1, "数着苍鹭")
         self.assertEqual((code, out.split("→")[-1].strip()), (1, "p.4"))
 

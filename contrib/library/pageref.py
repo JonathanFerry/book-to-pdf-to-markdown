@@ -64,6 +64,12 @@ def _covers(label, want):
     return w in (lo, hi)
 
 
+def is_page(text):
+    """Whether text has the form of a page as cited: "105", "p. 105", "xi", "1-2", "PDF93"."""
+    t = re.sub(r"^pp?\.\s*", "", text.strip(), flags=re.I)
+    return bool(re.fullmatch(r"(?:pdf|file page)\s*(?:p\.\s*)?[0-9]+", t, re.I)) or all(map(_value, _ends(t)))
+
+
 def resolve(text, labels):
     """The PDF pages a citation names. labels: {PDF page: printed label or ""} of one book. "105", "p. 105", "xi"
     and "1-2" are printed pages in a book that has them, else PDF pages; "PDF 93" (or "pdf93") is always one."""

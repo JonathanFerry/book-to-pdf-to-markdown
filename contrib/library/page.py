@@ -5,9 +5,9 @@ import sys
 
 sys.path.insert(0, __import__("os").path.dirname(__file__))
 from _lib import cite, db, page_block, page_labels
-from pageref import resolve
+from pageref import is_page, resolve
 
-if len(sys.argv) < 3:
+if len(sys.argv) < 3 or not all(is_page(p) for p in sys.argv[2:]):
     sys.exit("usage: page.py BOOK_ID PAGE [PAGE...]   (PAGE: a page as cited, or PDF93 for PDF page 93)")
 b = sys.argv[1]
 labels = page_labels(db(), b)

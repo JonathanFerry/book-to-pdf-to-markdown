@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "contrib" / "library"))
-from pageref import PAGE_RE, marker, marker_page, printed_range, resolve
+from pageref import PAGE_RE, is_page, marker, marker_page, printed_range, resolve
 
 LABELS = {1: "", 2: "ix-x", 3: "1-2", 4: "3", 5: "3", 6: "", 7: "4–6"}
 PLAIN = {1: "", 2: "", 3: ""}
@@ -22,6 +22,12 @@ class PageRef(unittest.TestCase):
 
     def test_markers_of_older_files_still_read(self):
         self.assertEqual(marker_page(PAGE_RE.match("[p. 93 · printed 104-105]\n")), (93, "104-105"))
+
+    def test_is_page(self):
+        for text in ("105", "p. 105", "xi", "IX-x", "1–2", "PDF93", "pdf 93", "file page 4"):
+            self.assertTrue(is_page(text), text)
+        for text in ("", "twelve", "1-", "PDF", "a quote"):
+            self.assertFalse(is_page(text), text)
 
     def test_resolve(self):
         cases = {"1": [3], "p. 2": [3], "1-2": [3], "1–2": [3], "3": [4, 5], "5": [7], "x": [2], "IX": [2]}

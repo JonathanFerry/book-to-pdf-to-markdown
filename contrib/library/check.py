@@ -6,10 +6,10 @@ import sys
 
 sys.path.insert(0, __import__("os").path.dirname(__file__))
 from _lib import cite, db, norm, page_labels
-from pageref import resolve
+from pageref import is_page, resolve
 
 a = sys.argv[1:]
-if not a or len(a) % 3:
+if not a or len(a) % 3 or not all(is_page(a[i + 1]) for i in range(0, len(a), 3)):
     sys.exit('usage: check.py BOOK_ID PAGE "quote" [BOOK_ID PAGE "quote" ...]   (PAGE: a page as cited, or PDF93)')
 c = db()
 bad = 0
