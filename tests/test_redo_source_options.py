@@ -48,7 +48,7 @@ class RedoSourceOptions(TempWorkspace):
             "add-photos", str(self.photos), "--title", "The Glass Orchard", "--order-file", str(self.order)
         )
         self.assertEqual(code, 2)
-        self.assertIn(f"`bookcap redo {b.book_id} --stage acquire --order-file FILE`", out)
+        self.assertIn(f"`bin/bookcap redo {b.book_id} --stage acquire --order-file FILE`", out)
         b.m["stages"]["acquire"] = {"status": "done"}
         b.m["suspects"].append({"kind": "order_uncertain", "severity": "review", "detail": "x", "stage": "acquire"})
         b.save()

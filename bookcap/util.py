@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import fcntl
+import functools
 import hashlib
 import itertools
 import json
@@ -65,7 +66,8 @@ class Skip(BookcapError):
 # What counts as a letter, in every script: one definition for the whole package (the text checks, the
 # ornament filter, the photo and EPUB counts). A letter is any Unicode letter (Latin, Cyrillic, Greek,
 # Arabic, Hebrew, CJK ...); a digit is a decimal digit. Text is NFKC-normalized first, so a ligature ("ﬁ")
-# counts as its letters and a full-width or superscript digit as the digit.
+# counts as its letters and a full-width digit as the digit; superscript and subscript marks (a footnote's
+# "¹") are dropped before that, so they don't join the word they mark.
 _NOT_WORD_CHAR = re.compile(r"[\W_]+")
 _NOT_LETTER = re.compile(r"[\W\d_]+")
 _LETTER = re.compile(r"[^\W\d_]")
@@ -89,12 +91,22 @@ _CJK_RADICALS = {
 }  # fmt: skip
 
 
+@functools.lru_cache(maxsize=4096)
+def _is_mark(c: str) -> bool:
+    """A superscript or subscript character (a footnote mark "¹", "ⁿ", "₂"), a fraction ("½") or another
+    number that is not a digit (a circled "①"): marks beside a word, not part of it."""
+    return unicodedata.category(c) == "No" or unicodedata.decomposition(c).startswith(("<super>", "<sub>", "<fraction>"))  # fmt: skip
+
+
 def normalize_text(s: str | None) -> str:
-    """`s` as the text checks compare it: NFKC (a ligature "ﬁ" is "fi", a full-width digit a digit, a Kangxi
-    radical its ideograph) with the CJK radicals above folded to their ideographs. ASCII is returned as it is."""
+    """`s` as the text checks compare it: superscript and subscript marks, fractions and circled numbers
+    replaced by spaces (`_is_mark`: "The Mill¹" is "The Mill ", as before 1.3.0), then NFKC (a ligature "ﬁ" is "fi", a
+    full-width digit a digit, a Kangxi radical its ideograph) with the CJK radicals above folded to their
+    ideographs. ASCII is returned as it is."""
     s = s or ""
     if s.isascii():
         return s
+    s = "".join(" " if not c.isascii() and _is_mark(c) else c for c in s)
     return unicodedata.normalize("NFKC", s).translate(_CJK_RADICALS)
 
 

@@ -48,7 +48,7 @@ class Letters(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertTrue(has_letter(text))
                 self.assertGreaterEqual(len(word_chars(text)), 10)
-        self.assertEqual(word_chars("ﬁnd ²"), "find2")  # a ligature and a superscript digit, normalized
+        self.assertEqual(word_chars("ﬁnd ²"), "find")  # a ligature normalized; a superscript mark is no digit
         self.assertFalse(has_letter("— * · 1905 ~"))
 
     def test_right_to_left_letters(self):
@@ -165,14 +165,18 @@ class ScannedPagesInOtherScripts(TempWorkspace):
         "landing while the tide came slowly over the stones.",
     ]
 
-    def scanned_pdf(self, pages: list[list[str]], layers: list[list[str]] | None = None, rtl: bool = False) -> Path:
+    def scanned_pdf(
+        self, pages: list[list[str]], layers: list[list[str]] | None = None, rtl: bool | set[int] = False
+    ) -> Path:
         """An image-only PDF of these pages; with `layers`, an invisible text layer saying those lines.
-        `rtl`: the page's lines are drawn right to left (Pillow draws characters in the order given)."""
+        `rtl`: the page's lines (all pages, or these 0-based pages) are drawn right to left (Pillow draws
+        characters in the order given)."""
         from bookcap import pdfbuild
 
         built = []
         for i, lines in enumerate(pages):
-            img = _draw_page([t[::-1] for t in lines] if rtl else lines, self.tmp / f"page{i}.png")
+            backwards = rtl if isinstance(rtl, bool) else i in rtl
+            img = _draw_page([t[::-1] for t in lines] if backwards else lines, self.tmp / f"page{i}.png")
             text = (layers or pages)[i] if layers else []
             ocr = {
                 "width": 1240,
@@ -215,9 +219,22 @@ class ScannedPagesInOtherScripts(TempWorkspace):
         self.assertNotIn("Молодой", md)
         self.assertIn("смотритель", md)
 
+    def test_a_hebrew_page_in_an_english_book_is_marked(self):
+        """Under 5% of the book's letters: the book goes on, and the Markdown marks the page, whose letters
+        may be reversed (the note in the log and validation.json was the only trace)."""
+        rng = random.Random(8)
+        bank = " ".join(self.ENGLISH).replace(",", "").replace(".", "").split()
+        english = [[" ".join(rng.choice(bank) for _ in range(8)) for _ in range(12)] for _ in range(6)]
+        pages = [*english, [HEBREW] * 3]
+        b, md = self.run_book(self.scanned_pdf(pages, layers=pages, rtl={6}), "One Hebrew Page")
+        self.assertEqual(b.state, "PDF_READY", b.m.get("validation"))
+        marks = re.findall(r"⟦issue: right-to-left: PDF (\d+)[^⟧]*⟧", md)
+        self.assertEqual(marks, ["7"])
+        self.assertRegex(md, r"open_issues: [1-9]")
+
     def test_a_hebrew_text_layer_stops_for_review(self):
         """Right-to-left text is not supported: the book stops with that reason instead of reversed text."""
-        # (under 200 characters a page: the layer is kept without an OCR comparison, as a short page's is)
+        # (Vision reads no Hebrew: its OCR is weak or too short, so the layer is kept unchecked, then stopped)
         pdf = self.scanned_pdf([[HEBREW] * 3] * 3, layers=[[HEBREW] * 3] * 3, rtl=True)
         b, _ = self.run_book(pdf, "Right To Left")
         self.assertEqual(b.state, "NEEDS_REVIEW")

@@ -3025,6 +3025,7 @@ def overlay_text_layer(src: Path, out: Path, page_ocr: dict[int, dict]) -> dict:
             page.obj.Resources.Font = fonts
             page.contents_add(pikepdf.Stream(pdf, ("q\n" + ops + "Q\n").encode("latin-1")), prepend=False)
             added += n
-        pdf.save(out.with_name(f".{out.name}.tmp"))
+        # the /ID from the content: the same input gives the same bytes (a rebuild reuses the earlier PDF)
+        pdf.save(out.with_name(f".{out.name}.tmp"), deterministic_id=True)
     out.with_name(f".{out.name}.tmp").replace(out)
     return {"pages": len(page_ocr), "words": added}

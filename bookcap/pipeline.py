@@ -61,10 +61,6 @@ def _garbled(line: str) -> bool:
 
 
 RESCAN_DPI = 200  # a rescanned PDF page: about the size of a Books capture
-# A text layer that reads in another order than OCR is kept when this share of its word pairs (within lines,
-# in any order) agree: a correct layer in two columns agrees at 0.98-1.0; a layer saying something else, even
-# in the same words shuffled, at about 0.2.
-LAYOUT_AGREEMENT_MIN = 0.6
 # why a book that needs the screen is not run while another process captures (the workspace's GUI lock)
 GUI_BUSY = "another bookcap process is capturing a book on screen (one capture at a time)"
 HANDOFF_OFF_UNTIL = (
@@ -390,9 +386,9 @@ class Pipeline:
         text_layers.mkdir(exist_ok=True)
         need_ocr = [p["page"] for p in per_page if p["chars"] < 20 and (p["ink"] or 0) > 0.002]
         blank = [p["page"] for p in per_page if p["chars"] < 20 and (p["ink"] or 0) <= 0.002]
-        textp = [p["page"] for p in per_page if p["chars"] >= 200]
-        # Sample the text layer against OCR of the rendered page.
-        sample = sorted(set(textp[:: max(1, len(textp) // 8)][:8])) if textp else []
+        # Compare the text layer with OCR of the rendered page: an even spread of pages, and every page whose
+        # layer is short for its ink. Each compared page must agree (pdfverify.layer_check).
+        sample = pdf_source.layer_sample(per_page)
         renders = pdf_source.render_pages(base, sample + need_ocr, b.d("work") / "render300", dpi=300)
         ocr_res = ocr_mod.ocr_images(
             [renders[p] for p in sample + need_ocr],
@@ -401,50 +397,46 @@ class Pipeline:
             self.cfg.limits.max_ocr_workers,
         )
         layers = [p["layer"] for p in per_page]
-        agree = pdf_source.text_layer_agreement(layers, {p: ocr_res[renders[p]] for p in sample})
+        sampled = {p: ocr_res[renders[p]] for p in sample}
+        agree = pdf_source.text_layer_agreement(layers, sampled)
         st["text_layer_agreement"] = agree
-        med = sorted(agree.values())[len(agree) // 2] if agree else 1.0
-        replace_layer = False
-        if agree and med < 0.85:
-            # The layer and OCR disagree in reading order. Two columns (or any other layout) read in another
-            # order still have the same lines: compare word pairs within lines, in any order. Only a layer that
-            # says something else than the page fails that too.
-            layout = pdf_source.text_layer_agreement(
-                layers, {p: ocr_res[renders[p]] for p in agree}, pdfverify.layout_agreement
+        checks = pdf_source.text_layer_checks(layers, sampled)
+        st["text_layer_check"] = checks
+        layer_texts = {p: "\n".join(ln["text"] for ln in layers[p - 1]["lines"]) for p in checks}
+        verdict = pdf_source.layer_verdict(checks, layer_texts, self.cfg.ocr_languages)
+        replace_layer = bool(verdict["bad"])
+        if replace_layer:
+            faults = "; ".join(f"p. {p}: {pdfverify.layer_fault(checks[p])}" for p in verdict["bad"][:5])
+            more = f" (and {len(verdict['bad']) - 5} more)" if len(verdict["bad"]) > 5 else ""
+            why = (
+                f"the text layer says something else than the printed page on {len(verdict['bad'])} of "
+                f"{len(checks)} compared page(s) ({faults}{more}); it was replaced by OCR of the page images"
             )
-            lmed = sorted(layout.values())[len(layout) // 2]
-            st["text_layer_layout_agreement"] = layout
-            layer_text = "\n".join(ln["text"] for p in agree for ln in layers[p - 1]["lines"])
-            unreadable = ocr_mod.unreadable_script(layer_text, self.cfg.ocr_languages)
-            if lmed >= LAYOUT_AGREEMENT_MIN:
-                self.log(
-                    f"text layer kept: it reads in another order than OCR (two columns or another layout), "
-                    f"and the same lines agree (word pairs {lmed:.3f}; in order {med:.3f})"
-                )
-            elif unreadable:
-                # Vision can't read this script: OCR is no evidence against the layer, and would replace a
-                # correct layer with junk. The layer is kept, unchecked, and the book says so.
-                st["text_layer_unchecked"] = unreadable
-                b.suspect(
-                    "text_layer_unchecked",
-                    "info",
-                    f"the text layer is in {unreadable} script, which Apple Vision can't read with OCR languages "
-                    f"{self.cfg.ocr_languages}: the layer was kept without an OCR check",
-                    stage="acquire",
-                )
-                self.log(
-                    f"text layer kept without an OCR check: it is in {unreadable} script, which Apple Vision "
-                    f"doesn't read with ocr_languages = {self.cfg.ocr_languages}"
-                )
-            else:
-                replace_layer = True
-                why = (
-                    f"the text layer says something else than the printed page: OCR agrees with it on "
-                    f"{lmed:.0%} of word pairs (median of {len(layout)} sampled page(s)); it was replaced by OCR "
-                    f"of the page images"
-                )
-                b.suspect("text_layer_replaced", "info", why, stage="acquire")
-                self.log(f"text layer replaced: {why}")
+            st["text_layer_bad_pages"] = verdict["bad"]
+            b.suspect("text_layer_replaced", "info", why, stage="acquire")
+            self.log(f"text layer replaced: {why}")
+        elif verdict["unchecked"]:
+            # Vision can't read this script, and read the page as junk: OCR is no evidence against the layer, and
+            # would replace a correct layer with junk. The layer is kept, unchecked, and the book says so.
+            unreadable = sorted(set(verdict["unchecked"].values()))[0]
+            st["text_layer_unchecked"] = unreadable
+            b.suspect(
+                "text_layer_unchecked",
+                "info",
+                f"the text layer is in {unreadable} script, which Apple Vision can't read with OCR languages "
+                f"{self.cfg.ocr_languages}: the layer was kept without an OCR check",
+                stage="acquire",
+            )
+            self.log(
+                f"text layer kept without an OCR check: it is in {unreadable} script, which Apple Vision "
+                f"doesn't read with ocr_languages = {self.cfg.ocr_languages}"
+            )
+        elif any("placed" in c for c in checks.values()):
+            placed = min(c["placed"] for c in checks.values() if "placed" in c)
+            self.log(
+                f"text layer kept: it reads in another order than OCR (two columns or another layout), and has "
+                f"the same words in the same places (at least {placed:.1%} of them)"
+            )
         if replace_layer:
             mode = "rebuild"
         elif need_ocr:
@@ -494,7 +486,11 @@ class Pipeline:
         )
         b.m["pdf"]["mode"] = mode
         # no sampled page had enough letters on both sides: nothing was compared, which is not agreement
-        agreement = f"text-layer agreement median {med:.3f}" if agree else "text-layer agreement not compared"
+        agreement = (
+            f"text layer checked on {len(checks)} page(s), {sum(c['agrees'] for c in checks.values())} agree"
+            if checks
+            else "text layer not compared"
+        )
         self.log(f"PDF route: {len(pages)} pages, mode {mode}, {len(need_ocr)} page(s) need OCR, {agreement}")
 
     def _source_unchanged(self, when: str) -> None:
@@ -507,7 +503,7 @@ class Pipeline:
         if now != self.src["fingerprint"]:
             raise BookcapError(
                 f"the source at {self.src['path']} changed since it was registered ({when}); nothing "
-                f"was taken from it. Register it again as a new book (bookcap add-{self.src['type']} …); "
+                f"was taken from it. Register it again as a new book (bin/bookcap add-{self.src['type']} …); "
                 f"this book's existing output is unchanged"
             )
 
@@ -1638,6 +1634,11 @@ class Pipeline:
             if sha256_file(final) == sha256_file(built):
                 built.unlink()
                 return final
+            if _same_but_pdf_id(final, built):
+                # the same PDF, its /ID random (a PDF that repaired a scan before 1.3.1): replaced in place
+                os.replace(built, final)
+                self.book.set_artifact(key, final, sha256_file(final))
+                return final
             stem, ext = final.stem, final.suffix
             k = 2
             while (self.book.output_dir / f"{stem} (r{k}){ext}").exists():
@@ -1839,6 +1840,17 @@ def contrib_module(name: str):
     if path not in sys.path:
         sys.path.append(path)
     return importlib.import_module(f"bookcap_contrib.{name}")
+
+
+_PDF_ID = re.compile(rb"/ID\s*\[\s*<[0-9A-Fa-f]*>\s*<[0-9A-Fa-f]*>\s*\]")
+
+
+def _same_but_pdf_id(a: Path, b: Path) -> bool:
+    """Two PDF files are byte for byte the same except their /ID (the file identifier in the trailer)."""
+    if a.suffix.lower() != ".pdf" or a.stat().st_size != b.stat().st_size:
+        return False
+    x, y = a.read_bytes(), b.read_bytes()
+    return x != y and _PDF_ID.sub(b"/ID[]", x) == _PDF_ID.sub(b"/ID[]", y)
 
 
 def _set_metadata(pdf_path: Path, title: str, author: str, source_fp: str) -> None:

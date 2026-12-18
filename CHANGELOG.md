@@ -2,6 +2,42 @@
 
 All notable changes, newest first.
 
+## v1.3.1 — 2026-12-18
+
+- Fixed: a partly wrong text layer reached PDF_READY with no flag. Since 1.3.0 a layer that disagreed with OCR
+  in reading order was kept when 60% of its word pairs, taken line by line in any order, agreed; so a layer
+  with its lines in the wrong places, a third of its lines missing, a third of them from another text, or
+  many lines doubled was kept. Each compared page is now checked both ways: 90% of the layer's words must be
+  on the page and 90% of the page's words in the layer, and the words must come in OCR's order or stand where
+  OCR read them on the page. A correct layer in two columns still passes (on places: 0.99–1.0); every one of
+  those wrong layers is now rebuilt from OCR, and the run, `show` and the suspect `text_layer_replaced` name
+  the pages and what is wrong with them.
+- Fixed: a layer in Greek or Chinese letters over an English page (a broken font encoding) was kept without
+  an OCR check, because Vision can't read those scripts. A layer is now kept unchecked only when OCR of the
+  page is weak (Vision reading a script it doesn't know gives confidence 0.3–0.5); when Vision reads the page
+  confidently, the layer is replaced.
+- Fixed: the text-layer decision was the median of the sampled pages, so two or three wrong pages out of seven
+  passed, and a page with under 200 characters of layer was never compared. One compared page that disagrees
+  is now enough to rebuild the book from OCR; every page with a layer (20 characters or more) can be sampled;
+  a page whose layer is short for its ink is always compared; and a book of more than 225 pages has more
+  pages compared (one in 25, at most 16).
+- Fixed: a scanned PDF given a text layer (repair mode) was saved with a random /ID, so rebuilding it gave
+  other bytes and a second copy, `… (r2).pdf`, which the book then pointed at. Its /ID now comes from the
+  content, so a rebuild gives the same bytes and reuses the PDF. A PDF repaired by an earlier version is
+  replaced in place on its first rebuild (it differs only in its /ID).
+- Fixed: a footnote mark joined the word before it ("The Mill¹" was read as "mill1"), so a chapter heading
+  with a mark matched no contents entry and chapters were lost. Superscript and subscript marks, fractions
+  and circled numbers now separate words, as they did before 1.3.0. (1.3.0 said English words were split
+  exactly as before; that was true only for ASCII text.)
+- Changed: an Arabic or Hebrew passage too short to stop the book now gets an `⟦issue: right-to-left: …⟧`
+  marker on its page in the Markdown (its letters or words may be in reverse order), counted in
+  `open_issues`.
+- Fixed: an unpacked EPUB folder without `META-INF/container.xml` ended in "FAILED: FileNotFoundError …"; it
+  now says the folder is not a complete EPUB. `contrib/library/build_library.py` and the highlight scripts
+  say in one line to install `requirements-optional.txt` when openpyxl is missing, instead of a traceback.
+  `bin/bookcap scorecard` on books with no Apple Books page text says no book was scored, not "0 of 0 scored
+  books pass". The last command hints that said `bookcap …` say `bin/bookcap …`.
+
 ## v1.3.0 — 2026-12-17
 
 - Fixed: a correct text layer on a two-column page (or any layout OCR reads in another order) was replaced

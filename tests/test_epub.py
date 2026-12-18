@@ -254,6 +254,18 @@ class EpubFolderContainment(unittest.TestCase):
             inspect_epub(self.ep)
         self.assertIn("outside the EPUB folder", str(cm.exception))
 
+    def test_a_folder_without_container_xml_says_so(self):
+        """It ended in "FAILED: FileNotFoundError …" with the missing file's full path."""
+        from bookcap.routes import epub_source
+        from bookcap.util import BookcapError
+
+        with self.assertRaises(BookcapError) as cm:
+            epub_source.inspect_epub(self.ep)
+        self.assertIn("no META-INF/container.xml", str(cm.exception))
+        self.assertIn("unpacked EPUB folder", str(cm.exception))
+        with self.assertRaises(KeyError):  # a missing item, as a zipped EPUB says it
+            epub_source.EpubReader(self.ep).read("OEBPS/content.opf")
+
     def test_symlink_out_of_the_folder_is_refused(self):
         from bookcap.routes import epub_source
         from bookcap.util import BookcapError

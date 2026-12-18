@@ -83,6 +83,8 @@ class EpubReader:
         f = (root / name).resolve()
         if not f.is_relative_to(root):
             raise BookcapError(f"EPUB member {name} points outside the EPUB folder")
+        if not f.is_file():
+            raise KeyError(f"there is no item named {name!r} in the EPUB folder")  # as zipfile says
         size = f.stat().st_size
         if size > MAX_MEMBER_BYTES:
             raise BookcapError(f"EPUB member {name} is {size:,} bytes (limit {MAX_MEMBER_BYTES:,})")
@@ -167,6 +169,17 @@ def inspect_epub(path: Path) -> dict:
     r = EpubReader(path)
     try:
         names = r.names()
+        if "META-INF/container.xml" not in names:
+            what = "folder" if r.zip is None else "file"
+            raise BookcapError(
+                f"this EPUB {what} has no META-INF/container.xml, the file that says where the book's contents "
+                f"are: it is not a complete EPUB"
+                + (
+                    " (an unpacked EPUB folder holds mimetype, META-INF/ and the content folder)"
+                    if r.zip is None
+                    else ""
+                )
+            )
         if "META-INF/sinf.xml" in names:
             raise Skip("EPUB is protected by Apple FairPlay DRM; it is not decrypted (restriction respected)")
         if "META-INF/rights.xml" in names:

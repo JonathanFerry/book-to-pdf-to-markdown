@@ -105,7 +105,9 @@ invisible OCR font, cached in `<workspace>/cache/glyphless.ttf`, has a fixed dat
 carried the time the cache was made, so another workspace, or a cleared `cache/`, gave other bytes.) A
 workspace whose cached font was made before 1.2.0 keeps it, so its PDFs stay as they were; delete the file to
 switch to the fixed font, knowing that a book rebuilt after that gets a new `(r2)` PDF. The same source
-registered twice gets two registration dates, so its two PDFs differ in that date.
+registered twice gets two registration dates, so its two PDFs differ in that date. Before 1.3.1 a scanned
+PDF that was given a text layer (repair mode) got a random /ID; its first rebuild with 1.3.1 replaces that PDF
+in place, since the two differ only in the /ID, rather than adding an `(r2)` copy.
 
 A book slimmed by `contrib/library/slim.py` (it has a `drive_pdf.json`; its source copy, page images, OCR and
 local PDF are in the Mac Trash) is left as it is: `run`, `resume` and `batch run` say so and change nothing,
@@ -171,6 +173,16 @@ together and in order. Slightly tilted photo lines (≥ 1.5°) are drawn along t
 
 Existing PDFs keep their page content streams byte for byte (verified by hash): markup annotations
 are removed from a copy, Title/Author are set, and image-only pages get an overlay text layer.
+
+A PDF's own text layer is kept only when it says what the page prints. Pages are compared with Vision OCR of
+the page rendered at 300 dpi: an even spread (8 pages, one in 25 in a longer book, at most 16), and every page
+whose layer is short for its ink (under 40% of the book's median letters per ink), whatever its length
+(`pdf_source.layer_sample`). Each compared page must agree (`pdfverify.layer_check`): 90% of the layer's words
+are on the page and 90% of the page's words are in the layer, and the words come in OCR's order or stand where
+OCR read them (two columns read across instead of down pass on places). One page that disagrees with confident
+OCR rebuilds the whole book from OCR (`text_layer_replaced`, with the pages and why). Only when OCR itself is
+weak (confidence under 0.8: Vision reading Greek or Hebrew as junk) and the layer is in a script Vision can't
+read is the layer kept unchecked (`text_layer_unchecked`). Pages not sampled are not compared.
 
 ## Summary production
 

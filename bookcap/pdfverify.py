@@ -42,26 +42,133 @@ def similarity(a: str, b: str) -> float:
     return 2 * sum(m.size for m in sm.get_matching_blocks()) / (len(a) + len(b))
 
 
-def _word_pairs(text: str) -> Counter:
-    """Each line's neighbouring words, as pairs (Chinese and Japanese: neighbouring characters, util.words)."""
-    pairs: Counter = Counter()
-    for line in text.splitlines():
-        ws = words(line, cjk_pairs=True)
-        pairs.update(zip(ws, ws[1:], strict=False))
-        if len(ws) == 1:
-            pairs[(ws[0], "")] += 1
-    return pairs
+# A text layer agrees with OCR of its page when both readings hold the same words: this share of the layer's
+# words is on the page (precision), and this share of the page's words is in the layer (recall). Correct layers,
+# in one or two columns, score 0.95-1.0 both ways (Chinese 0.95-0.99, its OCR misreads a character now and
+# then); a layer missing a third of its lines, or with a third of them from another text, about 0.7.
+LAYER_MATCH_MIN = 0.9
+# ...and its words are where the page prints them (in the same places as OCR's), or come in the same order as
+# OCR reads them. Two columns read across fail the order and pass the places; lines in the wrong places fail both.
+LAYER_ORDER_MIN = 0.85
+# OCR of a page is weak below this confidence (letters weighted): Vision reading a script it doesn't know (a
+# Greek page read as Latin) gives 0.3-0.5, a clear page 0.95-1.0.
+OCR_CONFIDENT = 0.8
+# a page with fewer letters than this in its OCR is not compared (a title page, a figure)
+COMPARE_MIN_LETTERS = 40
 
 
-def layout_agreement(a: str, b: str) -> float:
-    """Order-independent agreement of two readings of a page: the share of word pairs, taken within each line,
-    that both have. Two columns read in another order, or lines in another order, still agree; a text that
-    says something else (even with the same words shuffled) does not. 1.0 = the same pairs."""
-    pa, pb = _word_pairs(a), _word_pairs(b)
-    na, nb = sum(pa.values()), sum(pb.values())
-    if not na and not nb:
+def _placed_words(page: dict) -> list[tuple[str, float, float, float]]:
+    """A page reading's words (util.words; Chinese and Japanese as character pairs), each with its place: the
+    centre of the word as fractions of the page's width and height, and its line's height (same unit)."""
+    w, h = float(page.get("width") or 0), float(page.get("height") or 0)
+    if w <= 0 or h <= 0:
+        return []
+    out = []
+    for ln in page.get("lines", []):
+        box = ln.get("box") or [0, 0, 0, 0]
+        for wd in ln.get("words") or [{"text": ln.get("text", ""), "box": box}]:
+            toks = words(wd.get("text", ""), cjk_pairs=True)
+            x0, y0, bw, bh = (float(v) for v in (wd.get("box") or box))
+            for k, t in enumerate(toks):
+                out.append((t, (x0 + bw * (k + 0.5) / len(toks)) / w, (y0 + bh / 2) / h, float(box[3]) / h))
+    return out
+
+
+# a page turned a quarter, half or three quarters (/Rotate) may be read in another frame than its text layer
+_TURNS = (
+    lambda x, y: (x, y),
+    lambda x, y: (1 - x, 1 - y),
+    lambda x, y: (1 - y, x),
+    lambda x, y: (y, 1 - x),
+)
+
+
+def _placed_matches(layer: list, ocr: list) -> int:
+    """How many layer words have a word of OCR's that says the same, in the same place on the page (each OCR
+    word used once): within its line's height and 5% of the page's width. The best of the four turns."""
+    pool: dict[str, list[int]] = {}
+    for i, (t, *_rest) in enumerate(ocr):
+        pool.setdefault(t, []).append(i)
+    best = 0
+    for turn in _TURNS:
+        used: set[int] = set()
+        for t, lx, ly, _lh in layer:
+            x, y = turn(lx, ly)
+            pick, dist = None, 9.0
+            for i in pool.get(t, ()):
+                if i in used:
+                    continue
+                _, ox, oy, oh = ocr[i]
+                dx, dy = abs(ox - x), abs(oy - y)
+                if dx <= 0.05 and dy <= max(0.006, 0.6 * oh) and dx + dy < dist:
+                    pick, dist = i, dx + dy
+            if pick is not None:
+                used.add(pick)
+        best = max(best, len(used))
+        if best >= len(layer):
+            break
+    return best
+
+
+def _share(hit: int, n: int) -> float:
+    """hit of n, as a share; one word short counts as all of them on a page of few words (a single misread)."""
+    if n == 0:
         return 1.0
-    return sum((pa & pb).values()) / max(na, nb)
+    return 1.0 if n - hit <= 1 and n < 1 / (1 - LAYER_MATCH_MIN) else hit / n
+
+
+def ocr_confidence(ocr: dict) -> float:
+    """OCR's confidence in a page: its lines' confidences weighted by their letters."""
+    num = den = 0.0
+    for ln in ocr.get("lines", []):
+        n = len(letters(ln.get("text", "")))
+        num += n * float(ln.get("confidence", 0) or 0)
+        den += n
+    return num / den if den else 0.0
+
+
+def layer_check(layer: dict, ocr: dict) -> dict | None:
+    """How one page's text layer agrees with OCR of the page: None when OCR read too little to compare.
+    `precision`: the share of the layer's words that OCR read on the page; `recall`: the share of OCR's words
+    that the layer has (both as multisets, in any order); `in_order`: the letters' in-order similarity;
+    `placed`: the smaller of the two shares counting only words in the same place on the page. The layer
+    `agrees` when precision and recall are both LAYER_MATCH_MIN or more, and it reads in OCR's order or has
+    its words in OCR's places. So missing lines, extra or doubled lines, lines from another text, and lines
+    moved elsewhere on the page all fail; two columns read across instead of down each column pass."""
+    lt = "\n".join(ln.get("text", "") for ln in layer.get("lines", []))
+    ot = "\n".join(ln.get("text", "") for ln in ocr.get("lines", []))
+    if len(letters(ot)) < COMPARE_MIN_LETTERS:
+        return None
+    lw, ow = _placed_words(layer), _placed_words(ocr)
+    placeable = bool(lw and ow)  # both readings say where their words are
+    lw = lw or [(t, 0.0, 0.0, 0.0) for t in words(lt, cjk_pairs=True)]
+    ow = ow or [(t, 0.0, 0.0, 0.0) for t in words(ot, cjk_pairs=True)]
+    common = sum((Counter(t for t, *_ in lw) & Counter(t for t, *_ in ow)).values())
+    precision, recall = _share(common, len(lw)), _share(common, len(ow))
+    in_order = similarity(lt, ot)
+    res = {
+        "precision": round(precision, 4),
+        "recall": round(recall, 4),
+        "in_order": round(in_order, 4),
+        "ocr_confidence": round(ocr_confidence(ocr), 4),
+    }
+    content = precision >= LAYER_MATCH_MIN and recall >= LAYER_MATCH_MIN
+    if content and in_order < LAYER_ORDER_MIN and placeable:
+        hit = _placed_matches(lw, ow)
+        res["placed"] = round(min(_share(hit, len(lw)), _share(hit, len(ow))), 4)
+    res["agrees"] = content and (in_order >= LAYER_ORDER_MIN or res.get("placed", 0) >= LAYER_MATCH_MIN)
+    return res
+
+
+def layer_fault(c: dict) -> str:
+    """What is wrong with a page's layer (a `layer_check` that doesn't agree), in a few words."""
+    if c["recall"] < LAYER_MATCH_MIN and c["precision"] < LAYER_MATCH_MIN:
+        return f"{c['recall']:.0%} of the printed words are in it, and {c['precision']:.0%} of its words are printed"
+    if c["recall"] < LAYER_MATCH_MIN:
+        return f"only {c['recall']:.0%} of the printed words are in it"
+    if c["precision"] < LAYER_MATCH_MIN:
+        return f"only {c['precision']:.0%} of its words are printed on the page (extra or doubled lines)"
+    return "its lines are not where the page prints them"
 
 
 def search_words(text: str) -> list[str]:
