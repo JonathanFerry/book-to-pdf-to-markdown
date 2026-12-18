@@ -2,7 +2,7 @@
 
 All notable changes, newest first.
 
-## Unreleased
+## v1.4.0 — 2026-12-18
 
 - Added: `[review_ok]` in `library.toml` names a book that stopped at NEEDS_REVIEW and was checked by hand, with the
   reason; the library build then includes it. `bookcap accept` can't do this for a slimmed book.
