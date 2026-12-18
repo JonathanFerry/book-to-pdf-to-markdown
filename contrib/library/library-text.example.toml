@@ -15,14 +15,14 @@ Two kinds of file, all in $folder:
 ## How to answer a question from this library
 
 - Answer from the books, not from memory. If the library doesn't cover something, say so.
-- Cite every claim as (Short title, p. N), where N is the PDF page shown as `[p. N · printed X]` in the book files. Quote only words that appear on that page.
+- Cite every claim as (Short title, p. X), with the page exactly as the marker above the words gives it. Use the printed page number wherever a book has them: `[p. 105 · PDF 93]` is cited as p. 105 (93 is only its place in the PDF), `[p. 1-2 · PDF 10]` as p. 1-2. A page of such a book with no printed number is marked `[PDF 5]` and cited as PDF 5. In a book without printed numbers, `[p. N]` is the PDF page: cite p. N. Quote only words that appear on that page.
 - Lines starting with ★ are $owner's highlights; "★ Picture" lines describe a highlighted picture or table.
 - The index is a starting point, not complete: search too.
 
 The book files are at `$mount`.
 - Search pages: `python3 $tools/search.py "terms" [--book ID] [-k N]` (add `--highlights` to search only ★ lines).
-- Read whole pages: `python3 $tools/page.py ID N [N …]`
-- Check quotes: `python3 $tools/check.py ID N "quote" [ID N "quote" …]`
+- Read whole pages: `python3 $tools/page.py ID PAGE [PAGE …]`
+- Check quotes: `python3 $tools/check.py ID PAGE "quote" [ID PAGE "quote" …]` (PAGE as cited: `105`, `xi`; `PDF93` for a PDF page)
 
 ## Books
 
@@ -52,8 +52,20 @@ highlights_intro = '''
 In reading order, with the PDF page each sits on. The same passages are marked ★ in the full text below.
 '''
 
+highlights_intro_printed = '''
+
+# $owner's highlights ($count)
+
+In reading order, with the printed page each sits on. The same passages are marked ★ in the full text below.
+'''
+
+book_file_intro_printed = '''
+How to read this file: `[p. X · $unit N]` starts a page: X is the page number printed in the book, N its place in the file. Cite as (Title, p. X). A page marked `[$unit N]` has no printed number: cite as (Title, $unit N). Lines starting with ★ are $owner's highlights on that page; ★ Picture lines describe a highlighted picture or table. The book's own index pages are left out.
+
+'''
+
 book_file_intro = '''
-How to read this file: `[p. N · printed X]` starts PDF page N (X = the page number printed in the book). Cite as (Title, p. N). Lines starting with ★ are $owner's highlights on that page; ★ Picture lines describe a highlighted picture or table. The book's own index pages are left out.
+How to read this file: `[p. N]` starts page N of the file (no printed page numbers are recorded for this book). Cite as (Title, p. N). Lines starting with ★ are $owner's highlights on that page; ★ Picture lines describe a highlighted picture or table. The book's own index pages are left out.
 
 '''
 

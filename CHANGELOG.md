@@ -4,10 +4,15 @@ All notable changes, newest first.
 
 ## Unreleased
 
+- Changed: library files cite a book by its printed page numbers where it has them. A page now starts
+  `[p. 105 · PDF 93]` (was `[p. 93 · printed 105]`), and the contents list, the highlights list, the master file's
+  index and the search results give printed pages. `page.py` and `check.py` take the page as cited (`105`, `xi`), or
+  `PDF93` for a PDF page. Files in the old form are still read. A custom `library-text.toml` needs the new passages
+  `book_file_intro_printed`, `book_file_intro_reader` and `highlights_intro_printed`, and its master text should
+  describe the new markers (see `library-text.example.toml`).
 - Fixed: `contrib/library/build_library.py` called a reader app's own page numbers "printed" (`[p. 5 · printed 5]`)
   in a captured book whose reader showed no print-edition numbers. Such a book's pages are now `[p. N]`, and its
-  file says so (template passage `book_file_intro_reader`; a template without it keeps the old passage). Books
-  with print-edition numbers, scans and EPUBs are unchanged.
+  file says so.
 
 ## v1.3.6 — 2026-12-18
 

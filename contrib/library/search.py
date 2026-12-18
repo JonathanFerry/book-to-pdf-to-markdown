@@ -7,7 +7,7 @@ import sqlite3
 import sys
 
 sys.path.insert(0, __import__("os").path.dirname(__file__))
-from _lib import db
+from _lib import cite, db, page_labels
 
 a = argparse.ArgumentParser()
 a.add_argument("q")
@@ -16,6 +16,13 @@ a.add_argument("-k", type=int, default=10)
 a.add_argument("--highlights", action="store_true")
 o = a.parse_args()
 c = db()
+labels = {}  # book -> its printed page labels
+
+
+def page_of(book, page):
+    if book not in labels:
+        labels[book] = page_labels(c, book)
+    return cite(page, labels[book]) if page else "notes"
 
 
 def safe(q):  # hyphens/punctuation break FTS syntax: quote plain words, keep operators and "phrases"
@@ -36,12 +43,12 @@ if o.highlights:
         + " order by bm25(hf) limit ?"
     )
     for b, p, k, s in c.execute(sql, [o.q] + ([o.book] if o.book else []) + [o.k]):
-        print(f"★ {b} p.{p} ({k}): {s}")
+        print(f"★ {b} {page_of(b, p)} ({k}): {s}")
 else:
     sql = (
-        "select book, page, label, chapter, snippet(p, 5, '[', ']', ' … ', 50) from p where p match ?"
+        "select book, page, chapter, snippet(p, 5, '[', ']', ' … ', 50) from p where p match ?"
         + (" and book=?" if o.book else "")
         + " order by bm25(p) limit ?"
     )
-    for b, p, ln, ch, s in c.execute(sql, [o.q] + ([o.book] if o.book else []) + [o.k]):
-        print(f"=== {b} p.{p}" + (f" (printed {ln})" if ln else "") + f" — {ch}\n{s}\n")
+    for b, p, ch, s in c.execute(sql, [o.q] + ([o.book] if o.book else []) + [o.k]):
+        print(f"=== {b} {page_of(b, p)} — {ch}\n{s}\n")
