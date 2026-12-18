@@ -51,6 +51,7 @@ BLOCKING = {
     "journal_truncated",
     "possible_duplicate_photo",
     "text_layer_figure_pages",
+    "misread_text",
 }
 ROUTE_INFO_ONLY = {
     "pdf": {

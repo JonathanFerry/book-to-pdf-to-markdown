@@ -18,11 +18,13 @@ import hashlib
 import re
 import statistics
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import numpy as np
 
 from . import imaging
+from .ocrfix import wordlist
 from .util import word_chars
 
 _CONFUSABLE = str.maketrans({"I": "1", "l": "1", "|": "1", "O": "0", "o": "0"})
@@ -1144,27 +1146,182 @@ def pages_per_screen(arabic: list[tuple[int, int]]) -> int:
     return 2 if steps and sum(1 for s in steps if s == 2) > 0.6 * len(steps) else 1
 
 
+_LABEL_WORD = re.compile(r"^(chapter|part|section|book|lesson|step|day|week|rule|unit|act|scene)$")
+
+
+def _edge_rows(ocr: dict, top: bool, depth: int) -> list[list[int]]:
+    """The first (or last) `depth` rows of a page: each the indexes of the lines that stand side by side."""
+    lines = ocr.get("lines", [])
+    live = [i for i, ln in enumerate(lines) if ln.get("text", "").strip()]
+    if len(live) < 6:
+        return []
+    h = statistics.median(_box(lines[i])[3] for i in live)
+
+    def mid(i):
+        return _box(lines[i])[1] + _box(lines[i])[3] / 2
+
+    rows: list[list[int]] = []
+    left = sorted(live, key=mid, reverse=not top)
+    while left and len(rows) < depth:
+        row = [i for i in left if abs(mid(i) - mid(left[0])) < 0.6 * h]
+        rows.append(sorted(row, key=lambda i: _box(lines[i])[0]))
+        left = [i for i in left if i not in row]
+    return rows
+
+
+def _folio(t: str) -> str:
+    """A margin number without what is set around it: "[ 199 ]", "- 45 -"."""
+    return fix_digits(re.sub(r"^[\s\[({\u2013\u2014-]+|[\s\])}\u2013\u2014-]+$", "", t))
+
+
+def recover_margin_lines(pages: list[tuple[dict, PageAnalysis]], reach: int = 4) -> dict[tuple[int, int], str | None]:
+    """Running heads and page numbers that one page alone can't tell from its text: in a scan the head often
+    stands well below the paper's edge with an ordinary gap under it. The neighbouring pages settle it:
+    * the same words (nearly: OCR varies) are the edge row of two other pages within `reach`, or
+    * the row has a number standing apart, and two neighbours' numbers count on with it.
+    Such lines become header/footer/page number, and their numbers candidates for the printed page.
+    Returns {(index in `pages`, line index): the role the page alone gave it}."""
+    found: dict[tuple[int, int], str | None] = {}
+    for top, depth in ((True, 1), (False, 2)):
+        rows: dict[tuple[int, int], dict] = {}
+        for n, (ocr, _) in enumerate(pages):
+            W, H = float(ocr.get("width", 1)), float(ocr.get("height", 1))
+            for d, row in enumerate(_edge_rows(ocr, top, depth)):
+                lines = [ocr["lines"][i] for i in row]
+                texts = [ln["text"].strip() for ln in lines]
+                y = _box(lines[0])[1] / H
+                if len(" ".join(texts)) > 70 or (y > 0.2 if top else y < 0.7):
+                    break  # a line of the text
+                toks = re.sub(r"[\[\](){}]", " ", " ".join(texts)).split() or [""]
+                nums = {}
+                for where, t in (("start", toks[0]), ("end", toks[-1])):
+                    if NUM_RE.match(_folio(t)):
+                        nums[where] = int(_folio(t))
+                key = norm_letters(re.sub(r"\d+", "", " ".join(texts)))
+                alone = any(NUM_RE.match(_folio(t)) for t in texts)
+                width = _box(lines[-1])[0] + _box(lines[-1])[2] - _box(lines[0])[0]
+                # "CHAPTER 2", "PART IV" and "Rule 3" open pages of their own: the number is part of the title,
+                # so only the very same words elsewhere make it a running head
+                words = re.findall(r"\w+", " ".join(texts).lower())
+                label = len(words) == 2 and bool(
+                    _LABEL_WORD.match(words[0]) or (nums and not alone and width < 0.35 * W)
+                )
+                if label:
+                    key = " ".join(words)
+                rows[n, d] = {"row": row, "nums": nums, "key": key, "alone": alone, "label": label}
+
+        def near(n, rows=rows, depth=depth):
+            return [
+                (m, rows[m, d])
+                for m in range(n - reach, n + reach + 1)
+                for d in range(depth)
+                if m != n and (m, d) in rows
+            ]
+
+        for (n, _), r in rows.items():
+            others = near(n)
+            same = {
+                m
+                for m, o in others
+                if len(r["key"]) >= 4
+                and (
+                    o["key"] == r["key"]
+                    or not (o["label"] or r["label"])
+                    and SequenceMatcher(None, o["key"], r["key"]).ratio() >= 0.85
+                )
+            }
+            page = pages[n][1].page
+            counted = {
+                where: v
+                for where, v in r["nums"].items()
+                if len({m for m, o in others if v - page in {x - pages[m][1].page for x in o["nums"].values()}}) >= 2
+            }
+            if len(same) < 2 and not (r["alone"] and counted):
+                continue
+            ocr, pa = pages[n]
+            for i in r["row"]:
+                number = NUM_RE.match(_folio(ocr["lines"][i]["text"]))
+                if not number and not top and len(same) < 2:
+                    continue  # a column's last line, level with the page number
+                found[n, i] = pa.roles.get(i)
+                pa.roles[i] = (
+                    ("page_number_top" if top else "page_number") if number else ("header" if top else "footer")
+                )
+            pa.heading_lines = [i for i in pa.heading_lines if (n, i) not in found]
+            have = {c[0] for c in pa.printed_candidates}
+            side = "top" if top else "bottom"
+            for where, v in counted.items():
+                if str(v) not in have:
+                    kind = "alone" if r["alone"] else ("head-" if top else "foot-") + where
+                    pa.printed_candidates.append((str(v), 2 if r["alone"] else 1, f"{side}-{kind}"))
+    return found
+
+
+# A page reads badly when more than 1 in 20 of its lower-case words are in no dictionary, and a book when 2 in 5 of
+# its pages do. Measured: 80% of the pages of a book set in script type; at most 19% in 75 ordinary books.
+BAD_PAGE_SHARE, BAD_BOOK_SHARE, MIN_PAGE_WORDS = 0.05, 0.4, 60
+
+
+def misread_pages(pages: list[tuple[dict, PageAnalysis]]) -> tuple[list[int], int]:
+    """(pages whose words are too often not words, pages judged). OCR's own confidence can be near 1.0 on type it
+    misreads throughout, so the words themselves are the evidence. English only: pages without the usual share
+    of "the, of, and, to" aren't judged, nor any page where the system has no word list."""
+    if not wordlist.dictionary():
+        return [], 0
+    bad, judged = [], 0
+    known: dict[str, bool] = {}
+    for ocr, pa in pages:
+        text = "\n".join(ocr["lines"][i].get("text", "") for i in pa.order if pa.roles.get(i) in ("body", "footnote"))
+        ws = re.findall(r"(?<![\w'\u2019-])[a-z]{2,}(?![\w'\u2019-])", text)
+        if len(ws) < MIN_PAGE_WORDS or sum(w in ("the", "of", "and", "to") for w in ws) < 0.06 * len(ws):
+            continue
+        judged += 1
+        for w in ws:
+            if w not in known:
+                known[w] = wordlist.known_word(w)
+        if sum(not known[w] for w in ws) > BAD_PAGE_SHARE * len(ws):
+            bad.append(pa.page)
+    return bad, judged
+
+
 def analyze_book(pages: list[tuple[dict, PageAnalysis]], route: str) -> dict:  # noqa: C901
     """Cross-page checks. Returns {"flags": [...], "printed_sequence": {...}, "running_heads": [...]}"""
+    # A reader app's screens are cropped to the page and have their own rules (`ocrfix.mark_running_heads`)
+    recovered = recover_margin_lines(pages) if route != "capture" else {}
     filter_to_folio_class([pa for _, pa in pages])
     resolve_printed([pa for _, pa in pages])
     if route != "pdf":  # OCR'd text only; a PDF's own text layer is not OCR
         flag_suspect_words(pages)
     flags: list[dict] = []
+    if route != "capture":  # those are checked against the app's own text (`readercheck`)
+        bad, judged = misread_pages(pages)
+        if judged and len(bad) >= max(2, BAD_BOOK_SHARE * judged):
+            flags.append(
+                {
+                    "kind": "misread_text",
+                    "severity": "review",
+                    "detail": f"{len(bad)} of {judged} pages have many words that are not words (first: {bad[:5]}): "
+                    "the text was probably misread; compare a page with its image",
+                }
+            )
     # Running heads: header/footer texts repeated (digits masked) on >= 3 pages.
     counts: dict[str, int] = {}
-    for ocr, pa in pages:
+    on_page: dict[str, int] = {}  # counting only the lines their own page showed to be in the margin
+    for n, (ocr, pa) in enumerate(pages):
         for i, role in pa.roles.items():
             if role in ("header", "footer"):
                 k = re.sub(r"\d+", "#", norm_letters(ocr["lines"][i]["text"]))
                 counts[k] = counts.get(k, 0) + 1
+                if recovered.get((n, i), role) == role:
+                    on_page[k] = on_page.get(k, 0) + 1
     heads = sorted(k for k, n in counts.items() if n >= 3)
     # A margin line is furniture only if it repeats across pages (running head) or carries the
     # page number; otherwise it is the page's own text (a chapter or section title on top).
-    head_set = set(heads)
-    for ocr, pa in pages:
+    # A chapter's title can have the words of its running head, so recovered heads are no evidence here.
+    head_set = {k for k, n in on_page.items() if n >= 3}
+    for n, (ocr, pa) in enumerate(pages):
         for i, role in list(pa.roles.items()):
-            if role in ("header", "footer"):
+            if role in ("header", "footer") and (n, i) not in recovered:
                 t = ocr["lines"][i]["text"]
                 k = re.sub(r"\d+", "#", norm_letters(t))
                 has_num = bool(HEAD_NUM_RE.match(t.strip())) and any(c.isdigit() for c in t)

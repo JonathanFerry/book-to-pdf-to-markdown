@@ -138,5 +138,28 @@ class Command(unittest.TestCase):
             self.assertTrue(1800 <= w["year"] < 1930)
 
 
+class Conversion(unittest.TestCase):
+    def test_a_book_stopped_for_review_is_accepted_recorded_and_scored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "7"
+            book = d / "workspace" / "books" / "sample-7"
+            (book / "output").mkdir(parents=True)
+            (book / "manifest.json").write_text("{}", encoding="utf-8")
+            (d / "001.jpg").write_bytes(b"")
+            calls = []
+
+            def bookcap(cmd, **_):
+                calls.append(cmd[1])
+                if calls == ["run", "accept", "run"]:
+                    (book / "output" / "Full Text draft - Sample 7.md").write_text("text", encoding="utf-8")
+                return mock.Mock(stdout="sample-7: NEEDS_REVIEW\n" if len(calls) == 1 else "", stderr="")
+
+            with mock.patch.object(bm.subprocess, "run", bookcap):
+                bm.convert({"index": 7, "pages": [[1, 1]]}, Path(tmp))
+            self.assertEqual(calls, ["run", "accept", "run"])
+            self.assertTrue((d / "stopped.txt").exists())
+            self.assertEqual((d / "got.md").read_text(encoding="utf-8"), "text")
+
+
 if __name__ == "__main__":
     unittest.main()
