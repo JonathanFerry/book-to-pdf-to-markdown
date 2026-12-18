@@ -2,6 +2,41 @@
 
 All notable changes, newest first.
 
+## v1.3.2 — 2026-12-18
+
+- Fixed: a correct text layer of an illustrated book was thrown away. Since 1.3.1 every word OCR read on a
+  compared page counted as a printed word the layer had to have, including words that are pixels of a
+  picture (a chart's labels, a map, a facsimile, a screenshot, code shown as an image), which no text layer
+  can have. A page with such a figure failed, figure pages with a caption were always compared (short for
+  their ink), and one failing page rebuilt the whole book from OCR: the vector text was lost, the PDF grew
+  3–50×, and the run said the layer "says something else than the printed page". OCR's words on a placed
+  image (from the images' placement in the page's content stream) are now left out of the page's words when
+  the image covers 1% of the page or more, holds at most two of the layer's words, and the page's images
+  cover less than 80% of it. A scan, whose layer lies on its image, is still compared with every word, and
+  the layer's own words are still looked for among all of OCR's. On 53 generated books with correct layers
+  (1,373 pages compared, every page with a layer), the books whose layer would be replaced went from 19 to 5
+  and the pages that disagree from 72 to 11: every page that failed only for words in a picture now agrees.
+  The five left fail on vector text Vision misreads (an 8.5-pt code listing, a 7%-grey watermark, three
+  display-font bodies). Every wrong layer that 1.3.1 replaced is still replaced, also with the scan set smaller
+  than the page, except a layer wrong only on figure pages, which now stops for review (below).
+- Changed: when only pages with a figure disagree with OCR, the book is no longer rebuilt. The layer is kept
+  and the book stops at NEEDS_REVIEW naming the pages (`text_layer_figure_pages`), so a wrong layer there
+  doesn't pass silently either.
+- Added: `bookcap redo <book> --stage acquire --text-layer keep|replace|check` keeps a PDF's own text layer
+  whatever the OCR check says, replaces it with OCR of the pages, or goes back to the check (the default).
+  A kept layer that disagrees is recorded (`text_layer_kept`).
+- Fixed: the pages compared with OCR never reached the end of the book: the spacing between them was rounded
+  down, so a 12-page book was compared on pages 1–8 and a 200-page book stopped at page 176, and wrong last
+  pages (a 12-page book whose last 3 pages had another text) reached PDF_READY. The spread now starts at the
+  first page with a layer and ends at the last.
+- Fixed: `batch run` printed its log lines before the JSON report on stdout, so the report couldn't be read
+  as JSON. The log now goes to stderr.
+- Fixed: `status` gave the stage of every finished book as `summary` when the summary hand-off is off (the
+  default). A PDF_READY book now shows `done`.
+- Docs: the README said a right-to-left book stops at NEEDS_REVIEW; that is true for a PDF, scan or photo
+  book, not for an EPUB, whose text is kept in logical order. The operator guide says what the 10% tolerance
+  of the text-layer check lets through, and how figure pages are checked.
+
 ## v1.3.1 — 2026-12-18
 
 - Fixed: a partly wrong text layer reached PDF_READY with no flag. Since 1.3.0 a layer that disagreed with OCR
