@@ -40,6 +40,7 @@ toc_baseline = ""                               # optional: JSON of chapter head
 
 [exclude]       # bookcap record -> why it is left out of the library
 [sheet_title]   # bookcap record -> its reading-list title, where the Apple Books title differs
+[review_ok]     # bookcap record stopped at NEEDS_REVIEW -> why it is fine: built like a finished book
 [gdoc_book]     # optional: one book whose notes were typed into a Google Doc (title, author, doc_words)
 [structure_ok]  # exact CHECK line from build_library.py -> why it was checked and is fine (stops it repeating)
 ```
@@ -53,7 +54,7 @@ window and font size, not a print edition). `page.py` and `check.py` take the pa
 
 An EPUB book has no PDF pages: its file is cut at the printed pages of the EPUB's print page map
 (`[p. X · file page N]`, N counting from 1), or, when it has none, at its spine items (`[p. N]` is item N,
-the `c` of the converter's `⟦¶ c.n⟧` markers). Only finished books (PDF_READY or later) are built; the
+the `c` of the converter's `⟦¶ c.n⟧` markers). Only finished books (PDF_READY or later, or listed in `[review_ok]`) are built; the
 build lists any other record as SKIPPED.
 
 `contrib/library/settings.py` reads this file; every script imports it. The master file names its Drive

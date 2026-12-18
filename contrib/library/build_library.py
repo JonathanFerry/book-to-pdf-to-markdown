@@ -9,8 +9,8 @@ Read-only inputs: bookcap workspace (pages.json, output/structure.json, manifest
 converter's page-marked Markdown), Book List.xlsx ("Have Read"), and the current highlight notes (located by the
 SHA-256s in <highlights_data>/books_sha.tsv).
 
-Only finished books are built (state PDF_READY or later); any other record is reported as SKIPPED and left
-out. The new Text/ files are written to a staging folder and replace the old ones only once every book is
+Only finished books are built (state PDF_READY or later, or NEEDS_REVIEW and listed in library.toml
+[review_ok]); any other record is reported as SKIPPED and left out. The new Text/ files are written to a staging folder and replace the old ones only once every book is
 done, so a build that stops part way leaves the previous build in place.
 """
 
@@ -54,6 +54,12 @@ EXCLUDE = S.EXCLUDE  # record: reason (library.toml [exclude])
 SHEET_TITLE = S.SHEET_TITLE  # record -> its "Have Read" title where the Apple Books title differs (library.toml)
 
 
+def finished(rec, man):
+    """Whether a record goes into the library: finished, or stopped for a review its owner has settled in
+    library.toml [review_ok] (a slimmed book can't be accepted with `bookcap accept`)."""
+    return man.get("state") in TERMINAL_OK or (man.get("state") == "NEEDS_REVIEW" and rec in S.REVIEW_OK)
+
+
 def _long_words(s):
     """The words of four letters or more (any script; Chinese and Japanese as pairs of characters), for
     finding a highlight's page by the words it shares with it."""
@@ -85,7 +91,7 @@ def book_ids(recs, mans, prev):
         m = mans[rec]
         if rec in ids:
             continue
-        if isinstance(m, dict) and m.get("state") in TERMINAL_OK:
+        if isinstance(m, dict) and finished(rec, m):
             groups.setdefault(slug_id(rec), []).append((m.get("created") or "", rec))
         elif not isinstance(m, dict) and (prev.get(rec) or {}).get("id"):
             ids[rec] = prev[rec]["id"]
@@ -677,7 +683,7 @@ def main():  # noqa: C901
             e = man
             skipped.append(unreadable(f"{bid}: its manifest.json could not be read ({type(e).__name__}: {e})", rec))
             continue
-        if man.get("state") not in TERMINAL_OK:
+        if not finished(rec, man):
             skipped.append(f"{bid}: not finished (state {man.get('state')}); run bookcap on it first")
             continue
         try:
