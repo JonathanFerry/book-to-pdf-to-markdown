@@ -8,7 +8,10 @@ All notable changes, newest first.
   was kept with no flag. The page without its images was rendered on one grey ground (0.75), so lettering
   close to that grey left no ink there and was taken for the picture's pixels. That page is now rendered on a
   white and on a black ground: a pixel is drawn where the two renders agree, whatever its colour, and is
-  picture or ground where they differ. Such a book now stops for review, as one with dark lettering did.
+  picture or ground where they differ. Drawn ink that covers 8% of a word's box across 40% of its rows is
+  lettering too, however busy the picture under it. Such a book now stops for review, as one with dark
+  lettering did, once OCR reads enough of the lettering to show that the layer lacks it; when OCR reads
+  (almost) none of it, nothing shows that, and the layer is kept.
 - Fixed: a scan cut into strips or tiles, with an OCR layer over only some of them, was kept with no flag:
   each image was judged alone, so a strip without layer words counted as a figure and its words were left
   out. Images that touch or overlap (a shared edge within about 1 pt, their spans along it overlapping by half
@@ -17,9 +20,10 @@ All notable changes, newest first.
 - Fixed: a correct layer with light or white text over a picture stopped for review ("its lines are not where
   the page prints them"): OCR's words there were left out of the comparison although the layer had them. Only
   OCR's words that the layer lacks are left out now. And the layer's words that the page shows as lettering
-  over a figure, which OCR read nowhere on the page, are left out of the comparison: how much of white
-  lettering over a busy photograph Vision reads differs between macOS versions, and a correct layer whose
-  lettering OCR missed in part could be replaced. An invisible layer (OCR's over a scan) is always compared.
+  over a figure, which OCR read nowhere on the page or misread in their place (a word like it, not it), are
+  left out of the comparison with those misreadings: how much of white lettering over a busy photograph Vision
+  reads, and how well, differs between macOS versions, and a correct layer whose lettering OCR missed or
+  misread in part could be replaced. An invisible layer (OCR's over a scan) is always compared.
 - Fixed: a figure painted through a tiling pattern was not found as an image, so a correct layer of its page
   stopped for review. An area filled with a tiling pattern whose cell draws an image is now an image, and the
   renders without images leave it out.
@@ -46,8 +50,8 @@ All notable changes, newest first.
   kept within it (the same 15 as 1.3.3), 26 stop for review and 67 are replaced or repaired. On 83 generated
   correct layers the same 5 are replaced (vector text Vision misreads) and 1 stops for review (a diagram with
   outlined labels); 1.3.3 also stopped 3 more (two with light or white text over a picture, and the pattern
-  figure). The figure test took 114.0 s on the 208 books measured, against 108.0 s for 1.3.3: 0.02 s more for
-  the median book, at most 0.49 s more (a 120-page book).
+  figure). The figure test took 111.6 s on the 208 books measured, against 108.0 s for 1.3.3: 0.01 s more for
+  the median book, at most 0.48 s more (a 120-page book).
 
 ## v1.3.3 — 2026-12-18
 

@@ -19,9 +19,11 @@ image. Every text here is invented, and every PDF is generated here."""
 
 from __future__ import annotations
 
+import itertools
 import random
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -643,6 +645,117 @@ def scan_in_strips(rows: int, layered) -> Page:
     return pg
 
 
+BANNER = (48 / W, (H - 335) / H, 384 / W, (H - 60) / H)  # the banner's picture, as shares of the page (from the top)
+
+
+def _on(box, region) -> bool:
+    return pdfverify.inside(((box[0] + box[2]) / 2, (box[1] + box[3]) / 2), region)
+
+
+def ocr_like(layer: dict, read=lambda k: True, region=BANNER, misread=lambda k: False) -> dict:
+    """What OCR at 300 dpi would read of a page whose text layer is `layer` (a correct one, read from the PDF):
+    its words, in pixels, keeping of those on `region` the ones `read` picks (by their order there), and
+    misreading those `misread` picks (a letter wrong: "lanterm")."""
+    k, f = 300 / 72, 0
+    w, h = float(layer["width"]), float(layer["height"])
+    lines = []
+    for ln in layer["lines"]:
+        kept = []
+        for wd in ln["words"]:
+            x0, y0, bw, bh = wd["box"]
+            if _on((x0 / w, y0 / h, (x0 + bw) / w, (y0 + bh) / h), region):
+                f += 1
+                if not read(f - 1):
+                    continue
+                if misread(f - 1):
+                    wd = {**wd, "text": wd["text"][:-1] + ("m" if wd["text"][-1] != "m" else "n")}
+            kept.append({"text": wd["text"], "box": [v * k for v in wd["box"]]})
+        if kept:
+            text = " ".join(x["text"] for x in kept)
+            lines.append({"text": text, "confidence": 1.0, "box": [v * k for v in ln["box"]], "words": kept})
+    return {"width": w * k, "height": h * k, "lines": lines}
+
+
+def tokens_on(reading: dict, region) -> list[str]:
+    """A reading's words whose centre is on `region` (shares of the page)."""
+    return [
+        t for _ln, wd, box in pdfverify._word_boxes(reading) if _on(box, region) for t in pdfverify.words(wd["text"])
+    ]
+
+
+def verdict_of(pdf: Path, layers: list[dict], ocr: dict[int, dict], workdir: Path) -> tuple[str, dict]:
+    checks = pdf_source.check_text_layer(pdf, layers, ocr, workdir)
+    texts = {p: "\n".join(ln["text"] for ln in layers[p - 1]["lines"]) for p in checks}
+    v = pdf_source.layer_verdict(checks, texts, "en-US")
+    return ("rebuild" if v["bad"] else "review" if v["review"] else "keep"), checks
+
+
+@unittest.skipUnless(_ttf(), "needs a TrueType font for outlined lettering")
+class Yields(TempWorkspace):
+    """The decision on the real PDF and its renders, with OCR's reading made from the correct layer, reading any
+    share of the lettering over a picture: what OCR makes of light lettering over a busy photograph differs
+    between macOS versions, and so does how much of it it reads. A layer that has the lettering is kept, however
+    little of it OCR reads or misreads (OCR is no evidence against what the page draws). A layer that lacks it
+    stops for review once OCR reads enough of it to fail the check (90% of the page's words in the layer),
+    misread or not; when OCR reads (almost) none of it, nothing shows the layer lacks it, and it is kept."""
+
+    def layers(self, name: str, pages: list[Page]) -> tuple[Path, list[dict]]:
+        pdf = write_pdf(self.tmp / f"{name}.pdf", pages)
+        with tempfile.TemporaryDirectory(dir=self.tmp) as td:
+            return pdf, [p["layer"] for p in pdf_source.page_text_and_ink(pdf, Path(td))]
+
+    def test_lettering_over_a_picture_whatever_ocr_reads_of_it(self):
+        for colour, im in (("1 g", busy()), ("0.75 g", None), ("1 0.85 0 rg", busy(9))):
+            has, truth = self.layers("has", banner(colour, "text", 70, im))
+            lacks, lacking = self.layers("lacks", banner(colour, "outline", 70, im))
+            n = len(tokens_on(truth[1], BANNER))
+            self.assertGreater(n, 100)
+            cases = ((0, "keep"), (0.05, "keep"), (0.25, "review"), (0.5, "review"), (1, "review"))
+            for (share, lacks_verdict), wrong in itertools.product(cases, (0, 2, 1)):
+                with self.subTest(colour=colour, share=share, misread_every=wrong):
+                    reading = ocr_like(
+                        truth[1], lambda k, m=share * n: k < m, misread=lambda k, e=wrong: e and k % e == 0
+                    )
+                    ocr = {1: ocr_like(truth[0]), 2: reading}
+                    verdict, checks = verdict_of(has, truth, ocr, self.tmp / "i-has")
+                    self.assertEqual(verdict, "keep", checks)
+                    verdict, checks = verdict_of(lacks, lacking, ocr, self.tmp / "i-lacks")
+                    self.assertEqual(verdict, lacks_verdict, checks)
+
+    def test_a_layer_with_other_words_over_the_lettering_is_not_kept(self):
+        """Lettering the layer says something else of (a broken font encoding): OCR's reading of it is drawn
+        ink, not pixels of the picture, so the layer lacks those words, however much of the rest OCR reads."""
+        _pdf, truth = self.layers("has", banner("1 g", "text", 70, busy()))
+        wrong = [dict(pg) for pg in truth]
+        wrong[1] = {**truth[1], "lines": []}
+        for ln in truth[1]["lines"]:
+            ws = [{**wd, "text": "quillon" if _on_pts(wd["box"], truth[1]) else wd["text"]} for wd in ln["words"]]
+            wrong[1]["lines"].append({**ln, "text": " ".join(wd["text"] for wd in ws), "words": ws})
+        has = self.tmp / "has.pdf"
+        for share in (0.25, 1):
+            with self.subTest(share=share):
+                ocr = {1: ocr_like(truth[0]), 2: ocr_like(truth[1], lambda k, m=share * 200: k < m)}
+                verdict, checks = verdict_of(has, wrong, ocr, self.tmp / "i-wrong")
+                self.assertNotEqual(verdict, "keep", checks)
+
+    def test_a_scan_in_strips(self):
+        """OCR reads the whole scan: a layer on every other strip is rebuilt, one on all of them is kept."""
+        full, truth = self.layers("full", [scan_in_strips(6, lambda r: True)] * 2)
+        ocr = {1: ocr_like(truth[0]), 2: ocr_like(truth[1])}
+        some, layers = self.layers("some", [scan_in_strips(6, lambda r: True), scan_in_strips(6, lambda r: r % 2 == 0)])
+        verdict, checks = verdict_of(some, layers, ocr, self.tmp / "i-some")
+        self.assertEqual(verdict, "rebuild", checks)
+        self.assertEqual(checks[2]["figure_words"], 0, checks[2])
+        allp, layers = self.layers("all", [scan_in_strips(6, lambda r: True), scan_in_strips(3, lambda r: True)])
+        verdict, checks = verdict_of(allp, layers, ocr, self.tmp / "i-all")
+        self.assertEqual(verdict, "keep", checks)
+
+
+def _on_pts(box, layer: dict) -> bool:
+    w, h = float(layer["width"]), float(layer["height"])
+    return _on((box[0] / w, box[1] / h, (box[0] + box[2]) / w, (box[1] + box[3]) / h), BANNER)
+
+
 @unittest.skipUnless(MAC and _ttf(), "needs macOS Vision")
 class Decisions(TempWorkspace):
     """The decision on generated books (OCR'd for real, no pipeline): correct illustrated layers are kept; a
@@ -659,10 +772,45 @@ class Decisions(TempWorkspace):
         renders = pdf_source.render_pages(pdf, sample, self.tmp / f"r-{name}")
         res = ocr_mod.ocr_images([renders[p] for p in sample], self.tmp / "ocr", "en-US", 2)
         layers = [p["layer"] for p in per]
-        checks = pdf_source.check_text_layer(pdf, layers, {p: res[renders[p]] for p in sample}, self.tmp / f"i-{name}")
-        texts = {p: "\n".join(ln["text"] for ln in layers[p - 1]["lines"]) for p in checks}
-        v = pdf_source.layer_verdict(checks, texts, "en-US")
-        return ("rebuild" if v["bad"] else "review" if v["review"] else "keep"), checks
+        self.ocr = {p: res[renders[p]] for p in sample}
+        return verdict_of(pdf, layers, self.ocr, self.tmp / f"i-{name}")
+
+    def lettering_read(self, colour: str, seed: int, im=None) -> tuple[float, float]:
+        """Of the banner's lettering (as the layer that has it reads), the share OCR read on page 2 (`self.ocr`),
+        and the share of OCR's words on the page that are there and are neither a word of it nor like one
+        (garbled beyond a misreading, or the picture's pixels read as letters)."""
+        import difflib
+
+        pdf = write_pdf(self.tmp / "truth.pdf", banner(colour, "text", seed, im))
+        with tempfile.TemporaryDirectory(dir=self.tmp) as td:
+            truth = pdf_source.page_text_and_ink(pdf, Path(td))[1]["layer"]
+        want = tokens_on(truth, BANNER)
+        got = tokens_on(self.ocr[2], BANNER)
+        hit = sum((Counter(want) & Counter(got)).values())
+        known = set(want)
+        far = [t for t in got if t not in known and not difflib.get_close_matches(t, known, 1, 0.6)]
+        return hit / len(want), len(far) / max(1, len(tokens_on(self.ocr[2], (0, 0, 1, 1))))
+
+    def check_lettering(self, name: str, colour: str, seed: int, im=None) -> None:
+        """Whatever Vision reads of the lettering, neither layer is rebuilt: every word either has is printed, and
+        what OCR reads of the lettering is drawn. A layer that lacks it stops for review when OCR read a quarter
+        of it or more, and is kept when OCR read almost none of it (nothing shows it lacks anything). A layer that
+        has it is kept, however much of it OCR reads or misreads, when OCR read little else there (no garbled
+        words: those can be the picture's pixels or lettering read past recognition, and the renders decide).
+        Between those, how much Vision reads decides, and nothing more is asserted (`Yields` covers every share,
+        without Vision)."""
+        verdict, checks = self.decide(f"lacks-{name}", banner(colour, "outline", seed, im))
+        read, _ = self.lettering_read(colour, seed, im)
+        self.assertIn(verdict, ("keep", "review"), (read, checks))
+        if read >= 0.25:
+            self.assertEqual(verdict, "review", (read, checks))
+        elif read <= 0.03:
+            self.assertEqual(verdict, "keep", (read, checks))
+        verdict, checks = self.decide(f"has-{name}", banner(colour, "text", seed, im))
+        _, garbled = self.lettering_read(colour, seed, im)
+        self.assertIn(verdict, ("keep", "review"), (garbled, checks))
+        if garbled <= 0.03:
+            self.assertEqual(verdict, "keep", (garbled, checks))
 
     def test_correct_illustrated_layers_are_kept(self):
         for name, pages in correct_books().items():
@@ -692,31 +840,26 @@ class Decisions(TempWorkspace):
         self.assertEqual(checks[2]["figure_words"], 0, checks[2])
 
     def test_light_or_coloured_lettering_over_a_dark_picture(self):
-        """Lettering in grey 0.6-0.85 or yellow over a dark banner: a layer that lacks it is not kept; a layer
-        that has it is, without a review."""
+        """Lettering in grey 0.6-0.85 or yellow over a dark banner (`check_lettering`)."""
         for k, colour in enumerate(("0.6 g", "0.75 g", "0.85 g", "1 0.85 0 rg")):
             with self.subTest(colour):
-                verdict, checks = self.decide(f"lacks{k}", banner(colour, "outline", 60 + k))
-                self.assertEqual(verdict, "review", checks)
-                self.assertLess(checks[2]["recall"], pdfverify.LAYER_MATCH_MIN)
-                verdict, checks = self.decide(f"has{k}", banner(colour, "text", 60 + k))
-                self.assertEqual(verdict, "keep", checks)
+                self.check_lettering(f"plain{k}", colour, 60 + k)
 
     def test_white_text_over_a_busy_picture(self):
-        """White lettering over a busy photograph, which OCR reads only in part (how much depends on the Vision
-        version): a layer that has it is kept, one that lacks it stops for review, on every picture."""
+        """White lettering over a busy photograph (`check_lettering`), which Vision reads little of."""
         for k in range(3):
             with self.subTest(k):
-                verdict, checks = self.decide(f"has{k}", banner("1 g", "text", 70 + k, busy(7 + k)))
-                self.assertEqual(verdict, "keep", checks)
-                verdict, checks = self.decide(f"lacks{k}", banner("1 g", "outline", 70 + k, busy(7 + k)))
-                self.assertEqual(verdict, "review", checks)
+                self.check_lettering(f"busy{k}", "1 g", 70 + k, busy(7 + k))
 
     def test_a_scan_in_strips_with_a_layer_on_some_of_them(self):
-        """The strips are one page picture: a layer on every other strip is rebuilt; one on all of them is kept."""
+        """The strips are one page picture: a layer on every other strip is rebuilt; one on all of them is kept.
+        Asserted when OCR read the scan well enough for its whole layer (page 1) to agree (`Yields` without
+        Vision)."""
         verdict, checks = self.decide(
             "strips-some", [scan_in_strips(6, lambda r: True), scan_in_strips(6, lambda r: r % 2 == 0)]
         )
+        if not checks[1]["agrees"]:
+            self.skipTest(f"Vision read too little of the scan to compare: {checks[1]}")
         self.assertEqual(verdict, "rebuild", checks)
         self.assertEqual(checks[2]["figure_words"], 0, checks[2])
         verdict, checks = self.decide(
@@ -729,7 +872,9 @@ class Decisions(TempWorkspace):
         _caption(pg, 226, 6)
         verdict, checks = self.decide("pattern", [Page().body(590, 60, 83), pg])
         self.assertEqual(verdict, "keep", checks)
-        self.assertGreater(checks[2].get("figure_words", 0), 3, checks)
+        fig = (54 / W, (H - 430) / H, 378 / W, (H - 240) / H)
+        if len(tokens_on(self.ocr[2], fig)) > 3:  # OCR read the figure's words: they were left out
+            self.assertGreater(checks[2].get("figure_words", 0), 3, checks)
 
     def test_outlined_labels_stop_for_review(self):
         """A vector diagram whose labels are outlines: no layer has them, and nothing tells them from a layer

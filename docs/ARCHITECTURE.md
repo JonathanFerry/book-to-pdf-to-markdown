@@ -199,16 +199,24 @@ OCR read them (two columns read across instead of down pass on places). Words th
 can't be in any layer, and are left out of the page's words (recall, order and places) when the layer lacks
 them; a word the layer has where OCR read it is always compared. The layer's words that the page shows as
 lettering over a figure (seen: taking the text away changes the page there) and that OCR read nowhere on the
-page are left out of the comparison (`pdf_source.lettering_on_figures`): how much of white lettering over a busy
-photograph Vision reads differs between macOS versions, and OCR is no evidence against what the page itself
-draws. An invisible layer (OCR's over a scan) is never seen, so its words are always compared. Images that touch or overlap (a shared edge
+page, or misread in their place (a word of OCR's there like it but not it, "lanterm" for "lantern"), are left
+out of the comparison with those misreadings (`pdf_source.lettering_on_figures`, `pdfverify._misread`): how much
+of white lettering over a busy photograph Vision reads, and how well, differs between macOS versions, and OCR
+is no evidence against what the page itself draws. An invisible layer (OCR's over a scan) is never seen, so its
+words are always compared; a layer that says something else than the lettering (a broken font encoding) has no
+word like OCR's there, and lacks OCR's words. The other way round, a layer that lacks such lettering is caught
+only as far as OCR reads it: it stops for review once OCR reads enough of the lettering to fail the check, and
+when OCR reads (almost) none of it nothing shows that the layer lacks anything, and it is kept. Images that
+touch or overlap (a shared edge
 within about 1 pt, their spans along it overlapping by half or more) are one picture: a scan cut into strips
 or tiles, or a figure in pieces (`pdf_source.picture_regions`). Each compared page with a picture of 1% of the
 page or more is rendered four times more at 150 dpi: as it is, without its images on a white and on a black
 ground, and without its text (`pdf_source.page_inks`). A pixel is drawn where the two renders without images
 agree (a mark of the page's own, of any colour: dark, light grey, yellow or white lettering alike) and picture
 or ground where they differ. An OCR word is left out when its centre is on a figure and its box holds no drawn
-ink that the page shows (`pdf_source.figure_test`). Text or shapes drawn over or under a picture (a tint, a
+ink that the page shows (`pdf_source.figure_test`): drawn ink seen on the page that is a fair part of the
+page's ink in the box, or, over a busy picture whose light and dark are most of that ink, that covers 8% of the
+box across 40% of its rows (lettering; a rule or frame line across a picture's word fills a few rows only). Text or shapes drawn over or under a picture (a tint, a
 texture, a faint image, a white strip, a dark banner) stay in those renders and still count. A mark drawn in
 the very colour of a fill under the picture (white lettering over a photograph laid on a page filled white)
 can't be told from that fill and counts as the picture's. A picture with more than two of the layer's words on

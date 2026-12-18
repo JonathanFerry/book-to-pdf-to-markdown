@@ -124,6 +124,19 @@ class FigureCheck(unittest.TestCase):
         self.assertLess(c["precision"], pdfverify.LAYER_MATCH_MIN)
         self.assertNotIn("unread_words", c)
 
+    def test_lettering_ocr_misreads_is_left_out(self):
+        """OCR's misreadings of lettering the layer has ("lanterm"), in its place: left out with the layer's word.
+        Without the lettering's indices they are words the layer lacks."""
+        layer, _printed = figure_page()
+        shown = [(body(1, 30 + k)[0], 60, 250 + 12 * k) for k in range(6)]
+        misread = [(" ".join(w[:-1] + "q" for w in t.split()), x, y) for t, x, y in shown]
+        lay = reading(layer + shown)
+        c = pdfverify.layer_check(lay, reading(layer + misread, PX), lambda box: False, self.lettering(lay))
+        self.assertTrue(c["agrees"], c)
+        self.assertGreaterEqual(c["misread_words"], 50)  # a two-letter word misread is too unlike to pair
+        c = pdfverify.layer_check(lay, reading(layer + misread, PX), lambda box: False)
+        self.assertFalse(c["agrees"])
+
     def test_lettering_ocr_reads_otherwise_still_counts(self):
         """Lettering over a figure whose layer says something else than OCR reads there (a broken font encoding):
         OCR's words there are drawn, not pixels of the picture, so the layer lacks them; and lettering OCR read is

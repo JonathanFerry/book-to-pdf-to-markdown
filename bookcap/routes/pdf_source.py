@@ -266,6 +266,12 @@ INK_CONTRAST = 40
 # (or at a neighbouring pixel: anti-aliased edges blend with what lies under them); the renders on the two
 # grounds agree (the pixel is drawn) when they are this close
 INK_SAME = 64
+# Drawn lettering over a busy picture is a small part of the page's ink in its box (most of the box is the
+# picture's light and dark): it is lettering still when its seen drawn ink covers this share of the box or more,
+# across this share of the box's rows or more (a word's letters; a rule or a frame line across a picture's word
+# fills a few rows only, and a vertical one little of the box).
+LETTERING_INK = 0.08
+LETTERING_ROWS = 0.4
 # A failing page whose layer lacks words (recall) but whose own words are all printed (precision) stops for
 # review instead of rebuilding the book when this share of the missing words or more are drawn as shapes, not
 # set as text: lettering turned into outlines (a diagram's labels, a logo), which a correct layer lacks too.
@@ -482,7 +488,8 @@ class PageInks:
         return near <= INK_SAME
 
     def _drawn_ink(self, box: Box):
-        """(drawn ink, drawn ink seen on the page, ink on the page, the box's pixels) in the box; None for a box
+        """(drawn ink, drawn ink seen on the page, ink on the page, the box's pixels, the share of the box's rows
+        with seen drawn ink) in the box; None for a box
         too small to tell. Drawn ink is where the renders without images on the white and the black ground agree
         (a mark of the page's own, of any colour: not ground, not picture) and stands out from the box's ground in
         either render (light lettering in the black one, dark in the white one): marks, not a flat fill."""
@@ -494,21 +501,26 @@ class PageInks:
         a, b, k = self.shown[span], self.bare[span], self.bare_black[span]
         drawn = (np.abs(b - k) <= INK_SAME) & (self._ink(b) | self._ink(k))
         seen = drawn & self._seen(a, b)
-        return int(drawn.sum()), int(seen.sum()), int(self._ink(a).sum()), a.size
+        rows = float(seen.any(axis=1).mean())
+        return int(drawn.sum()), int(seen.sum()), int(self._ink(a).sum()), a.size, rows
 
     def drawn(self, box: Box) -> bool:
         """What the box shows is drawn, not pixels of an image: the renders without images have drawn ink there
         (whatever its colour), at least half of it is seen on the page, and it is a fair part of the page's ink
-        there. A box too small or blank to tell is drawn (no evidence that a word is part of a picture)."""
+        there, or (lettering over a busy picture, whose light and dark are most of the box's ink) it covers
+        LETTERING_INK of the box across LETTERING_ROWS of its rows. A box too small or blank to tell is drawn (no
+        evidence that a word is part of a picture)."""
         r = self._drawn_ink(box)
         if r is None:
             return True
-        drawn, seen, page_ink, area = r
+        drawn, seen, page_ink, area, rows = r
         if page_ink == 0:
             return True
         if drawn < max(3, 0.02 * area):
             return False  # nothing is drawn there without the images
-        return seen >= 0.5 * drawn and seen >= 0.25 * page_ink
+        if seen < 0.5 * drawn:
+            return False
+        return seen >= 0.25 * page_ink or (seen >= LETTERING_INK * area and rows >= LETTERING_ROWS)
 
     def seen(self, box: Box) -> bool:
         """A text layer's word in the box is seen on the page: taking the page's text away changes it there. Not
@@ -518,7 +530,7 @@ class PageInks:
             r = self._drawn_ink(box)
             if r is None:
                 return True
-            drawn, seen, _page_ink, area = r
+            drawn, seen, _page_ink, area, _rows = r
             return drawn >= max(3, 0.02 * area) and seen >= 0.5 * drawn
         import numpy as np
 
