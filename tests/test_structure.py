@@ -79,6 +79,15 @@ class TestContents(unittest.TestCase):
         self.assertEqual(by["Chapter 1: Small Steps"]["pdf_page"], 5)
         self.assertEqual(by["Chapter 1: Small Steps"]["confirmation"], "confirmed_by_title")
 
+    def test_a_title_of_one_chinese_character_has_a_telling_word(self):
+        from bookcap import textexport
+
+        for sig in (S.sig, textexport.sig):
+            with self.subTest(sig.__module__):
+                self.assertEqual(sig("海"), {"海"})
+                self.assertEqual(sig("第三章 粮仓"), {"第三", "三章", "粮仓"})
+                self.assertEqual(sig("A Sea of Reeds"), {"sea", "reeds"})
+
     def test_unconfirmed_or_missing_pages_are_problems(self):
         pages = self._book()
         es = S.parse_contents_lines(

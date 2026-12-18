@@ -74,6 +74,31 @@ class RebuildScan(TempWorkspace):
             self.assertEqual(first.read_bytes(), before)
         self.assertEqual(sorted(p.name for p in first.parent.glob("*.pdf")), [first.name])
 
+    def test_a_replaced_layer_rebuilds_to_the_same_bytes(self):
+        """A book whose text layer is replaced by OCR (rebuild mode) gives the same bytes each time it is built: its
+        dates are the book's (when it was registered), not the build's."""
+        from bookcap import library
+        from bookcap.pipeline import Pipeline
+
+        self.cfg.ocr_languages = "en-US"
+        pdf = scanned_book(self.tmp, "en")
+        b, _ = library.register(self.cfg, {"type": "pdf", "path": str(pdf), "title": "Scan", "author": "Tester"})
+        b.m.setdefault("options", {})["text_layer"] = "replace"
+        b.save()
+        Pipeline(self.cfg, b, log=lambda s: None).run()
+        b.load()
+        self.assertEqual(b.stage("acquire")["mode"], "rebuild")
+        first = Path(b.m["pdf"]["path"])
+        before = first.read_bytes()
+        for stage in ("acquire", "pdf"):  # bookcap redo <book> --stage acquire, then --stage pdf
+            b.reset_stage(stage)
+            b.transition("VALIDATING" if stage == "pdf" else "CAPTURING", "test redo", force=True)
+            Pipeline(self.cfg, b, log=lambda s: None).run()
+            b.load()
+            self.assertEqual(Path(b.m["pdf"]["path"]), first)
+            self.assertEqual(first.read_bytes(), before, stage)
+        self.assertEqual(sorted(p.name for p in first.parent.glob("*.pdf")), [first.name])
+
     def test_a_pdf_from_before_is_replaced_in_place(self):
         """A book repaired before 1.3.1 has a PDF with a random /ID: the first rebuild replaces it, no (r2)."""
         from bookcap import library

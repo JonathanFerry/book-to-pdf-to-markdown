@@ -18,6 +18,11 @@ from .reader_text import _rt_style, _rt_tokens
 # A margin band is a small image; Vision answers in seconds. Give up on one that hangs
 # rather than holding the book lock (the band is simply not re-read).
 BAND_OCR_TIMEOUT = 120
+# The language a margin band is re-read in for its page number (`recover_folio`, `margin_numbers`): English,
+# whatever the book's own languages. A page number is digits (or roman letters), which Vision reads in any
+# Latin-script language; the book's languages may include one Vision doesn't read (Greek), and the re-read
+# would then fail.
+FOLIO_OCR_LANGUAGE = "en-US"
 
 
 def _folio_token(tok: str) -> str | None:
@@ -79,7 +84,7 @@ def recover_folio(ocr: dict, image: Path, expected: int, native_exe: Path, bands
                 big.save(p)
                 try:
                     r = subprocess.run(
-                        [str(native_exe), "ocr", str(p), "--lang", "en-US"],
+                        [str(native_exe), "ocr", str(p), "--lang", FOLIO_OCR_LANGUAGE],
                         capture_output=True,
                         text=True,
                         timeout=BAND_OCR_TIMEOUT,
@@ -131,7 +136,7 @@ def margin_numbers(image: Path, native_exe: Path, bands=((0.0, 0.09), (0.91, 1.0
                 big.save(p)
                 try:
                     r = subprocess.run(
-                        [str(native_exe), "ocr", str(p), "--lang", "en-US"],
+                        [str(native_exe), "ocr", str(p), "--lang", FOLIO_OCR_LANGUAGE],
                         capture_output=True,
                         text=True,
                         timeout=BAND_OCR_TIMEOUT,
