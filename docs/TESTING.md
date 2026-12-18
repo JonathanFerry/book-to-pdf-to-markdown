@@ -1,7 +1,7 @@
 # Testing: what is proven and what stays heuristic
 
-Run: `.venv/bin/python -m unittest discover -b -s tests -t .` (over 700 tests, about three minutes on an
-M-series Mac; `-b` hides the output of passing tests). CI runs every test on a macOS runner. On Linux it
+Run: `.venv/bin/python -m unittest discover -b -s tests -t .` (over 1,100 tests;
+`-b` hides the output of passing tests). CI runs every test on a macOS runner. On Linux it
 runs the same discovery: tests that need macOS (Vision, PDFKit, textutil) skip themselves with
 `skipUnless(native.is_macos())`, so a new portable test runs on both without being listed anywhere.
 The Linux job also runs the leak guard, Ruff (`ruff check`, `ruff format --check`), mypy over `bookcap` and
