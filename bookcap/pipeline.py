@@ -583,17 +583,20 @@ class Pipeline:
             self.log(f"text layer replaced: {why}")
             return True
         if figp:
-            # Every word of the layer is printed on those pages, and what it lacks or reads in another order is
-            # explained by a figure or by lettering drawn as shapes. The rest of the book agrees: the layer is
-            # kept, and the book stops for review rather than passing or being rebuilt.
+            # What the layer lacks or reads in another order on those pages is explained by a figure, by
+            # lettering drawn as shapes, or by more lettering over a picture than OCR may be excused for. The rest
+            # of the book agrees: the layer is kept, and the book stops for review rather than passing or being
+            # rebuilt.
             faults = "; ".join(f"p. {p}: {pdfverify.layer_fault(checks[p])}" for p in figp[:5])
             more = f" (and {len(figp) - 5} more)" if len(figp) > 5 else ""
+            printed = all(checks[p]["precision"] >= pdfverify.LAYER_MATCH_MIN for p in figp)
             st["text_layer_figure_pages"] = figp
             b.suspect(
                 "text_layer_figure_pages",
                 "review",
-                f"the text layer was kept, but on {len(figp)} page(s) it disagrees with OCR in a way a figure or "
-                f"lettering drawn as shapes (not text) can explain; every word it has there is printed "
+                f"the text layer was kept, but on {len(figp)} page(s) it disagrees with OCR in a way a figure, "
+                f"lettering drawn as shapes (not text) or lettering over a picture that OCR can't read can explain"
+                f"{'; nine in ten or more of the words it has there are printed' if printed else ''} "
                 f"({faults}{more}). Compare those pages with the PDF; then {keep_hint} keeps the layer, "
                 f"`--text-layer replace` rebuilds the book from OCR of its pages",
                 stage="acquire",
