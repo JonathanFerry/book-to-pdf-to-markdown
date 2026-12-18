@@ -248,14 +248,23 @@ FIGURE_MIN_SHARE = 0.01
 # words on it are compared like any others. A vector label or title drawn over a picture is seen, and doesn't
 # count.
 FIGURE_LAYER_WORDS_MAX = 2
-# The renders that tell which words are pixels of an image (`page_inks`): pixels per inch, and the grey the
-# page without images is drawn on (so white lettering is seen there too)
+# Images that touch or overlap are one picture (a scan cut into strips or tiles, a figure in pieces): a shared
+# edge within this share of the page (about 1 pt on a book page), the two spans along it overlapping by half the
+# shorter one or more
+TOUCH_TOLERANCE = 0.002
+TOUCH_SPAN_MIN = 0.5
+# A page whose pictures cover this share of it or more, one of them read by the layer (a page picture), is a
+# scan: none of its pictures is a figure (a layer that reads part of a scan must read all of it)
+SCAN_COVER_MIN = 0.5
+# The renders that tell which words are pixels of an image (`page_inks`): pixels per inch. The page is rendered
+# without its images twice, on a white and on a black ground: a pixel is drawn (a mark of the page's own, of any
+# colour) where the two agree, and ground or picture where they differ.
 INK_DPI = 150
-INK_GROUND = 0.75
 # a pixel is ink when it differs this much from its word's ground (the median of the word's box), 0-255
 INK_CONTRAST = 40
 # a pixel of the render without images is seen on the page when the page's render is this close to it there
-# (or at a neighbouring pixel: anti-aliased edges blend with what lies under them)
+# (or at a neighbouring pixel: anti-aliased edges blend with what lies under them); the renders on the two
+# grounds agree (the pixel is drawn) when they are this close
 INK_SAME = 64
 # A failing page whose layer lacks words (recall) but whose own words are all printed (precision) stops for
 # review instead of rebuilding the book when this share of the missing words or more are drawn as shapes, not
@@ -277,20 +286,64 @@ def _mul(m: tuple, n: tuple) -> tuple:
     )
 
 
-def _image_rects(ops, resources, ctm: tuple, depth: int = 0) -> list[Box]:
+_PATH_OPS = {"m": 2, "l": 2, "c": 6, "v": 4, "y": 4}
+_FILL_OPS = {"f", "F", "f*", "B", "B*", "b", "b*"}
+
+
+def _pattern_draws_image(pattern, depth: int) -> bool:
+    """A tiling pattern (a stream) whose cell draws an image."""
+    if not isinstance(pattern, pikepdf.Stream) or depth >= 4:
+        return False
+    try:
+        ops = pikepdf.parse_content_stream(pattern)
+    except pikepdf.PdfError:
+        return False
+    return bool(_image_rects(ops, pattern.get("/Resources"), (1, 0, 0, 1, 0, 0), depth + 1))
+
+
+def _image_rects(ops, resources, ctm: tuple, depth: int = 0) -> list[Box]:  # noqa: C901
     """User-space boxes (x0, y0, x1, y1) of the images a content stream draws: image XObjects, inline images,
-    and those of form XObjects it draws (a few levels deep)."""
+    those of form XObjects it draws (a few levels deep), and areas filled with a tiling pattern whose cell
+    draws an image (the filled path's box)."""
     out: list[Box] = []
     stack: list[tuple] = []
     xobjects = resources.get("/XObject") if resources is not None else None
+    patterns = resources.get("/Pattern") if resources is not None else None
+    fill_image = False  # the fill colour is a pattern that draws an image
+    path: list[tuple[float, float]] = []
     for ins in ops:
         op = str(ins.operator)
         if op == "q":
-            stack.append(ctm)
+            stack.append((ctm, fill_image))
         elif op == "Q":
-            ctm = stack.pop() if stack else ctm
+            ctm, fill_image = stack.pop() if stack else (ctm, fill_image)
         elif op == "cm" and len(ins.operands) == 6:
             ctm = _mul(tuple(float(v) for v in ins.operands), ctm)
+        elif op in ("cs", "sc", "g", "rg", "k"):
+            fill_image = False
+        elif op == "scn":
+            last = ins.operands[-1] if ins.operands else None
+            fill_image = (
+                isinstance(last, pikepdf.Name)
+                and patterns is not None
+                and _pattern_draws_image(patterns.get(str(last)), depth)
+            )
+        elif op == "re" or op in _PATH_OPS:
+            if not fill_image:  # (paths filled otherwise, glyph outlines among them, are not followed)
+                continue
+            vals = [float(v) for v in ins.operands]
+            if op == "re" and len(vals) == 4:
+                path += [(vals[0], vals[1]), (vals[0] + vals[2], vals[1] + vals[3])]
+            elif op != "re" and len(vals) == _PATH_OPS[op]:
+                path += list(zip(vals[::2], vals[1::2], strict=True))
+        elif op in _FILL_OPS or op in ("S", "s", "n"):
+            if op in _FILL_OPS and fill_image and path:
+                a, b, c, d, e, f = ctm
+                pts = [(a * x + c * y + e, b * x + d * y + f) for x, y in path]
+                out.append(
+                    (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
+                )
+            path = []
         elif op in ("INLINE IMAGE", "BI"):
             out.append(_unit_square(ctm))
         elif op == "Do" and xobjects is not None and ins.operands:
@@ -381,28 +434,36 @@ def _centre(box: Box) -> tuple[float, float]:
 
 
 class PageInks:
-    """A page rendered at one size as it is shown (`shown`), without its images on a grey ground (`bare`), and
-    without its text (`textless`), as 8-bit grey arrays. What a word's box shows is drawn (vector text or shapes,
-    which stay in the bare render) or is pixels of an image (which leave it); a text layer's word is seen when
-    taking the text away changes the page there."""
+    """A page rendered at one size as it is shown (`shown`), without its images on a white ground (`bare`) and on
+    a black ground (`bare_black`), and without its text (`textless`), as 8-bit grey arrays. What a word's box
+    shows is drawn (vector text or shapes of any colour: the same on both grounds) or is pixels of an image
+    (which leave the renders without images: ground there, white in one and black in the other); a text layer's
+    word is seen when taking the text away changes the page there."""
 
-    def __init__(self, shown, bare, textless=None) -> None:
+    def __init__(self, shown, bare, bare_black, textless=None) -> None:
         import numpy as np
 
         self.shown = np.asarray(shown, dtype=np.int16)
         self.bare = np.asarray(bare, dtype=np.int16)
+        self.bare_black = np.asarray(bare_black, dtype=np.int16)
         self.textless = None if textless is None else np.asarray(textless, dtype=np.int16)
-        for other in (self.bare, self.textless):
+        for other in (self.bare, self.bare_black, self.textless):
             if other is not None and other.shape != self.shown.shape:
                 raise ValueError(f"renders differ in size: {self.shown.shape} and {other.shape}")
 
-    def _cut(self, box: Box, other=None):
+    def _span(self, box: Box):
         h, w = self.shown.shape
         x0, x1 = max(0, int(box[0] * w) - 1), min(w, int(box[2] * w + 0.999) + 1)
         y0, y1 = max(0, int(box[1] * h) - 1), min(h, int(box[3] * h + 0.999) + 1)
         if x1 - x0 < 2 or y1 - y0 < 2:
             return None
-        return self.shown[y0:y1, x0:x1], (self.bare if other is None else other)[y0:y1, x0:x1]
+        return slice(y0, y1), slice(x0, x1)
+
+    def _cut(self, box: Box, other=None):
+        span = self._span(box)
+        if span is None:
+            return None
+        return self.shown[span], (self.bare if other is None else other)[span]
 
     @staticmethod
     def _ink(a):
@@ -421,20 +482,24 @@ class PageInks:
         return near <= INK_SAME
 
     def _drawn_ink(self, box: Box):
-        """(drawn ink, drawn ink seen on the page, ink on the page) in the box, in pixels; None for a box too small
-        to tell."""
-        cut = self._cut(box)
-        if cut is None:
+        """(drawn ink, drawn ink seen on the page, ink on the page, the box's pixels) in the box; None for a box
+        too small to tell. Drawn ink is where the renders without images on the white and the black ground agree
+        (a mark of the page's own, of any colour: not ground, not picture) and stands out from the box's ground in
+        either render (light lettering in the black one, dark in the white one): marks, not a flat fill."""
+        import numpy as np
+
+        span = self._span(box)
+        if span is None:
             return None
-        a, b = cut
-        drawn = self._ink(b)
+        a, b, k = self.shown[span], self.bare[span], self.bare_black[span]
+        drawn = (np.abs(b - k) <= INK_SAME) & (self._ink(b) | self._ink(k))
         seen = drawn & self._seen(a, b)
         return int(drawn.sum()), int(seen.sum()), int(self._ink(a).sum()), a.size
 
     def drawn(self, box: Box) -> bool:
-        """What the box shows is drawn, not pixels of an image: the bare render has ink there, at least half of it
-        is seen on the page, and it is a fair part of the page's ink there. A box too small or blank to tell is
-        drawn (no evidence that a word is part of a picture)."""
+        """What the box shows is drawn, not pixels of an image: the renders without images have drawn ink there
+        (whatever its colour), at least half of it is seen on the page, and it is a fair part of the page's ink
+        there. A box too small or blank to tell is drawn (no evidence that a word is part of a picture)."""
         r = self._drawn_ink(box)
         if r is None:
             return True
@@ -465,17 +530,22 @@ class PageInks:
 
 
 def _each_content(pdf, edit) -> None:
-    """Call `edit(stream)` on each page's content and on the content of every form XObject the pages draw
-    (through their resources, a few levels deep), once each."""
+    """Call `edit(stream)` on each page's content and on the content of every form XObject and tiling pattern
+    the pages draw (through their resources, a few levels deep), once each."""
     done: set[tuple[int, int]] = set()
 
     def forms(res, depth: int) -> None:
-        xobjects = res.get("/XObject") if res is not None else None
-        if xobjects is None or depth > 8:
+        if res is None or depth > 8:
             return
-        for name in list(xobjects.keys()):
-            xo = xobjects[name]
-            if not isinstance(xo, pikepdf.Stream) or str(xo.get("/Subtype")) != "/Form" or xo.objgen in done:
+        streams = []
+        xobjects, patterns = res.get("/XObject"), res.get("/Pattern")
+        if xobjects is not None:
+            streams += [xobjects[n] for n in list(xobjects.keys())]
+            streams = [x for x in streams if isinstance(x, pikepdf.Stream) and str(x.get("/Subtype")) == "/Form"]
+        if patterns is not None:
+            streams += [p for p in (patterns[n] for n in list(patterns.keys())) if isinstance(p, pikepdf.Stream)]
+        for xo in streams:
+            if xo.objgen in done:
                 continue
             if xo.objgen != (0, 0):
                 done.add(xo.objgen)
@@ -514,9 +584,9 @@ def _strip_text(pdf) -> None:
 
 
 def _strip_images(pdf) -> None:
-    """Take every image out of a PDF's pages, in place: image XObjects become an empty form (in the pages' and
-    their forms' resources, so wherever they are drawn), and inline images are dropped from the pages' and
-    forms' content. Each page is then drawn on a grey ground, so that white lettering shows."""
+    """Take every image out of a PDF's pages, in place: image XObjects become an empty form (in the pages', their
+    forms' and their tiling patterns' resources, so wherever they are drawn), and inline images are dropped from
+    that content."""
     empty = pdf.make_indirect(pikepdf.Stream(pdf, b""))
     empty.Type, empty.Subtype, empty.BBox = pikepdf.Name.XObject, pikepdf.Name.Form, [0, 0, 0, 0]
 
@@ -535,22 +605,28 @@ def _strip_images(pdf) -> None:
     _each_content(pdf, edit)
     for page in pdf.pages:
         no_images(page.obj.get("/Resources"))
+
+
+def _on_ground(pdf, grey: float) -> None:
+    """Draw each of a PDF's pages on a ground of this grey (0 black, 1 white), in place."""
+    for page in pdf.pages:
         x0, y0, x1, y1 = (float(v) for v in page.mediabox)
-        ground = f"q {INK_GROUND} g {x0:.2f} {y0:.2f} {x1 - x0:.2f} {y1 - y0:.2f} re f Q\n".encode()
-        page.contents_add(pikepdf.Stream(pdf, ground), prepend=True)
+        fill = f"q {grey} g {x0:.2f} {y0:.2f} {x1 - x0:.2f} {y1 - y0:.2f} re f Q\n".encode()
+        page.contents_add(pikepdf.Stream(pdf, fill), prepend=True)
 
 
 def page_inks(pdf: Path, pages: list[int], workdir: Path, dpi: int = INK_DPI) -> dict[int, PageInks]:
-    """`PageInks` of the given pages: a copy of those pages is rendered as it is, without its images, and without
-    its text. A page that can't be rendered so is left out (its words are then never taken for pixels of a
-    picture)."""
+    """`PageInks` of the given pages: a copy of those pages is rendered as it is, without its images (on a white
+    and on a black ground), and without its text, the four at once. A page that can't be rendered so is left out
+    (its words are then never taken for pixels of a picture)."""
     if not pages:
         return {}
     import numpy as np
     from PIL import Image
 
     workdir.mkdir(parents=True, exist_ok=True)
-    shown_pdf, bare_pdf, textless_pdf = workdir / "shown.pdf", workdir / "bare.pdf", workdir / "textless.pdf"
+    shown_pdf, textless_pdf = workdir / "shown.pdf", workdir / "textless.pdf"
+    bare_pdf, black_pdf = workdir / "bare.pdf", workdir / "black.pdf"
     try:
         with pikepdf.open(pdf) as src, pikepdf.new() as sub:
             for n in pages:
@@ -565,7 +641,10 @@ def page_inks(pdf: Path, pages: list[int], workdir: Path, dpi: int = INK_DPI) ->
                             copy.obj[key] = sub.copy_foreign(value) if isinstance(value, pikepdf.Object) else value
             sub.save(shown_pdf)
             _strip_images(sub)
-            sub.save(bare_pdf)
+            sub.save(bare_pdf)  # on the white of the paper
+        with pikepdf.open(bare_pdf) as sub:
+            _on_ground(sub, 0)
+            sub.save(black_pdf)
         with pikepdf.open(shown_pdf) as sub:
             _strip_text(sub)
             sub.save(textless_pdf)
@@ -574,14 +653,14 @@ def page_inks(pdf: Path, pages: list[int], workdir: Path, dpi: int = INK_DPI) ->
     out: dict[int, PageInks] = {}
     renders = {}
     # at once; grey PGM (no PNG compression: the renders are read once, and PNG would take most of the time)
-    with ThreadPoolExecutor(3) as pool:
+    with ThreadPoolExecutor(4) as pool:
         jobs = {
             name: pool.submit(
                 run,
                 ["pdftoppm", "-hide-annotations", "-r", str(dpi), "-gray", str(f), str(workdir / name)],
                 timeout=600,
             )
-            for name, f in (("shown", shown_pdf), ("bare", bare_pdf), ("textless", textless_pdf))
+            for name, f in (("shown", shown_pdf), ("bare", bare_pdf), ("black", black_pdf), ("textless", textless_pdf))
         }
         for name, job in jobs.items():
             try:
@@ -591,12 +670,15 @@ def page_inks(pdf: Path, pages: list[int], workdir: Path, dpi: int = INK_DPI) ->
             renders[name] = sorted(workdir.glob(f"{name}-*.pgm"), key=lambda q: int(q.stem.rsplit("-", 1)[1]))
     if any(len(r) != len(pages) for r in renders.values()):
         return {}
-    for n, a, b, t in zip(pages, renders["shown"], renders["bare"], renders["textless"], strict=True):
-        with Image.open(a) as ia, Image.open(b) as ib, Image.open(t) as it:
-            try:
-                out[n] = PageInks(*(np.asarray(i.convert("L")) for i in (ia, ib, it)))
-            except ValueError:
-                continue
+    for n, *files in zip(pages, *(renders[k] for k in ("shown", "bare", "black", "textless")), strict=True):
+        try:
+            grey = []
+            for f in files:
+                with Image.open(f) as im:
+                    grey.append(np.asarray(im.convert("L")))
+            out[n] = PageInks(*grey)
+        except ValueError:
+            continue
     return out
 
 
@@ -612,23 +694,68 @@ def _inherited(obj, key: str):
     return None
 
 
+def _touch(a: Box, b: Box) -> bool:
+    """Two image boxes are parts of one picture: they overlap, or share an edge (within TOUCH_TOLERANCE) along
+    which their spans overlap by TOUCH_SPAN_MIN of the shorter one or more."""
+    ix, iy = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+    if ix > TOUCH_TOLERANCE and iy > TOUCH_TOLERANCE:
+        return True
+    if abs(ix) <= TOUCH_TOLERANCE:  # side by side
+        return iy >= TOUCH_SPAN_MIN * min(a[3] - a[1], b[3] - b[1])
+    if abs(iy) <= TOUCH_TOLERANCE:  # one above the other
+        return ix >= TOUCH_SPAN_MIN * min(a[2] - a[0], b[2] - b[0])
+    return False
+
+
+def picture_regions(boxes: list[Box]) -> list[Box]:
+    """The page's pictures: its image boxes, those that touch or overlap (`_touch`, through each other: a scan
+    cut into strips or tiles, a figure in pieces) merged into one, their joint box; those covering
+    FIGURE_MIN_SHARE of the page or more."""
+    parent = list(range(len(boxes)))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i in range(len(boxes)):
+        for j in range(i):
+            if _touch(boxes[i], boxes[j]):
+                parent[root(i)] = root(j)
+    groups: dict[int, list[Box]] = {}
+    for i, b in enumerate(boxes):
+        groups.setdefault(root(i), []).append(b)
+    merged = [
+        (min(b[0] for b in g), min(b[1] for b in g), max(b[2] for b in g), max(b[3] for b in g))
+        for g in groups.values()
+    ]
+    return [b for b in merged if (b[2] - b[0]) * (b[3] - b[1]) >= FIGURE_MIN_SHARE]
+
+
 def figure_regions(boxes: list[Box], layer: dict, turn: int = 0, inks: PageInks | None = None) -> list[Box]:
-    """The page's figures: images whose words (labels in a chart or map, a facsimile, a screenshot, code shown as
-    a picture) can't be in a text layer. An image is one when it covers 1% of the page or more and no more than
-    two of the layer's words lie on it unseen (`PageInks.seen`): a scan with its OCR layer, whose layer reads
-    the picture, is no figure, and is compared with every word. Vector lettering seen over a picture (a map's
+    """The page's figures: pictures (`picture_regions`: images, those that touch merged) whose words (labels in a
+    chart or map, a facsimile, a screenshot, code shown as a picture) can't be in a text layer. A picture is one
+    when no more than two of the layer's words lie on it unseen (`PageInks.seen`): a scan with its OCR layer,
+    whose layer reads the picture, is no figure, and is compared with every word, and so is every strip or tile
+    of a scan cut in pieces, the layer on some of them or not. A page whose pictures cover SCAN_COVER_MIN of it,
+    one of them read by the layer, is a scan, and has no figures. Vector lettering seen over a picture (a map's
     title, a caption on a plate, a page's text over a background texture) doesn't make it a page. Without the
     renders (`inks` None) every layer word on an image counts as unseen."""
-    big = [b for b in boxes if (b[2] - b[0]) * (b[3] - b[1]) >= FIGURE_MIN_SHARE]
-    if not big:
+    pictures = picture_regions(boxes)
+    if not pictures:
         return []
     words = _layer_boxes(layer, turn)
-    out = []
-    for b in big:
+    out, read = [], False
+    for b in pictures:
         on = [w for w in words if pdfverify.inside(_centre(w), b)]
         unseen = sum(1 for w in on if inks is None or not inks.seen(w))
         if unseen <= FIGURE_LAYER_WORDS_MAX:
             out.append(b)
+        else:
+            read = True
+    if read and sum((b[2] - b[0]) * (b[3] - b[1]) for b in pictures) >= SCAN_COVER_MIN:
+        return []
     return out
 
 
@@ -645,18 +772,16 @@ def figure_test(regions: list[Box], inks: PageInks | None):
 def check_text_layer(
     pdf: Path, layer_pages: list[dict], ocr_results: dict[int, dict], workdir: Path
 ) -> dict[int, dict]:
-    """`text_layer_checks` of the OCR'd pages, with their figures: the pages with an image of 1% of the page or
-    more (and enough OCR to compare) are rendered with and without their images (`page_inks`) to tell which of
-    OCR's words are pixels of a picture."""
+    """`text_layer_checks` of the OCR'd pages, with their figures: the pages with a picture of 1% of the page or
+    more (`picture_regions`; and enough OCR to compare) are rendered with and without their images (`page_inks`)
+    to tell which of OCR's words are pixels of a picture."""
     readable = [
         p
         for p, o in ocr_results.items()
         if len(letters("\n".join(ln.get("text", "") for ln in o.get("lines", [])))) >= pdfverify.COMPARE_MIN_LETTERS
     ]
     images = page_images(pdf, readable)
-    pictured = [
-        p for p in sorted(images) if any((b[2] - b[0]) * (b[3] - b[1]) >= FIGURE_MIN_SHARE for b in images[p]["boxes"])
-    ]
+    pictured = [p for p in sorted(images) if picture_regions(images[p]["boxes"])]
     inks = page_inks(pdf, pictured, workdir)
     figures = {
         p: figure_regions(images[p]["boxes"], layer_pages[p - 1], images[p]["turn"], inks.get(p)) for p in pictured
