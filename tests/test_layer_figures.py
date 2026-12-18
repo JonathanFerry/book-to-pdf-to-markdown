@@ -100,6 +100,59 @@ class FigureCheck(unittest.TestCase):
         self.assertEqual(with_test.pop("figure_words"), 0)
         self.assertEqual(pdfverify.layer_check(reading(page), reading(page, PX)), with_test)
 
+    def lettering(self, layer: dict) -> set[int]:
+        """What `pdf_source.lettering_on_figures` says of the layer here: its words on the figure, as seen."""
+        w, h = float(layer["width"]), float(layer["height"])
+        out = set()
+        for i, wd in enumerate(pdfverify._layer_words(layer)):
+            x0, y0, bw, bh = (float(v) for v in wd["box"])
+            if on_fig((x0 / w, y0 / h, (x0 + bw) / w, (y0 + bh) / h)):
+                out.add(i)
+        return out
+
+    def test_lettering_over_a_figure_that_ocr_cant_read_is_left_out(self):
+        """White lettering over a busy photograph, in the layer, that OCR read nowhere: OCR is no evidence
+        against what the page draws there. The same words, not lettering the page shows, fail precision."""
+        layer, printed = figure_page()
+        words_ = [("quillon vesper marrow tinsel hollyhock brindle", 60, 250 + 12 * k) for k in range(4)]
+        lay = reading(layer + words_)
+        c = pdfverify.layer_check(lay, reading(printed, PX), on_fig, self.lettering(lay))
+        self.assertTrue(c["agrees"], c)
+        self.assertEqual(c["unread_words"], 24)
+        self.assertEqual(c["precision"], 1.0)
+        c = pdfverify.layer_check(lay, reading(printed, PX), on_fig)
+        self.assertLess(c["precision"], pdfverify.LAYER_MATCH_MIN)
+        self.assertNotIn("unread_words", c)
+
+    def test_lettering_ocr_misreads_is_left_out(self):
+        """OCR's misreadings of lettering the layer has ("lanterm"), in its place: left out with the layer's word.
+        Without the lettering's indices they are words the layer lacks."""
+        layer, _printed = figure_page()
+        shown = [(body(1, 30 + k)[0], 60, 250 + 12 * k) for k in range(6)]
+        misread = [(" ".join(w[:-1] + "q" for w in t.split()), x, y) for t, x, y in shown]
+        lay = reading(layer + shown)
+        c = pdfverify.layer_check(lay, reading(layer + misread, PX), lambda box: False, self.lettering(lay))
+        self.assertTrue(c["agrees"], c)
+        self.assertGreaterEqual(c["misread_words"], 50)  # a two-letter word misread is too unlike to pair
+        c = pdfverify.layer_check(lay, reading(layer + misread, PX), lambda box: False)
+        self.assertFalse(c["agrees"])
+
+    def test_lettering_ocr_reads_otherwise_still_counts(self):
+        """Lettering over a figure whose layer says something else than OCR reads there (a broken font encoding):
+        OCR's words there are drawn, not pixels of the picture, so the layer lacks them; and lettering OCR read is
+        compared like any other word."""
+        layer, _printed = figure_page()  # the figure's own words are left out here: only the lettering is on it
+        shown = [(body(1, 30 + k)[0], 60, 250 + 12 * k) for k in range(6)]
+        wrong = [("lantern basket falcon thistle orchard pebble", 60, 250 + 12 * k) for k in range(6)]
+        lay = reading(layer + wrong)
+        c = pdfverify.layer_check(lay, reading(layer + shown, PX), lambda box: False, self.lettering(lay))
+        self.assertLess(c["recall"], pdfverify.LAYER_MATCH_MIN)
+        self.assertFalse(c["agrees"])
+        lay = reading(layer + shown)
+        c = pdfverify.layer_check(lay, reading(layer + shown, PX), lambda box: False, self.lettering(lay))
+        self.assertTrue(c["agrees"], c)
+        self.assertNotIn("unread_words", c)
+
     def test_the_words_the_layer_lacks(self):
         """Where OCR read the words a layer lacks: what `layer_verdict` asks the renders about."""
         layer, printed = figure_page()

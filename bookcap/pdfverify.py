@@ -173,7 +173,21 @@ def missing_words(layer: dict, ocr: dict, excuse=None) -> list[tuple[float, floa
     of the layer with the same letters matches in the same place (as `_placed_matches` places them: the best
     of the four turns), leaving out the words `excuse` leaves out. When either reading has no places, the
     words beyond what the layer has of each (as multisets, like `layer_check`'s recall), in reading order."""
-    ocr = _off_figures(ocr, excuse)[0]
+    lacking = _unmatched(layer, ocr)
+    return lacking if excuse is None else [b for b in lacking if not excuse(b)]
+
+
+def _lacking_only(layer: dict, ocr: dict, excuse):
+    """`excuse` narrowed to the words the layer lacks (`missing_words`): a word the layer has where OCR read it
+    is compared like any other, whatever lies under it (light lettering the layer reads over a photograph)."""
+    if excuse is None:
+        return None
+    lacking = set(_unmatched(layer, ocr))
+    return lambda box: box in lacking and excuse(box)
+
+
+def _unmatched(layer: dict, ocr: dict) -> list[tuple[float, float, float, float]]:
+    """`missing_words` with nothing excused."""
     toks = [(t, box) for _ln, wd, box in _word_boxes(ocr) for t in words(wd.get("text", ""), cjk_pairs=True)]
     lw = _placed_words(layer)
     if not lw or not toks:
@@ -207,7 +221,94 @@ def missing_words(layer: dict, ocr: dict, excuse=None) -> list[tuple[float, floa
     return best or []
 
 
-def layer_check(layer: dict, ocr: dict, excuse=None) -> dict | None:
+# OCR's word in the place of a word of lettering the layer has (`layer_check`'s `unread`), not the same word
+# but this close to it (`similarity`), is a misreading of it: "lantem" for "lantern" in white over a photograph.
+MISREAD_MIN = 0.6
+
+
+def _misread(layer: dict, ocr: dict, unread: set[int]) -> tuple[set[int], set[int]]:
+    """OCR's misreadings of the layer's words at `unread`: (the layer words' indices, the `id`s of OCR's words).
+    An OCR word is one when it stands in the layer word's place (its centre within the word's width, or 2% of
+    the page, across and 60% of its height up or down), is not that word, and is MISREAD_MIN like it; a layer
+    word OCR read as itself there has none. Places are compared unturned: on a turned page nothing pairs."""
+    w, h = float(layer.get("width") or 0), float(layer.get("height") or 0)
+    boxes = _word_boxes(ocr)
+    if w <= 0 or h <= 0 or not boxes:
+        return set(), set()
+    centres = [((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for _ln, _wd, b in boxes]
+    lay, used = set(), set()
+    for i, wd in enumerate(_layer_words(layer)):
+        text = wd.get("text", "")
+        if i not in unread or not letters(text):
+            continue
+        x0, y0, bw, bh = (float(v) for v in (wd.get("box") or [0, 0, 0, 0]))
+        cx, cy, dx, dy = (x0 + bw / 2) / w, (y0 + bh / 2) / h, max(0.02, bw / w / 2), 0.6 * bh / h
+        near = [
+            j
+            for j, (ox, oy) in enumerate(centres)
+            if id(boxes[j][1]) not in used and abs(ox - cx) <= dx and abs(oy - cy) <= dy
+        ]
+        if any(letters(boxes[j][1].get("text", "")) == letters(text) for j in near):
+            continue
+        best = max(near, key=lambda j: similarity(text, boxes[j][1].get("text", "")), default=None)
+        if best is not None and similarity(text, boxes[best][1].get("text", "")) >= MISREAD_MIN:
+            lay.add(i)
+            used.add(id(boxes[best][1]))
+    return lay, used
+
+
+def _drop_words(ocr: dict, ids: set[int]) -> dict:
+    """A reading without the words whose `id` is in `ids`."""
+    lines = []
+    for ln in ocr.get("lines", []):
+        ws = ln.get("words")
+        if not ws:
+            if id(ln) not in ids:
+                lines.append(ln)
+            continue
+        kept = [wd for wd in ws if id(wd) not in ids]
+        if len(kept) == len(ws):
+            lines.append(ln)
+        elif kept:
+            lines.append({**ln, "text": " ".join(wd.get("text", "") for wd in kept), "words": kept})
+    return {**ocr, "lines": lines}
+
+
+def _without_unread(layer: dict, every: Counter, unread: set[int], misread: set[int]) -> tuple[dict, int]:
+    """The layer without those of its words at `unread` (their indices, lines then words, a line without word
+    boxes being one word) that OCR misread (`misread`) or read nowhere on the page (`every`: OCR's words, the
+    layer's other words taking theirs first), and how many words were left out."""
+    rest = every - Counter(
+        t
+        for i, wd in enumerate(_layer_words(layer))
+        if i not in unread
+        for t in words(wd.get("text", ""), cjk_pairs=True)
+    )
+    lines, dropped, i = [], 0, 0
+    for ln in layer.get("lines", []):
+        kept = []
+        for wd in ln.get("words") or [None]:
+            toks = words((wd or ln).get("text", ""), cjk_pairs=True)
+            if i in misread or (i in unread and any(rest[t] <= 0 for t in toks)):
+                dropped += len(toks)
+            else:
+                if i in unread:
+                    rest.subtract(toks)
+                kept.append(wd)
+            i += 1
+        if len(kept) == len(ln.get("words") or [None]):
+            lines.append(ln)
+        elif kept:
+            lines.append({**ln, "text": " ".join(wd.get("text", "") for wd in kept), "words": kept})
+    return {**layer, "lines": lines}, dropped
+
+
+def _layer_words(page: dict) -> list[dict]:
+    """A page reading's words, lines then words; a line without word boxes is one word."""
+    return [wd for ln in page.get("lines", []) for wd in (ln.get("words") or [ln])]
+
+
+def layer_check(layer: dict, ocr: dict, excuse=None, unread: set[int] | None = None) -> dict | None:
     """How one page's text layer agrees with OCR of the page: None when OCR read too little to compare.
     `precision`: the share of the layer's words that OCR read on the page; `recall`: the share of OCR's words
     that the layer has (both as multisets, in any order); `in_order`: the letters' in-order similarity;
@@ -216,15 +317,33 @@ def layer_check(layer: dict, ocr: dict, excuse=None) -> dict | None:
     its words in OCR's places. So missing lines, extra or doubled lines, lines from another text, and lines
     moved elsewhere on the page all fail; two columns read across instead of down each column pass.
     `excuse`: a test of an OCR word's box (x0, y0, x1, y1, as shares of the page) that says the word is pixels
-    of a picture, which no text layer can have (`pdf_source.figure_test`). Those words are left out of recall,
-    order and places (`figure_words` counts them, when `excuse` is given); precision still looks for the
-    layer's words among all of OCR's."""
-    lt = "\n".join(ln.get("text", "") for ln in layer.get("lines", []))
+    of a picture, which no text layer can have (`pdf_source.figure_test`). Those of them the layer lacks
+    (`missing_words`) are left out of recall, order and places (`figure_words` counts them, when `excuse` is
+    given); a word the layer has in that place is compared like any other. Precision still looks for the
+    layer's words among all of OCR's.
+    `unread`: the indices (as `_layer_words` lists them) of the layer's words that the page shows as lettering
+    over a figure (`pdf_source.text_layer_checks`): white or light lettering over a busy photograph, which OCR
+    may not read at all, or misread. Those of them OCR read nowhere on the page, or misread in their place
+    (`_misread`: a word of OCR's like it, not it), are left out of the comparison with those misreadings
+    (`unread_words`, `misread_words` count them): OCR is no evidence against what the page itself draws there.
+    A layer that lacks such lettering is caught only as far as OCR reads it: when OCR reads (almost) none of
+    it, nothing shows the layer lacks it."""
     ot = "\n".join(ln.get("text", "") for ln in ocr.get("lines", []))
     if len(letters(ot)) < COMPARE_MIN_LETTERS:
         return None
+    unread_words = misread_words = 0
+    misread: set[int] = set()
+    if unread:
+        misread, misreadings = _misread(layer, ocr, unread)
+        if misreadings:
+            ocr = _drop_words(ocr, misreadings)
+            misread_words = len(misreadings)
+            ot = "\n".join(ln.get("text", "") for ln in ocr.get("lines", []))
     every = _placed_words(ocr) or [(t, 0.0, 0.0, 0.0) for t in words(ot, cjk_pairs=True)]
-    ocr, dropped = _off_figures(ocr, excuse)
+    if unread:
+        layer, unread_words = _without_unread(layer, Counter(t for t, *_ in every), unread, misread)
+    lt = "\n".join(ln.get("text", "") for ln in layer.get("lines", []))
+    ocr, dropped = _off_figures(ocr, _lacking_only(layer, ocr, excuse))
     if dropped:
         ot = "\n".join(ln.get("text", "") for ln in ocr.get("lines", []))
     lw, ow = _placed_words(layer), _placed_words(ocr)
@@ -243,6 +362,10 @@ def layer_check(layer: dict, ocr: dict, excuse=None) -> dict | None:
     }
     if excuse is not None:
         res["figure_words"] = dropped
+    if unread_words:
+        res["unread_words"] = unread_words
+    if misread_words:
+        res["misread_words"] = misread_words
     content = precision >= LAYER_MATCH_MIN and recall >= LAYER_MATCH_MIN
     if content and in_order < LAYER_ORDER_MIN and placeable:
         hit = _placed_matches(lw, ow)

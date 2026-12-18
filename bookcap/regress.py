@@ -95,6 +95,15 @@ def _key_state(state: str) -> str:
     return "SUMMARY_PENDING" if state == "PDF_READY" else state
 
 
+def _draft(b) -> list[str]:
+    """The book's Markdown, as its record names it (it may have an "(rN)" name beside a file the owner changed);
+    a book recorded without one: the files of that name in output/."""
+    p = ((b.m.get("artifacts") or {}).get("full_text_draft") or {}).get("path")
+    if p and Path(p).is_file():
+        return [p]
+    return sorted(glob.glob(str(b.output_dir / "Full Text draft*")))
+
+
 def _source_from_pdf(tcfg, b) -> dict:
     """Register the finished PDF as a PDF source and build its source text, as a later re-summary from
     Drive would. Compares its words with the capture's own source text."""
@@ -111,8 +120,7 @@ def _source_from_pdf(tcfg, b) -> dict:
     b2, _ = library.register(tcfg, src, {}, None)
     state = _key_state(Pipeline(tcfg, b2, log=lambda s: None).run(until="SUMMARY_PENDING"))
     out: dict[str, Any] = {"state": state}
-    ft = sorted(glob.glob(str(b2.output_dir / "Full Text draft*")))
-    orig = sorted(glob.glob(str(b.output_dir / "Full Text draft*")))
+    ft, orig = _draft(b2), _draft(b)
     if ft:
         j = Path(tcfg.home) / "ft.json"
         import contextlib

@@ -3,6 +3,7 @@
 
 import io
 import json
+import shutil
 import string
 import tempfile
 import unittest
@@ -18,6 +19,7 @@ from tests import prodfix
 class FictionChecker(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="fic-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.pdf = self.tmp / "book.pdf"
         self.pdf.write_bytes(b"%PDF invented")
         self.src = self.tmp / "source.md"

@@ -62,6 +62,10 @@ A converted book ends at `PDF_READY`: its searchable PDF (or kept EPUB) and page
 `<workspace>/books/<book>/output/`, and `run` prints their paths. Nothing more is needed. (With the
 optional summary hand-off turned on, see below, it ends at `SUMMARY_PENDING` instead.)
 
+A later run (a `redo`, a changed setting) replaces the book's own PDF and Markdown in place only while they are
+as it wrote them. A file you edited, renamed into place, or replaced by a symlink is left as it is, and the new
+file is written beside it as `… (r2).pdf` or `… (r2).md`; `run` prints the paths of the book's current files.
+
 A paused or failed book has `<workspace>/books/<book>/RECOVERY.md` saying what happened and what to do. For a capture
 that lost its place it also has `RECOVERY_TARGET.png`: open the book at (or near) that screen and
 resume; the engine finds its position by itself.
@@ -176,7 +180,7 @@ Limits (concurrency, retries, timeouts, disk, batch size, AI token budget) are i
 | Key | Default | What it does |
 |---|---|---|
 | `ocr_languages` | `"en-US"` | Apple Vision's recognition languages, most likely first, comma-separated (e.g. `"ru-RU,en-US"` for a Russian book with English). Affects scanned pages and photos; an EPUB or a PDF with a good text layer needs no setting. Must be languages Apple Vision reads on this Mac (`doctor` warns about others; see [Scripts and languages](#scripts-and-languages)). Changing it pauses books still being converted (their pages would be read two ways); finished books are left alone. |
-| `summary_handoff` | `false` | `true` turns on the optional summary hand-off: converted books end at `SUMMARY_PENDING` with `output/SUMMARY_HANDOFF.md`, and their Markdown header carries the summary framework's fields. Needs `summary_framework_dir`. Changing it later: `bin/bookcap run <book>` writes a finished book's Markdown again with or without the fields (off, it also removes the hand-off files and the book goes back to `PDF_READY`); `batch run` leaves finished books alone. `--until SUMMARY_PENDING` with the hand-off off says so, and books stop at `PDF_READY`. |
+| `summary_handoff` | `false` | `true` turns on the optional summary hand-off: converted books end at `SUMMARY_PENDING` with `output/SUMMARY_HANDOFF.md`, and their Markdown header carries the summary framework's fields. Needs `summary_framework_dir`. Changing it later: `bin/bookcap run <book>` writes a finished book's Markdown again with or without the fields (off, it also removes the hand-off files it wrote, if unchanged, and the book goes back to `PDF_READY`); `batch run` leaves finished books alone. `--until SUMMARY_PENDING` with the hand-off off says so, and books stop at `PDF_READY`. |
 | `uploads_enabled` | `false` | Allows `upload prepare` (contrib). |
 | `[limits]` | see `bookcap/config.py` | Concurrency, retries, timeouts, disk, batch size, AI token budget. |
 

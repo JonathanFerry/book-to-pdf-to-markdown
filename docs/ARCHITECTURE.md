@@ -92,11 +92,26 @@ PENDING → CAPTURING → OCR → VALIDATING → PDF_READY [→ SUMMARY_PENDING 
 | pdf | VALIDATING | deterministic bytes (fixed dates, deterministic /ID, an OCR font with a fixed date); never overwrites a different result (`(r2)`) |
 | validate | VALIDATING | pure; writes validation.json |
 | structure | VALIDATING | pure; writes structure.json (an operator override wins); resets `text` |
-| text | VALIDATING | derived file, regenerated |
+| text | VALIDATING | derived file, regenerated; placed like the PDF (below) |
 | summary | SUMMARY_PENDING | only with `summary_handoff = true` (contrib `handoff.py`): handoff file; COMPLETE only when an approved summary is recorded |
 
 A stage is marked done in the manifest only after its outputs are written atomically. On every
 run, artifacts are re-hashed; a changed or missing artifact resets the stage that produced it.
+
+The files a book's run puts in `output/` for the owner (the PDF or preserved EPUB, the Markdown, its
+`uncertain.json`, and the summary hand-off's `SUMMARY_HANDOFF.md` and `summary-handoff.json`) are built in the
+book's `work/` folder and moved in by one rule (`Pipeline._place_artifact`). A file there with the same content
+is used as it is. The book's own previous file (the path and digest it recorded, unchanged) is replaced in
+place by an atomic rename. Any other file, one the owner edited, wrote or renamed into place, is never touched,
+and the new file goes beside it as `name (r2).ext` (the next free number); the record, and so the hand-off and
+the library build, name that file. A symlink is never the book's own file, whatever it points to: the link and
+its target are left, and the new file is written as `(rN)`. Each move is recorded in the manifest as pending
+before it is made, so a run killed between the move and its record still finds the file is its own on resume.
+A book stopped for review removes its earlier Markdown, `uncertain.json` and hand-off files only as it wrote
+them. Versions before 1.3.4 wrote `uncertain.json` and the hand-off files without recording them: a book whose
+Markdown such a version recorded takes them as its own on its next run (once), so they are replaced in place. The tool's own working records
+(`analysis.json`, `validation.json`, `structure.json`, `order.tsv`, `order-preview.html`) are rewritten under
+their names on every run.
 Leaving PAUSED / NEEDS_REVIEW / FAILED needs an operator command (`resume`, `accept`, `redo`).
 
 Rebuilding a book gives the same PDF bytes, in its own workspace or a copy of it in another one: the PDF's
@@ -181,15 +196,35 @@ layer is short for its ink (under 40% of the book's median letters per ink), wha
 (`pdf_source.layer_sample`). Each compared page must agree (`pdfverify.layer_check`): 90% of the layer's words
 are on the page and 90% of the page's words are in the layer, and the words come in OCR's order or stand where
 OCR read them (two columns read across instead of down pass on places). Words that are pixels of a figure
-can't be in any layer, and are left out of the page's words (recall, order and places): each compared page
-with an image of 1% of the page or more is rendered three times more at 150 dpi, as it is, without its images
-(on a grey ground, so white lettering shows) and without its text (`pdf_source.page_inks`). An OCR word is left
-out when its centre is on such an image and its ink leaves the render without images, or what stays there is
-not what the page shows (`pdf_source.figure_test`). Text or shapes drawn over or under a picture (a tint, a
-texture, a faint image, a white strip) stay in that render and still count. An image with more than two of
-the layer's words on it unseen (invisible, as an OCR layer is, or covered by the image: taking the text away
-doesn't change the page there) is the page itself, a scan, and is compared with every word
-(`pdf_source.figure_regions`). The layer's own words are always looked for among all of OCR's. One page that
+can't be in any layer, and are left out of the page's words (recall, order and places) when the layer lacks
+them; a word the layer has where OCR read it is always compared. The layer's words that the page shows as
+lettering over a figure (seen: taking the text away changes the page there) and that OCR read nowhere on the
+page, or misread in their place (a word of OCR's there like it but not it, "lanterm" for "lantern"), are left
+out of the comparison with those misreadings (`pdf_source.lettering_on_figures`, `pdfverify._misread`): how much
+of white lettering over a busy photograph Vision reads, and how well, differs between macOS versions, and OCR
+is no evidence against what the page itself draws. An invisible layer (OCR's over a scan) is never seen, so its
+words are always compared; a layer that says something else than the lettering (a broken font encoding) has no
+word like OCR's there, and lacks OCR's words. The other way round, a layer that lacks such lettering is caught
+only as far as OCR reads it: it stops for review once OCR reads enough of the lettering to fail the check, and
+when OCR reads (almost) none of it nothing shows that the layer lacks anything, and it is kept. Images that
+touch or overlap (a shared edge
+within about 1 pt, their spans along it overlapping by half or more) are one picture: a scan cut into strips
+or tiles, or a figure in pieces (`pdf_source.picture_regions`). Each compared page with a picture of 1% of the
+page or more is rendered four times more at 150 dpi: as it is, without its images on a white and on a black
+ground, and without its text (`pdf_source.page_inks`). A pixel is drawn where the two renders without images
+agree (a mark of the page's own, of any colour: dark, light grey, yellow or white lettering alike) and picture
+or ground where they differ. An OCR word is left out when its centre is on a figure and its box holds no drawn
+ink that the page shows (`pdf_source.figure_test`): drawn ink seen on the page that is a fair part of the
+page's ink in the box, or, over a busy picture whose light and dark are most of that ink, that covers 8% of the
+box across 40% of its rows (lettering; a rule or frame line across a picture's word fills a few rows only). Text or shapes drawn over or under a picture (a tint, a
+texture, a faint image, a white strip, a dark banner) stay in those renders and still count. A mark drawn in
+the very colour of a fill under the picture (white lettering over a photograph laid on a page filled white)
+can't be told from that fill and counts as the picture's. A picture with more than two of the layer's words on
+it unseen (invisible, as an OCR layer is, or covered by the image: taking the text away doesn't change the
+page there) is the page itself, a scan, and is compared with every word; so is every picture of a page whose
+pictures cover half of it or more when one of them is such a scan (`pdf_source.figure_regions`). Images are
+found wherever they are drawn: placed, inline, inside forms, and as the cell of a tiling pattern (the filled
+area's box). The layer's own words are always looked for among all of OCR's. One page that
 disagrees with confident OCR rebuilds the whole book from OCR (`text_layer_replaced`, with the pages, why, and
 the command that keeps the layer), except a page whose every layer word is printed and whose disagreement a
 figure or drawn lettering explains: the words it lacks are mostly drawn as shapes (outlined lettering, which a
