@@ -264,6 +264,7 @@ def run(books_dir: Path, out: Path, books: list[str] | None = None, workers: int
     return dict(rows)
 
 
+NONE_SCORED = "No book was scored"
 # proposed pass bar (the operator sets the final numbers)
 BAR = {"coverage": 0.999, "order": 0.999, "letters": 0.999, "stops_per_10k": 1.0, "punct_per_10k": 5.0}
 
@@ -297,9 +298,11 @@ def report(out, res, rows):
             f"{stops:.1f} | {punct:.1f} | {x['extra']:,} | {'yes' if ok else 'no'} |"
         )
     skipped = [(b, r["skipped"]) for b, r in sorted(res.items()) if "skipped" in r]
-    L[1:1] = [
-        "",
-        f"**{n_pass} of {len(rows)} scored books pass.** Not scored: {len(skipped)} "
-        f"({', '.join(f'{b} ({why})' for b, why in skipped)}).",
-    ]
+    not_scored = f"Not scored: {len(skipped)} ({', '.join(f'{b} ({why})' for b, why in skipped)})."
+    head = (
+        f"**{n_pass} of {len(rows)} scored books pass.**"
+        if rows
+        else f"**{NONE_SCORED}.** Only an Apple Books capture has the reader's page text to score against."
+    )
+    L[1:1] = ["", f"{head} {not_scored}"]
     (Path(out) / "SCORECARD.md").write_text("\n".join(L) + "\n")

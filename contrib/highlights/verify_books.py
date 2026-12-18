@@ -11,7 +11,13 @@ import sys
 if len(sys.argv) != 6:  # the usage above, not a traceback
     sys.exit("usage: python3 -I verify_books.py " + __doc__.split("verify_books.py", 1)[1].split("\n\n")[0].strip())
 
-import openpyxl
+try:
+    import openpyxl
+except ImportError:  # one line, not a traceback
+    sys.exit(
+        "verify_books.py reads the Book List spreadsheet with openpyxl, which is not installed: "
+        ".venv/bin/pip install -r requirements-optional.txt"
+    )
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "library"))
 import settings as S  # noqa: E402

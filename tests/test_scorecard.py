@@ -78,6 +78,15 @@ class Report(unittest.TestCase):
         self.assertIn("**0 of 1 scored books pass.**", md)
         self.assertIn("b (no reader text)", md)
 
+    def test_no_book_scored_says_so(self):
+        """A PDF, scan or EPUB book has no reader text: the report said "0 of 0 scored books pass"."""
+        with tempfile.TemporaryDirectory() as d:
+            sc.report(d, {"b": {"skipped": "no reader text"}}, [])
+            md = (Path(d) / "SCORECARD.md").read_text()
+        self.assertNotIn("0 of 0", md)
+        self.assertIn(f"**{sc.NONE_SCORED}.** Only an Apple Books capture", md)
+        self.assertIn("b (no reader text)", md)
+
     def test_book_without_reader_text_skipped(self):
         with tempfile.TemporaryDirectory() as d:
             b = Path(d) / "x"

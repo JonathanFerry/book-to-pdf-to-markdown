@@ -26,7 +26,13 @@ import extracted_date  # noqa: E402
 DATA = str(S.HIGHLIGHTS_DATA)  # hand-approved fixes and lists: private, outside Git
 import xml.etree.ElementTree as ET
 
-import openpyxl
+try:
+    import openpyxl
+except ImportError:  # one line, not a traceback
+    sys.exit(
+        "extract_books.py reads the Book List spreadsheet with openpyxl, which is not installed: "
+        ".venv/bin/pip install -r requirements-optional.txt"
+    )
 
 ANN, LIB, TOCDIR, XLSX, INV_CSV, INV_JSON, DOC_MD, OUT, REPORT = sys.argv[1:10]
 EPOCH = 978307200

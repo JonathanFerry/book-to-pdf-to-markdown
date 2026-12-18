@@ -125,7 +125,13 @@ def book_list_xlsx():
 
 
 def have_read():
-    import openpyxl
+    try:
+        import openpyxl
+    except ImportError:  # one line, not a traceback
+        sys.exit(
+            "build_library.py reads the Book List spreadsheet with openpyxl, which is not installed: "
+            ".venv/bin/pip install -r requirements-optional.txt"
+        )
 
     ws = openpyxl.load_workbook(book_list_xlsx())["Have Read"]  # by header name: the Sheet gained columns on 2026-12-09
     rows = list(ws.iter_rows(values_only=True))

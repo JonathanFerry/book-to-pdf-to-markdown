@@ -48,6 +48,17 @@ class ContribUsage(unittest.TestCase):
                 self.assertNotEqual(r.returncode, 0)
                 self.assertTrue(r.stderr.startswith(f"usage: python3 -I {name} <"), r.stderr)
 
+    def test_build_library_without_openpyxl(self):
+        """It ended in a ModuleNotFoundError traceback."""
+        script = LIB / "build_library.py"
+        (Path(self.env["BOOKCAP_HOME"]) / "books").mkdir()
+        code = f"import runpy, sys; sys.modules['openpyxl'] = None; sys.argv = [{str(script)!r}]; runpy.run_path(sys.argv[0], run_name='__main__')"  # fmt: skip
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=self.env, timeout=60)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("pip install -r requirements-optional.txt", r.stderr)
+        self.assertEqual(len(r.stderr.strip().splitlines()), 1, r.stderr)
+
     def test_master_before_any_build(self):
         self.assertIn("run build_library.py first", self.run_script("build_master.py"))
 

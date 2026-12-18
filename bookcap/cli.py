@@ -537,7 +537,7 @@ def cmd_accept(cfg, a):
 
 def cmd_strip_lines(cfg, a):
     """Lines to leave out of the book's permanent PDF (a stamp an earlier handler set on its own line); the
-    captured pages are not changed. Rebuild with `bookcap redo BOOK --stage pdf`."""
+    captured pages are not changed. Rebuild with `bin/bookcap redo BOOK --stage pdf`."""
     import datetime
 
     b = library.resolve(cfg, a.book)
@@ -662,9 +662,14 @@ def cmd_scorecard(cfg, a):
     """Score finished PDFs' text layers against the reader's own page text (read-only)."""
     from . import scorecard
 
-    scorecard.run(cfg.books_dir, Path(a.out), a.books or None, workers=a.workers)
-    m = re.search(r"\*\*(\d+ of \d+) scored books pass", (Path(a.out) / "SCORECARD.md").read_text())
-    print(f"{m.group(1) if m else '?'} scored books pass; see {Path(a.out) / 'SCORECARD.md'}")
+    rows = scorecard.run(cfg.books_dir, Path(a.out), a.books or None, workers=a.workers)
+    md = Path(a.out) / "SCORECARD.md"
+    if not rows:
+        # only Apple Books captures carry the reader's page text; "0 of 0 scored books pass" said nothing
+        print(f"{scorecard.NONE_SCORED}: only Apple Books captures can be scored; see {md}")
+        return 0
+    m = re.search(r"\*\*(\d+ of \d+) scored books pass", md.read_text())
+    print(f"{m.group(1) if m else '?'} scored books pass; see {md}")
     return 0
 
 
