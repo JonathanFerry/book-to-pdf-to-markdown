@@ -28,7 +28,7 @@ from typing import Any
 
 import pikepdf
 
-from .. import imaging, ocr as ocr_mod
+from .. import imaging, ocr as ocr_mod, pdfverify
 from ..pdfverify import letters, similarity
 from ..util import Skip, atomic_copy, run
 
@@ -197,7 +197,7 @@ def text_layer_agreement(
     layer_pages: list[dict], ocr_results: dict[int, dict], measure: Callable[[str, str], float] = similarity
 ) -> dict[int, float]:
     """Agreement of the PDF's own text with Vision OCR of the rendered page (sampled pages): by default the
-    in-order similarity; `pdfverify.layout_agreement` compares in any order (two columns, other line order)."""
+    in-order similarity. Recorded for the record; the decision is `text_layer_checks`."""
     agree = {}
     for p, o in ocr_results.items():
         lt = "\n".join(ln["text"] for ln in layer_pages[p - 1]["lines"])
@@ -205,6 +205,64 @@ def text_layer_agreement(
         if len(letters(ot)) >= 40:
             agree[p] = round(measure(lt, ot), 4)
     return agree
+
+
+# pages whose text layer is compared with OCR: evenly spread over the book, at least this many (all of a
+# shorter book's), one in 25 in a longer book, at most the larger number
+LAYER_SAMPLE_MIN, LAYER_SAMPLE_MAX = 8, 16
+# a page whose layer has less than this share of the letters its ink suggests (the book's median letters per
+# ink) is compared too: a layer holding a page's first line only, or nothing of a column
+SHORT_LAYER_SHARE = 0.4
+
+
+def layer_sample(per_page: list[dict]) -> list[int]:
+    """The pages to compare with OCR (`page_text_and_ink` rows): every page with a text layer (20 characters or
+    more) is a candidate. An even spread of them, plus every page whose layer is short for its ink."""
+    textp = [p for p in per_page if p["chars"] >= 20]
+    if not textp:
+        return []
+    n = min(LAYER_SAMPLE_MAX, max(LAYER_SAMPLE_MIN, len(textp) // 25))
+    pages = [p["page"] for p in textp]
+    sample = set(pages[:: max(1, len(pages) // n)][:n])
+    inked = [p for p in textp if (p["ink"] or 0) > 0.002]
+    if inked:
+        rates = sorted(p["chars"] / p["ink"] for p in inked)
+        median = rates[len(rates) // 2]
+        short = sorted(
+            (p["chars"] / p["ink"], p["page"]) for p in inked if p["chars"] / p["ink"] < SHORT_LAYER_SHARE * median
+        )
+        sample.update(page for _, page in short[:LAYER_SAMPLE_MAX])
+    return sorted(sample)
+
+
+def text_layer_checks(layer_pages: list[dict], ocr_results: dict[int, dict]) -> dict[int, dict]:
+    """`pdfverify.layer_check` of each OCR'd page against its text layer (pages OCR read too little of are
+    left out)."""
+    out = {}
+    for p, o in ocr_results.items():
+        c = pdfverify.layer_check(layer_pages[p - 1], o)
+        if c is not None:
+            out[p] = c
+    return out
+
+
+def layer_verdict(checks: dict[int, dict], layer_texts: dict[int, str], languages: str) -> dict:
+    """What the checks say about the text layer. `bad`: pages whose layer disagrees with confident OCR, or
+    with OCR of a script Vision reads: one is enough to rebuild the book from OCR (a wrong page can't hide
+    behind agreeing ones). `unchecked`: {page: script} where the layer is in a script Vision can't read and
+    OCR is weak (it read the page as junk), so OCR is no evidence against the layer. When OCR reads such a page
+    confidently in another script, the layer is wrong (a Greek- or Chinese-letter layer over an English page:
+    a broken font encoding), and the page is bad."""
+    bad, unchecked = [], {}
+    for p, c in sorted(checks.items()):
+        if c["agrees"]:
+            continue
+        script = ocr_mod.unreadable_script(layer_texts.get(p, ""), languages)
+        if script and c["ocr_confidence"] < pdfverify.OCR_CONFIDENT:
+            unchecked[p] = script
+        else:
+            bad.append(p)
+    return {"bad": bad, "unchecked": unchecked}
 
 
 def is_bitonal(path) -> bool:

@@ -217,7 +217,7 @@ class ScannedPagesInOtherScripts(TempWorkspace):
 
     def test_a_hebrew_text_layer_stops_for_review(self):
         """Right-to-left text is not supported: the book stops with that reason instead of reversed text."""
-        # (under 200 characters a page: the layer is kept without an OCR comparison, as a short page's is)
+        # (Vision reads no Hebrew: its OCR is weak or too short, so the layer is kept unchecked, then stopped)
         pdf = self.scanned_pdf([[HEBREW] * 3] * 3, layers=[[HEBREW] * 3] * 3, rtl=True)
         b, _ = self.run_book(pdf, "Right To Left")
         self.assertEqual(b.state, "NEEDS_REVIEW")

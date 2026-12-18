@@ -16,12 +16,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 from bookcap import native, ocr as ocr_mod, pdfverify, structure, textexport, validate
-from bookcap.routes import pdf_source
 from bookcap.util import join_line_hyphens, normalize_text, word_chars, words
 from tests.helpers import TempWorkspace
 
@@ -70,11 +70,18 @@ BOOKS = {
 }
 
 
-def scanned_book(tmp: Path, lang: str, two_columns: bool = False, layer: bool = True) -> Path:
+def scanned_book(
+    tmp: Path,
+    lang: str,
+    two_columns: bool = False,
+    layer: bool = True,
+    layer_edit: Callable[[int, list[dict]], list[dict]] | None = None,
+) -> Path:
     """A five-page book as a scan with an invisible text layer that says what is printed: a contents page
     (titles on the left, page numbers in a column on the right), a preface, and three chapters, each page with
     its folio. Laid out in points on a 420 x 595 page, drawn at 150 dpi. `two_columns`: the chapter pages are
-    set in two columns. `layer` False: an image-only scan, read by OCR."""
+    set in two columns. `layer` False: an image-only scan, read by OCR. `layer_edit(page, lines)`: the layer's
+    lines of a page (OCR-shaped, the folio last), changed: a layer that is wrong in a chosen way."""
     from PIL import Image, ImageDraw, ImageFont
 
     from bookcap import pdfbuild
@@ -104,6 +111,8 @@ def scanned_book(tmp: Path, lang: str, two_columns: bool = False, layer: bool = 
             lines.append({"text": t, "confidence": 1.0, "box": box, "words": []})
         path = tmp / f"{lang}-{n}.png"
         im.save(path)
+        if layer_edit:
+            lines = layer_edit(n, lines)
         return {"image": str(path), "ocr": {"width": 1240, "height": 1754, "lines": lines if layer else []}, "dpi": 150}
 
     wide = 45 if lang != "zh" else 20
@@ -191,32 +200,6 @@ class SearchSample(unittest.TestCase):
         self.assertEqual(pdfverify.search_words("старый смотритель маяка"), ["смотритель"])
         self.assertEqual(pdfverify.search_words("老磨坊主沿着 河岸"), ["老磨坊主"])
         self.assertEqual(pdfverify.search_words("שומר המגדלור הזקן Lighthouse"), ["Lighthouse"])
-
-
-class LayoutAgreement(unittest.TestCase):
-    LEFT = [f"left column line {k} about the copper kettle and the heron number {k}" for k in range(12)]
-    RIGHT = [f"right column line {k} where the ferry landing waits for the tide {k}" for k in range(12)]
-
-    def test_two_columns_in_another_order_agree(self):
-        layer = "\n".join(a + "   " + b for a, b in zip(self.LEFT, self.RIGHT, strict=True))  # read across
-        ocr = "\n".join(self.LEFT + self.RIGHT)  # read down each column
-        self.assertLess(pdfverify.similarity(layer, ocr), 0.85)
-        self.assertGreater(pdfverify.layout_agreement(layer, ocr), 0.9)
-
-    def test_a_layer_that_says_something_else_disagrees(self):
-        page = "\n".join(self.LEFT)
-        rng = random.Random(5)
-        ws = page.split()
-        rng.shuffle(ws)
-        shuffled = "\n".join(" ".join(ws[i : i + 12]) for i in range(0, len(ws), 12))  # the same words
-        self.assertLess(pdfverify.layout_agreement(shuffled, page), 0.4)
-        self.assertLess(pdfverify.layout_agreement("\n".join(self.RIGHT), page), 0.4)
-        self.assertEqual(pdfverify.layout_agreement(page, page), 1.0)
-
-    def test_the_wrong_russian_layer_still_disagrees(self):
-        layer = [{"lines": [{"text": "Молодой рыбак продавал синие сети у моста"}] * 3}]
-        ocr = {1: {"lines": [{"text": "Старый смотритель маяка считал цапель"}] * 3}}
-        self.assertLess(pdf_source.text_layer_agreement(layer, ocr, pdfverify.layout_agreement)[1], 0.2)
 
 
 class Scripts(unittest.TestCase):
@@ -360,7 +343,7 @@ class Books(TempWorkspace):
         acq = b.stage("acquire")
         self.assertLess(sorted(acq["text_layer_agreement"].values())[len(acq["text_layer_agreement"]) // 2], 0.85)
         self.assertEqual(acq["mode"], "preserve")
-        self.assertGreater(min(acq["text_layer_layout_agreement"].values()), 0.9)
+        self.assertGreater(min(c["placed"] for c in acq["text_layer_check"].values() if "placed" in c), 0.9)
         self.assertTrue(any(x.startswith("text layer kept: it reads in another order") for x in logs), logs)
         self.assertFalse([s for s in b.m["suspects"] if s["kind"] == "text_layer_replaced"])
 
