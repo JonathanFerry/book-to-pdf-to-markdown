@@ -170,6 +170,7 @@ class Pipeline:
                     with b.running_stage(name) as st:
                         fn(st)
                     if b.state == "NEEDS_REVIEW":
+                        self._drop_stale_text()
                         return b.state
                     if until == "CAPTURED_ONLY" and name == "acquire":
                         return b.state
@@ -178,6 +179,7 @@ class Pipeline:
                     if v.get("status") not in (None, "PDF_READY") and not v.get("accepted_by_operator"):
                         # a later stage redone on a book validation stopped: the stop still stands
                         b.transition("NEEDS_REVIEW", "; ".join(v.get("blocking", [])[:5]) or "validation needs review")
+                        self._drop_stale_text()
                         return b.state
                     b.advance_to("PDF_READY", "validation passed")
                 if self.cfg.summary_handoff and until in ("SUMMARY_PENDING", "COMPLETE") and b.state == "PDF_READY":
@@ -261,6 +263,31 @@ class Pipeline:
                 p.unlink(missing_ok=True)
         b.reset_stage("text")
         b.transition("VALIDATING", f"summary hand-off turned {'on' if on else 'off'}", force=True)
+
+    def _drop_stale_text(self) -> None:
+        """A book stopped for review before its text stage ran again keeps no Markdown of an earlier run: the
+        Markdown (if it is still as this tool wrote it), its uncertain.json and the summary hand-off files are
+        removed from output/, as a turned-off hand-off's files are (`_follow_handoff_setting`). They describe a
+        PDF and a text the book no longer has; the text stage writes them again once the review is done."""
+        b = self.book
+        if b.stage_done("text"):
+            return
+        art = (b.m.get("artifacts") or {}).pop("full_text_draft", None)
+        if art is None:
+            return
+        md = Path(art["path"])
+        removed = []
+        if md.exists() and sha256_file(md) == art["sha256"]:
+            md.unlink()
+            removed.append(md.name)
+        for p in (b.output_dir / n for n in ("uncertain.json", "SUMMARY_HANDOFF.md", "summary-handoff.json")):
+            if p.exists():
+                p.unlink()
+                removed.append(p.name)
+        b.event("stale_text_removed", files=removed)
+        b.save()
+        if removed:
+            self.log(f"removed the earlier run's text from output/ (the book stopped for review): {', '.join(removed)}")
 
     def _current_stage(self) -> str:
         for name, st in self.book.m["stages"].items():
@@ -1677,26 +1704,56 @@ class Pipeline:
         return pages
 
     def _place_artifact(self, built: Path, key: str) -> Path:
-        """Move a freshly built file into output/ without overwriting a different previous result."""
-        final = self.book.output_dir / built.name
-        if final.exists():
-            if sha256_file(final) == sha256_file(built):
-                built.unlink()
-                return final
-            if _same_but_pdf_id(final, built):
-                # the same PDF, its /ID random (a PDF that repaired a scan before 1.3.1): replaced in place
-                os.replace(built, final)
-                self.book.set_artifact(key, final, sha256_file(final))
-                return final
-            stem, ext = final.stem, final.suffix
-            k = 2
-            while (self.book.output_dir / f"{stem} (r{k}){ext}").exists():
-                k += 1
-            final = self.book.output_dir / f"{stem} (r{k}){ext}"
-            self.book.event("artifact_version", previous=built.name, new=final.name)
-        os.replace(built, final)
-        self.book.set_artifact(key, final, sha256_file(final))
-        return final
+        """Move a freshly built file into output/ under its name (`built.name`), and record it as the book's `key`
+        artifact. A file there with the same content is used as it is (the plain name or an earlier "(rN)"
+        version). The book's own previous `key` artifact under that name, or one of its "(rN)" versions, as this
+        tool wrote it (its digest is the one recorded), is replaced in place, atomically. Any other file is never
+        touched: the new one is then written beside it as "name (rN).ext"."""
+        b = self.book
+        final = b.output_dir / built.name
+        stem, ext = final.stem, final.suffix
+        versions = re.compile(re.escape(stem) + r" \(r(\d+)\)" + re.escape(ext))
+        family = [final] if final.exists() else []
+        family += sorted(
+            (f for f in b.output_dir.iterdir() if versions.fullmatch(f.name)),
+            key=lambda f: int(versions.fullmatch(f.name).group(1)),  # type: ignore[union-attr]
+        )
+        if not family:
+            os.replace(built, final)
+            b.set_artifact(key, final, sha256_file(final))
+            return final
+        new_sha = sha256_file(built)
+        prev = (b.m.get("artifacts") or {}).get(key) or {}
+        same = next(
+            (f for f in sorted(family, key=lambda f: str(f) != prev.get("path")) if sha256_file(f) == new_sha), None
+        )
+        if same is not None:
+            built.unlink()
+            b.set_artifact(key, same, new_sha)
+            return same
+        if final.exists() and _same_but_pdf_id(final, built):
+            # the same PDF, its /ID random (a PDF that repaired a scan before 1.3.1): replaced in place
+            os.replace(built, final)
+            b.set_artifact(key, final, sha256_file(final))
+            return final
+        own = next(
+            (f for f in family if str(f) == prev.get("path") and sha256_file(f) == prev.get("sha256")),
+            None,
+        )
+        if own is not None:
+            # this book's previous result, as the tool wrote it: the new one takes its place
+            os.replace(built, own)
+            b.set_artifact(key, own, new_sha)
+            b.event("artifact_replaced", name=own.name, previous_sha256=prev.get("sha256"))
+            return own
+        k = 2
+        while (b.output_dir / f"{stem} (r{k}){ext}").exists():
+            k += 1
+        target = b.output_dir / f"{stem} (r{k}){ext}"
+        b.event("artifact_version", previous=final.name, new=target.name)
+        os.replace(built, target)
+        b.set_artifact(key, target, sha256_file(target))
+        return target
 
     def stage_pdf(self, st: dict) -> None:
         b = self.book
