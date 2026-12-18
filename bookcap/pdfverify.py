@@ -173,7 +173,21 @@ def missing_words(layer: dict, ocr: dict, excuse=None) -> list[tuple[float, floa
     of the layer with the same letters matches in the same place (as `_placed_matches` places them: the best
     of the four turns), leaving out the words `excuse` leaves out. When either reading has no places, the
     words beyond what the layer has of each (as multisets, like `layer_check`'s recall), in reading order."""
-    ocr = _off_figures(ocr, excuse)[0]
+    lacking = _unmatched(layer, ocr)
+    return lacking if excuse is None else [b for b in lacking if not excuse(b)]
+
+
+def _lacking_only(layer: dict, ocr: dict, excuse):
+    """`excuse` narrowed to the words the layer lacks (`missing_words`): a word the layer has where OCR read it
+    is compared like any other, whatever lies under it (light lettering the layer reads over a photograph)."""
+    if excuse is None:
+        return None
+    lacking = set(_unmatched(layer, ocr))
+    return lambda box: box in lacking and excuse(box)
+
+
+def _unmatched(layer: dict, ocr: dict) -> list[tuple[float, float, float, float]]:
+    """`missing_words` with nothing excused."""
     toks = [(t, box) for _ln, wd, box in _word_boxes(ocr) for t in words(wd.get("text", ""), cjk_pairs=True)]
     lw = _placed_words(layer)
     if not lw or not toks:
@@ -216,15 +230,16 @@ def layer_check(layer: dict, ocr: dict, excuse=None) -> dict | None:
     its words in OCR's places. So missing lines, extra or doubled lines, lines from another text, and lines
     moved elsewhere on the page all fail; two columns read across instead of down each column pass.
     `excuse`: a test of an OCR word's box (x0, y0, x1, y1, as shares of the page) that says the word is pixels
-    of a picture, which no text layer can have (`pdf_source.figure_test`). Those words are left out of recall,
-    order and places (`figure_words` counts them, when `excuse` is given); precision still looks for the
+    of a picture, which no text layer can have (`pdf_source.figure_test`). Those of them the layer lacks
+    (`missing_words`) are left out of recall, order and places (`figure_words` counts them, when `excuse` is
+    given); a word the layer has in that place is compared like any other. Precision still looks for the
     layer's words among all of OCR's."""
     lt = "\n".join(ln.get("text", "") for ln in layer.get("lines", []))
     ot = "\n".join(ln.get("text", "") for ln in ocr.get("lines", []))
     if len(letters(ot)) < COMPARE_MIN_LETTERS:
         return None
     every = _placed_words(ocr) or [(t, 0.0, 0.0, 0.0) for t in words(ot, cjk_pairs=True)]
-    ocr, dropped = _off_figures(ocr, excuse)
+    ocr, dropped = _off_figures(ocr, _lacking_only(layer, ocr, excuse))
     if dropped:
         ot = "\n".join(ln.get("text", "") for ln in ocr.get("lines", []))
     lw, ow = _placed_words(layer), _placed_words(ocr)
