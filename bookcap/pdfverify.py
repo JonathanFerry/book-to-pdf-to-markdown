@@ -132,27 +132,82 @@ def ocr_confidence(ocr: dict) -> float:
     return num / den if den else 0.0
 
 
-def _off_figures(ocr: dict, figures) -> tuple[dict, int]:
-    """OCR's reading of a page without its words on the figures (boxes as shares of the page), and how many
-    words were left out. A line without word boxes goes by its own box."""
-    w, h = float(ocr.get("width") or 0), float(ocr.get("height") or 0)
-    if not figures or w <= 0 or h <= 0:
-        return ocr, 0
-    lines, dropped = [], 0
-    for ln in ocr.get("lines", []):
-        kept = []
+def _word_boxes(page: dict) -> list[tuple[dict, dict, tuple[float, float, float, float]]]:
+    """A page reading's words, each with its line and its box (x0, y0, x1, y1) as shares of the page; a line
+    without word boxes is one word, with the line's box. Empty when the reading has no page size."""
+    w, h = float(page.get("width") or 0), float(page.get("height") or 0)
+    if w <= 0 or h <= 0:
+        return []
+    out = []
+    for ln in page.get("lines", []):
         for wd in ln.get("words") or [{"text": ln.get("text", ""), "box": ln.get("box") or [0, 0, 0, 0]}]:
             x0, y0, bw, bh = (float(v) for v in (wd.get("box") or [0, 0, 0, 0]))
-            if any(inside(((x0 + bw / 2) / w, (y0 + bh / 2) / h), f) for f in figures):
-                dropped += len(words(wd.get("text", ""), cjk_pairs=True))
-            else:
-                kept.append(wd)
-        if kept:
-            lines.append({**ln, "text": " ".join(wd.get("text", "") for wd in kept), "words": kept})
+            out.append((ln, wd, (x0 / w, y0 / h, (x0 + bw) / w, (y0 + bh) / h)))
+    return out
+
+
+def _off_figures(ocr: dict, excuse) -> tuple[dict, int]:
+    """OCR's reading of a page without the words `excuse` (a test of a word's box, as shares of the page) says
+    are pixels of a picture, and how many words were left out."""
+    if excuse is None:
+        return ocr, 0
+    kept: dict[int, list] = {}
+    dropped = 0
+    for ln, wd, box in _word_boxes(ocr):
+        if excuse(box):
+            dropped += len(words(wd.get("text", ""), cjk_pairs=True))
+        else:
+            kept.setdefault(id(ln), []).append(wd)
+    if not dropped:
+        return ocr, 0
+    lines = []
+    for ln in ocr.get("lines", []):
+        if id(ln) in kept:
+            ws = kept[id(ln)]
+            lines.append({**ln, "text": " ".join(wd.get("text", "") for wd in ws), "words": ws})
     return {**ocr, "lines": lines}, dropped
 
 
-def layer_check(layer: dict, ocr: dict, figures=()) -> dict | None:
+def missing_words(layer: dict, ocr: dict, excuse=None) -> list[tuple[float, float, float, float]]:
+    """Where OCR read the words the layer lacks: the boxes (as shares of the page) of OCR's words that no word
+    of the layer with the same letters matches in the same place (as `_placed_matches` places them: the best
+    of the four turns), leaving out the words `excuse` leaves out. When either reading has no places, the
+    words beyond what the layer has of each (as multisets, like `layer_check`'s recall), in reading order."""
+    ocr = _off_figures(ocr, excuse)[0]
+    toks = [(t, box) for _ln, wd, box in _word_boxes(ocr) for t in words(wd.get("text", ""), cjk_pairs=True)]
+    lw = _placed_words(layer)
+    if not lw or not toks:
+        lt = "\n".join(ln.get("text", "") for ln in layer.get("lines", []))
+        bag = Counter(t for t, *_ in lw) or Counter(words(lt, cjk_pairs=True))
+        out = []
+        for t, box in toks:
+            if bag[t] > 0:
+                bag[t] -= 1
+            else:
+                out.append(box)
+        return out
+    best: list[tuple[float, float, float, float]] | None = None
+    for turn in _TURNS:
+        pool: dict[str, list[tuple[float, float]]] = {}
+        for t, lx, ly, _lh in lw:
+            pool.setdefault(t, []).append(turn(lx, ly))
+        unmatched = []
+        for t, box in toks:
+            x, y, oh = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2, box[3] - box[1]
+            spots = pool.get(t, [])
+            near = [
+                i for i, (px, py) in enumerate(spots) if abs(px - x) <= 0.05 and abs(py - y) <= max(0.006, 0.6 * oh)
+            ]
+            if near:
+                spots.pop(min(near, key=lambda i: abs(spots[i][0] - x) + abs(spots[i][1] - y)))
+            else:
+                unmatched.append(box)
+        if best is None or len(unmatched) < len(best):
+            best = unmatched
+    return best or []
+
+
+def layer_check(layer: dict, ocr: dict, excuse=None) -> dict | None:
     """How one page's text layer agrees with OCR of the page: None when OCR read too little to compare.
     `precision`: the share of the layer's words that OCR read on the page; `recall`: the share of OCR's words
     that the layer has (both as multisets, in any order); `in_order`: the letters' in-order similarity;
@@ -160,15 +215,16 @@ def layer_check(layer: dict, ocr: dict, figures=()) -> dict | None:
     `agrees` when precision and recall are both LAYER_MATCH_MIN or more, and it reads in OCR's order or has
     its words in OCR's places. So missing lines, extra or doubled lines, lines from another text, and lines
     moved elsewhere on the page all fail; two columns read across instead of down each column pass.
-    `figures`: boxes (x0, y0, x1, y1, as shares of the page) of pictures whose words can't be in a text layer
-    (`pdf_source.figure_regions`). OCR's words on them are left out of recall, order and places (`figure_words`
-    counts them); precision still looks for the layer's words among all of OCR's."""
+    `excuse`: a test of an OCR word's box (x0, y0, x1, y1, as shares of the page) that says the word is pixels
+    of a picture, which no text layer can have (`pdf_source.figure_test`). Those words are left out of recall,
+    order and places (`figure_words` counts them, when `excuse` is given); precision still looks for the
+    layer's words among all of OCR's."""
     lt = "\n".join(ln.get("text", "") for ln in layer.get("lines", []))
     ot = "\n".join(ln.get("text", "") for ln in ocr.get("lines", []))
     if len(letters(ot)) < COMPARE_MIN_LETTERS:
         return None
     every = _placed_words(ocr) or [(t, 0.0, 0.0, 0.0) for t in words(ot, cjk_pairs=True)]
-    ocr, dropped = _off_figures(ocr, figures)
+    ocr, dropped = _off_figures(ocr, excuse)
     if dropped:
         ot = "\n".join(ln.get("text", "") for ln in ocr.get("lines", []))
     lw, ow = _placed_words(layer), _placed_words(ocr)
@@ -185,7 +241,7 @@ def layer_check(layer: dict, ocr: dict, figures=()) -> dict | None:
         "in_order": round(in_order, 4),
         "ocr_confidence": round(ocr_confidence(ocr), 4),
     }
-    if figures:
+    if excuse is not None:
         res["figure_words"] = dropped
     content = precision >= LAYER_MATCH_MIN and recall >= LAYER_MATCH_MIN
     if content and in_order < LAYER_ORDER_MIN and placeable:

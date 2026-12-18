@@ -415,7 +415,7 @@ class Pipeline:
         blank = [p["page"] for p in per_page if p["chars"] < 20 and (p["ink"] or 0) <= 0.002]
         # Compare the text layer with OCR of the rendered page: an even spread of pages, and every page whose
         # layer is short for its ink. Each compared page must agree (pdfverify.layer_check), without OCR's words
-        # on its figures (pdf_source.figure_regions: no text layer has the words of a picture).
+        # that are pixels of a figure (pdf_source.check_text_layer: no text layer has the words of a picture).
         sample = pdf_source.layer_sample(per_page)
         renders = pdf_source.render_pages(base, sample + need_ocr, b.d("work") / "render300", dpi=300)
         ocr_res = ocr_mod.ocr_images(
@@ -428,11 +428,8 @@ class Pipeline:
         sampled = {p: ocr_res[renders[p]] for p in sample}
         agree = pdf_source.text_layer_agreement(layers, sampled)
         st["text_layer_agreement"] = agree
-        images = pdf_source.page_images(base, sample)
-        figures = {
-            p: f for p, im in images.items() if (f := pdf_source.figure_regions(im["boxes"], layers[p - 1], im["turn"]))
-        }
-        checks = pdf_source.text_layer_checks(layers, sampled, figures)
+        with tempfile.TemporaryDirectory(dir=work) as td:
+            checks = pdf_source.check_text_layer(base, layers, sampled, Path(td))
         st["text_layer_check"] = checks
         layer_texts = {p: "\n".join(ln["text"] for ln in layers[p - 1]["lines"]) for p in checks}
         verdict = pdf_source.layer_verdict(checks, layer_texts, self.cfg.ocr_languages)
@@ -499,7 +496,8 @@ class Pipeline:
         replace it, whatever the check says."""
         b = self.book
         choice = (b.m.get("options") or {}).get("text_layer")
-        bad, figp = verdict["bad"], verdict["figures"]
+        bad, figp = verdict["bad"], verdict["review"]
+        keep_hint = f"`bin/bookcap redo {b.book_id} --stage acquire --text-layer keep`"
         if choice == "keep":
             if bad or figp:
                 pages = sorted(bad + figp)
@@ -524,27 +522,30 @@ class Pipeline:
             more = f" (and {len(bad) - 5} more)" if len(bad) > 5 else ""
             why = (
                 f"the text layer says something else than the printed page on {len(bad)} of "
-                f"{len(checks)} compared page(s) ({faults}{more}); it was replaced by OCR of the page images"
+                f"{len(checks)} compared page(s) ({faults}{more}); it was replaced by OCR of the page images. "
+                f"If the layer is right after all, {keep_hint} keeps it"
             )
             st["text_layer_bad_pages"] = bad
             b.suspect("text_layer_replaced", "info", why, stage="acquire")
             self.log(f"text layer replaced: {why}")
             return True
         if figp:
-            # Only pages with a figure disagree, after OCR's words on the figure were left out. The rest of the
-            # book agrees: the layer is kept, and the book stops for review rather than passing or being rebuilt.
+            # Every word of the layer is printed on those pages, and what it lacks or reads in another order is
+            # explained by a figure or by lettering drawn as shapes. The rest of the book agrees: the layer is
+            # kept, and the book stops for review rather than passing or being rebuilt.
             faults = "; ".join(f"p. {p}: {pdfverify.layer_fault(checks[p])}" for p in figp[:5])
+            more = f" (and {len(figp) - 5} more)" if len(figp) > 5 else ""
             st["text_layer_figure_pages"] = figp
             b.suspect(
                 "text_layer_figure_pages",
                 "review",
-                f"the text layer was kept, but on {len(figp)} page(s) with a figure it disagrees with OCR of the "
-                f"page outside the figure ({faults}). Compare those pages with the PDF; then `bookcap redo "
-                f"{b.book_id} --stage acquire --text-layer keep` keeps the layer, `--text-layer replace` rebuilds "
-                f"the book from OCR of its pages",
+                f"the text layer was kept, but on {len(figp)} page(s) it disagrees with OCR in a way a figure or "
+                f"lettering drawn as shapes (not text) can explain; every word it has there is printed "
+                f"({faults}{more}). Compare those pages with the PDF; then {keep_hint} keeps the layer, "
+                f"`--text-layer replace` rebuilds the book from OCR of its pages",
                 stage="acquire",
             )
-            self.log(f"text layer kept, for review: it disagrees with OCR on figure page(s) {figp[:10]}")
+            self.log(f"text layer kept, for review: it disagrees with OCR on page(s) {figp[:10]}")
         if verdict["unchecked"]:
             # Vision can't read this script, and read the page as junk: OCR is no evidence against the layer, and
             # would replace a correct layer with junk. The layer is kept, unchecked, and the book says so.

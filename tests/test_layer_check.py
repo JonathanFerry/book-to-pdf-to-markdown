@@ -184,7 +184,7 @@ class Verdict(unittest.TestCase):
         layers = {p: self.PAGE for p in range(1, 8)}
         layers[5] = column(body(seed=9, bank=OTHER))
         v = self.verdict(layers, {p: reading(self.PAGE, PX) for p in layers})
-        self.assertEqual(v, {"bad": [5], "unchecked": {}, "figures": []})
+        self.assertEqual(v, {"bad": [5], "unchecked": {}, "review": []})
 
     def test_a_greek_layer_over_a_page_ocr_reads_confidently_is_wrong(self):
         rng = random.Random(2)
@@ -201,7 +201,7 @@ class Verdict(unittest.TestCase):
         """Vision reading Greek with en-US: Latin letters at confidence 0.3-0.5. No evidence against the layer."""
         greek = column(["ο γέρος μυλωνάς μετρούσε ερωδιούς στην χάλκινη ακτή ενώ τα φανάρια"] * 20)
         junk = reading(column(["o yepoc puAwvac pctpouoe epwSIouc otnv xaAkivn akti"] * 20), PX, confidence=0.4)
-        self.assertEqual(self.verdict({1: greek}, {1: junk}), {"bad": [], "unchecked": {1: "Greek"}, "figures": []})
+        self.assertEqual(self.verdict({1: greek}, {1: junk}), {"bad": [], "unchecked": {1: "Greek"}, "review": []})
 
     def test_a_latin_layer_is_never_unchecked(self):
         layer = column(body(seed=9, bank=OTHER))

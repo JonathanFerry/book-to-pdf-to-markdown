@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import os
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -240,14 +241,26 @@ def layer_sample(per_page: list[dict]) -> list[int]:
 
 
 Box = tuple[float, float, float, float]
-# Images that cover this share of a page or more, together, are the page itself (a scan or a photographed page,
-# whose words are all pixels): its text layer is compared with every word OCR reads on it.
-PAGE_IMAGE_SHARE = 0.8
 # An image smaller than this share of the page is not a figure (a rule, an ornament, a logo)
 FIGURE_MIN_SHARE = 0.01
-# An image is a figure, whose words the layer can't have, when the layer has at most this many words on it (a
-# scan's layer has all of its words there; a vector label or two over a picture is allowed)
+# An image is the picture of a page (a scan, a photographed page), not a figure, when more than this many of the
+# layer's words lie on it unseen (not drawn, or covered by the image): the layer reads the picture, so OCR's
+# words on it are compared like any others. A vector label or title drawn over a picture is seen, and doesn't
+# count.
 FIGURE_LAYER_WORDS_MAX = 2
+# The renders that tell which words are pixels of an image (`page_inks`): pixels per inch, and the grey the
+# page without images is drawn on (so white lettering is seen there too)
+INK_DPI = 150
+INK_GROUND = 0.75
+# a pixel is ink when it differs this much from its word's ground (the median of the word's box), 0-255
+INK_CONTRAST = 40
+# a pixel of the render without images is seen on the page when the page's render is this close to it there
+# (or at a neighbouring pixel: anti-aliased edges blend with what lies under them)
+INK_SAME = 64
+# A failing page whose layer lacks words (recall) but whose own words are all printed (precision) stops for
+# review instead of rebuilding the book when this share of the missing words or more are drawn as shapes, not
+# set as text: lettering turned into outlines (a diagram's labels, a logo), which a correct layer lacks too.
+DRAWN_SHARE = 0.5
 
 
 def _mul(m: tuple, n: tuple) -> tuple:
@@ -347,18 +360,8 @@ def page_images(pdf: Path, pages: list[int]) -> dict[int, dict]:
     return out
 
 
-def _covered(boxes: list[Box], grid: int = 50) -> float:
-    """The share of the page the boxes cover together."""
-    cells = set()
-    for x0, y0, x1, y1 in boxes:
-        for i in range(int(x0 * grid), min(grid, int(x1 * grid + 0.999))):
-            for j in range(int(y0 * grid), min(grid, int(y1 * grid + 0.999))):
-                cells.add((i, j))
-    return len(cells) / grid**2
-
-
-def _layer_points(layer: dict, turn: int) -> list[tuple[float, float]]:
-    """The centres of a text layer's words as shares of the page as it is shown. Poppler gives a turned page's
+def _layer_boxes(layer: dict, turn: int) -> list[Box]:
+    """The boxes of a text layer's words as shares of the page as it is shown. Poppler gives a turned page's
     words in the shown frame, but its width and height unturned."""
     w, h = float(layer.get("width") or 0), float(layer.get("height") or 0)
     if turn in (90, 270):
@@ -369,33 +372,328 @@ def _layer_points(layer: dict, turn: int) -> list[tuple[float, float]]:
     for ln in layer.get("lines", []):
         for wd in ln.get("words") or [{"box": ln.get("box") or [0, 0, 0, 0]}]:
             x0, y0, bw, bh = (float(v) for v in (wd.get("box") or [0, 0, 0, 0]))
-            out.append(((x0 + bw / 2) / w, (y0 + bh / 2) / h))
+            out.append((x0 / w, y0 / h, (x0 + bw) / w, (y0 + bh) / h))
     return out
 
 
-def figure_regions(boxes: list[Box], layer: dict, turn: int = 0) -> list[Box]:
+def _centre(box: Box) -> tuple[float, float]:
+    return ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+
+
+class PageInks:
+    """A page rendered at one size as it is shown (`shown`), without its images on a grey ground (`bare`), and
+    without its text (`textless`), as 8-bit grey arrays. What a word's box shows is drawn (vector text or shapes,
+    which stay in the bare render) or is pixels of an image (which leave it); a text layer's word is seen when
+    taking the text away changes the page there."""
+
+    def __init__(self, shown, bare, textless=None) -> None:
+        import numpy as np
+
+        self.shown = np.asarray(shown, dtype=np.int16)
+        self.bare = np.asarray(bare, dtype=np.int16)
+        self.textless = None if textless is None else np.asarray(textless, dtype=np.int16)
+        for other in (self.bare, self.textless):
+            if other is not None and other.shape != self.shown.shape:
+                raise ValueError(f"renders differ in size: {self.shown.shape} and {other.shape}")
+
+    def _cut(self, box: Box, other=None):
+        h, w = self.shown.shape
+        x0, x1 = max(0, int(box[0] * w) - 1), min(w, int(box[2] * w + 0.999) + 1)
+        y0, y1 = max(0, int(box[1] * h) - 1), min(h, int(box[3] * h + 0.999) + 1)
+        if x1 - x0 < 2 or y1 - y0 < 2:
+            return None
+        return self.shown[y0:y1, x0:x1], (self.bare if other is None else other)[y0:y1, x0:x1]
+
+    @staticmethod
+    def _ink(a):
+        import numpy as np
+
+        return np.abs(a - np.median(a)) > INK_CONTRAST
+
+    @staticmethod
+    def _seen(a, b):
+        """Where the bare render's pixels are on the page too: the renders agree there or next to it."""
+        import numpy as np
+
+        d = np.pad(np.abs(a - b), 1, mode="edge")
+        h, w = a.shape
+        near = np.min([d[i : i + h, j : j + w] for i in range(3) for j in range(3)], axis=0)
+        return near <= INK_SAME
+
+    def _drawn_ink(self, box: Box):
+        """(drawn ink, drawn ink seen on the page, ink on the page) in the box, in pixels; None for a box too small
+        to tell."""
+        cut = self._cut(box)
+        if cut is None:
+            return None
+        a, b = cut
+        drawn = self._ink(b)
+        seen = drawn & self._seen(a, b)
+        return int(drawn.sum()), int(seen.sum()), int(self._ink(a).sum()), a.size
+
+    def drawn(self, box: Box) -> bool:
+        """What the box shows is drawn, not pixels of an image: the bare render has ink there, at least half of it
+        is seen on the page, and it is a fair part of the page's ink there. A box too small or blank to tell is
+        drawn (no evidence that a word is part of a picture)."""
+        r = self._drawn_ink(box)
+        if r is None:
+            return True
+        drawn, seen, page_ink, area = r
+        if page_ink == 0:
+            return True
+        if drawn < max(3, 0.02 * area):
+            return False  # nothing is drawn there without the images
+        return seen >= 0.5 * drawn and seen >= 0.25 * page_ink
+
+    def seen(self, box: Box) -> bool:
+        """A text layer's word in the box is seen on the page: taking the page's text away changes it there. Not
+        so for an invisible layer (an OCR layer over a scan) or text an image covers (a scan laid over its
+        text). Without the textless render: the bare render has ink there, and half of it is on the page."""
+        if self.textless is None:
+            r = self._drawn_ink(box)
+            if r is None:
+                return True
+            drawn, seen, _page_ink, area = r
+            return drawn >= max(3, 0.02 * area) and seen >= 0.5 * drawn
+        import numpy as np
+
+        cut = self._cut(box, self.textless)
+        if cut is None:
+            return True
+        a, t = cut
+        return int((np.abs(a - t) > INK_CONTRAST).sum()) >= max(3, 0.02 * a.size)
+
+
+def _each_content(pdf, edit) -> None:
+    """Call `edit(stream)` on each page's content and on the content of every form XObject the pages draw
+    (through their resources, a few levels deep), once each."""
+    done: set[tuple[int, int]] = set()
+
+    def forms(res, depth: int) -> None:
+        xobjects = res.get("/XObject") if res is not None else None
+        if xobjects is None or depth > 8:
+            return
+        for name in list(xobjects.keys()):
+            xo = xobjects[name]
+            if not isinstance(xo, pikepdf.Stream) or str(xo.get("/Subtype")) != "/Form" or xo.objgen in done:
+                continue
+            if xo.objgen != (0, 0):
+                done.add(xo.objgen)
+            edit(xo)
+            forms(xo.get("/Resources"), depth + 1)
+
+    for page in pdf.pages:
+        if "/Contents" in page.obj:
+            page.contents_coalesce()
+            edit(page.obj.Contents)
+        forms(page.obj.get("/Resources"), 0)
+
+
+def _drop_ops(stream, drop) -> None:
+    """Rewrite a content stream without the operations `drop(operator name, inside a text object)` picks."""
+    try:
+        ops = pikepdf.parse_content_stream(stream)
+    except pikepdf.PdfError:
+        return
+    kept, in_text = [], False
+    for ins in ops:
+        op = str(ins.operator)
+        if op == "BT":
+            in_text = True
+        if not drop(op, in_text):
+            kept.append(ins)
+        if op == "ET":
+            in_text = False
+    if len(kept) != len(ops):
+        stream.write(pikepdf.unparse_content_stream(kept))
+
+
+def _strip_text(pdf) -> None:
+    """Take every text object (BT … ET) out of a PDF's pages and their forms, in place."""
+    _each_content(pdf, lambda st: _drop_ops(st, lambda op, in_text: in_text))
+
+
+def _strip_images(pdf) -> None:
+    """Take every image out of a PDF's pages, in place: image XObjects become an empty form (in the pages' and
+    their forms' resources, so wherever they are drawn), and inline images are dropped from the pages' and
+    forms' content. Each page is then drawn on a grey ground, so that white lettering shows."""
+    empty = pdf.make_indirect(pikepdf.Stream(pdf, b""))
+    empty.Type, empty.Subtype, empty.BBox = pikepdf.Name.XObject, pikepdf.Name.Form, [0, 0, 0, 0]
+
+    def no_images(res) -> None:
+        xobjects = res.get("/XObject") if res is not None else None
+        if xobjects is None:
+            return
+        for name in list(xobjects.keys()):
+            if isinstance(xobjects[name], pikepdf.Stream) and str(xobjects[name].get("/Subtype")) == "/Image":
+                xobjects[name] = empty
+
+    def edit(stream) -> None:
+        _drop_ops(stream, lambda op, _in_text: op == "INLINE IMAGE")
+        no_images(stream.get("/Resources"))
+
+    _each_content(pdf, edit)
+    for page in pdf.pages:
+        no_images(page.obj.get("/Resources"))
+        x0, y0, x1, y1 = (float(v) for v in page.mediabox)
+        ground = f"q {INK_GROUND} g {x0:.2f} {y0:.2f} {x1 - x0:.2f} {y1 - y0:.2f} re f Q\n".encode()
+        page.contents_add(pikepdf.Stream(pdf, ground), prepend=True)
+
+
+def page_inks(pdf: Path, pages: list[int], workdir: Path, dpi: int = INK_DPI) -> dict[int, PageInks]:
+    """`PageInks` of the given pages: a copy of those pages is rendered as it is, without its images, and without
+    its text. A page that can't be rendered so is left out (its words are then never taken for pixels of a
+    picture)."""
+    if not pages:
+        return {}
+    import numpy as np
+    from PIL import Image
+
+    workdir.mkdir(parents=True, exist_ok=True)
+    shown_pdf, bare_pdf, textless_pdf = workdir / "shown.pdf", workdir / "bare.pdf", workdir / "textless.pdf"
+    try:
+        with pikepdf.open(pdf) as src, pikepdf.new() as sub:
+            for n in pages:
+                page = src.pages[n - 1]
+                sub.pages.append(page)
+                copy = sub.pages[-1]
+                # what the page inherits from its page tree, which the copy has no longer
+                for key in ("/Rotate", "/MediaBox", "/CropBox", "/Resources"):
+                    if key not in copy.obj:
+                        value = page.obj.get(key) if key in page.obj else _inherited(page.obj, key)
+                        if value is not None:
+                            copy.obj[key] = sub.copy_foreign(value) if isinstance(value, pikepdf.Object) else value
+            sub.save(shown_pdf)
+            _strip_images(sub)
+            sub.save(bare_pdf)
+        with pikepdf.open(shown_pdf) as sub:
+            _strip_text(sub)
+            sub.save(textless_pdf)
+    except (pikepdf.PdfError, ValueError, KeyError, TypeError, IndexError):
+        return {}
+    out: dict[int, PageInks] = {}
+    renders = {}
+    # at once; grey PGM (no PNG compression: the renders are read once, and PNG would take most of the time)
+    with ThreadPoolExecutor(3) as pool:
+        jobs = {
+            name: pool.submit(
+                run,
+                ["pdftoppm", "-hide-annotations", "-r", str(dpi), "-gray", str(f), str(workdir / name)],
+                timeout=600,
+            )
+            for name, f in (("shown", shown_pdf), ("bare", bare_pdf), ("textless", textless_pdf))
+        }
+        for name, job in jobs.items():
+            try:
+                job.result()
+            except Exception:  # noqa: BLE001  (a page poppler can't draw: no evidence, nothing is excused)
+                return {}
+            renders[name] = sorted(workdir.glob(f"{name}-*.pgm"), key=lambda q: int(q.stem.rsplit("-", 1)[1]))
+    if any(len(r) != len(pages) for r in renders.values()):
+        return {}
+    for n, a, b, t in zip(pages, renders["shown"], renders["bare"], renders["textless"], strict=True):
+        with Image.open(a) as ia, Image.open(b) as ib, Image.open(t) as it:
+            try:
+                out[n] = PageInks(*(np.asarray(i.convert("L")) for i in (ia, ib, it)))
+            except ValueError:
+                continue
+    return out
+
+
+def _inherited(obj, key: str):
+    """A page attribute inherited from the page tree (/Rotate, /MediaBox, /CropBox, /Resources)."""
+    node = obj.get("/Parent")
+    for _ in range(64):
+        if node is None:
+            return None
+        if key in node:
+            return node[key]
+        node = node.get("/Parent")
+    return None
+
+
+def figure_regions(boxes: list[Box], layer: dict, turn: int = 0, inks: PageInks | None = None) -> list[Box]:
     """The page's figures: images whose words (labels in a chart or map, a facsimile, a screenshot, code shown as
-    a picture) can't be in a text layer, so OCR's words on them are no evidence against it. An image is one when
-    it covers 1% of the page or more and the layer has at most two words on it, and the page's images cover
-    less than 80% of it together. A scan with its OCR layer (the layer's words are on its image), and a page
-    that is an image, have none: their layer is compared with every word OCR reads."""
+    a picture) can't be in a text layer. An image is one when it covers 1% of the page or more and no more than
+    two of the layer's words lie on it unseen (`PageInks.seen`): a scan with its OCR layer, whose layer reads
+    the picture, is no figure, and is compared with every word. Vector lettering seen over a picture (a map's
+    title, a caption on a plate, a page's text over a background texture) doesn't make it a page. Without the
+    renders (`inks` None) every layer word on an image counts as unseen."""
     big = [b for b in boxes if (b[2] - b[0]) * (b[3] - b[1]) >= FIGURE_MIN_SHARE]
-    if not big or _covered(boxes) >= PAGE_IMAGE_SHARE:
+    if not big:
         return []
-    points = _layer_points(layer, turn)
-    return [b for b in big if sum(pdfverify.inside(pt, b) for pt in points) <= FIGURE_LAYER_WORDS_MAX]
+    words = _layer_boxes(layer, turn)
+    out = []
+    for b in big:
+        on = [w for w in words if pdfverify.inside(_centre(w), b)]
+        unseen = sum(1 for w in on if inks is None or not inks.seen(w))
+        if unseen <= FIGURE_LAYER_WORDS_MAX:
+            out.append(b)
+    return out
+
+
+def figure_test(regions: list[Box], inks: PageInks | None):
+    """The test `pdfverify.layer_check` leaves OCR's words out by: a word is pixels of a picture when its centre
+    is on a figure (`figure_regions`) and what its box shows is not drawn (it leaves the render without
+    images, or what is drawn there is not what the page shows). Words drawn as text or shapes over or under a
+    picture (on a tint, a texture, a faint image) still count. None when nothing can be left out."""
+    if not regions or inks is None:
+        return None
+    return lambda box: any(pdfverify.inside(_centre(box), r) for r in regions) and not inks.drawn(box)
+
+
+def check_text_layer(
+    pdf: Path, layer_pages: list[dict], ocr_results: dict[int, dict], workdir: Path
+) -> dict[int, dict]:
+    """`text_layer_checks` of the OCR'd pages, with their figures: the pages with an image of 1% of the page or
+    more (and enough OCR to compare) are rendered with and without their images (`page_inks`) to tell which of
+    OCR's words are pixels of a picture."""
+    readable = [
+        p
+        for p, o in ocr_results.items()
+        if len(letters("\n".join(ln.get("text", "") for ln in o.get("lines", [])))) >= pdfverify.COMPARE_MIN_LETTERS
+    ]
+    images = page_images(pdf, readable)
+    pictured = [
+        p for p in sorted(images) if any((b[2] - b[0]) * (b[3] - b[1]) >= FIGURE_MIN_SHARE for b in images[p]["boxes"])
+    ]
+    inks = page_inks(pdf, pictured, workdir)
+    figures = {
+        p: figure_regions(images[p]["boxes"], layer_pages[p - 1], images[p]["turn"], inks.get(p)) for p in pictured
+    }
+    return text_layer_checks(layer_pages, ocr_results, figures, inks)
 
 
 def text_layer_checks(
-    layer_pages: list[dict], ocr_results: dict[int, dict], figures: dict[int, list[Box]] | None = None
+    layer_pages: list[dict],
+    ocr_results: dict[int, dict],
+    figures: dict[int, list[Box]] | None = None,
+    inks: dict[int, PageInks] | None = None,
 ) -> dict[int, dict]:
     """`pdfverify.layer_check` of each OCR'd page against its text layer (pages OCR read too little of are
-    left out); OCR's words on a page's `figures` (`figure_regions`) don't count against the layer."""
+    left out); OCR's words that are pixels of a page's `figures` (`figure_test`) don't count against the layer.
+    A page whose layer lacks words but has only printed ones also says what share of the missing words are
+    drawn as shapes (`drawn`; 1 on a page without images, whose every mark is drawn)."""
     out = {}
     for p, o in ocr_results.items():
-        c = pdfverify.layer_check(layer_pages[p - 1], o, (figures or {}).get(p, ()))
-        if c is not None:
-            out[p] = c
+        layer = layer_pages[p - 1]
+        ink = (inks or {}).get(p)
+        regions = (figures or {}).get(p)
+        excuse = figure_test(regions or [], ink)
+        c = pdfverify.layer_check(layer, o, excuse)
+        if c is None:
+            continue
+        if regions is not None and "figure_words" not in c:
+            c["figure_words"] = 0
+        if not c["agrees"] and c["precision"] >= pdfverify.LAYER_MATCH_MIN and c["recall"] < pdfverify.LAYER_MATCH_MIN:
+            missing = pdfverify.missing_words(layer, o, excuse)
+            if missing:
+                if ink is None:
+                    drawn = 1.0 if regions is None else 0.0
+                else:
+                    drawn = sum(ink.drawn(box) for box in missing) / len(missing)
+                c["drawn"] = round(drawn, 4)
+        out[p] = c
     return out
 
 
@@ -405,22 +703,28 @@ def layer_verdict(checks: dict[int, dict], layer_texts: dict[int, str], language
     behind agreeing ones). `unchecked`: {page: script} where the layer is in a script Vision can't read and
     OCR is weak (it read the page as junk), so OCR is no evidence against the layer. When OCR reads such a page
     confidently in another script, the layer is wrong (a Greek- or Chinese-letter layer over an English page:
-    a broken font encoding), and the page is bad. `figures`: pages with a figure (checked without OCR's words
-    on it, `figure_regions`) whose layer still disagrees. They alone don't rebuild the book: a picture can hide
-    text in ways no check sees, and rebuilding would throw away every other page's correct layer. The book
-    stops for review instead (`text_layer_figure_pages`)."""
-    bad, unchecked, figures = [], {}, []
+    a broken font encoding), and the page is bad. `review`: pages whose every layer word is printed (precision)
+    and whose disagreement a figure or drawn lettering can explain: OCR's words on a figure were left out and the
+    layer still reads in another order, or the words the layer lacks are mostly drawn as shapes (`drawn`, lettering
+    turned into outlines). Those alone don't rebuild the book: a correct layer lacks such words too, and
+    rebuilding would throw away every other page's correct layer. The book stops for review instead
+    (`text_layer_figure_pages`). A page whose layer has words the page doesn't print is bad, figure or not."""
+    bad, unchecked, review = [], {}, []
     for p, c in sorted(checks.items()):
         if c["agrees"]:
             continue
         script = ocr_mod.unreadable_script(layer_texts.get(p, ""), languages)
         if script and c["ocr_confidence"] < pdfverify.OCR_CONFIDENT:
             unchecked[p] = script
-        elif "figure_words" in c:
-            figures.append(p)
+        elif c["precision"] >= pdfverify.LAYER_MATCH_MIN and (
+            c.get("drawn", 0) >= DRAWN_SHARE
+            if c["recall"] < pdfverify.LAYER_MATCH_MIN
+            else c.get("figure_words", 0) > 0
+        ):
+            review.append(p)
         else:
             bad.append(p)
-    return {"bad": bad, "unchecked": unchecked, "figures": figures}
+    return {"bad": bad, "unchecked": unchecked, "review": review}
 
 
 def is_bitonal(path) -> bool:

@@ -214,12 +214,20 @@ headings right. Notes:
   changed, every number changed, or one to three lines missing per page is kept, so check numbers that
   matter against the page.
 - **Figures.** Words inside a picture (a chart's labels, a map, a facsimile, a screenshot, code shown as an
-  image) can't be in any text layer, so OCR's words on a placed image that isn't the whole page don't count
-  against the layer; nine in ten of the layer's own words must still be on the page. A scan, whose layer lies on its
-  image, is compared with every word. When only pages with a figure disagree, the layer is kept and the book
-  stops at `NEEDS_REVIEW` (`text_layer_figure_pages`) naming them: look at those pages, then run `bin/bookcap
-  redo <book> --stage acquire --text-layer keep` to keep the layer, or `--text-layer replace` to rebuild the
-  book from OCR of its pages. The same option overrides the check for any PDF (`check` goes back to it).
+  image) can't be in any text layer, so OCR's words that are pixels of a placed image don't count against the
+  layer. Which words those are is told by rendering the compared page once more without its images: a word
+  that leaves that render is a picture's; text or lettering drawn over or under an image (a tint, a page
+  texture, a faint picture, a map's vector labels) still counts. Nine in ten of the layer's own words must
+  still be on the page. A scan, whose layer lies unseen on its image (invisible, or covered by it), is
+  compared with every word.
+- **Pages held for review.** Lettering drawn as shapes (outlined labels in a diagram, a logo) is on the page
+  but in no text layer, and nothing tells it from a layer that lacks text. When a page's layer has only
+  printed words but lacks words that are mostly drawn as shapes (or, on a page with a figure, reads in another
+  order), the layer is kept and the book stops at `NEEDS_REVIEW` (`text_layer_figure_pages`) naming those
+  pages. A layer that misses lines of text drawn as outlines stops the same way. Look at the pages, then run
+  `bin/bookcap redo <book> --stage acquire --text-layer keep` to keep the layer, or `--text-layer replace` to
+  rebuild the book from OCR of its pages. The same option overrides the check for any PDF (`check` goes back
+  to it); when a layer was replaced, the run's message names the `keep` command.
 - **Right to left.** From a PDF's text layer or OCR, the Markdown would give Arabic or Hebrew lines in the
   wrong order, so a PDF, scan or photo book in which right-to-left letters are 5% of the text or more stops at
   `NEEDS_REVIEW` with "right-to-left text is not supported". An EPUB is not stopped: its text comes from the
