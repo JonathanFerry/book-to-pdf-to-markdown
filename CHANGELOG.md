@@ -2,6 +2,13 @@
 
 All notable changes, newest first.
 
+## Unreleased
+
+- Added: a public OCR accuracy benchmark (`contrib/tools/benchmark.py`, [docs/BENCHMARK.md](docs/BENCHMARK.md)). It
+  converts 180 randomly drawn pages of 12 public-domain books and scores the Markdown against proofread
+  Wikisource transcriptions: 0.68% character errors, 1.89% word errors. The repository holds page ids only;
+  scans and transcriptions are downloaded when it runs.
+
 ## v1.4.0 — 2026-12-18
 
 - Added: `[review_ok]` in `library.toml` names a book that stopped at NEEDS_REVIEW and was checked by hand, with the

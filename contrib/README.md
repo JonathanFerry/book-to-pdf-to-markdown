@@ -10,7 +10,7 @@ page-marked text) and build a personal reading library from it. The converter wo
 | `library/` | Builds one page-marked Markdown file per finished book, with your highlights on their pages, plus a master file and an index. Searches pages, prints pages and checks quotes. |
 | `highlights/` | Reads your highlights and notes from an Apple Books backup into one Markdown note per book, and checks every highlight against the Books database. |
 | `bookcap_contrib/` | The owner's optional LLM summary workflow: the hand-off written after conversion (`handoff.py`, `summary prepare|record`) and the summary stage (`produce`, `approve`), both needing `summary_handoff = true`; the library index (`index`) and Drive upload planning (`upload-plan`, `upload`). |
-| `tools/` | `pilot.py`: runs the pipeline on a book you own and measures it against a trusted transcription. |
+| `tools/` | `pilot.py`: runs the pipeline on a book you own and measures it against a trusted transcription. `benchmark.py`: the public OCR accuracy benchmark ([docs/BENCHMARK.md](../docs/BENCHMARK.md)). |
 | `bin/` | `bookcap-contrib`, the entry point for the `bookcap_contrib` commands. |
 
 ## Running it

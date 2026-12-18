@@ -8,6 +8,7 @@ Start with the [README](../README.md) for what the project does and how to insta
 | [ARCHITECTURE.md](ARCHITECTURE.md) | understand the code: stages, files, state, how each source type is handled |
 | [DESIGN.md](DESIGN.md) | see why the main design choices were made: page-turn proof, text repair rules, citation formats |
 | [TESTING.md](TESTING.md) | see what the tests prove and what stays heuristic |
+| [BENCHMARK.md](BENCHMARK.md) | see how accurate the OCR is, measured on public-domain scans |
 | [LIBRARY.md](LIBRARY.md) | build a searchable library of finished books, with your highlights |
 | [PRODUCTION.md](PRODUCTION.md) | use the optional LLM summary stage |
 | [upstream-audit.md](upstream-audit.md) | see what was kept from and changed in the upstream project |

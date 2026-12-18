@@ -149,7 +149,9 @@ What the tests prove, and what stays heuristic: [docs/TESTING.md](docs/TESTING.m
 - Apple Books capture drives the app's interface: the Mac must stay unlocked and awake, and it costs
   about three key presses per page.
 - Built and tested on a personal library of about 80 books; the demo shows behaviour, not accuracy.
-- No public OCR accuracy benchmark.
+- OCR isn't perfect: on 180 pages from 12 randomly drawn public-domain books (1830 to 1922), 0.68% of characters and
+  1.89% of words differ from proofread transcriptions, and running heads often stay in a scanned book's text.
+  [Benchmark, method and how to repeat it](docs/BENCHMARK.md).
 
 ## Legal use
 
@@ -166,6 +168,7 @@ jobs need a recorded reason the capture is permitted; owning the book isn't trea
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | modules, stages, state, each source route |
 | [DESIGN.md](docs/DESIGN.md) | page-turn proof, text repair rules, citation formats, install details |
 | [TESTING.md](docs/TESTING.md) | what the tests prove |
+| [BENCHMARK.md](docs/BENCHMARK.md) | measured OCR accuracy on public-domain scans |
 | [DEMO.md](docs/DEMO.md) | a recorded demo run |
 | [LIBRARY.md](docs/LIBRARY.md), [PRODUCTION.md](docs/PRODUCTION.md) | the optional `contrib/` library and summary stage |
 
