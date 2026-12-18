@@ -1,9 +1,12 @@
 """Links made over printed addresses are not counted by verify_links as extra reader links, and on a book
-with no reader links the build report's links entry still has its "unresolved" count."""
+with no reader links the build report's links entry still has its "unresolved" count. A pdftotext that hangs
+reading under a link is a problem reported, not a stuck check."""
 
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pikepdf
 
@@ -44,6 +47,17 @@ class PrintedLinksNotCounted(unittest.TestCase):
             p = Path(d) / "a.pdf"
             _pdf(p, PRINTED_LINK_NAME, uri="")
             self.assertTrue(any("no web address" in x for x in verify_links(p, {"placed": []})))
+
+    def test_pdftotext_that_hangs_is_a_problem(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.pdf"
+            _pdf(p, None)
+            placed = {"placed": [{"page": 1, "text": "the ferry", "target": "http://www.example.com"}]}
+            hang = subprocess.TimeoutExpired("pdftotext", 60)
+            with mock.patch("subprocess.run", side_effect=hang) as run:
+                problems = verify_links(p, placed)
+            self.assertEqual(run.call_args.kwargs["timeout"], 60)
+            self.assertEqual(problems, ["page 1: pdftotext took too long to read under link 'the ferry'"])
 
 
 if __name__ == "__main__":

@@ -25,7 +25,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from .util import words as util_words
+from .util import is_cjk, words as util_words
 
 ROMAN = re.compile(r"^[ivxlcdm]{1,7}$", re.I)
 ENTRY = re.compile(
@@ -116,7 +116,9 @@ def words(s: str) -> list[str]:
 
 
 def sig(s: str) -> set[str]:
-    return {w for w in words(s) if w not in STOP and len(w) > 1}
+    """A title's telling words: not stop words, and two letters or more, or one Chinese or Japanese character
+    (a title of one, "海")."""
+    return {w for w in words(s) if w not in STOP and (len(w) > 1 or is_cjk(w))}
 
 
 def roman_to_int(s: str) -> int:

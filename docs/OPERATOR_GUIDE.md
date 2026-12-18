@@ -180,7 +180,7 @@ Limits (concurrency, retries, timeouts, disk, batch size, AI token budget) are i
 | Key | Default | What it does |
 |---|---|---|
 | `ocr_languages` | `"en-US"` | Apple Vision's recognition languages, most likely first, comma-separated (e.g. `"ru-RU,en-US"` for a Russian book with English). Affects scanned pages and photos; an EPUB or a PDF with a good text layer needs no setting. Must be languages Apple Vision reads on this Mac (`doctor` warns about others; see [Scripts and languages](#scripts-and-languages)). Changing it pauses books still being converted (their pages would be read two ways); finished books are left alone. |
-| `summary_handoff` | `false` | `true` turns on the optional summary hand-off: converted books end at `SUMMARY_PENDING` with `output/SUMMARY_HANDOFF.md`, and their Markdown header carries the summary framework's fields. Needs `summary_framework_dir`. Changing it later: `bin/bookcap run <book>` writes a finished book's Markdown again with or without the fields (off, it also removes the hand-off files it wrote, if unchanged, and the book goes back to `PDF_READY`); `batch run` leaves finished books alone. `--until SUMMARY_PENDING` with the hand-off off says so, and books stop at `PDF_READY`. |
+| `summary_handoff` | `false` | `true` turns on the optional summary hand-off: converted books end at `SUMMARY_PENDING` with `output/SUMMARY_HANDOFF.md` (`… (r2).md` beside an edited one; `run` prints its path), and their Markdown header carries the summary framework's fields. Needs `summary_framework_dir`. Changing it later: `bin/bookcap run <book>` writes a finished book's Markdown again with or without the fields (off, it also removes the hand-off files it wrote, if unchanged, and the book goes back to `PDF_READY`); `batch run` leaves finished books alone. `--until SUMMARY_PENDING` with the hand-off off says so, and books stop at `PDF_READY`. |
 | `uploads_enabled` | `false` | Allows `upload prepare` (contrib). |
 | `[limits]` | see `bookcap/config.py` | Concurrency, retries, timeouts, disk, batch size, AI token budget. |
 
@@ -222,16 +222,27 @@ headings right. Notes:
   layer. Which words those are is told by rendering the compared page once more without its images: a word
   that leaves that render is a picture's; text or lettering drawn over or under an image (a tint, a page
   texture, a faint picture, a map's vector labels) still counts. Nine in ten of the layer's own words must
-  still be on the page. A scan, whose layer lies unseen on its image (invisible, or covered by it), is
-  compared with every word.
+  still be on the page, but for one exception: lettering of the layer's that the page shows over a picture
+  (white words over a photograph) and that OCR misreads or doesn't find is left out of the comparison, while
+  it is a minority (at most 15% of the page's layer words and a third of the lettering over pictures). It is
+  never left out when one letter substitution explains most of the misreadings (a font's broken encoding),
+  nor over a picture the page is set on, one that covers half the page or more and lies under most of its
+  text (a paper texture, a tint, a full-bleed photograph): words there are compared like any others. A layer
+  that lacks such lettering is caught only as far as OCR reads it. A scan, whose layer lies unseen on its
+  image (invisible, or covered by it), is compared with every word.
 - **Pages held for review.** Lettering drawn as shapes (outlined labels in a diagram, a logo) is on the page
-  but in no text layer, and nothing tells it from a layer that lacks text. When a page's layer has only
-  printed words but lacks words that are mostly drawn as shapes (or, on a page with a figure, reads in another
-  order), the layer is kept and the book stops at `NEEDS_REVIEW` (`text_layer_figure_pages`) naming those
-  pages. A layer that misses lines of text drawn as outlines stops the same way. Look at the pages, then run
-  `bin/bookcap redo <book> --stage acquire --text-layer keep` to keep the layer, or `--text-layer replace` to
-  rebuild the book from OCR of its pages. The same option overrides the check for any PDF (`check` goes back
-  to it); when a layer was replaced, the run's message names the `keep` command.
+  but in no text layer, and nothing tells it from a layer that lacks text. When nine in ten or more of a
+  page's layer words are printed but the layer lacks words that are mostly drawn as shapes (or, on a page with
+  a figure, reads in another order), the layer is kept and the book stops at `NEEDS_REVIEW`
+  (`text_layer_figure_pages`) naming those pages. A layer that misses lines of text drawn as outlines stops
+  the same way, and so does a page that disagrees in more lettering over a picture than may be left out (see
+  Figures) while nine in ten of the layer's other words, at least half of its words, are printed. A known case of a correct layer stopped this way: a raster map with words in it under
+  dense vector line work (a grid every 18 pt or closer, or hatching), whose lines count as drawn marks in the
+  boxes of the map's words, so those words are not taken for the picture's pixels; a sparser grid (every
+  36 pt or more) is kept. Look at the pages, then run `bin/bookcap redo <book> --stage acquire --text-layer
+  keep` to keep the layer, or `--text-layer replace` to rebuild the book from OCR of its pages. The same
+  option overrides the check for any PDF (`check` goes back to it); when a layer was replaced, the run's
+  message names the `keep` command.
 - **Right to left.** From a PDF's text layer or OCR, the Markdown would give Arabic or Hebrew lines in the
   wrong order, so a PDF, scan or photo book in which right-to-left letters are 5% of the text or more stops at
   `NEEDS_REVIEW` with "right-to-left text is not supported". An EPUB is not stopped: its text comes from the

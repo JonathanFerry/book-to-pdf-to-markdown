@@ -12,6 +12,7 @@ ARTIFACT_LABELS = (
     ("searchable_pdf", "PDF"),
     ("permanent_source", "kept source"),
     ("full_text_draft", "page-cited text"),
+    ("summary_handoff_note", "summary hand-off note"),
 )
 
 

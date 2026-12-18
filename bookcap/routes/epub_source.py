@@ -385,7 +385,7 @@ def copy_epub(src: Path, dst: Path) -> Path:
     """Preserve the EPUB: a zipped file is copied byte for byte; an unpacked directory is
     packed in the standard order (mimetype first, stored). A member that resolves outside the folder (a
     symlink pointing elsewhere) is refused, as EpubReader.read refuses it."""
-    from ..util import _fsync_dir, atomic_copy
+    from ..util import atomic_copy, fsync_dir
 
     if src.is_file():
         atomic_copy(src, dst)
@@ -410,7 +410,7 @@ def copy_epub(src: Path, dst: Path) -> Path:
             fh.flush()
             os.fsync(fh.fileno())
         tmp.replace(dst)
-        _fsync_dir(dst.parent)
+        fsync_dir(dst.parent)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise

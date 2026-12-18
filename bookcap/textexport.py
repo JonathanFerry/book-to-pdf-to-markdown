@@ -47,7 +47,8 @@ def _cjk_side(c: str) -> bool:
 
 
 def sig(s: str) -> set[str]:
-    return {w for w in words(s.replace("’", "'"), cjk_pairs=True) if w not in STOPW and len(w) > 1}
+    """A heading's telling words (as `structure.sig`): two letters or more, or one Chinese or Japanese character."""
+    return {w for w in words(s.replace("’", "'"), cjk_pairs=True) if w not in STOPW and (len(w) > 1 or is_cjk(w))}
 
 
 def copyright_meta(front: str) -> dict:

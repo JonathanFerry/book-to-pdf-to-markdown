@@ -69,6 +69,19 @@ class NextSteps(TempWorkspace):
         self.assertIn(f"PDF: {pdf}", text)
         self.assertIn(f"`bin/bookcap qa {b.book_id}`", text)
 
+    def test_outputs_name_the_hand_off_note_where_it_is(self):
+        """The summary hand-off note, written beside an edited one as "(r2)", is named by its real path."""
+        b = self.book()
+        out = b.output_dir
+        out.mkdir(parents=True, exist_ok=True)
+        md, note = out / "Hints.md", out / "SUMMARY_HANDOFF (r2).md"
+        md.write_text("text")
+        note.write_text("note")
+        b.m["artifacts"] = {"full_text_draft": {"path": str(md)}, "summary_handoff_note": {"path": str(note)}}
+        self.assertEqual(hints.outputs(b), [f"page-cited text: {md}", f"summary hand-off note: {note}"])
+        note.unlink()
+        self.assertEqual(hints.outputs(b), [f"page-cited text: {md}"])
+
 
 class FailedBook(TempWorkspace):
     """A book that fails gets a RECOVERY.md with the reason, and the hint gives the reason and points there."""

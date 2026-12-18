@@ -163,7 +163,21 @@ class Page:
         return self
 
 
-def write_pdf(path: Path, pages: list[Page], rotate_tree: int | None = None) -> Path:
+def to_unicode(swap) -> bytes:
+    """A ToUnicode CMap for codes 32-126 that maps each to itself, or to `swap(c)` (a font's broken encoding: the
+    page shows its letters, and its text layer reads others)."""
+    pairs = [f"<{c:02X}> <{ord(swap(chr(c))):04X}>" for c in range(32, 127)]
+    return (
+        "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo << /Registry (Adobe) "
+        "/Ordering (UCS) /Supplement 0 >> def /CMapName /Adobe-Identity-UCS def /CMapType 2 def\n"
+        "1 begincodespacerange <00> <FF> endcodespacerange\n"
+        f"{len(pairs)} beginbfchar\n" + "\n".join(pairs) + "\nendbfchar endcmap CMapName currentdict /CMap "
+        "defineresource pop end end\n"
+    ).encode()
+
+
+def write_pdf(path: Path, pages: list[Page], rotate_tree: int | None = None, swap=None) -> Path:
+    """The pages as a PDF; `swap`: the text layer reads each letter c as swap(c) (`to_unicode`)."""
     pdf = pikepdf.new()
     font = pdf.make_indirect(
         pikepdf.Dictionary(
@@ -173,6 +187,8 @@ def write_pdf(path: Path, pages: list[Page], rotate_tree: int | None = None) -> 
             Encoding=pikepdf.Name.WinAnsiEncoding,
         )
     )
+    if swap is not None:
+        font.ToUnicode = pikepdf.Stream(pdf, to_unicode(swap))
     for pg in pages:
         xobjects = pikepdf.Dictionary()
         for name, im in pg.images:
@@ -529,6 +545,25 @@ class Regions(unittest.TestCase):
             pdf_source.figure_regions([(0.05, 0.05, 0.5, 0.5), small], layer, 0, self.Inks(False)), [small]
         )  # type: ignore[arg-type]
 
+    def test_a_picture_under_most_of_the_text_is_the_background(self):
+        """A figure covering half the page or more with more than half of the layer's words on it is the page's
+        background: its words are the page's text, never lettering over a picture. A banner under half of them,
+        or a large picture under a few, is a picture with lettering on it."""
+        words = [(0.1, y, 0.3, y + 0.01) for y in (0.1, 0.2, 0.3, 0.6, 0.7, 0.8)]
+        whole, lower, small = (0, 0, 1, 1), (0, 0.5, 1, 1), (0, 0.55, 1, 0.9)
+        self.assertEqual(pdf_source.backgrounds([whole], words), [whole])
+        self.assertEqual(pdf_source.backgrounds([lower, small], words), [])  # three of six words: not most
+        self.assertEqual(pdf_source.backgrounds([lower], words + [(0.1, 0.9, 0.3, 0.91)]), [lower])
+        self.assertEqual(pdf_source.backgrounds([small], words + [(0.1, 0.85, 0.3, 0.86)] * 4), [])  # 35% of it
+
+    def test_no_lettering_over_the_background(self):
+        """Seen words over a picture are lettering; over the picture the page is set on, they are its text."""
+        layer = self.layer(10)  # words at y 50-230 of 600, x 50-80 of 400
+        top = (0.1, 0.05, 0.3, 0.2)  # a small picture under the first four words
+        self.assertEqual(pdf_source.lettering_on_figures(layer, [top], self.Inks(True)), {0, 1, 2, 3})
+        self.assertEqual(pdf_source.lettering_on_figures(layer, [(0, 0, 1, 1)], self.Inks(True)), set())
+        self.assertEqual(pdf_source.lettering_on_figures(layer, [(0, 0, 1, 1), top], self.Inks(True)), {0, 1, 2, 3})
+
     def test_no_render_no_excuse(self):
         self.assertIsNone(pdf_source.figure_test([(0, 0, 1, 1)], None))
         self.assertIsNone(pdf_source.figure_test([], arrays(True, False)))
@@ -694,33 +729,83 @@ def verdict_of(pdf: Path, layers: list[dict], ocr: dict[int, dict], workdir: Pat
 class Yields(TempWorkspace):
     """The decision on the real PDF and its renders, with OCR's reading made from the correct layer, reading any
     share of the lettering over a picture: what OCR makes of light lettering over a busy photograph differs
-    between macOS versions, and so does how much of it it reads. A layer that has the lettering is kept, however
-    little of it OCR reads or misreads (OCR is no evidence against what the page draws). A layer that lacks it
-    stops for review once OCR reads enough of it to fail the check (90% of the page's words in the layer),
-    misread or not; when OCR reads (almost) none of it, nothing shows the layer lacks it, and it is kept."""
+    between macOS versions, and so does how much of it it reads. A layer that has the lettering is never
+    rebuilt (every word it has is printed): it is kept while what OCR misreads or doesn't find of it is a
+    minority (15% of the page's layer words, a third of the lettering), and stops for review beyond that. A
+    layer that lacks it stops for review once OCR reads enough of it to fail the check (90% of the page's words
+    in the layer), misread or not; when OCR reads (almost) none of it, nothing shows the layer lacks it, and it
+    is kept. A page set on a picture (a texture under all its text) has no lettering: a layer with a letter
+    swapped throughout, or with other words, is rebuilt there as anywhere."""
 
-    def layers(self, name: str, pages: list[Page]) -> tuple[Path, list[dict]]:
-        pdf = write_pdf(self.tmp / f"{name}.pdf", pages)
+    def layers(self, name: str, pages: list[Page], swap=None) -> tuple[Path, list[dict]]:
+        pdf = write_pdf(self.tmp / f"{name}.pdf", pages, swap=swap)
         with tempfile.TemporaryDirectory(dir=self.tmp) as td:
             return pdf, [p["layer"] for p in pdf_source.page_text_and_ink(pdf, Path(td))]
 
     def test_lettering_over_a_picture_whatever_ocr_reads_of_it(self):
+        # (share of the lettering OCR reads, every how many of those it misreads) where the layer that has the
+        # lettering is kept: what is left out is 15% of the page's 272 words or fewer. The page has 136 words of
+        # lettering. 0.75: 34 not read; 0.85 and 10: 20 not read and 12 misread; 1 and 10: 14 misread (the page
+        # agrees whole).
+        kept = {(0.75, 0), (0.85, 0), (0.85, 10), (1, 0), (1, 10)}
         for colour, im in (("1 g", busy()), ("0.75 g", None), ("1 0.85 0 rg", busy(9))):
             has, truth = self.layers("has", banner(colour, "text", 70, im))
             lacks, lacking = self.layers("lacks", banner(colour, "outline", 70, im))
             n = len(tokens_on(truth[1], BANNER))
-            self.assertGreater(n, 100)
-            cases = ((0, "keep"), (0.05, "keep"), (0.25, "review"), (0.5, "review"), (1, "review"))
-            for (share, lacks_verdict), wrong in itertools.product(cases, (0, 2, 1)):
+            self.assertGreater(n, 130)
+            for share, wrong in itertools.product((0, 0.05, 0.25, 0.5, 0.75, 0.85, 1), (0, 10, 2, 1)):
                 with self.subTest(colour=colour, share=share, misread_every=wrong):
                     reading = ocr_like(
                         truth[1], lambda k, m=share * n: k < m, misread=lambda k, e=wrong: e and k % e == 0
                     )
                     ocr = {1: ocr_like(truth[0]), 2: reading}
                     verdict, checks = verdict_of(has, truth, ocr, self.tmp / "i-has")
-                    self.assertEqual(verdict, "keep", checks)
+                    self.assertEqual(verdict, "keep" if (share, wrong) in kept else "review", checks)
                     verdict, checks = verdict_of(lacks, lacking, ocr, self.tmp / "i-lacks")
-                    self.assertEqual(verdict, lacks_verdict, checks)
+                    self.assertEqual(verdict, "keep" if share <= 0.05 else "review", checks)
+
+    def test_lettering_ocr_reads_as_other_words(self):
+        """OCR reads the lettering as words unlike it (the picture's light and dark read as letters): the layer
+        that has the lettering is never rebuilt for it, since its other words are printed. A few such words
+        pass; a third of the lettering or more stops for review."""
+        has, truth = self.layers("has", banner("1 g", "text", 70, busy()))
+        for every, want in ((20, "keep"), (3, "review"), (1, "review")):
+            with self.subTest(every=every):
+                reading = ocr_like(truth[1])
+                k = 0
+                for ln in reading["lines"]:
+                    for wd in ln["words"]:
+                        if _on(_share_box(wd["box"], reading), BANNER):
+                            if k % every == 0:
+                                wd["text"] = "qzxv"
+                            k += 1
+                    ln["text"] = " ".join(wd["text"] for wd in ln["words"])
+                verdict, checks = verdict_of(has, truth, {1: ocr_like(truth[0]), 2: reading}, self.tmp / "i-g")
+                self.assertEqual(verdict, want, checks)
+
+    def test_a_page_set_on_a_texture(self):
+        """Every page on a paper texture (an image under all of its text): a correct layer is kept, also when OCR
+        misreads a word in twenty; a layer that reads "c" for every "e", or whose letters are all shifted
+        (garbage), is rebuilt, and so is the same "c"-for-"e" layer without the texture."""
+        pages = [Page().image(texture(), (0, 0, W, H)).body(590, 60, 90 + k) for k in range(2)]
+        plain = [Page().body(590, 60, 90 + k) for k in range(2)]
+        _pdf, truth = self.layers("truth", pages)
+        ocr = {p: ocr_like(truth[p - 1], region=WHOLE) for p in (1, 2)}
+        some = {p: ocr_like(truth[p - 1], region=WHOLE, misread=lambda k: k % 20 == 0) for p in (1, 2)}
+        e_for_c = lambda c: "c" if c == "e" else c  # noqa: E731
+        shifted = lambda c: chr((ord(c) - 97 + 3) % 26 + 97) if c.islower() else c  # noqa: E731
+        for name, book, swap, readings, want in (
+            ("correct", pages, None, ocr, "keep"),
+            ("correct-misread", pages, None, some, "keep"),
+            ("e-as-c", pages, e_for_c, ocr, "rebuild"),
+            ("shifted", pages, shifted, ocr, "rebuild"),
+            ("e-as-c-plain", plain, e_for_c, ocr, "rebuild"),
+        ):
+            with self.subTest(name):
+                pdf, layers = self.layers(name, book, swap)
+                verdict, checks = verdict_of(pdf, layers, readings, self.tmp / f"i-{name}")
+                self.assertEqual(verdict, want, checks)
+                self.assertTrue(all("unread_words" not in c for c in checks.values()), checks)
 
     def test_a_layer_with_other_words_over_the_lettering_is_not_kept(self):
         """Lettering the layer says something else of (a broken font encoding): OCR's reading of it is drawn
@@ -749,6 +834,11 @@ class Yields(TempWorkspace):
         allp, layers = self.layers("all", [scan_in_strips(6, lambda r: True), scan_in_strips(3, lambda r: True)])
         verdict, checks = verdict_of(allp, layers, ocr, self.tmp / "i-all")
         self.assertEqual(verdict, "keep", checks)
+
+
+def _share_box(box, reading: dict):
+    w, h = float(reading["width"]), float(reading["height"])
+    return (box[0] / w, box[1] / h, (box[0] + box[2]) / w, (box[1] + box[3]) / h)
 
 
 def _on_pts(box, layer: dict) -> bool:
@@ -795,10 +885,10 @@ class Decisions(TempWorkspace):
         """Whatever Vision reads of the lettering, neither layer is rebuilt: every word either has is printed, and
         what OCR reads of the lettering is drawn. A layer that lacks it stops for review when OCR read a quarter
         of it or more, and is kept when OCR read almost none of it (nothing shows it lacks anything). A layer that
-        has it is kept, however much of it OCR reads or misreads, when OCR read little else there (no garbled
-        words: those can be the picture's pixels or lettering read past recognition, and the renders decide).
-        Between those, how much Vision reads decides, and nothing more is asserted (`Yields` covers every share,
-        without Vision)."""
+        has it is kept when OCR read nine in ten of its words and little else there (no garbled words: those can
+        be the picture's pixels or lettering read past recognition, and the renders decide); with less, what is
+        left out may pass the 15% the check leaves out, and it may stop for review. Between those, how much
+        Vision reads decides, and nothing more is asserted (`Yields` covers every share, without Vision)."""
         verdict, checks = self.decide(f"lacks-{name}", banner(colour, "outline", seed, im))
         read, _ = self.lettering_read(colour, seed, im)
         self.assertIn(verdict, ("keep", "review"), (read, checks))
@@ -807,10 +897,10 @@ class Decisions(TempWorkspace):
         elif read <= 0.03:
             self.assertEqual(verdict, "keep", (read, checks))
         verdict, checks = self.decide(f"has-{name}", banner(colour, "text", seed, im))
-        _, garbled = self.lettering_read(colour, seed, im)
-        self.assertIn(verdict, ("keep", "review"), (garbled, checks))
-        if garbled <= 0.03:
-            self.assertEqual(verdict, "keep", (garbled, checks))
+        read, garbled = self.lettering_read(colour, seed, im)
+        self.assertIn(verdict, ("keep", "review"), (read, garbled, checks))
+        if read >= 0.9 and garbled <= 0.03:
+            self.assertEqual(verdict, "keep", (read, garbled, checks))
 
     def test_correct_illustrated_layers_are_kept(self):
         for name, pages in correct_books().items():

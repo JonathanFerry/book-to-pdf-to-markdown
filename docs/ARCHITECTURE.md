@@ -202,11 +202,20 @@ lettering over a figure (seen: taking the text away changes the page there) and 
 page, or misread in their place (a word of OCR's there like it but not it, "lanterm" for "lantern"), are left
 out of the comparison with those misreadings (`pdf_source.lettering_on_figures`, `pdfverify._misread`): how much
 of white lettering over a busy photograph Vision reads, and how well, differs between macOS versions, and OCR
-is no evidence against what the page itself draws. An invisible layer (OCR's over a scan) is never seen, so its
-words are always compared; a layer that says something else than the lettering (a broken font encoding) has no
-word like OCR's there, and lacks OCR's words. The other way round, a layer that lacks such lettering is caught
-only as far as OCR reads it: it stops for review once OCR reads enough of the lettering to fail the check, and
-when OCR reads (almost) none of it nothing shows that the layer lacks anything, and it is kept. Images that
+is no evidence against what the page itself draws. That is done only when the page compared whole disagrees,
+and only while what is left out is a minority: 15% of the page's layer words at most and a third of the
+lettering at most (`pdfverify.MISREAD_MAX_SHARE`, `MISREAD_MAX_LETTERING`); past that the page is compared whole,
+and a page that then disagrees, while nine in ten of the layer's other words (at least half of its words) are
+printed, stops for review (`lettering_held`) instead of being kept or rebuilt. Misreadings are never left out when one letter substitution explains most of them (`pdfverify.substitution`:
+"c" in the layer for every "e" OCR reads, a broken font encoding). A figure that covers half the page or more with
+most of the page's layer words on it (a paper texture, a tint, a scan's image under traced text, a full-bleed
+photograph) is the page's background (`pdf_source.backgrounds`): its words are never lettering. A page's
+`precision` is always the whole layer's, before anything is left out, and decides between rebuilding and
+review. An invisible layer (OCR's over a scan) is never seen, so its words are always compared; a layer that
+says something else than the lettering (other words) has no word like OCR's there, and lacks OCR's words. The
+other way round, a layer that lacks such lettering is caught only as far as OCR reads it: it stops for review
+once OCR reads enough of the lettering to fail the check, and when OCR reads (almost) none of it nothing shows
+that the layer lacks anything, and it is kept. Images that
 touch or overlap (a shared edge
 within about 1 pt, their spans along it overlapping by half or more) are one picture: a scan cut into strips
 or tiles, or a figure in pieces (`pdf_source.picture_regions`). Each compared page with a picture of 1% of the
@@ -226,10 +235,10 @@ pictures cover half of it or more when one of them is such a scan (`pdf_source.f
 found wherever they are drawn: placed, inline, inside forms, and as the cell of a tiling pattern (the filled
 area's box). The layer's own words are always looked for among all of OCR's. One page that
 disagrees with confident OCR rebuilds the whole book from OCR (`text_layer_replaced`, with the pages, why, and
-the command that keeps the layer), except a page whose every layer word is printed and whose disagreement a
-figure or drawn lettering explains: the words it lacks are mostly drawn as shapes (outlined lettering, which a
-correct layer lacks too), or OCR's words on a figure were left out and it still reads in another order
-(`pdf_source.layer_verdict`). Then the layer is kept and the book stops for review (`text_layer_figure_pages`).
+the command that keeps the layer), except a page whose layer words are printed (nine in ten or more) and whose
+disagreement a figure or drawn lettering explains: the words it lacks are mostly drawn as shapes (outlined
+lettering, which a correct layer lacks too), or OCR's words on a figure were left out and it still reads in
+another order; and a page held for its lettering (`lettering_held`) (`pdf_source.layer_verdict`). Then the layer is kept and the book stops for review (`text_layer_figure_pages`).
 The book's `text_layer` option (`redo --stage acquire --text-layer keep|replace`) overrides the check. Only when
 OCR itself is weak (confidence under 0.8: Vision reading Greek or Hebrew as junk) and the layer is in a script
 Vision can't read is the layer kept unchecked (`text_layer_unchecked`). Pages not sampled are not compared.

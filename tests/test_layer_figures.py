@@ -110,32 +110,118 @@ class FigureCheck(unittest.TestCase):
                 out.add(i)
         return out
 
+    def lettering_page(self) -> tuple[list, list]:
+        """The figure page's text and caption (180 words), and 13 lines of 8 words of lettering over its figure
+        (104 words, each with an "e"): 284 words in all."""
+        layer, _printed = figure_page()
+        rng = random.Random(8)
+        ewords = [w for w in BANK if "e" in w and len(w) > 2]
+        shown = [(" ".join(rng.choice(ewords) for _ in range(8)), 60, 228 + 14 * k) for k in range(13)]
+        return layer, shown
+
     def test_lettering_over_a_figure_that_ocr_cant_read_is_left_out(self):
         """White lettering over a busy photograph, in the layer, that OCR read nowhere: OCR is no evidence
-        against what the page draws there. The same words, not lettering the page shows, fail precision."""
-        layer, printed = figure_page()
-        words_ = [("quillon vesper marrow tinsel hollyhock brindle", 60, 250 + 12 * k) for k in range(4)]
-        lay = reading(layer + words_)
-        c = pdfverify.layer_check(lay, reading(printed, PX), on_fig, self.lettering(lay))
+        against what the page draws there, while it is a minority. Here 4 of its 13 lines (32 of the page's 284
+        words, 11%): the page compared whole fails (89% of the layer's words read), and agrees without them. The
+        same words, not lettering the page shows, fail precision."""
+        layer, shown = self.lettering_page()
+        lay = reading(layer + shown)
+        ocr = reading(layer + shown[4:], PX)
+        c = pdfverify.layer_check(lay, ocr, lambda box: False, self.lettering(lay))
         self.assertTrue(c["agrees"], c)
-        self.assertEqual(c["unread_words"], 24)
-        self.assertEqual(c["precision"], 1.0)
-        c = pdfverify.layer_check(lay, reading(printed, PX), on_fig)
-        self.assertLess(c["precision"], pdfverify.LAYER_MATCH_MIN)
+        self.assertEqual(c["unread_words"], 32)
+        self.assertLess(c["precision"], pdfverify.LAYER_MATCH_MIN)  # the whole layer's, before leaving any out
+        c = pdfverify.layer_check(lay, ocr, lambda box: False)
+        self.assertFalse(c["agrees"])
         self.assertNotIn("unread_words", c)
 
-    def test_lettering_ocr_misreads_is_left_out(self):
-        """OCR's misreadings of lettering the layer has ("lanterm"), in its place: left out with the layer's word.
-        Without the lettering's indices they are words the layer lacks."""
-        layer, _printed = figure_page()
-        shown = [(body(1, 30 + k)[0], 60, 250 + 12 * k) for k in range(6)]
-        misread = [(" ".join(w[:-1] + "q" for w in t.split()), x, y) for t, x, y in shown]
+    def test_too_much_unread_lettering_is_held(self):
+        """6 of the 13 lines unread (48 words: more than a third of the lettering): the page is compared whole and
+        fails; it would agree without them, so it is held (`lettering_held`), and the book stops for review."""
+        layer, shown = self.lettering_page()
         lay = reading(layer + shown)
-        c = pdfverify.layer_check(lay, reading(layer + misread, PX), lambda box: False, self.lettering(lay))
-        self.assertTrue(c["agrees"], c)
-        self.assertGreaterEqual(c["misread_words"], 50)  # a two-letter word misread is too unlike to pair
-        c = pdfverify.layer_check(lay, reading(layer + misread, PX), lambda box: False)
+        c = pdfverify.layer_check(lay, reading(layer + shown[6:], PX), lambda box: False, self.lettering(lay))
         self.assertFalse(c["agrees"])
+        self.assertEqual(c["lettering_held"], 48)
+        self.assertNotIn("unread_words", c)
+        self.assertEqual(pdf_source.layer_verdict({2: c}, {2: ""}, "en-US")["review"], [2])
+        self.assertIn("too many to leave out", pdfverify.layer_fault(c))
+
+    def test_a_layer_of_mostly_unread_lettering_is_compared_whole(self):
+        """A layer whose words are mostly lettering over the figure that OCR read nowhere (garbage over a picture
+        the page is printed on: OCR read the page's own text there): far past 15% of the page, and the rest is
+        less than half the layer. Compared whole, the layer is wrong, and the book is rebuilt."""
+        layer, shown = self.lettering_page()
+        rng = random.Random(9)
+        garbage = [(" ".join(rng.choice(OTHER) for _ in range(8)), x, y) for _t, x, y in shown]
+        lay = reading(layer[:8] + garbage)
+        c = pdfverify.layer_check(lay, reading(layer[:8] + shown, PX), lambda box: False, self.lettering(lay))
+        self.assertFalse(c["agrees"])
+        self.assertNotIn("lettering_held", c)
+        self.assertLess(c["precision"], pdfverify.LAYER_MATCH_MIN)
+        self.assertEqual(pdf_source.layer_verdict({2: c}, {2: ""}, "en-US")["bad"], [2])
+
+    def test_lettering_ocr_misreads_is_left_out(self):
+        """OCR's misreadings of lettering the layer has ("lantezn"), in its place, each a different letter: left
+        out with the layer's word, while they are a minority. Without the lettering's indices they are words the
+        layer lacks."""
+        layer, shown = self.lettering_page()
+
+        def misread(t: str, k: int) -> str:
+            ws = t.split()
+            for j, w in enumerate(ws):
+                pos = (j + k) % len(w)
+                ws[j] = w[:pos] + ("z" if w[pos] != "z" else "y") + w[pos + 1 :]
+            return " ".join(ws)
+
+        ocr = reading(layer + [(misread(t, k), x, y) for k, (t, x, y) in enumerate(shown[:4])] + shown[4:], PX)
+        lay = reading(layer + shown)
+        c = pdfverify.layer_check(lay, ocr, lambda box: False, self.lettering(lay))
+        self.assertTrue(c["agrees"], c)
+        self.assertEqual(c["misread_words"], 32)
+        self.assertNotIn("substitution", c)
+        c = pdfverify.layer_check(lay, ocr, lambda box: False)
+        self.assertFalse(c["agrees"])
+
+    def test_one_letter_swapped_throughout_is_not_a_misreading(self):
+        """The same 32 words, but the layer has "c" for every "e" the page prints (a font's broken encoding, as
+        a ToUnicode map that swaps a letter gives): one substitution explains every pair, so nothing is left
+        out, and the page is a layer with words the page doesn't print."""
+        layer, shown = self.lettering_page()
+        wrong = [(t.replace("e", "c"), x, y) for t, x, y in shown[:4]] + shown[4:]
+        lay = reading(layer + wrong)
+        c = pdfverify.layer_check(lay, reading(layer + shown, PX), lambda box: False, self.lettering(lay))
+        self.assertFalse(c["agrees"])
+        self.assertEqual(c["substitution"], '"c" for "e"')
+        self.assertEqual(c["misread_words"], 32)
+        self.assertLess(c["precision"], pdfverify.LAYER_MATCH_MIN)
+        self.assertEqual(pdf_source.layer_verdict({2: c}, {2: ""}, "en-US")["bad"], [2])
+        self.assertIn("broken encoding", pdfverify.layer_fault(c))
+
+    def test_misreadings_are_paired_by_index(self):
+        """An OCR line without word boxes is one word: a misreading of it is left out of OCR's reading too (OCR's
+        words are named by their index, not by the object `_word_boxes` makes for such a line)."""
+        layer, shown = self.lettering_page()
+        lay = reading(layer + shown)
+        ocr = reading(layer + shown, PX)
+        last = ocr["lines"][-1]  # the last line of lettering, read as its first word, misread, with no word boxes
+        first = last.pop("words")[0]
+        last.update(text=first["text"][:-1] + "z", box=first["box"])
+        misread, used, pairs = pdfverify._misread(lay, ocr, self.lettering(lay))
+        self.assertEqual((len(misread), len(used)), (1, 1))
+        self.assertEqual(pairs, [(first["text"], last["text"])])
+        dropped = pdfverify._drop_words(ocr, used)
+        self.assertEqual(len(pdfverify._word_boxes(dropped)), len(pdfverify._word_boxes(ocr)) - 1)
+        self.assertNotIn(last["text"], pdfverify._text(dropped))
+
+    def test_substitution(self):
+        self.assertIsNone(pdfverify.substitution([("thc", "the")] * 3))  # too few to tell
+        self.assertEqual(
+            pdfverify.substitution([("thc", "the"), ("bclls", "bells"), ("sharc", "share"), ("ab", "ab")]),
+            '"c" for "e"',
+        )
+        diverse = [("lantezn", "lantern"), ("hcrons", "herons"), ("miilor", "miller"), ("quict", "quiet")]
+        self.assertIsNone(pdfverify.substitution(diverse))
 
     def test_lettering_ocr_reads_otherwise_still_counts(self):
         """Lettering over a figure whose layer says something else than OCR reads there (a broken font encoding):

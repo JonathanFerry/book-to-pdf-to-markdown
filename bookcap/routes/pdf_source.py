@@ -256,6 +256,9 @@ TOUCH_SPAN_MIN = 0.5
 # A page whose pictures cover this share of it or more, one of them read by the layer (a page picture), is a
 # scan: none of its pictures is a figure (a layer that reads part of a scan must read all of it)
 SCAN_COVER_MIN = 0.5
+# A figure covering this share of the page or more, with most of the page's layer words on it, is the page's
+# background (`backgrounds`): its words are the page's text, never lettering over a picture
+BACKGROUND_COVER = 0.5
 # The renders that tell which words are pixels of an image (`page_inks`): pixels per inch. The page is rendered
 # without its images twice, on a white and on a black ground: a pixel is drawn (a mark of the page's own, of any
 # colour) where the two agree, and ground or picture where they differ.
@@ -307,13 +310,12 @@ def _pattern_draws_image(pattern, depth: int) -> bool:
     return bool(_image_rects(ops, pattern.get("/Resources"), (1, 0, 0, 1, 0, 0), depth + 1))
 
 
-def _image_rects(ops, resources, ctm: tuple, depth: int = 0) -> list[Box]:  # noqa: C901
+def _image_rects(ops, resources, ctm: tuple, depth: int = 0) -> list[Box]:
     """User-space boxes (x0, y0, x1, y1) of the images a content stream draws: image XObjects, inline images,
     those of form XObjects it draws (a few levels deep), and areas filled with a tiling pattern whose cell
     draws an image (the filled path's box)."""
     out: list[Box] = []
     stack: list[tuple] = []
-    xobjects = resources.get("/XObject") if resources is not None else None
     patterns = resources.get("/Pattern") if resources is not None else None
     fill_image = False  # the fill colour is a pattern that draws an image
     path: list[tuple[float, float]] = []
@@ -325,48 +327,63 @@ def _image_rects(ops, resources, ctm: tuple, depth: int = 0) -> list[Box]:  # no
             ctm, fill_image = stack.pop() if stack else (ctm, fill_image)
         elif op == "cm" and len(ins.operands) == 6:
             ctm = _mul(tuple(float(v) for v in ins.operands), ctm)
-        elif op in ("cs", "sc", "g", "rg", "k"):
-            fill_image = False
-        elif op == "scn":
-            last = ins.operands[-1] if ins.operands else None
-            fill_image = (
-                isinstance(last, pikepdf.Name)
-                and patterns is not None
-                and _pattern_draws_image(patterns.get(str(last)), depth)
-            )
+        elif op in ("cs", "sc", "g", "rg", "k", "scn"):
+            fill_image = op == "scn" and _pattern_fill(ins.operands, patterns, depth)
         elif op == "re" or op in _PATH_OPS:
-            if not fill_image:  # (paths filled otherwise, glyph outlines among them, are not followed)
-                continue
-            vals = [float(v) for v in ins.operands]
-            if op == "re" and len(vals) == 4:
-                path += [(vals[0], vals[1]), (vals[0] + vals[2], vals[1] + vals[3])]
-            elif op != "re" and len(vals) == _PATH_OPS[op]:
-                path += list(zip(vals[::2], vals[1::2], strict=True))
+            if fill_image:  # (paths filled otherwise, glyph outlines among them, are not followed)
+                path += _path_points(op, [float(v) for v in ins.operands])
         elif op in _FILL_OPS or op in ("S", "s", "n"):
             if op in _FILL_OPS and fill_image and path:
-                a, b, c, d, e, f = ctm
-                pts = [(a * x + c * y + e, b * x + d * y + f) for x, y in path]
-                out.append(
-                    (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
-                )
+                out.append(_bounds([_apply(ctm, x, y) for x, y in path]))
             path = []
         elif op in ("INLINE IMAGE", "BI"):
             out.append(_unit_square(ctm))
-        elif op == "Do" and xobjects is not None and ins.operands:
-            xo = xobjects.get(ins.operands[0])
-            if xo is None:
-                continue
-            sub = str(xo.get("/Subtype"))
-            if sub == "/Image":
-                out.append(_unit_square(ctm))
-            elif sub == "/Form" and depth < 4:
-                m = tuple(float(v) for v in xo.get("/Matrix", [1, 0, 0, 1, 0, 0]))
-                try:
-                    inner = pikepdf.parse_content_stream(xo)
-                except pikepdf.PdfError:
-                    continue
-                out += _image_rects(inner, xo.get("/Resources", resources), _mul(m, ctm), depth + 1)
+        elif op == "Do" and ins.operands:
+            out += _xobject_rects(resources, ins.operands[0], ctm, depth)
     return out
+
+
+def _pattern_fill(operands, patterns, depth: int) -> bool:
+    """`scn` sets the fill colour to a tiling pattern whose cell draws an image."""
+    last = operands[-1] if operands else None
+    return (
+        isinstance(last, pikepdf.Name) and patterns is not None and _pattern_draws_image(patterns.get(str(last)), depth)
+    )
+
+
+def _path_points(op: str, vals: list[float]) -> list[tuple[float, float]]:
+    """The points a path operator adds (a rectangle's two corners)."""
+    if op == "re":
+        return [(vals[0], vals[1]), (vals[0] + vals[2], vals[1] + vals[3])] if len(vals) == 4 else []
+    return list(zip(vals[::2], vals[1::2], strict=True)) if len(vals) == _PATH_OPS[op] else []
+
+
+def _apply(m: tuple, x: float, y: float) -> tuple[float, float]:
+    a, b, c, d, e, f = m
+    return (a * x + c * y + e, b * x + d * y + f)
+
+
+def _bounds(pts: list[tuple[float, float]]) -> Box:
+    return (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
+
+
+def _xobject_rects(resources, name, ctm: tuple, depth: int) -> list[Box]:
+    """The image boxes of drawing the XObject `name`: an image's own, or those a form draws (a few levels deep)."""
+    xobjects = resources.get("/XObject") if resources is not None else None
+    xo = xobjects.get(name) if xobjects is not None else None
+    if xo is None:
+        return []
+    sub = str(xo.get("/Subtype"))
+    if sub == "/Image":
+        return [_unit_square(ctm)]
+    if sub != "/Form" or depth >= 4:
+        return []
+    m = tuple(float(v) for v in xo.get("/Matrix", [1, 0, 0, 1, 0, 0]))
+    try:
+        inner = pikepdf.parse_content_stream(xo)
+    except pikepdf.PdfError:
+        return []
+    return _image_rects(inner, xo.get("/Resources", resources), _mul(m, ctm), depth + 1)
 
 
 def _unit_square(m: tuple) -> Box:
@@ -802,17 +819,30 @@ def check_text_layer(
     return text_layer_checks(layer_pages, ocr_results, figures, inks, turns)
 
 
+def backgrounds(regions: list[Box], boxes: list[Box]) -> list[Box]:
+    """The figures that are the page's background, not pictures on it: those covering BACKGROUND_COVER of the
+    page or more with more than half of the page's layer words (`boxes`) on them (a paper texture, a tint, a
+    scan's own image under traced text, a full-bleed photograph a page is set on)."""
+    return [
+        r
+        for r in regions
+        if (r[2] - r[0]) * (r[3] - r[1]) >= BACKGROUND_COVER
+        and sum(pdfverify.inside(_centre(b), r) for b in boxes) > len(boxes) / 2
+    ]
+
+
 def lettering_on_figures(layer: dict, regions: list[Box], inks: PageInks | None, turn: int = 0) -> set[int]:
     """The indices (as `pdfverify.layer_check` counts them) of the layer's words that are lettering the page
     shows over one of its figures: the centre on a figure and the word seen (`PageInks.seen`: taking the text
     away changes the page there). Such lettering is the page's own; an invisible layer (OCR's over a scan) is
-    never seen, so its words are never among them."""
+    never seen, so its words are never among them. A figure the page is set on (`backgrounds`) has none: words
+    over it are the page's text, compared like any other."""
+    boxes = _layer_boxes(layer, turn)
+    regions = [r for r in regions if r not in backgrounds(regions, boxes)]
     if not regions or inks is None:
         return set()
     return {
-        i
-        for i, box in enumerate(_layer_boxes(layer, turn))
-        if any(pdfverify.inside(_centre(box), r) for r in regions) and inks.seen(box)
+        i for i, box in enumerate(boxes) if any(pdfverify.inside(_centre(box), r) for r in regions) and inks.seen(box)
     }
 
 
@@ -827,7 +857,8 @@ def text_layer_checks(
     left out); OCR's words that are pixels of a page's `figures` (`figure_test`) don't count against the layer.
     A page whose layer lacks words but has only printed ones also says what share of the missing words are
     drawn as shapes (`drawn`; 1 on a page without images, whose every mark is drawn). The layer's words seen on
-    the page over a figure (`lettering_on_figures`) that OCR read nowhere are left out (`unread_words`)."""
+    the page over a figure (`lettering_on_figures`) that OCR read nowhere or misread are left out as
+    `pdfverify.layer_check` allows (`unread_words`, or `lettering_held` past its share)."""
     out = {}
     for p, o in ocr_results.items():
         layer = layer_pages[p - 1]
@@ -861,7 +892,8 @@ def layer_verdict(checks: dict[int, dict], layer_texts: dict[int, str], language
     a broken font encoding), and the page is bad. `review`: pages whose every layer word is printed (precision)
     and whose disagreement a figure or drawn lettering can explain: OCR's words on a figure were left out and the
     layer still reads in another order, or the words the layer lacks are mostly drawn as shapes (`drawn`, lettering
-    turned into outlines). Those alone don't rebuild the book: a correct layer lacks such words too, and
+    turned into outlines), or the page disagrees in more lettering over a picture than may be left out while the
+    layer's other words are printed (`lettering_held`: OCR misread or didn't find it). Those alone don't rebuild the book: a correct layer lacks such words too, and
     rebuilding would throw away every other page's correct layer. The book stops for review instead
     (`text_layer_figure_pages`). A page whose layer has words the page doesn't print is bad, figure or not."""
     bad, unchecked, review = [], {}, []
@@ -871,15 +903,22 @@ def layer_verdict(checks: dict[int, dict], layer_texts: dict[int, str], language
         script = ocr_mod.unreadable_script(layer_texts.get(p, ""), languages)
         if script and c["ocr_confidence"] < pdfverify.OCR_CONFIDENT:
             unchecked[p] = script
-        elif c["precision"] >= pdfverify.LAYER_MATCH_MIN and (
-            c.get("drawn", 0) >= DRAWN_SHARE
-            if c["recall"] < pdfverify.LAYER_MATCH_MIN
-            else c.get("figure_words", 0) > 0
-        ):
+        elif _for_review(c):
             review.append(p)
         else:
             bad.append(p)
     return {"bad": bad, "unchecked": unchecked, "review": review}
+
+
+def _for_review(c: dict) -> bool:
+    """A failing page's check that a figure or drawn lettering can explain (`layer_verdict`'s `review`)."""
+    if c.get("lettering_held"):
+        return True
+    if c["precision"] < pdfverify.LAYER_MATCH_MIN:
+        return False
+    if c["recall"] < pdfverify.LAYER_MATCH_MIN:
+        return c.get("drawn", 0) >= DRAWN_SHARE
+    return c.get("figure_words", 0) > 0
 
 
 def is_bitonal(path) -> bool:

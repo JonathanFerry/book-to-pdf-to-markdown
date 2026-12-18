@@ -583,17 +583,20 @@ class Pipeline:
             self.log(f"text layer replaced: {why}")
             return True
         if figp:
-            # Every word of the layer is printed on those pages, and what it lacks or reads in another order is
-            # explained by a figure or by lettering drawn as shapes. The rest of the book agrees: the layer is
-            # kept, and the book stops for review rather than passing or being rebuilt.
+            # What the layer lacks or reads in another order on those pages is explained by a figure, by
+            # lettering drawn as shapes, or by more lettering over a picture than OCR may be excused for. The rest
+            # of the book agrees: the layer is kept, and the book stops for review rather than passing or being
+            # rebuilt.
             faults = "; ".join(f"p. {p}: {pdfverify.layer_fault(checks[p])}" for p in figp[:5])
             more = f" (and {len(figp) - 5} more)" if len(figp) > 5 else ""
+            printed = all(checks[p]["precision"] >= pdfverify.LAYER_MATCH_MIN for p in figp)
             st["text_layer_figure_pages"] = figp
             b.suspect(
                 "text_layer_figure_pages",
                 "review",
-                f"the text layer was kept, but on {len(figp)} page(s) it disagrees with OCR in a way a figure or "
-                f"lettering drawn as shapes (not text) can explain; every word it has there is printed "
+                f"the text layer was kept, but on {len(figp)} page(s) it disagrees with OCR in a way a figure, "
+                f"lettering drawn as shapes (not text) or lettering over a picture that OCR can't read can explain"
+                f"{'; nine in ten or more of the words it has there are printed' if printed else ''} "
                 f"({faults}{more}). Compare those pages with the PDF; then {keep_hint} keeps the layer, "
                 f"`--text-layer replace` rebuilds the book from OCR of its pages",
                 stage="acquire",
@@ -1688,8 +1691,26 @@ class Pipeline:
             if e.get("blank"):
                 pa.flags = [f for f in pa.flags if f["kind"] != "ink_without_text"]
             results.append((o, pa))
-        analysis.calm_display_pages(results)
+        analysis.calm_display_pages(results, self._pdf_pictures(idx, results))
         return results, analysis.analyze_book(results, idx["route"])
+
+    def _pdf_pictures(self, idx: dict, results: list) -> dict[int, list]:
+        """On the PDF route, the pictures the source PDF draws (`pdf_source.picture_regions` of its image boxes,
+        shares of the page) on the pages OCR found almost no text on: where a page's photograph is, exactly,
+        which its render can only guess (`analysis.calm_display_pages`)."""
+        few = [pa.page for _, pa in results if any(f["kind"] == "near_empty_ocr" for f in pa.flags)]
+        if idx.get("route") != "pdf" or not idx.get("base_pdf") or not few:
+            return {}
+        import pikepdf
+
+        by_index = {e["index"]: e.get("pdf_page") for e in idx["pages"]}
+        wanted = {by_index[p]: p for p in few if by_index.get(p)}
+        try:
+            images = pdf_source.page_images(self.absp(idx["base_pdf"]), sorted(wanted))
+        except (OSError, pikepdf.PdfError):
+            logger.debug("could not read the source PDF's image boxes", exc_info=True)
+            return {}
+        return {wanted[n]: pdf_source.picture_regions(v["boxes"]) for n, v in images.items()}
 
     def _finish_analysis(self, st: dict, page_records: list, book_level: dict) -> None:
         b = self.book

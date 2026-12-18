@@ -2,6 +2,54 @@
 
 All notable changes, newest first.
 
+## v1.3.5 — 2026-12-18
+
+- Fixed: on pages set on a picture (a paper texture, a tint, a scan's image under traced text), a visible text
+  layer whose words were near misses of the printed ones ("c" for every "e", as a font with a broken encoding
+  gives) was kept with no flag, and a layer of garbage there stopped for review with a message saying every
+  word it had there was printed. 1.3.4 left out of the comparison every layer word over a figure that OCR
+  misread or read nowhere, with no limit, and a picture under the whole page counted as a figure. Now a figure
+  that covers half the page or more, with more than half of the page's layer words on it, is the page's
+  background, and its words are compared like any others. Lettering over a figure is left out only when the
+  page compared whole disagrees, and only while it is at most 15% of the page's layer words and a third of the
+  lettering. Misreadings are never left out when one letter substitution explains more than half of them (four
+  or more). A page's precision is the whole layer's, measured before anything is left out, so a layer of
+  garbage is replaced. Both kinds of layer are now replaced, on a texture or on a plain page.
+- Changed: a page whose lettering over a picture can't be left out (too much of it, or the page disagrees
+  without it too) stops the book for review (`lettering_held`) when nine in ten of the layer's other words are
+  printed and they are at least half of its words; otherwise it is compared whole. A correct layer whose
+  lettering OCR reads poorly is held for review, not replaced.
+- Changed: the review message for `text_layer_figure_pages` says that nine in ten or more of the layer's words
+  on those pages are printed only when that holds for every page it names; it no longer says "every word".
+- Fixed: a text PDF with a full-page photograph and a short caption could stop at NEEDS_REVIEW
+  (`near_empty_ocr`): the render showed only a small part of a soft photograph as a figure. On the PDF route,
+  such a page now takes its pictures from the PDF's own image boxes: when they cover 35% of the page or more,
+  the page is a picture and its caption (`display_page`), and its figure flag gives their size.
+- Internal: OCR words misread over a picture are matched and dropped by their index in OCR's reading, not by
+  the identity of Python objects.
+- Changed: the list of a book's outputs that bookcap prints when a book is done names the summary hand-off
+  note by its real path, so a note written beside an edited one as "(r2)" is named.
+- Fixed: a heading of one Chinese or Japanese character ("海") had no words to match it by.
+- Changed: reading the words under each link of a built PDF (`verify_links`) gives up after 60 s and reports
+  that as a problem, instead of waiting for ever.
+- Docs: the Operator Guide's "Figures" says what lettering is left out and when. "Pages held for review" names
+  a known case: a raster map with words under dense vector line work (a grid every 18 pt or closer, or
+  hatching) stops a correct layer for review.
+- Internal: `pdf_source._image_rects` is split into small helpers and needs no complexity exemption;
+  `util.fsync_dir` is public; the language in which margin bands are re-read for page numbers is a named
+  constant. A new test shows that a book whose layer was replaced rebuilds to the same bytes (two books made
+  from the same source differ in their creation date, which is when each was registered).
+- Measured with OCR of every compared page: of the 108 generated wrong layers 1.3.4 was measured on, none is
+  kept beyond the check's tolerance, 15 are kept within it, 26 stop for review and 67 are replaced or
+  repaired, as in 1.3.4. Of 4 more (three set on a paper texture and one on plain pages, each with letters
+  swapped or shifted throughout), all 4 are replaced; 1.3.4 kept 1 and stopped 2 for review. On the 83
+  generated correct layers the same 5 are replaced and 1 stops for review; of 10 more (raster maps under
+  vector grids and hatching, a texture, photo plates), the same 4 with grids every 18 pt or closer or hatching
+  stop for review and none is replaced. 25 realistic generated books (novels, textbooks, cookbooks, magazines,
+  a picture book, a gift book on a texture, five scans) all reach PDF_READY on their own (1.3.4: 24; the
+  cookbook stopped on its photo plates). The figure test took 137.3 s on the 249 books measured, against 140.8
+  s for 1.3.4; no book took more than 0.17 s longer.
+
 ## v1.3.4 — 2026-12-18
 
 - Fixed: a text layer that lacked light or coloured lettering set over a dark picture (grey 0.6–0.85, yellow)
