@@ -1691,8 +1691,26 @@ class Pipeline:
             if e.get("blank"):
                 pa.flags = [f for f in pa.flags if f["kind"] != "ink_without_text"]
             results.append((o, pa))
-        analysis.calm_display_pages(results)
+        analysis.calm_display_pages(results, self._pdf_pictures(idx, results))
         return results, analysis.analyze_book(results, idx["route"])
+
+    def _pdf_pictures(self, idx: dict, results: list) -> dict[int, list]:
+        """On the PDF route, the pictures the source PDF draws (`pdf_source.picture_regions` of its image boxes,
+        shares of the page) on the pages OCR found almost no text on: where a page's photograph is, exactly,
+        which its render can only guess (`analysis.calm_display_pages`)."""
+        few = [pa.page for _, pa in results if any(f["kind"] == "near_empty_ocr" for f in pa.flags)]
+        if idx.get("route") != "pdf" or not idx.get("base_pdf") or not few:
+            return {}
+        import pikepdf
+
+        by_index = {e["index"]: e.get("pdf_page") for e in idx["pages"]}
+        wanted = {by_index[p]: p for p in few if by_index.get(p)}
+        try:
+            images = pdf_source.page_images(self.absp(idx["base_pdf"]), sorted(wanted))
+        except (OSError, pikepdf.PdfError):
+            logger.debug("could not read the source PDF's image boxes", exc_info=True)
+            return {}
+        return {wanted[n]: pdf_source.picture_regions(v["boxes"]) for n, v in images.items()}
 
     def _finish_analysis(self, st: dict, page_records: list, book_level: dict) -> None:
         b = self.book

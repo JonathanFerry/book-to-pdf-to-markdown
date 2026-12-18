@@ -741,13 +741,7 @@ def analyze_page(
                     regions=[f["bbox"] for f in figs],
                 )
             pa.figures = figs
-            for f in figs:
-                pa.flag(
-                    "figure",
-                    "review",
-                    f"non-text graphic {f['area_frac']:.0%} of page: needs image-based description",
-                    bbox=f["bbox"],
-                )
+            _flag_figures(pa)
             if st.blank and chars == 0:
                 pa.flag("blank_page", "info", "blank page")
         except imaging.ImageInvalid as e:
@@ -776,12 +770,16 @@ def _captions_only(lines: list, figures: list) -> bool:
     return all(any(against(ln["box"], fb) for fb in boxes) for ln in ls)
 
 
-def calm_display_pages(results: list) -> int:
+def calm_display_pages(results: list, pictures: dict[int, list] | None = None) -> int:
     """A page with only a few words is not a reading problem when those words are display type: the cover,
     a title page, a part or chapter opener ("PART ONE" / "THE FIRST HARVEST"). Its near_empty_ocr
     flag becomes display_page (info) when the cover is the book's first page, or when the page's largest
     searchable line is at least 1.8 times the book's usual line height. A page whose few words are body-size
-    (a table kept as a picture, text lost to OCR) keeps its flag. Returns the number calmed."""
+    (a table kept as a picture, text lost to OCR) keeps its flag. Returns the number calmed.
+    `pictures`: {page: the pictures a PDF draws there, as boxes (x0, y0, x1, y1) in shares of the page}, when the
+    source says where its images are. A picture found in the page's render can be a small part of a dark
+    full-bleed photograph; the PDF's own boxes are exact, and a page calmed by them as a picture and its caption
+    has them as its figures."""
     hs = sorted(
         ln["box"][3]
         for o, _ in results
@@ -797,6 +795,11 @@ def calm_display_pages(results: list) -> int:
             continue
         big = max((ln["box"][3] for ln in o.get("lines", []) if ln.get("box")), default=0)
         pic = sum(f.get("area_frac", 0) for f in (pa.figures or []))
+        drawn = (pictures or {}).get(pa.page) or []
+        drawn_share = sum((b[2] - b[0]) * (b[3] - b[1]) for b in drawn)
+        if big < 1.8 * med and pa.page != 1 and pic < 0.35 <= drawn_share:
+            pic = drawn_share
+            _figures_from(pa, drawn)
         why = (
             "the cover"
             if pa.page == 1
@@ -814,6 +817,31 @@ def calm_display_pages(results: list) -> int:
         pa.flag("display_page", "info", f"few words, all {why}")
         n += 1
     return n
+
+
+def _flag_figures(pa: PageAnalysis) -> None:
+    """A `figure` flag for each of the page's figures (in place of any it had)."""
+    pa.flags = [f for f in pa.flags if f["kind"] != "figure"]
+    for f in pa.figures:
+        pa.flag(
+            "figure",
+            "review",
+            f"non-text graphic {f['area_frac']:.0%} of page: needs image-based description",
+            bbox=f["bbox"],
+        )
+
+
+def _figures_from(pa: PageAnalysis, boxes: list) -> None:
+    """The page's figures (and their `figure` flags) are the given pictures (shares of the page)."""
+    w, h = pa.width, pa.height
+    pa.figures = [
+        {
+            "bbox": [round(x0 * w, 1), round(y0 * h, 1), round((x1 - x0) * w, 1), round((y1 - y0) * h, 1)],
+            "area_frac": round((x1 - x0) * (y1 - y0), 4),
+        }
+        for x0, y0, x1, y1 in boxes
+    ]
+    _flag_figures(pa)
 
 
 def _table_suspect(lines: list[dict], W: float) -> bool:
