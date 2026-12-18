@@ -2,6 +2,56 @@
 
 All notable changes, newest first.
 
+## v1.3.3 — 2026-12-18
+
+- Fixed: a text layer missing part of a page was kept, with no flag, when an image lay under or over the
+  missing text (a light tint, a white strip, a 2%-opacity picture). Since 1.3.2 OCR's words on an image of 1%
+  of the page or more with at most two of the layer's words on it were left out of the comparison, with
+  nothing to show they were the image's pixels. Each compared page with such an image is now rendered three
+  more times at 150 dpi: as it is, without its images, and without its text. An OCR word is left out only when
+  its ink leaves the render without images, or what stays there is not what the page shows; text or shapes
+  drawn over or under a picture count like any other words.
+- Fixed: correct layers of common illustrated layouts were still replaced by OCR for the whole book: a
+  full-bleed plate or a page background texture (the page's images covering 80% of it switched figures off), a
+  figure cropped by a clip path (its box reached over the body text, so the layer had words "on" it), and a
+  raster map with three or more vector labels over it. The 80% rule is gone, and the two-word rule now counts
+  only the layer's words that lie on an image unseen (invisible, or covered by it): an image with more than
+  two such words is the page itself (a scan), compared with every word.
+- Changed: a page whose layer has only printed words (nine in ten or more) but lacks words that are mostly
+  drawn as shapes stops the book for review (`text_layer_figure_pages`) instead of rebuilding it. Lettering
+  turned into outlines (a diagram's labels) is in no correct layer, and nothing tells it from a layer missing
+  lines drawn as outlines, so both now stop at NEEDS_REVIEW with the layer kept, naming the pages. A scan's
+  layer that lacks words is still replaced.
+- Fixed: a page was held for review as a figure page whenever it had an image of 1% of the page or more, even
+  when its layer had words the page doesn't print, which no figure explains: an illustrated book with junk
+  lines in its layer on every page, or chapter pages with a small ornament and a substituted layer, stopped
+  for review. A page whose layer has more than one word in ten that the page doesn't print now rebuilds the
+  book, figure or not.
+- Measured with OCR of every compared page: on the 53 generated books with correct layers of 1.3.2's measure,
+  the same 5 are replaced (vector text Vision misreads) and the same 11 of 1,373 pages disagree. On 17 more
+  correct illustrated books (full-bleed plates, cropped figures, labelled maps, textured pages, outlined
+  labels), 1.3.2 replaced 7; now none is replaced and 1 (a diagram with outlined labels) stops for review. Of
+  86 generated wrong layers, 14 are kept, each wrong on at most one word in ten of a page, which the check
+  tolerates (1.3.2 kept these and 6 more, which lack text under or over an image); 61 are replaced and 11 stop
+  for review. The extra renders added 0.06–0.19 s to the 300-page books measured (a figure on every fifth
+  page, on every page, and a scan).
+- Changed: when the check replaces a layer, the run and `show` now say that `bin/bookcap redo <book> --stage
+  acquire --text-layer keep` keeps it if it is right. The review message names `bin/bookcap`, not `bookcap`.
+- Fixed: every redo of a book whose PDF had an "(r2)" name wrote another, byte-identical "(r3)", "(r4)"…, and
+  `redo --text-layer keep` after a replaced layer left the rebuilt PDF under the plain name and wrote the kept
+  one as "(r2)". A file with the same content under the PDF's name or one of its "(rN)" names is now used as
+  it is, and the book's own previous PDF (the file it recorded, unchanged) is replaced in place by an atomic
+  rename. A file the tool didn't write, or one changed since, is never touched: the new one is still written
+  beside it as "(rN)".
+- Fixed: a book stopped for review kept the previous run's Markdown in output/, which matched neither its PDF
+  nor its state. When a run stops for review before the text stage, the earlier Markdown (if unchanged), its
+  `uncertain.json` and the summary hand-off files are removed; they are written again when the book goes on.
+- Fixed: `status` and `show` gave the stage of a book held at the text-layer review as `structure`; it is
+  `acquire`, the stage `redo --text-layer` reruns.
+- Fixed: `contrib/library/build_library.py --help` ran the build (and stopped on a missing books folder or
+  openpyxl) instead of printing its usage. `strip-lines` printed `bookcap redo` instead of `bin/bookcap redo`.
+- Added: `bin/bookcap --version`. CITATION.cff gives the version and release date.
+
 ## v1.3.2 — 2026-12-18
 
 - Fixed: a correct text layer of an illustrated book was thrown away. Since 1.3.1 every word OCR read on a

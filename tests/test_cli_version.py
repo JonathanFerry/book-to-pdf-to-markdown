@@ -1,4 +1,4 @@
-"""`bin/bookcap --version` says the version, and the contrib library build answers `--help` without reading a
+"""`bin/bookcap --version` and CITATION.cff say the version, and the contrib library build answers `--help` without reading a
 workspace or a spreadsheet."""
 
 from __future__ import annotations
@@ -24,6 +24,11 @@ class Versions(unittest.TestCase):
             cli.main(["--version"])
         self.assertEqual(e.exception.code, 0)
         self.assertEqual(out.getvalue().strip(), f"bookcap {__version__}")
+
+    def test_citation_names_the_version(self):
+        from bookcap import __version__
+
+        self.assertIn(f'version: "{__version__}"', (REPO_ROOT / "CITATION.cff").read_text(encoding="utf-8"))
 
     def test_build_library_help(self):
         """`--help` prints the usage and does nothing else (no workspace or spreadsheet needed)."""
