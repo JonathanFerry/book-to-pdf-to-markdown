@@ -44,6 +44,9 @@ toc_baseline = ""                               # optional: JSON of chapter head
 [structure_ok]  # exact CHECK line from build_library.py -> why it was checked and is fine (stops it repeating)
 ```
 
+A page starts with `[p. N · printed X]`, or `[p. N]` when no printed number is known. A captured book whose reader
+app showed only its own page numbers (they follow the window and font size, not a print edition) has none.
+
 An EPUB book has no PDF pages: its file is cut at the printed pages of the EPUB's print page map
 (`[p. N · printed X]`, N counting from 1), or, when it has none, at its spine items (`[p. N]` is item N,
 the `c` of the converter's `⟦¶ c.n⟧` markers). Only finished books (PDF_READY or later) are built; the

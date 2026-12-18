@@ -338,6 +338,32 @@ class LibraryBuild(unittest.TestCase):
         self.assertIn("highlight notes list not found", str(cm.exception.code))
         self.assertFalse((self.ws / "cache").exists())
 
+    def captured_book(self, *kinds):
+        for old in self.books.iterdir():
+            shutil.rmtree(old)
+        d = self.pdf_book()
+        (d / "captures.jsonl").write_text("".join(json.dumps({"seq": 1, "label_kind": k}) + "\n" for k in kinds))
+        self.build()
+        return (self.text_dir / "The Glass Orchard - A. Author.md").read_text()
+
+    def test_the_readers_own_page_numbers_are_not_called_printed(self):
+        for kinds in (("reader", "reader"), (None, "reader")):
+            with self.subTest(kinds=kinds):
+                text = self.captured_book(*kinds)
+                self.assertIn(f"[p. 2]\n\n{sentence(2)}\n", text)
+                self.assertNotIn("printed", text)
+                self.assertIn("no print-edition page numbers", text)
+
+    def test_print_edition_numbers_keep_their_label(self):
+        for kinds in (("print", "print"), ("print", "reader"), (None,), ()):
+            with self.subTest(kinds=kinds):
+                self.assertIn("[p. 2 · printed 2]\n", self.captured_book(*kinds))
+
+    def test_a_template_without_the_reader_passage_still_builds(self):
+        with mock.patch.dict(self.bl.S.TEXT):
+            del self.bl.S.TEXT["book_file_intro_reader"]
+            self.assertIn("[p. 2]\n", self.captured_book("reader"))
+
     def test_epub_book_gets_library_text(self):
         for paged in (False, True):
             with self.subTest(paged=paged):

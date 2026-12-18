@@ -36,7 +36,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "library"))
 import settings as S  # noqa: E402
 
 from bookcap.manifest import TERMINAL_OK  # noqa: E402  (the states a finished book can be in)
-from bookcap.util import is_cjk, normalize_text, words as util_words  # noqa: E402  (settings put the repository on sys.path)
+from bookcap.util import is_cjk, normalize_text, read_jsonl, words as util_words  # noqa: E402  (settings put the repository on sys.path)
 
 BN = S.NOTES  # notes: source/ (Book List export), highlight notes
 W = S.BOOKS  # bookcap records (LIBRARY_WORKSPACE overrides, for dry runs)
@@ -386,8 +386,20 @@ def pdf_text(rec):
     return r.stdout.split("\f")
 
 
+def reader_numbers_only(rec):
+    """Whether a captured book's page numbers are the reader app's own (they follow its window and font size), not
+    a print edition's. Its capture journal says which kind each screen showed (`label_kind`); a book with no
+    journal or no kinds in it (a PDF, photos, an old record) keeps its numbers."""
+    journal = W / rec / "captures.jsonl"
+    if not journal.is_file():
+        return False
+    kinds = {r.get("label_kind") for r in read_jsonl(journal)}
+    return "reader" in kinds and "print" not in kinds
+
+
 def load_pages(rec):
     out, pdft, fallback = [], None, 0
+    printed = not reader_numbers_only(rec)
     for pg in json.load(open(W / rec / "pages.json"))["pages"]:
         rt = pg.get("page_text")
         paras = rt if isinstance(rt, list) else ([rt] if rt else [])
@@ -399,7 +411,8 @@ def load_pages(rec):
             if len(" ".join(alt).split()) > len(" ".join(paras).split()):
                 paras = alt
                 fallback += 1
-        out.append({"page": pg["index"], "label": pg.get("print_label") or "", "paras": paras, "text": " ".join(paras)})
+        label = (pg.get("print_label") or "") if printed else ""
+        out.append({"page": pg["index"], "label": label, "paras": paras, "text": " ".join(paras)})
     return out, fallback
 
 
@@ -774,11 +787,14 @@ def main():  # noqa: C901
             suffix = f" (Part {i} of {len(parts)})" if len(parts) > 1 else ""
             fname = f"{fshort} - {fauthor}{tag}{suffix}.md".replace("/", "-").replace("?", "")
             contents = "\n".join(f"- {b[1]['title']}: p. {b[1]['pdf_page']}" for b in part if b[0] == "div")
+            # an older template may have no passage for books without print numbers
+            no_print = reader_numbers_only(rec) and "book_file_intro_reader" in S.TEXT
+            intro = "book_file_intro_reader" if no_print else "book_file_intro"
             head = (
                 f"# {title}{suffix}\n\n"
                 f"**Author:** {author} · **Book id:** `{bid}` · **{'Pages' if epub_divs is not None else 'PDF pages'} in this file:** {pp[0]}–{pp[-1]}"
                 f" of {pages[-1]['page']}\n\n"
-                + S.text("book_file_intro")
+                + S.text(intro)
                 + (S.text("book_highlights_first", where="This file" if i == 1 else "Part 1") if hsec else "")
                 + f"## Contents of this file\n\n{contents}\n\n---\n"
             )

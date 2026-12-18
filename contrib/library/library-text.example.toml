@@ -57,6 +57,11 @@ How to read this file: `[p. N · printed X]` starts PDF page N (X = the page num
 
 '''
 
+book_file_intro_reader = '''
+How to read this file: `[p. N]` starts PDF page N (the reader app showed no print-edition page numbers for this book). Cite as (Title, p. N). Lines starting with ★ are $owner's highlights on that page; ★ Picture lines describe a highlighted picture or table. The book's own index pages are left out.
+
+'''
+
 book_highlights_first = '''
 $where starts with all of $owner's highlights for the whole book; the full text follows.
 
