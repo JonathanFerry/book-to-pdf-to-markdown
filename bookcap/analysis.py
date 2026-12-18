@@ -1186,6 +1186,10 @@ _COUNTING = re.compile(
 )
 
 
+# the stamp a library's scan carries on every page; no printed book says it at a page's edge
+_STAMP = re.compile(r"^(?:\W*[A-Z]\w+){0,2}\W*(?:Digiti[sz]ed by|DIGITI[SZ]ED BY)\b")
+
+
 def _same_head(a: list[str], b: list[str]) -> bool:
     """Whether two margin texts are one running head, allowing for OCR slips. What counts in them must be equal:
     "SONNET XII" and "SONNET XIII" are two titles."""
@@ -1208,6 +1212,7 @@ def recover_margin_lines(pages: list[tuple[dict, PageAnalysis]], reach: int = 4)
     stands well below the paper's edge with an ordinary gap under it. The neighbouring pages settle it:
     * the same words (nearly: OCR varies), in type of the same size at the same height, are the edge row of two
       other pages within `reach`, and the row looks like a head (`furniture` below), or
+    * the row is a scanner's stamp ("Digitized by ..."), or
     * the row has a number standing apart, two neighbours' numbers count on with it, and no better page number
       does on that page.
     Anything less stays in the text: a head left in is untidy, a title or a line of verse left out is lost.
@@ -1307,7 +1312,8 @@ def recover_margin_lines(pages: list[tuple[dict, PageAnalysis]], reach: int = 4)
         # a longer phrase at the top of three pages near this one is a running head wherever it stands
         phrase = top and len(same) >= 3 and len(r["words"]) >= (3 if len(r["row"]) == 1 else 6) and len(r["row"]) <= 2
         looks = r["furniture"] or bool(counted) or phrase
-        is_head = len(same_head) >= 2 or len(same) >= 2 and looks
+        stamp = any(_STAMP.match(ocr["lines"][i]["text"]) for i in r["row"])
+        is_head = stamp or len(same_head) >= 2 or len(same) >= 2 and looks
         if not is_head and not (r["alone"] and counted):
             continue
         for i in r["row"]:

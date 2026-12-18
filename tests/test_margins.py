@@ -106,6 +106,15 @@ class TestRecoveredMargins(unittest.TestCase):
         pairs, _ = analyzed([page(bottom=[ln("Digitized by Example", 350, 1400, h=50)]) for _ in range(5)])
         self.assertEqual(set(kept(pairs[0])), {SENTENCE})
 
+    def test_a_scanners_stamp_goes_wherever_it_stands(self):
+        for text in ("Digitized by Example", "Univ Anywhere —Digitized by Example ®", "• Digitised by Example"):
+            for x in (100, 640):
+                with self.subTest(text=text, x=x):  # on one page only, and close to the text
+                    pairs, _ = analyzed([page(bottom=[ln(text, x, 1308, h=24)]), page(), page()])
+                    self.assertEqual(set(kept(pairs[0])), {SENTENCE})
+        said = "It was digitized by hand"
+        self.assertIn(said, kept(analyzed([page([ln(said, 100, 165)]), page(), page()])[0][0]))
+
     def test_first_lines_that_differ_stay(self):
         firsts = ["They had waited", "A bridge of stone", "Nobody came back", "It rained all day", "The river rose"]
         pairs, _ = analyzed([page(first=f) for f in firsts])
