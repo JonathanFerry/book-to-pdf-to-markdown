@@ -5,6 +5,7 @@ dot; and a link never keeps the bracket or comma after it."""
 import unittest
 
 from bookcap import pdfbuild
+from tests.helpers import needs_word_list
 
 
 def run(words, x, y, h=30):
@@ -52,6 +53,7 @@ class AddressRuns(unittest.TestCase):
 
 
 class RealAddressesOnly(unittest.TestCase):
+    @needs_word_list
     def test_half_addresses_are_not_linked(self):
         for t in ("www.the", "www.pond.", "https://www.campusledger.", "www.adtrade.The", "www.rankmeter.com—Toolbar"):
             self.assertIsNone(pdfbuild.link_target(t, "", 0, []), t)

@@ -4,6 +4,8 @@ Run: `.venv/bin/python -m unittest discover -b -s tests -t .` (over 1,100 tests;
 `-b` hides the output of passing tests). CI runs every test on a macOS runner. On Linux it
 runs the same discovery: tests that need macOS (Vision, PDFKit, textutil) skip themselves with
 `skipUnless(native.is_macos())`, so a new portable test runs on both without being listed anywhere.
+Linux needs `poppler-utils`, `qpdf` and a system word list at `/usr/share/dict/words` (`wamerican` on Debian and
+Ubuntu; macOS has one). Tests that need the word list skip themselves with `tests.helpers.needs_word_list`.
 The Linux job also runs the leak guard, Ruff (`ruff check`, `ruff format --check`), mypy over `bookcap` and
 `contrib/bookcap_contrib` (modules with known errors are listed as skipped in `pyproject.toml`), and a
 coverage report. Dependabot proposes pip and GitHub Actions updates

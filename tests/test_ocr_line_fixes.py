@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from bookcap import ocrfix
+from tests.helpers import needs_word_list
 
 
 class KnownWord(unittest.TestCase):
@@ -93,6 +94,7 @@ class DropCapShape(unittest.TestCase):
             ImageDraw.Draw(im).text((10, 0), letter, font=font, fill=0)
             self.assertEqual(ocrfix.cap_by_shape(np.asarray(im), ["L", "S", "T", "G", "I"]), letter)
 
+    @needs_word_list
     def test_lower_case_word_takes_the_cap(self):
         ocr = {
             "width": 1000,
@@ -140,6 +142,7 @@ class MarkedLines(unittest.TestCase):
         im.save(f)
         return f
 
+    @needs_word_list
     def test_marked_line_is_read_again(self):
         good = 'sometimes "clutter" or "disorder." He calls it "abundance," and along'
 

@@ -10,6 +10,7 @@ from PIL import Image, ImageDraw
 
 from bookcap import ocrfix
 from bookcap.pdfbuild import join_address
+from tests.helpers import needs_word_list
 
 
 def _page(d, short_at):
@@ -43,6 +44,7 @@ def _reads(text):
 
 
 class ParagraphEnds(unittest.TestCase):
+    @needs_word_list
     def test_short_last_line_under_a_full_line_is_recovered(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix.lines, "_read_band", _reads("do.”")):
             o = _ocr()
@@ -50,6 +52,7 @@ class ParagraphEnds(unittest.TestCase):
             self.assertEqual(added, 1)
             self.assertIn("do.”", [ln["text"] for ln in o["lines"]])
 
+    @needs_word_list
     def test_italic_word_read_as_cyrillic_is_mapped_back(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(ocrfix.lines, "_read_band", _reads("ироп.")):
             o = _ocr()
@@ -70,6 +73,7 @@ class ParagraphEnds(unittest.TestCase):
 
 
 class AddressPrefix(unittest.TestCase):
+    @needs_word_list
     def test_short_prefix_keeps_its_hyphen(self):
         self.assertEqual(
             join_address("http://www.example.com/wp-", "content/uploads"), "http://www.example.com/wp-content/uploads"
@@ -82,6 +86,7 @@ if __name__ == "__main__":
 
 
 class RealWords(unittest.TestCase):
+    @needs_word_list
     def test_single_letters_other_than_i_and_a_are_not_words(self):
         self.assertFalse(ocrfix._real_words("V V"))
         self.assertTrue(ocrfix._real_words("I"))

@@ -11,6 +11,7 @@ from PIL import Image, ImageDraw
 
 from bookcap import ocrfix
 from bookcap.ocrfix import reconcile_lines
+from tests.helpers import needs_word_list
 
 
 def L(t, x=0, y=0, w=1200, h=30):
@@ -57,6 +58,7 @@ class ShortSecondLineOfAFootnote(unittest.TestCase):
         im.save(f)
         return f
 
+    @needs_word_list
     def test_split(self):
         def fake(band, td, tag):
             h, w = band.shape

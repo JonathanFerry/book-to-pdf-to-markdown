@@ -5,6 +5,7 @@ with no reader text get OCR's look-alike letters corrected."""
 import unittest
 
 from bookcap.ocrfix import correct_confusions, reconcile_lines
+from tests.helpers import needs_word_list
 
 
 def L(t):
@@ -49,6 +50,7 @@ class Confusions(unittest.TestCase):
     def unknown(self, words):
         return {w for w in words if w.lower() not in self.known}
 
+    @needs_word_list
     def test_rounded_type_misreads(self):
         o = {
             "lines": [

@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from bookcap import analysis, ocrfix
+from tests.helpers import needs_word_list
 
 VOCAB_PAGE = {
     "lines": [{"text": "for the people said if journal fourth team around clerk said for if", "words": []}] * 3
@@ -102,6 +103,7 @@ if __name__ == "__main__":
 
 
 class TestGlyphRepairs(unittest.TestCase):
+    @needs_word_list
     def test_digit_and_j_confusions_fixed_only_where_certain(self):
         from bookcap import ocrfix
 
@@ -134,6 +136,7 @@ class TestSpreads(unittest.TestCase):
 
 
 class Lookalikes(unittest.TestCase):
+    @needs_word_list
     def test_latin_line_fixed_russian_left_alone(self):
         from bookcap import ocrfix
 
