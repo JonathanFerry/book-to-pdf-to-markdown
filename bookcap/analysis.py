@@ -748,6 +748,10 @@ def analyze_page(
     )
     if columns == 2:
         pa.flag("multi_column", "info", "two-column layout detected; reading order is left column then right")
+    if ocr.get("read_across") and (columns == 1 or ocr.get("gutter")):
+        pa.flag(
+            "columns_read_across", "review", "looks like two columns read straight across: check the order of the text"
+        )
     if confs and mean_conf < low_page:
         pa.flag("low_confidence_page", "review", f"mean OCR confidence {mean_conf:.2f}")
     if low:
@@ -1227,6 +1231,19 @@ def pages_per_screen(arabic: list[tuple[int, int]]) -> int:
     return 2 if steps and sum(1 for s in steps if s == 2) > 0.6 * len(steps) else 1
 
 
+def facing_pages(pas: list[PageAnalysis]) -> list[int]:
+    """The landscape images that show two facing pages of a book: two page numbers that follow each other, both at the
+    head or both at the foot. Asks for two such images; numbers that only happen to follow each other are rarer."""
+    out = []
+    for pa in pas:
+        at: dict[str, set[int]] = {}
+        for label, _, place in (c for c in pa.printed_candidates if len(c) > 2 and c[0].isdigit()):
+            at.setdefault(place.split("-")[0], set()).add(int(label))
+        if pa.width > pa.height and any(n + 1 in ns for ns in at.values() for n in ns):
+            out.append(pa.page)
+    return out if len(out) >= 2 else []
+
+
 _LABEL_WORD = re.compile(r"^(chapter|part|section|book|lesson|step|day|week|rule|unit|act|scene)$")
 
 
@@ -1591,11 +1608,23 @@ def analyze_book(pages: list[tuple[dict, PageAnalysis]], route: str) -> dict:  #
     """Cross-page checks. Returns {"flags": [...], "printed_sequence": {...}, "running_heads": [...]}"""
     # A reader app's screens are cropped to the page and have their own rules (`ocrfix.mark_running_heads`)
     recovered = recover_margin_lines(pages) if route != "capture" else {}
+    facing = facing_pages([pa for _, pa in pages]) if route != "capture" else []
     filter_to_folio_class([pa for _, pa in pages])
     resolve_printed([pa for _, pa in pages])
     if route != "pdf":  # OCR'd text only; a PDF's own text layer is not OCR
         flag_suspect_words(pages)
     flags: list[dict] = []
+    if facing:
+        flags.append(
+            {
+                "kind": "facing_pages",
+                "severity": "review",
+                "page": facing[0],
+                "pages": facing,
+                "detail": f"{len(facing)} images show two facing pages each (first: {facing[:5]}); "
+                "only one of the two printed page numbers is cited. Split the scan into single pages",
+            }
+        )
     if route != "capture":  # those are checked against the app's own text (`readercheck`)
         bad, judged = misread_pages(pages)
         if judged and len(bad) >= max(2, BAD_BOOK_SHARE * judged):

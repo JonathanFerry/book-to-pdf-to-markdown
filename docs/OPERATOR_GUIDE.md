@@ -124,6 +124,10 @@ ink without words, two pages alike) stop a book only when Apple's text doesn't s
 text matches Apple's, a page Apple shows no words on either (a picture), a page Apple shows twice (the book
 prints it twice) are listed in `validation.json` under `cleared_by_reader_text`, not asked about.
 
+A scan or photo book also stops at a page that looks like two columns read straight across (`columns_read_across`:
+compare the page's text with its image), and when its images show two facing pages each (`facing_pages`: split the
+scan into single pages and add it again, or the page numbers cited are wrong for half the text).
+
 **Decisions stay decided, for the finding you saw.** `bookcap accept` prints how many problems it is
 accepting and where the full list is, then records each one in the book's `options.accepted_flags` under a
 key made of its check, page and a digest of the finding as shown (its detail: the region, the missing

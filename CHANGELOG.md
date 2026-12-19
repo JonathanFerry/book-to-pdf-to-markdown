@@ -2,6 +2,17 @@
 
 All notable changes, newest first.
 
+## v1.5.4 — 2026-12-19
+
+Scanned PDFs and photographed books now stop for review (`NEEDS_REVIEW`) in two cases that gave no warning before:
+
+- Added: a page that looks like two columns read straight across (`columns_read_across`).
+- Added: a landscape scan whose images each show two facing pages (`facing_pages`). Only one of the two printed page
+  numbers is cited, so the scan should be split into single pages first.
+
+Neither check finds every case (see [known problems](docs/BENCHMARK.md#known-problems)). The text itself is unchanged,
+and so are Apple Books captures.
+
 ## v1.5.3 — 2026-12-19
 
 Scanned PDFs and photographed books:

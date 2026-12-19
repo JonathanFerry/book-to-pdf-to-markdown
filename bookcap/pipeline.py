@@ -1440,6 +1440,12 @@ class Pipeline:
             ocrfix.fix_line_edges(d, self.absp(e.get("ocr_image") or e["image"]))
             for e, d in zip(todo, datas, strict=False)
         )
+        if idx["route"] != "capture":
+            st["read_across_pages"] = [
+                e["index"]
+                for e, d in zip(todo, datas, strict=False)
+                if ocrfix.mark_read_across(d, self.absp(e.get("ocr_image") or e["image"]))
+            ]
         # the cover (first page, a picture with no reader text): title and author as printed on it
         first = next(
             ((e, d) for e, d in zip(todo, datas, strict=False) if e["index"] == 1 and not e.get("page_text")), None

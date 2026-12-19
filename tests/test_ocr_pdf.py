@@ -320,6 +320,23 @@ class TestPDFRoute(TempWorkspace):
         self.assertLess(cer(" ".join(wrap(texts[2], 58)), pages[2]), 0.03)
         self.assertEqual(st, "PDF_READY", b.m["validation"])
 
+    def test_a_scanned_page_read_across_its_columns_stops_the_book(self):
+        from unittest import mock
+
+        from bookcap import ocrfix
+
+        def second_page(ocr, image):
+            ocr["read_across"] = Path(image).stem.endswith("0002")
+            return ocr["read_across"]
+
+        src = self.tmp / "scan.pdf"
+        make_text_pdf(src, [" ".join(PARAGRAPHS[i : i + 3]) for i in range(3)], image_only={0, 1, 2}, tmp=self.tmp)
+        with mock.patch.object(ocrfix, "mark_read_across", second_page):
+            b, st = self.register_and_run(src)
+        self.assertEqual(st, "NEEDS_REVIEW")
+        self.assertEqual(b.m["stages"]["ocr"]["read_across_pages"], [2])
+        self.assertIn("columns_read_across (page 2)", str(b.m["validation"]))
+
     def test_encrypted_pdf_is_skipped(self):
         """Encrypted PDFs are skipped, never decrypted."""
         src = self.tmp / "plain.pdf"
