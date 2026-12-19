@@ -11,6 +11,7 @@ from PIL import Image, ImageDraw
 
 from bookcap import analysis, ocrfix
 from bookcap.linkaudit import audit
+from tests.helpers import needs_word_list
 
 
 def _footnote_page(d, gap_rows=()):
@@ -38,6 +39,7 @@ class SparseMergedLine(unittest.TestCase):
     def ocr(self, text):
         return {"width": 1000, "height": 1000, "lines": [{"text": text, "box": [100, 410, 800, 60], "confidence": 0.5}]}
 
+    @needs_word_list
     def test_footnote_alone_on_a_page_is_split_when_it_reads_better(self):
         with (
             tempfile.TemporaryDirectory() as d,
@@ -128,6 +130,7 @@ if __name__ == "__main__":
 
 
 class ReReadConfidence(unittest.TestCase):
+    @needs_word_list
     def test_split_halves_keep_ocrs_confidence(self):
         def fake(band, td, tag):
             h, w = band.shape

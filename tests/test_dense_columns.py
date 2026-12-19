@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw
 from bookcap import analysis, ocrfix, pdfbuild
 from bookcap.ocrfix import columns
 from bookcap.routes import pdf_source
+from tests.helpers import needs_word_list
 
 LH, STEP, GUTTER = 30, 40, 800
 LEFT, RIGHT, WIDTH = 100, 810, 690
@@ -331,6 +332,7 @@ class LoneCaptions(unittest.TestCase):
         self.assertTrue(self.words("The old barn"))
         self.assertTrue(self.words("Frontispiece"))
 
+    @needs_word_list
     def test_specks_and_show_through_do_not(self):
         self.assertFalse(self.words())
         self.assertFalse(self.words(". ,", "i1"))

@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from bookcap import native, ocr as ocr_mod, ocrfix, pdfverify, validate
 from bookcap.routes import pdf_source
 from bookcap.util import has_letter, rtl_letters, word_chars
-from tests.helpers import TempWorkspace
+from tests.helpers import TempWorkspace, needs_word_list
 
 MAC = native.is_macos()
 
@@ -87,6 +87,7 @@ class Lookalikes(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self.fixed(text), text)
 
+    @needs_word_list
     def test_latin_read_as_cyrillic_is_still_repaired(self):
         self.assertEqual(self.fixed("З Мау 1905"), "3 May 1905")
         self.assertEqual(self.fixed("Mаy 1905"), "May 1905")  # a Cyrillic а inside a Latin word

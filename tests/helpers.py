@@ -13,6 +13,9 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from bookcap.capture.sim import _font
+from bookcap.ocrfix.wordlist import dictionary
+
+needs_word_list = unittest.skipUnless(dictionary(), "needs a system word list at /usr/share/dict/words")
 
 PARAGRAPHS = [
     "Reliable capture means every page is accounted for. A sequence of file names proves nothing about completeness.",

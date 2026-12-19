@@ -5,9 +5,15 @@
 [![license](https://img.shields.io/github/license/JonathanFerry/book-to-pdf-to-markdown)](LICENSE)
 ![macOS](https://img.shields.io/badge/platform-macOS-lightgrey)
 
-A macOS command-line tool that turns a book you're allowed to use (a PDF, a DRM-free EPUB, photos of a
-print book, or an Apple Books title) into a **searchable PDF** and **Markdown where every passage cites
-its page**, using on-device Apple Vision OCR and a capture process that resumes after any interruption.
+A macOS command-line tool that turns a book into a **searchable PDF** and **Markdown where every passage
+cites its page**, and checks its own work before calling it done.
+
+- **Validated output.** Every PDF it builds is read back with independent tools. A book ends as `PDF_READY` only when every
+  check passes; otherwise it stops at `NEEDS_REVIEW` with the reason.
+- **Measured accuracy.** On 42 public-domain books drawn at random, 1.5% of characters and 3.0% of words differ
+  from proofread text ([benchmark, method and known problems](docs/BENCHMARK.md)).
+- **Sources.** PDFs, DRM-free EPUBs, photos of a print book, and Apple Books titles, for books you're allowed to
+  use. Text recognition runs on the Mac (Apple Vision), and an interrupted capture resumes where it stopped.
 
 ![A scanned page with no text layer; the same page after conversion, with a phrase selected in its new text layer; and the Markdown that cites the phrase under the marker PDF 3](docs/img/before-after.png)
 
@@ -138,6 +144,8 @@ bash scripts/setup.sh --dev
   every test that doesn't need macOS, coverage, a package build) and macOS (the full suite, including
   Vision OCR and PDFKit).
 - All fixtures are generated at run time; no book content is needed.
+- On Linux the tests need `poppler-utils`, `qpdf` and a system word list (`wamerican` on Debian and Ubuntu). Tests
+  that need the word list are skipped without it.
 - Before merging a change that could alter a book's text, `bin/bookcap regress` rebuilds a private
   reference set and compares it page by page.
 
