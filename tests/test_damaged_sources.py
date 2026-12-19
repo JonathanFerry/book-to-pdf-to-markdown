@@ -8,7 +8,7 @@ import zlib
 import pikepdf
 from PIL import Image, ImageDraw
 
-from bookcap import imaging, library
+from bookcap import imaging, library, native
 from bookcap.pipeline import Pipeline
 from bookcap.routes import pdf_source, photos
 from tests.helpers import TempWorkspace
@@ -43,6 +43,7 @@ class CutOffPhotos(TempWorkspace):
         self.assertFalse(self.is_cut_off(b"....ftypheic" + bytes(500)))
         self.assertFalse(self.is_cut_off(picture("TIFF")[:-5000]))
 
+    @unittest.skipUnless(native.is_macos(), "reads the pages with macOS tools")
     def test_the_operator_is_told_which_photo(self):
         src = self.tmp / "photos"
         src.mkdir()
@@ -113,6 +114,7 @@ class DamagedPdfPages(TempWorkspace):
             with self.subTest(damage.__name__):
                 self.assertEqual(pdf_source.damaged_pages(self.pdf(damage)), [2])
 
+    @unittest.skipUnless(native.is_macos(), "reads the pages with macOS tools")
     def test_the_book_stops(self):
         packed = zlib.compress(self.TEXT)
 
