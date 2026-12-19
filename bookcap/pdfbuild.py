@@ -549,6 +549,11 @@ def text_layer_ops(  # noqa: C901
                 else (0, min((r for b_, r, _ in rank.values() if b_ == 0), default=0), -1)
             ),
         )
+    if ocr.get("gutter") and items and not level:
+        # a scan set in two dense columns: drawn a column at a time, so a selection runs down one, not across both
+        from .ocrfix.columns import column_order
+
+        items = [items[i] for i in column_order([it["line"] for it in items], list(range(len(items))), ocr["gutter"])]
     for it in items:
         line, words, angle, q = it["line"], it["words"], it["angle"], it["q"]
         c, s = math.cos(angle), math.sin(angle)

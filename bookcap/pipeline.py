@@ -466,6 +466,17 @@ class Pipeline:
         text_layers.mkdir(exist_ok=True)
         need_ocr = [p["page"] for p in per_page if p["chars"] < 20 and (p["ink"] or 0) > 0.002]
         blank = [p["page"] for p in per_page if p["chars"] < 20 and (p["ink"] or 0) <= 0.002]
+        # a short caption alone on a page has less ink than a speckled blank one: read such pages before calling
+        # them blank, and read them in full like the others when there are words on them
+        empty = [p["page"] for p in per_page if p["page"] in set(blank) and p["chars"] == 0]
+        faint = pdf_source.render_pages(base, empty, b.d("work") / "render300", dpi=300) if empty else {}
+        read = ocr_mod.ocr_images(
+            [faint[n] for n in empty], b.d("ocr") / "cache", self.cfg.ocr_languages, self.cfg.limits.max_ocr_workers
+        )
+        lettered = {n for n in empty if pdf_source.has_words(read[faint[n]])}
+        need_ocr = sorted({*need_ocr, *lettered})
+        blank = [n for n in blank if n not in lettered]
+        st["captions_on_empty_pages"] = sorted(lettered)
         # Compare the text layer with OCR of the rendered page: an even spread of pages, and every page whose
         # layer is short for its ink. Each compared page must agree (pdfverify.layer_check), without OCR's words
         # that are pixels of a figure (pdf_source.check_text_layer: no text layer has the words of a picture).
@@ -1322,6 +1333,13 @@ class Pipeline:
             )
             for e, d in zip(todo, datas, strict=False)
         )
+        # lines OCR read right across two dense columns: cut at the gutter (a reader app's columns have their own rules)
+        if idx["route"] != "capture":
+            st["column_lines_cut"] = sum(
+                ocrfix.split_column_lines(d, self.absp(e.get("ocr_image") or e["image"]))
+                for e, d in zip(todo, datas, strict=False)
+            )
+            st["two_column_pages"] = [e["index"] for e, d in zip(todo, datas, strict=False) if d.get("gutter")]
         # one printed line read twice (OCR's own reading and our re-read), one of them garbled
         st["reread_duplicates_dropped"] = sum(ocrfix.drop_reread_duplicates(d) for d in datas)
         # whole lines OCR skipped (re-read from the band of ink no OCR line covers)

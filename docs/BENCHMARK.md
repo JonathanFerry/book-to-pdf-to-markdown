@@ -6,16 +6,13 @@ Wikisource have proofread twice.
 
 ## Results in short
 
-Version 1.5.1, macOS 27.2.1 (Apple Vision revision 3), 2026-12-19: 30 works, drawn at random, 15 pages of each.
+Version 1.5.2, macOS 27.2.1 (Apple Vision revision 3), 2026-12-19: 42 works, drawn at random, 15 pages of each.
 
-- **28 of the 30 works: 0.92% character errors, 2.02% word errors.** Half the works have 0.27% or less, and 22 of
-  the 30 are under 1%.
-- **The other 2 works fail: 63% and 75%.** They are volumes set in two dense columns with a narrow gutter. The
-  letters are read, but many pages are read straight across both columns, so the text is in the wrong order.
-  This is not fixed. Leaving these two out was decided after seeing the results, so the figure for all 30 is
-  given too: **16.70% of characters, 19.70% of words.**
-- **The right printed page number** on 395 of the 403 pages that print one; the other 8 are in one of those two works.
-- **A running head or page number left in the text** on 69 of 403 pages.
+- **1.53% character errors** (95% interval 0.78% to 2.25%) **and 3.01% word errors** (1.70% to 4.20%). Half the works
+  have 0.29% of characters wrong or less, and 30 of the 42 are under 1%. The worst has 10.78%.
+- **The 12 works the rules were not developed on: 1.68% and 2.83%.**
+- **The right printed page number** on 514 of the 546 pages that print one.
+- **A running head or page number left in the text** on 112 of the 563 pages that have one.
 
 What the three rates count:
 
@@ -30,33 +27,33 @@ books, and one or two much worse than the rest, they are a rough guide and tend 
 
 ## Works the converter had not seen
 
-These 12 works were converted for the first time once the rules of 1.5.1 were final, and nothing was changed
-afterwards. They are the fairest test here:
+No rule was changed because of these 12 works. The rules for dense columns were corrected once more after they were
+converted, but none of their pages is set that way, so their results stand. They are the fairest test here:
 
 | Wikisource index | Year | Pages | Words | Character errors | Word errors | Character errors, as printed |
 |---|---|---|---|---|---|---|
-| [4364155](https://en.wikisource.org/?curid=4364155) | 1826 | 15 | 2,085 | 0.29% | 1.34% | 0.76% |
-| [1848259](https://en.wikisource.org/?curid=1848259) | 1900 | 15 | 3,042 | 0.34% | 1.02% | 0.47% |
-| [1632397](https://en.wikisource.org/?curid=1632397) | 1883 | 15 | 1,050 | 8.20% | 12.38% | 8.43% |
-| [3748310](https://en.wikisource.org/?curid=3748310) | 1922 | 15 | 55 | 81.56% | 85.45% | 81.27% |
-| [3143512](https://en.wikisource.org/?curid=3143512) | 1861 | 15 | 4,288 | 0.20% | 0.82% | 0.39% |
-| [2040286](https://en.wikisource.org/?curid=2040286) | 1865 | 15 | 13,268 | 65.00% | 77.17% | 66.49% |
-| [1399922](https://en.wikisource.org/?curid=1399922) | 1865 | 15 | 13,054 | 61.58% | 72.21% | 62.78% |
-| [1641485](https://en.wikisource.org/?curid=1641485) | 1905 | 15 | 2,895 | 0.12% | 0.45% | 0.20% |
-| [4403722](https://en.wikisource.org/?curid=4403722) | 1928 | 15 | 1,403 | 1.55% | 2.71% | 1.72% |
-| [4404055](https://en.wikisource.org/?curid=4404055) | 1926 | 15 | 3,879 | 0.10% | 0.52% | 0.44% |
-| [1260558](https://en.wikisource.org/?curid=1260558) | 1902 | 15 | 3,209 | 0.14% | 0.65% | 0.23% |
-| [2733457](https://en.wikisource.org/?curid=2733457) | 1923 | 15 | 1,642 | 4.31% | 5.48% | 12.00% |
-| **All** (95% interval) | | 180 | 49,870 | **34.93%** (0.72% to 51.49%) | **40.34%** (1.44% to 59.90%) | **35.84%** (1.21% to 52.61%) |
+| [1190470](https://en.wikisource.org/?curid=1190470) | 1913 | 15 | 3,769 | 7.68% | 12.87% | 10.12% |
+| [4366895](https://en.wikisource.org/?curid=4366895) | 1914 | 15 | 2,728 | 0.10% | 0.51% | 0.41% |
+| [1777175](https://en.wikisource.org/?curid=1777175) | 1904 | 15 | 3,707 | 1.78% | 1.81% | 1.91% |
+| [3903849](https://en.wikisource.org/?curid=3903849) | 1878 | 15 | 4,078 | 0.06% | 0.71% | 0.24% |
+| [950514](https://en.wikisource.org/?curid=950514) | 1916 | 15 | 2,685 | 2.11% | 2.68% | 3.08% |
+| [2248486](https://en.wikisource.org/?curid=2248486) | 1819 | 15 | 1,457 | 0.54% | 1.72% | 0.90% |
+| [1526114](https://en.wikisource.org/?curid=1526114) | 1920 | 15 | 4,018 | 2.78% | 5.18% | 3.11% |
+| [3917386](https://en.wikisource.org/?curid=3917386) | 1851 | 15 | 4,806 | 0.35% | 1.60% | 0.62% |
+| [1897733](https://en.wikisource.org/?curid=1897733) | 1888 | 15 | 2,031 | 3.45% | 4.53% | 57.48% |
+| [2188010](https://en.wikisource.org/?curid=2188010) | 1908 | 15 | 2,242 | 0.09% | 0.45% | 0.17% |
+| [477826](https://en.wikisource.org/?curid=477826) | 1883 | 15 | 3,248 | 0.11% | 0.34% | 1.76% |
+| [1537402](https://en.wikisource.org/?curid=1537402) | 1864 | 15 | 4,220 | 0.06% | 0.36% | 0.14% |
+| **All** (95% interval) | | 180 | 38,989 | **1.68%** (0.50% to 3.33%) | **2.83%** (1.11% to 5.34%) | **7.80%** (1.00% to 19.44%) |
 
-- 2040286 and 1399922 are the two-column works. The other ten together: 1.10% of characters, 1.92% of words.
-- 3748310 is a book of plates, 55 words in 15 pages. Its captions, one short line on an otherwise empty page, were
-  mostly not found, and the pages are marked blank.
-- 1632397 has poems in blackletter and drawn lettering, which is misread. The converter stopped it for review, and
-  4403722 too.
-- 2733457 is a play. Its text is read well; a scanner's stamp ("Digitized by ..."), itself misread, stays on every
-  page and makes up nearly all its errors.
-- Of the 154 pages with a running head or page number, 49 keep one.
+- 1190470 is a book on the weather. Most of its errors are numbers and words inside its maps, which the
+  transcription leaves out. The converter stopped it for review.
+- 1897733's high rate as printed comes from two contents pages: the transcription has several thousand full stops
+  for the dotted lines that lead to the page numbers, and the converter leaves them out.
+- 1526114 is a travel magazine with pictures set into two columns; a few passages come out of order. Its running
+  heads, which change from page to page, stay in the text.
+- 2188010 prints its page numbers between dashes ("- 109 -"), which the converter doesn't recognise: none of its 12 is
+  right and 11 stay in the text. That book and 950514 (6 of 15 right) make up nearly all the missing page numbers.
 
 ## Works the rules were developed on
 
@@ -101,20 +98,57 @@ checked on them, so they are no longer unseen:
   characters, 0.79% of words.
 - 7 of the 72 pages with a running head or page number keep one; all 72 have the right printed number.
 
+Twelve more were first converted with version 1.5.1. They showed the fault with dense columns that 1.5.2 fixes, so they
+too are no longer unseen:
+
+| Wikisource index | Year | Pages | Words | Character errors | Word errors | Character errors, as printed |
+|---|---|---|---|---|---|---|
+| [4364155](https://en.wikisource.org/?curid=4364155) | 1826 | 15 | 2,085 | 0.31% | 1.39% | 0.76% |
+| [1848259](https://en.wikisource.org/?curid=1848259) | 1900 | 15 | 3,042 | 0.34% | 1.02% | 0.47% |
+| [1632397](https://en.wikisource.org/?curid=1632397) | 1883 | 15 | 1,050 | 8.20% | 12.38% | 8.43% |
+| [3748310](https://en.wikisource.org/?curid=3748310) | 1922 | 15 | 55 | 0.71% | 12.73% | 1.67% |
+| [3143512](https://en.wikisource.org/?curid=3143512) | 1861 | 15 | 4,288 | 0.20% | 0.82% | 0.39% |
+| [2040286](https://en.wikisource.org/?curid=2040286) | 1865 | 15 | 13,259 | 3.00% | 6.47% | 3.53% |
+| [1399922](https://en.wikisource.org/?curid=1399922) | 1865 | 15 | 13,034 | 3.65% | 6.57% | 4.00% |
+| [1641485](https://en.wikisource.org/?curid=1641485) | 1905 | 15 | 2,895 | 0.12% | 0.45% | 0.20% |
+| [4403722](https://en.wikisource.org/?curid=4403722) | 1928 | 15 | 1,403 | 1.55% | 2.71% | 1.72% |
+| [4404055](https://en.wikisource.org/?curid=4404055) | 1926 | 15 | 3,879 | 0.10% | 0.52% | 0.44% |
+| [1260558](https://en.wikisource.org/?curid=1260558) | 1902 | 15 | 3,209 | 0.14% | 0.65% | 0.23% |
+| [2733457](https://en.wikisource.org/?curid=2733457) | 1923 | 15 | 1,642 | 4.31% | 5.48% | 12.00% |
+| **All** (95% interval) | | 180 | 49,841 | **2.20%** (0.55% to 3.05%) | **4.27%** (1.31% to 5.76%) | **2.76%** (1.01% to 3.82%) |
+
+- 2040286 and 1399922 are volumes in two dense columns with a narrow gutter. Version 1.5.1 read many of their pages
+  straight across: 65% and 62% of characters were wrong or out of order.
+- 3748310 is a book of plates, 55 words in 15 pages. Version 1.5.1 took most of its captions, one short line on an
+  otherwise empty page, for blank pages (82% wrong).
+- 1632397 has poems in blackletter and drawn lettering, which is misread. The converter stopped it for review, and
+  4403722 too.
+- 2733457 is a play. Its text is read well; a scanner's stamp ("Digitized by ..."), itself misread, stays on every
+  page and makes up nearly all its errors.
+
 ### What the benchmark changed
 
-On the 12 works above:
+On the first 12 works:
 
-| | 1.4.0 | 1.5.0 | 1.5.1 |
-|---|---|---|---|
-| Character errors | 0.68% | 0.48% | 0.48% |
-| Word errors | 1.89% | 1.70% | 1.73% |
-| Pages with a running head or page number left in the text | 162 of 177 | 6 of 177 | 13 of 177 |
-| Pages labelled with the right printed page number | 28 of 177 | 177 of 177 | 177 of 177 |
-| The badly read book stopped for review | no | yes | yes |
+| | 1.4.0 | 1.5.0 | 1.5.1 | 1.5.2 |
+|---|---|---|---|---|
+| Character errors | 0.68% | 0.48% | 0.48% | 0.48% |
+| Word errors | 1.89% | 1.70% | 1.73% | 1.73% |
+| Pages with a running head or page number left in the text | 162 of 177 | 6 of 177 | 13 of 177 | 13 of 177 |
+| Pages labelled with the right printed page number | 28 of 177 | 177 of 177 | 177 of 177 | 177 of 177 |
+| The badly read book stopped for review | no | yes | yes | yes |
 
-The letters are read as before: the lower rates come from running heads and scanner stamps that no longer count as
-extra text. Version 1.5.1 leaves more running heads in on purpose. The rules of 1.5.0 could take a numbered poem's
+On the 12 works with the dense columns:
+
+| | 1.5.1 | 1.5.2 |
+|---|---|---|
+| Character errors | 34.93% | 2.20% |
+| Word errors | 40.34% | 4.27% |
+| Pages labelled with the right printed page number | 146 of 154 | 146 of 154 |
+
+The six works in between, and the twelve unseen ones, come out the same in both versions.
+
+Version 1.5.1 leaves more running heads in than 1.5.0 on purpose. The rules of 1.5.0 could take a numbered poem's
 title or a first line of verse for one and drop it; a head left in is untidy, a line left out is lost.
 
 ## Sample
@@ -128,11 +162,12 @@ Drawn before any page was converted, with the rules fixed first:
    validated.
 3. From each, one such run of 15 pages, chosen with the work's page id as the random seed.
 
-The next 6 works, and the 12 after those, make the second and third samples. No work was replaced after it was
+The next 6 works, the 12 after those and 12 more make the other three samples. No work was replaced after it was
 converted. [`benchmark_draw.py`](../contrib/tools/benchmark_draw.py) repeats the draw from the list of works as it
 stood that day. [`benchmark.toml`](../contrib/tools/benchmark.toml),
-[`benchmark-unseen.toml`](../contrib/tools/benchmark-unseen.toml) and
-[`benchmark-unseen-2.toml`](../contrib/tools/benchmark-unseen-2.toml) list each page's id and the revision scored
+[`benchmark-unseen.toml`](../contrib/tools/benchmark-unseen.toml),
+[`benchmark-unseen-2.toml`](../contrib/tools/benchmark-unseen-2.toml) and
+[`benchmark-unseen-3.toml`](../contrib/tools/benchmark-unseen-3.toml) list each page's id and the revision scored
 against, so a later edit on Wikisource changes nothing here. The scans and transcriptions are downloaded when the
 benchmark runs; none of them is in this repository.
 
@@ -159,7 +194,7 @@ at the end of each file, as misread text. The sample and the converter were not 
   volunteers skipped a whole printed line that the converter has (47 of its "errors"); on others they corrected
   a printer's typo that the converter keeps. These were found by looking at the pages with the most
   differences and were left in the counts.
-- **The sample is what volunteers chose to proofread on Wikisource**, mostly prose from 1826 to 1928. It is not a
+- **The sample is what volunteers chose to proofread on Wikisource**, mostly prose from 1819 to 1928. It is not a
   random sample of scanned books, and says nothing about tables, formulas, journals, photographs of pages, other
   languages or scripts.
 - **It measures the text of a scan.** A PDF with a sound text layer keeps that layer, and an EPUB is not read by
@@ -169,14 +204,14 @@ at the end of each file, as misread text. The sample and the converter were not 
 
 ## Known problems
 
-- **Two dense columns with a narrow gutter are often read across.** Vision joins some lines over the gutter, and the
-  page is then taken for a single column. The converter gives no warning. Pages with a clear gutter are read column by column.
+- **Two columns can still be read across** when OCR joins nearly every row of the page over the gutter: at least five full
+  lines must stand alone in each column to show where it is. The converter gives no warning.
 - **Short lists set side by side are read in the wrong order**, as in the cookery book above.
-- **One short line on an otherwise empty page can be missed**, and the page marked blank.
+- **Words inside maps and charts** are kept as text, in no useful order.
 - A running head is recognised by its neighbours, so one that is very short, misread, or printed on only a few pages
   can stay in the text. So can a scanner's stamp that OCR misreads.
 - The check for a badly read book knows English words only, and needs the system's word list (`/usr/share/dict/words`).
-- Opening quotation marks are sometimes read as « (133 times in the 30 works, mostly in five of them).
+- Opening quotation marks are sometimes read as « (187 times in the 42 works).
 
 ## Run it
 
@@ -187,8 +222,8 @@ Needs the development setup (`bash scripts/setup.sh --dev`) and a folder outside
 .venv/bin/python contrib/tools/benchmark.py run --out ~/bookcap-benchmark
 ```
 
-For the other samples, add `--sample contrib/tools/benchmark-unseen.toml` or `benchmark-unseen-2.toml` and use
-another folder.
+For the other samples, add `--sample contrib/tools/benchmark-unseen.toml` or `-2.toml`, `-3.toml` and
+use another folder for each.
 
 `fetch` sends one request at a time and waits when Wikisource asks it to, so it takes about half an hour; `run`
 takes about a minute per work. Both continue where they stopped. `results.json` in that folder has every page.
