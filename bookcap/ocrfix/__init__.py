@@ -23,6 +23,7 @@ agree on. Each change is recorded on the line (`repairs`) and the raw OCR stays 
 from .columns import (
     column_order,
     find_gutter,
+    mark_read_across,
     split_column_lines,
 )
 from .lines import (

@@ -333,6 +333,28 @@ def split_column_lines(ocr: dict, image: Path | None = None) -> int:
     return len(cut)
 
 
+def mark_read_across(ocr: dict, image: Path) -> bool:
+    """Note on the page (`ocr["read_across"]`) that its lines, as they finally stand, look like two columns read
+    straight across, and return whether they do. OCR can skip many lines of such a page; the gutter isn't found
+    then, and the skipped lines are read again across both columns. Nothing is changed: the page is for a person to
+    look at. `analysis.analyze_page` raises the flag, unless it found the columns by its own rules."""
+    ocr.pop("read_across", None)
+    if not ocr.get("gutter"):
+        strip = None if _find_gutter(ocr) else _blank_strip(ocr, image)
+        found = _find_gutter(ocr) is not None or (strip is not None and _is_gutter(_measured(ocr, image), strip))
+    else:
+        live = [_box(ln) for ln in ocr["lines"] if (ln.get("text") or "").strip() and ln.get("box")]
+        lh = statistics.median(b[3] for b in live)
+        width = max(b[0] + b[2] for b in live) - min(b[0] for b in live)
+        g = ocr["gutter"]
+        across = sum(b[0] < g - 2 * lh and b[0] + b[2] > g + 2 * lh and b[2] > 0.6 * width for b in live)
+        one_sided = sum(b[2] > 4 * lh for b in live) - across  # two of these to a row
+        found = across > 0.25 * (across + one_sided / 2) and _blank_strip(ocr, image) is not None
+    if found:
+        ocr["read_across"] = True
+    return found
+
+
 def column_lines(lines: list[dict], g: float) -> set[int]:
     """The lines of a page with a gutter at `g` that are plainly one of its columns' text: in one column, with a line
     of that column close above or below that is long too. A running head, a page number or a printer's mark

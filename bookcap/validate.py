@@ -52,6 +52,8 @@ BLOCKING = {
     "possible_duplicate_photo",
     "text_layer_figure_pages",
     "misread_text",
+    "columns_read_across",
+    "facing_pages",
 }
 ROUTE_INFO_ONLY = {
     "pdf": {

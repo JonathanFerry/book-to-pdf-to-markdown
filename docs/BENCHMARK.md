@@ -209,7 +209,12 @@ at the end of each file, as misread text. The sample and the converter were not 
 
 - **Two columns can still be read across.** When OCR joins nearly every row of the page over the gutter, as older macOS
   versions do more often, only the blank strip between the columns shows where it is. If that strip is very narrow or
-  dirty, or the page has few full lines, it isn't found. The converter gives no warning.
+  dirty, or the page has few full lines, it isn't found. OCR can also skip many lines of such a page, which are then
+  read again across both columns. Since 1.5.4 the converter checks the finished lines and stops the book at a page
+  that looks read across. On hard test scans made for this, it caught 39 of 53 pages in the wrong order and stopped at
+  none in the right order. On the benchmark's pages it stops at none.
+- **A scan of an open book, two pages to an image, cites one printed page number for both.** Since 1.5.4 such a book
+  stops for review when both numbers are read on two or more images. Split the scan into single pages first.
 - **Short lists set side by side are read in the wrong order**, as in the cookery book above.
 - **Words inside maps and charts** are kept as text, in no useful order.
 - A running head is recognised by its neighbours, so one that is very short, misread, or printed on only a few pages
