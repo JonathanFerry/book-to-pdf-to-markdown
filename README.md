@@ -22,7 +22,8 @@ cites its page**, and checks its own work before calling it done.
 conversion the phrase is selectable in the PDF and sits under `⟦PDF 3⟧` in the Markdown.</sub>
 
 Jonathan Ferry designed, directed and verified this project. [Claude Code](https://claude.com/claude-code)
-(Anthropic's Claude) wrote most of the code as his co-author and is credited on the commits it worked on.
+(Anthropic's Claude) wrote most of the code as his co-author. Commits from 18 December 2026 on credit it by
+name; it worked on earlier ones too.
 
 ## Quick start
 
