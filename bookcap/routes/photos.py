@@ -115,6 +115,7 @@ def normalize_all(photos: list[Path], work: Path, max_dim: int = 4000) -> list[d
                 "blur": round(imaging.blur_score(imaging.crop_page(g)), 1),
                 "mean": round(st.mean, 1),
                 "blank": bool(st.blank),
+                "cut_off": imaging.is_cut_off(p),
             }
         )
     return out
@@ -450,6 +451,16 @@ def quality_flags(cands: list[dict], ocr: dict[str, dict]) -> list[dict]:
         name = c["photo"] + (f" ({c['half']})" if c["half"] else "")
         lines = ocr[c["image"]].get("lines", [])
         conf = np.mean([ln["confidence"] for ln in lines]) if lines else 0
+        if c.get("cut_off"):
+            flags.append(
+                {
+                    "kind": "damaged_photo",
+                    "severity": "review",
+                    "photo": name,
+                    "detail": f"{name} is cut off or damaged, so part of the page is missing: copy it from the camera "
+                    "again and add the folder again",
+                }
+            )
         if not lines and c.get("blank"):
             continue  # a blank page has no edges to be sharp: not a blur problem
         if med and c["blur"] < 0.35 * med:

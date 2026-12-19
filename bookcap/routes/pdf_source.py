@@ -21,14 +21,17 @@ Encrypted PDFs are skipped, not decrypted.
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import re
+import zlib
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 import pikepdf
+from PIL import Image
 
 from .. import imaging, ocr as ocr_mod, pdfverify
 from ..ocrfix import wordlist
@@ -55,6 +58,9 @@ MARKUP_SUBTYPES = {
     "/Redact",
     "/Popup",
 }
+
+
+BLANK_INK = 0.002  # a page with a smaller share of dark pixels than this is blank
 
 
 def inspect_pdf(path: Path) -> dict:
@@ -89,6 +95,57 @@ def inspect_pdf(path: Path) -> dict:
             "content_hashes": content_hashes,
             "docinfo": meta,
         }
+
+
+def _stream_is_damaged(stream) -> bool:
+    """True when the data of a text or picture stream stops early or can't be decoded."""
+    f = stream.get("/Filter")
+    data = stream.read_raw_bytes()
+    for name in [str(x) for x in f] if isinstance(f, pikepdf.Array) else [str(f)]:
+        if name == "/FlateDecode":
+            inflate = zlib.decompressobj(-15)  # without the checksum at the end, which some programs leave out
+            try:
+                data = inflate.decompress(data[2:])
+            except zlib.error:
+                return True
+            if not inflate.eof:
+                return True
+        elif name == "/DCTDecode":
+            try:
+                with Image.open(io.BytesIO(data)) as im:
+                    im.load()
+            except (OSError, SyntaxError, ValueError):
+                return True
+            return False
+        else:
+            return False  # none, or a kind not checked here
+    return False
+
+
+def _page_streams(page) -> list:
+    """The page's content streams and pictures, and those of the forms it draws."""
+    contents = page.obj.get("/Contents")
+    out = list(contents) if isinstance(contents, pikepdf.Array) else [contents]
+    todo, seen = [page.resources], set()
+    while todo:
+        res = todo.pop()
+        for x in ((res or {}).get("/XObject") or {}).values():
+            if x.objgen in seen:
+                continue
+            seen.add(x.objgen)
+            out.append(x)
+            todo.append(x.get("/Resources"))
+    return [s for s in out if isinstance(s, pikepdf.Stream)]
+
+
+def damaged_pages(pdf: Path) -> list[int]:
+    """Pages (1-based) with text or a picture whose data is cut off or broken. Viewers and the text tools show
+    what is left of such a page without an error. `qpdf --check` decodes every stream and warns, but it also
+    warns about harmless faults in a file's structure, so its warning only starts this search."""
+    if run(["qpdf", "--check", str(pdf)], timeout=600, check=False).returncode == 0:
+        return []
+    with pikepdf.open(pdf) as doc:
+        return [n for n, page in enumerate(doc.pages, 1) if any(_stream_is_damaged(s) for s in _page_streams(page))]
 
 
 def _content_hash(page) -> str:
@@ -153,6 +210,13 @@ def page_text_and_ink(pdf: Path, workdir: Path, dpi: int = 40) -> list[dict]:
             ink = st.ink_fraction
         out.append({"page": i + 1, "chars": chars, "ink": ink, "layer": page})
     return out
+
+
+def pages_without_text(per_page: list[dict]) -> tuple[list[int], list[int]]:
+    """Of the pages with next to no text layer, those with ink on them (to be read) and those without (blank)."""
+    bare = [p for p in per_page if p["chars"] < 20]
+    inked = [p["page"] for p in bare if (p["ink"] or 0) > BLANK_INK]
+    return inked, [p["page"] for p in bare if (p["ink"] or 0) <= BLANK_INK]
 
 
 def has_words(ocr: dict) -> bool:

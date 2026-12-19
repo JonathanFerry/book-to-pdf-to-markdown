@@ -8,8 +8,9 @@
 A macOS command-line tool that turns a book into a **searchable PDF** and **Markdown where every passage
 cites its page**, and checks its own work before calling it done.
 
-- **Validated output.** Every PDF it builds is read back with independent tools. A book ends as `PDF_READY` only when every
-  check passes; otherwise it stops at `NEEDS_REVIEW` with the reason.
+- **Validated output.** Every PDF it builds is read back with independent tools. A book ends as `PDF_READY` when every
+  check passes; otherwise it stops at `NEEDS_REVIEW` with the reason, until you've looked and accepted it with
+  `bookcap accept` (your note is recorded).
 - **Measured accuracy.** On 42 public-domain books drawn at random, 1.5% of characters and 3.0% of words differ
   from proofread text ([benchmark, method and known problems](docs/BENCHMARK.md)).
 - **Sources.** PDFs, DRM-free EPUBs, photos of a print book, and Apple Books titles, for books you're allowed to

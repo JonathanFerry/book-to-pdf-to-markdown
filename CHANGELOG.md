@@ -2,6 +2,22 @@
 
 All notable changes, newest first.
 
+## v1.5.5 — 2026-12-19
+
+Three faults in the source that went unnoticed now stop the book for review (`NEEDS_REVIEW`):
+
+- Fixed: a page missing from a photographed book was not noticed when a photo without a page number (a picture, a
+  blank, a cover) took its place, and the set was called complete. Photos whose number was not read are now named, to
+  be checked. Most photographed books have a few, such as the first page of each chapter: look at them once and
+  `accept`.
+- Added: a JPEG or PNG photo that is cut off, as after an interrupted copy (`damaged_photo`).
+- Added: a PDF page whose text or picture data is cut off or broken (`damaged_pages`).
+- Added: a test for every check that can stop a book.
+- Corrected: the character errors given for 1.5.3 (below and in the benchmark) were counted on page images made by
+  1.5.1. On the images of 1.5.2, the version of the published tables, they go from 1.53% to 1.49%.
+
+The text of a book that converted before is unchanged.
+
 ## v1.5.4 — 2026-12-19
 
 Scanned PDFs and photographed books now stop for review (`NEEDS_REVIEW`) in two cases that gave no warning before:
@@ -20,7 +36,7 @@ Scanned PDFs and photographed books:
 - Fixed: the last line of a column was taken for a page foot where the text runs close to the paper's edge, as on
   landscape pages. It became a heading, and the last line of a left column came after the right column.
 - Fixed: an ordinary line became a heading in mid-sentence when OCR gave it a box much taller than its letters.
-- On the 42 works of the benchmark, three come out better and none worse: character errors go from 1.57% to 1.52%.
+- On the 42 works of the benchmark, three come out better and none worse: character errors go from 1.53% to 1.49%.
 
 Apple Books captures and PDFs added with `--rescan` are unchanged.
 

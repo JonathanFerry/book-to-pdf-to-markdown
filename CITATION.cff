@@ -6,7 +6,7 @@ abstract: >-
   Apple Books title you may capture) into validated, searchable PDFs, then page-cited
   Markdown text.
 type: software
-version: "1.5.4"
+version: "1.5.5"
 date-released: "2026-12-19"
 authors:
   - family-names: Ferry

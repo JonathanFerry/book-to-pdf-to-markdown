@@ -48,6 +48,8 @@ BLOCKING = {
     "image_unreadable",
     "blurred_photo",
     "dark_photo",
+    "damaged_photo",
+    "damaged_pages",
     "journal_truncated",
     "possible_duplicate_photo",
     "text_layer_figure_pages",
@@ -113,11 +115,11 @@ def capture_completeness(pl) -> dict:
     }
 
 
-def _photo_numbers(idx: dict, read: dict[int, int], expected_range) -> tuple[list[int | None], int]:
+def _photo_numbers(idx: dict, read: dict[int, int], expected_range) -> tuple[list[int | None], dict[int, str]]:
     """Each page's printed number for the completeness count, in reading order: the number the OCR stage
     read (analysis.json, which recovers folio lines the first OCR pass at acquire missed), else, for an
     unnumbered page, the missing number of the gap it sits in (the same placement acquire uses). Returns
-    the numbers and how many of them were inferred rather than read."""
+    the numbers, and the photo behind each number that was inferred rather than read."""
     from .routes.photos import _place_unnumbered
 
     cands: list[dict[str, Any]] = []
@@ -128,14 +130,15 @@ def _photo_numbers(idx: dict, read: dict[int, int], expected_range) -> tuple[lis
         )
     _place_unnumbered(cands, list(range(len(cands))), expected_range)
     nums = [c["printed_num"] if c["printed_num"] is not None else c.get("inferred_printed") for c in cands]
-    return nums, sum(1 for c in cands if c.get("inferred_printed") is not None)
+    return nums, {c["inferred_printed"]: c["photo"] for c in cands if c.get("inferred_printed") is not None}
 
 
 def photo_completeness(pl, ana: dict) -> dict:
     """Photos: read page numbers must not repeat or go backwards, and with the expected
-    printed range stated, the number of pages placed in that range must equal its size
-    (unnumbered pages such as chapter openers fill gaps only by count; a gap-filling placement
-    is never proof by itself). A missing photo therefore always shows as a shortfall.
+    printed range stated, the number of pages placed in that range must equal its size.
+    An unnumbered page, such as a chapter opener, fills a gap only by count. A picture plate, a blank
+    page or the back cover fills it just as well when the page itself was never photographed, so such
+    a book is not verified: the photos are named for the operator to check.
     Page numbers are the OCR stage's (analysis.json), not the first pass's that acquire ordered by."""
     seq = ana["book"]["printed_sequence"]
     opts = pl.book.m["options"]
@@ -157,9 +160,9 @@ def photo_completeness(pl, ana: dict) -> dict:
         problems.append("printed page numbers repeat or go backwards")
     evidence.append(f"printed numbers read on {len(nums)} page(s), {min(nums)}–{max(nums)}")
     exp = opts.get("expected_printed_range")
-    placed, n_inferred = _photo_numbers(idx, read, exp)
-    if n_inferred:
-        evidence.append(f"{n_inferred} unnumbered page(s) placed into gaps of the sequence (inferred, not read)")
+    placed, inferred = _photo_numbers(idx, read, exp)
+    if inferred:
+        evidence.append(f"{len(inferred)} unnumbered page(s) placed into gaps of the sequence (inferred, not read)")
     status = "heuristic"
     if exp:
         lo, hi = int(exp[0]), int(exp[1])
@@ -177,7 +180,13 @@ def photo_completeness(pl, ana: dict) -> dict:
             evidence.append(f"page count matches printed pages {lo}–{hi} ({need})")
         if seq.get("gaps") and len(in_range) == need and not problems:
             evidence.append("every gap in the read numbers is filled by an unnumbered page")
-        status = "failed" if problems else "verified"
+        guessed = [f"page {n}: {photo}" for n, photo in sorted(inferred.items()) if lo <= n <= hi]
+        status = "failed" if problems else "heuristic" if guessed else "verified"
+        if guessed:
+            problems.append(
+                f"{len(guessed)} photo(s) show no page number and were placed by count ({', '.join(guessed)}): "
+                "check that each is that page, not a picture or cover in its place"
+            )
     else:
         problems.append(
             "ends of the book unproven: give the printed page range to verify by page count "
