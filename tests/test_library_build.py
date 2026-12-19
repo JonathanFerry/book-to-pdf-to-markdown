@@ -154,6 +154,43 @@ class LibraryBuild(unittest.TestCase):
             make_text_pdf(d / "output" / "The Glass Orchard by A. Author.pdf", [sentence(i) for i in range(1, 4)])
         return d
 
+    def two_column_book(self, mode="searchable-from-images", columns=2):
+        """One page: a heading, then two columns whose lines stand side by side, written one column at a time."""
+        import pikepdf
+
+        rec = "glass-orchard-0000aaaa"
+        d = self.scan_book(rec)
+        (d / "pages.json").write_text(json.dumps({"pages": [{"index": 1}]}))
+        man = json.loads((d / "manifest.json").read_text()) | {"stages": {"pdf": {"mode": mode}}}
+        (d / "manifest.json").write_text(json.dumps(man))
+        (d / "output" / "analysis.json").write_text(json.dumps({"pages": [{"page": 1, "columns": columns}]}))
+        runs = [("Lanterns & Rivers", 60, 740, 18)]
+        runs += [(f"left{k} glass orchard keeps its lanterns", 60, 700 - 14 * k, 10) for k in range(20)]
+        runs += [(f"right{k} winter evenings by the river", 262, 700 - 14 * k, 10) for k in range(19)]
+        runs += [("Evening lanterns were lit again.", 262, 400, 10)]
+        ops = "\n".join(f"BT /F1 {size} Tf {x} {y} Td ({t}) Tj ET" for t, x, y, size in runs)
+        pdf = pikepdf.new()
+        font = pikepdf.Dictionary(Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1, BaseFont=pikepdf.Name.Helvetica)
+        page = pdf.add_blank_page(page_size=(612, 792))
+        page.Resources = pikepdf.Dictionary(Font=pikepdf.Dictionary(F1=pdf.make_indirect(font)))
+        page.Contents = pikepdf.Stream(pdf, ops.encode())
+        pdf.save(d / "output" / "The Glass Orchard by A. Author.pdf")
+        return rec
+
+    def test_columns_are_read_in_the_order_of_the_converters_pdf(self):
+        pages, _ = self.bl.load_pages(self.two_column_book())
+        first = [w for w in pages[0]["text"].split() if re.match(r"(left|right)\d", w)]
+        self.assertEqual(first, [f"left{k}" for k in range(20)] + [f"right{k}" for k in range(19)])
+        # the heading, the text (a sentence that runs from one column into the next is not broken) and a paragraph
+        self.assertEqual(pages[0]["paras"][0], "Lanterns & Rivers")
+        self.assertEqual(len(pages[0]["paras"]), 3)
+        self.assertEqual(pages[0]["paras"][2], "Evening lanterns were lit again.")
+
+    def test_only_columns_the_converter_wrote_are_read_that_way(self):
+        self.assertEqual(self.bl.column_pages(self.two_column_book(columns=1)), {})
+        shutil.rmtree(self.books / "glass-orchard-0000aaaa")
+        self.assertEqual(self.bl.column_pages(self.two_column_book(mode="preserve-clean")), {})
+
     def build_with_highlights(self):
         note = self.ws / "The Glass Orchard - A. Author.md"
         note.write_text(f'---\ntitle: "The Glass Orchard"\n---\n\n## Chapter 1\n\n{sentence(2)}\n')

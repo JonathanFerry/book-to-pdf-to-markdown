@@ -2,6 +2,22 @@
 
 All notable changes, newest first.
 
+## v1.5.3 — 2026-12-19
+
+Scanned PDFs and photographed books:
+
+- Fixed: the last line of a column was taken for a page foot where the text runs close to the paper's edge, as on
+  landscape pages. It became a heading, and the last line of a left column came after the right column.
+- Fixed: an ordinary line became a heading in mid-sentence when OCR gave it a box much taller than its letters.
+- On the 42 works of the benchmark, three come out better and none worse: character errors go from 1.57% to 1.52%.
+
+Apple Books captures and PDFs added with `--rescan` are unchanged.
+
+Library files (`contrib/library`):
+
+- Fixed: pages in columns could come out with the columns mixed, although the book's PDF had them in order. The
+  library now reads those pages in the PDF's own order.
+
 ## v1.5.2 — 2026-12-19
 
 - Improved: scans and photographs of pages in two dense columns with a narrow gutter are read straight across both

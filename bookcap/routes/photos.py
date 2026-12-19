@@ -310,7 +310,7 @@ def infer_order(
     flags: list[dict] = []
     pas = []
     for i, c in enumerate(cands):
-        pas.append(analysis.analyze_page(i + 1, ocr[c["image"]]))
+        pas.append(analysis.analyze_page(i + 1, ocr[c["image"]], scan=True))
     analysis.filter_to_folio_class(pas)
     for c, pa in zip(cands, pas, strict=False):
         c["printed"] = pa.printed

@@ -397,6 +397,60 @@ def pdf_text(rec):
     return r.stdout.split("\f")
 
 
+PDF_WORD = re.compile(r'<word xMin="([\d.-]+)" yMin="([\d.-]+)" xMax="([\d.-]+)" yMax="([\d.-]+)">(.*?)</word>')
+
+
+def column_text(words):
+    """Words (x0, y0, x1, y1, text) in reading order -> text with a blank line between paragraphs."""
+    lines = []  # [x0, centre, height, words]
+    for x0, y0, x1, y1, t in words:
+        mid, h = (y0 + y1) / 2, y1 - y0
+        if lines and abs(mid - lines[-1][1]) < 0.5 * min(h, lines[-1][2]) and x0 > lines[-1][4] - h:
+            lines[-1][3].append(t)
+            lines[-1][4] = x1
+        else:
+            lines.append([x0, mid, h, [t], x1])
+    steps = sorted(b[1] - a[1] for a, b in zip(lines, lines[1:], strict=False) if 0 < b[1] - a[1] < 3 * a[2])
+    step = steps[len(steps) // 2] if steps else 0
+    out = []
+    for k, ln in enumerate(lines):
+        text = " ".join(ln[3])
+        if k:
+            before = lines[k - 1]
+            down = ln[1] - before[1]
+            if down > 0:  # the next line: a paragraph ends at a wider gap or a change of type size
+                new = down > 1.3 * step or not 0.8 < ln[2] / before[2] < 1.25
+            else:  # the top of the next column: the paragraph goes on unless its sentence ended
+                new = before[3][-1][-1:] in ".!?:" or text[:1].isupper()
+            out.append("\n\n" if new else "\n")
+        out.append(text)
+    return "".join(out)
+
+
+def column_pages(rec):
+    """{PDF page: text} of the pages the converter found in columns, in the order it wrote them in the PDF.
+    pdftotext otherwise works the order out again from the layout, and can read across two columns."""
+    import html
+    import subprocess
+
+    f = W / rec / "output" / "analysis.json"
+    man = json.loads((W / rec / "manifest.json").read_text())
+    if not f.is_file() or ((man.get("stages") or {}).get("pdf") or {}).get("mode") != "searchable-from-images":
+        return {}  # (only the PDFs whose text layer the converter wrote are known to be in reading order)
+    wanted = {p["page"] for p in json.loads(f.read_text())["pages"] if p.get("columns", 1) > 1}
+    if not wanted:
+        return {}
+    r = subprocess.run(["pdftotext", "-raw", "-bbox", str(final_pdf(rec)), "-"], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise OSError(f"its PDF's words can't be read: {r.stderr.strip() or r.returncode}")
+    pages = r.stdout.split("<page ")[1:]
+    out = {}
+    for n in sorted(wanted):
+        if n <= len(pages):
+            out[n] = column_text([(*map(float, w[:4]), html.unescape(w[4])) for w in PDF_WORD.findall(pages[n - 1])])
+    return out
+
+
 def reader_numbers_only(rec):
     """Whether a captured book's page numbers are the reader app's own (they follow its window and font size), not
     a print edition's. Its capture journal says which kind each screen showed (`label_kind`); a book with no
@@ -425,7 +479,7 @@ def printed_numbers(rec, man):
 
 
 def load_pages(rec, man=None):
-    out, pdft, fallback = [], None, 0
+    out, pdft, columns, fallback = [], None, {}, 0
     printed = not reader_numbers_only(rec)
     index = json.load(open(W / rec / "pages.json"))["pages"]
     found = {} if any(pg.get("print_label") for pg in index) else printed_numbers(rec, man or {})
@@ -435,8 +489,10 @@ def load_pages(rec, man=None):
         paras = [re.sub(r"\s+", " ", x).strip() for x in paras if x and x.strip()]
         if len(" ".join(paras).split()) < 5:  # no reader text (print scans, some figure pages): PDF text layer
             if pdft is None:
-                pdft = pdf_text(rec)
+                pdft, columns = pdf_text(rec), column_pages(rec)
             alt = pdf_paras(pdft[pg["index"] - 1]) if pg["index"] - 1 < len(pdft) else []
+            if pg["index"] in columns:
+                alt = pdf_paras(columns[pg["index"]])
             if len(" ".join(alt).split()) > len(" ".join(paras).split()):
                 paras = alt
                 fallback += 1

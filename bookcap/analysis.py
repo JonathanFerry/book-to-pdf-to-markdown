@@ -588,6 +588,75 @@ def classify_roles_ex(lines: list[dict], W: float, H: float):
     return roles, printed, headings, cands
 
 
+def settle_scan_roles(lines: list[dict], roles: dict[int, str], headings: list[int]) -> None:
+    """Give a scan's running text back the role it lost (changes `roles` and `headings` in place).
+
+    * A landscape page's columns end close to the paper's edge, where a page's foot stands. A line there that goes
+      on from the line above it, at the same left edge and the same spacing, is the column's last line.
+    * OCR sometimes returns a box much taller than its line, which alone reads as a heading. Letters no wider than
+      the text's, in a line that a sentence runs into or on from, are text: a heading's are wider too.
+    """
+    live = [i for i, ln in enumerate(lines) if ln.get("text", "").strip()]
+    text = [i for i in live if len(lines[i]["text"].strip()) >= 20]
+    if len(text) < 4:
+        return
+    body_h = statistics.median(_box(lines[i])[3] for i in text)
+    letter_w = statistics.median(_letter_width(lines[i]) for i in text)
+
+    def next_line(i, down):
+        """The line right under (or over) this one in its column, or None."""
+        x, y, w, h = _box(lines[i])
+        mid, best = y + h / 2, None
+        for j in live:
+            x2, y2, w2, h2 = _box(lines[j])
+            step = (y2 + h2 / 2 - mid) * (1 if down else -1)
+            if j == i or not 0.6 * body_h < step < 2 * body_h or abs(x2 - x) > 1.5 * body_h:
+                continue
+            if best is None or step < best[0]:
+                best = (step, j)
+        return best[1] if best else None
+
+    def runs_on(i, down):
+        """True when a sentence runs over between this line and the line of text next to it."""
+        j = next_line(i, down)
+        if j is None or roles.get(j) != "body":
+            return False
+        first, second = (i, j) if down else (j, i)
+        return lines[second]["text"].strip()[:1].islower() and lines[first]["text"].strip()[-1:] not in ".!?:"
+
+    for i in live:
+        if roles.get(i) == "footer":
+            above, t = next_line(i, False), lines[i]["text"].strip()
+            if (
+                above is not None
+                and roles.get(above) == "body"
+                and abs(_box(lines[i])[0] - _box(lines[above])[0]) < 0.5 * body_h
+                and _letter_width(lines[above]) < 1.25 * letter_w
+                and (t[:1].islower() or len(t) >= 20)
+            ):
+                roles[i] = "body"
+    for i in list(headings):
+        t = lines[i]["text"].strip()
+        if _letter_width(lines[i]) < 1.25 * letter_w and len(t) >= 8 and (runs_on(i, True) or runs_on(i, False)):
+            roles[i] = "body"
+            headings.remove(i)
+
+
+def _settle_roles(ocr: dict, roles: dict[int, str], headings: list[int], scan: bool) -> None:
+    lines = ocr.get("lines", [])
+    if scan:  # a reader app's screens have no paper edge, and their own rules
+        settle_scan_roles(lines, roles, headings)
+    if ocr.get("gutter"):
+        # the first and last lines of two dense columns stand where a page's head and foot do
+        for i in column_lines(lines, ocr["gutter"]):
+            if roles.get(i) in ("header", "footer"):
+                roles[i] = "body"
+
+
+def _letter_width(ln: dict) -> float:
+    return _box(ln)[2] / max(1, len(ln["text"].strip()))
+
+
 def _looks_like_picture(arr: np.ndarray) -> bool:
     """True for a page whose ink is a picture (a drawing, a photo), False for text OCR failed to read.
     Lines of type are bands of ink a line high separated by white gaps; a picture has at least one
@@ -638,16 +707,18 @@ def filter_to_folio_class(pas) -> None:
 
 
 def analyze_page(
-    page: int, ocr: dict, image: Path | None = None, crop=None, low_line: float = 0.5, low_page: float = 0.8
+    page: int,
+    ocr: dict,
+    image: Path | None = None,
+    crop=None,
+    low_line: float = 0.5,
+    low_page: float = 0.8,
+    scan: bool = False,
 ) -> PageAnalysis:
     lines = ocr.get("lines", [])
     W, H = float(ocr.get("width", 1)), float(ocr.get("height", 1))
     roles, printed, headings, cands = classify_roles_ex(lines, W, H)
-    if ocr.get("gutter"):
-        # the first and last lines of two dense columns stand where a page's head and foot do
-        for i in column_lines(lines, ocr["gutter"]):
-            if roles.get(i) in ("header", "footer"):
-                roles[i] = "body"
+    _settle_roles(ocr, roles, headings, scan)
     order, columns = reading_order(lines, W, H, roles, [r["x"] for r in ocr.get("rules", [])], ocr.get("gutter"))
     confs = [float(ln.get("confidence", 1.0)) for ln in lines if ln.get("text", "").strip()]
     chars = sum(len(ln.get("text", "")) for ln in lines)
@@ -1571,7 +1642,9 @@ def analyze_book(pages: list[tuple[dict, PageAnalysis]], route: str) -> dict:  #
                     and (h0 > 1.5 * statistics.median(sizes[k]) or y0 > 0.25 * float(ocr.get("height", 1)))
                 )
                 if (k not in head_set or title) and not has_num:
-                    pa.roles[i] = "heading" if len(t) < 90 else "body"
+                    # a scan's foot that is no running foot is the page's last line, not a title
+                    text = route != "capture" and role == "footer"
+                    pa.roles[i] = "heading" if len(t) < 90 and not text else "body"
                     if pa.roles[i] == "heading":
                         pa.heading_lines.append(i)
     # Printed page sequence
