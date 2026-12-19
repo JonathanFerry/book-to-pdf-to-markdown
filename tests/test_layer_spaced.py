@@ -57,6 +57,21 @@ class JoinSpacedLetters(unittest.TestCase):
         self.assertEqual(n, 0)
         self.assertEqual(layer["lines"][0]["text"], "A B C D E")
 
+    def test_short_words_are_not_spaced_letters(self):
+        """Mostly two-letter words, even set tight: not single letters that make a word."""
+        ws, x = [], 40.0
+        for w in ("it", "is", "as", "he", "a", "on"):
+            ws.append({"text": w, "box": [x, 91, 10, 11]})
+            x += 10.9
+        line = {"text": "it is as he a on", "confidence": 1.0, "box": [40, 91, x - 40, 11], "words": ws}
+        self.assertEqual(pdfverify.join_spaced_letters({"width": 420, "height": 595, "lines": [line]})[1], 0)
+
+    def test_the_widest_gap_that_still_joins(self):
+        for gap, joined in ((1.0, True), (1.5, False)):  # 0.09 and 0.14 of the line's height
+            with self.subTest(gap):
+                page = {"width": 420, "height": 595, "lines": [spaced(["CONTENTS"], 40, 100, letter_gap=gap)]}
+                self.assertEqual(pdfverify.join_spaced_letters(page)[1] > 0, joined)
+
     def test_one_tracked_word_without_breaks(self):
         page = {"width": 420, "height": 595, "lines": [spaced(["CONTENTS"], 40, 100)]}
         self.assertEqual(pdfverify.join_spaced_letters(page)[0]["lines"][0]["text"], "CONTENTS")

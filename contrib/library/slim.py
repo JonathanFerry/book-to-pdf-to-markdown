@@ -76,7 +76,7 @@ def drive_by_size():
 
 def library_inputs(rec):
     """Files in output/ besides *.json that the library build reads: an EPUB book's page-marked Markdown
-    (build_library.epub_markdown). A PDF, photo or Apple Books book needs only pages.json, output/*.json and
+    (build_library.draft_markdown). A PDF, photo or Apple Books book needs only pages.json, output/*.json and
     its PDF, which after slimming is read from Drive (drive_pdf.json)."""
     man = json.load(open(W / rec / "manifest.json"))
     if (man.get("source") or {}).get("type") != "epub":

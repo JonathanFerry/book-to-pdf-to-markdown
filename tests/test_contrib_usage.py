@@ -30,7 +30,7 @@ class ContribUsage(unittest.TestCase):
 
     def test_page_and_check_without_arguments(self):
         self.assertIn("usage: page.py BOOK_ID PAGE", self.run_script("page.py"))
-        self.assertIn("usage: page.py BOOK_ID PAGE", self.run_script("page.py", "glass-orchard", "twelve"))
+        self.assertIn("usage: page.py BOOK_ID PAGE", self.run_script("page.py", "glass-orchard"))
         self.assertIn("usage: check.py BOOK_ID PAGE", self.run_script("check.py", "glass-orchard", "12"))
 
     def test_highlight_scripts_without_arguments(self):

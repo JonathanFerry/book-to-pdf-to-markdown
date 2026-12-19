@@ -4,6 +4,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -16,6 +17,8 @@ spec = importlib.util.spec_from_file_location("benchmark", ROOT / "contrib" / "t
 assert spec is not None and spec.loader is not None
 bm = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bm)
+sys.path.insert(0, str(ROOT / "contrib" / "tools"))
+import benchmark_draw as draw  # noqa: E402
 
 
 def page(body, head="", foot=""):
@@ -91,11 +94,65 @@ class Scoring(unittest.TestCase):
         self.assertIn("| [5](https://en.wikisource.org/?curid=5) | 1900 | 2 | 3 | 35.71% |", bm.report(res))
 
     def test_interval_is_repeatable_and_holds_the_rate(self):
-        works = [[bm.score_page(page("a" * 100), "a" * (100 - k))] for k in range(10)]
+        works = [[row_of(0) | bm.score_page(page("a" * 100), "a" * (100 - k))] for k in range(10)]
         low, high = bm.interval(works, "cer")
         self.assertEqual((low, high), bm.interval(works, "cer"))
         self.assertLess(low, 0.045)
         self.assertGreater(high, 0.045)
+        # whole works are drawn, not pages: with two works, one of them half wrong, an interval reaches both
+        two = [[row_of(0)] * 20, [row_of(50)] * 20]
+        self.assertEqual(bm.interval(two, "cer"), (0.0, 0.5))
+
+
+def row_of(errors):
+    """A page of 100 letters and 20 words, with so many wrong letters."""
+    keys = ("printed", "printed_errors", "margin", "margin_kept", "numbered", "number_right")
+    return dict.fromkeys(keys, 0) | {"chars": 100, "char_errors": errors, "words": 20, "word_errors": errors // 5}
+
+
+class Results(unittest.TestCase):
+    def test_the_figures_of_a_run(self):
+        works = [{"index": 1, "year": 1900, "pages": [[11, 1], [12, 2], [13, 3]]}]
+        body = "twenty letters here ok"  # 19 letters, 4 words
+        got = ["twenty letters here ok", "twenty lettxxx here ok", "twenty letters here oh"]
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "1"
+            d.mkdir()
+            for n in (1, 2, 3):
+                truth = {"head": "", "foot": str(40 + n), "body": body}
+                (d / f"{n:03d}.json").write_text(json.dumps(truth), encoding="utf-8")
+            marks = ["⟦PDF 1 · p. 41⟧", "⟦PDF 2 · p. 7⟧", "⟦PDF 3⟧"]
+            md = "\n\n".join(f"{m}\n\n{t}" for m, t in zip(marks, got, strict=True))
+            (d / "got.md").write_text(md, encoding="utf-8")
+            res = bm.score(works, Path(tmp))
+        t = res["total"]
+        self.assertEqual((t["chars"], t["char_errors"], t["words"], t["word_errors"]), (57, 4, 12, 2))
+        self.assertAlmostEqual(t["cer"], 4 / 57)
+        self.assertAlmostEqual(t["wer"], 2 / 12)
+        self.assertAlmostEqual(t["printed_cer"], 4 / 57)
+        self.assertAlmostEqual(res["median_page_cer"], 1 / 19)
+        self.assertEqual((t["numbered"], t["number_right"]), (3, 1))
+        self.assertIn("right printed number: 1 of the 3", bm.report(res))
+
+
+class Draw(unittest.TestCase):
+    def test_which_works_qualify(self):
+        ok = "|Year=c. 1871\n|Language=en"
+        self.assertEqual(draw.eligible("Index:A.djvu", ok), 1871)
+        for title, text in (
+            ("Index:A.djvu", ok.replace("1871", "1931")),
+            ("Index:A.djvu", ok.replace("=en", "=fr")),
+            ("Index:A", ok),
+            ("Index:A.pdf", "|Year="),
+        ):
+            with self.subTest(title=title, text=text):
+                self.assertIsNone(draw.eligible(title, text))
+
+    def test_the_run_of_pages(self):
+        q = dict.fromkeys(range(1, 61), 3) | dict.fromkeys(range(20, 35), 4) | {22: 0, 23: 0}
+        self.assertEqual(draw.run_of_pages(5, q), 20)
+        self.assertIsNone(draw.run_of_pages(5, q | {24: 0}))  # three pages without text
+        self.assertIsNone(draw.run_of_pages(5, {n: 4 for n in range(1, 60)}))  # too short
 
 
 class Download(unittest.TestCase):
@@ -130,12 +187,19 @@ class Command(unittest.TestCase):
             bm.main(["score", "--out", str(ROOT / "bench")])
         self.assertIn("outside this repository", err.getvalue())
 
-    def test_sample_file(self):
-        works = tomllib.loads(bm.SAMPLE.read_text(encoding="utf-8"))["work"]
-        self.assertEqual(len({w["index"] for w in works}), len(works))
-        for w in works:
-            self.assertEqual(len(w["pages"]), 15)
-            self.assertTrue(1800 <= w["year"] < 1930)
+    def test_sample_files(self):
+        seen: list[int] = []
+        for name in ("benchmark.toml", "benchmark-unseen.toml", "benchmark-unseen-2.toml"):
+            works = tomllib.loads(bm.SAMPLE.with_name(name).read_text(encoding="utf-8"))["work"]
+            seen += [w["index"] for w in works]
+            for w in works:
+                self.assertEqual(len(w["pages"]), 15)
+                self.assertTrue(1800 <= w["year"] < 1930)
+        self.assertEqual(len(set(seen)), 30)
+        # the samples are the draw's works, in its order
+        order = [int(x) for x in bm.SAMPLE.with_name("benchmark-works.txt").read_text().split()]
+        draw.random.Random(draw.SEED).shuffle(order)
+        self.assertEqual([x for x in order if x in set(seen)], seen)
 
 
 class Conversion(unittest.TestCase):

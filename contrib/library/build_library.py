@@ -408,10 +408,28 @@ def reader_numbers_only(rec):
     return "reader" in kinds and "print" not in kinds
 
 
-def load_pages(rec):
+PDF_MARK = re.compile(r"⟦PDF (\d+)(?: · p\. ([^⟧]+))?⟧")
+
+
+def printed_numbers(rec, man):
+    """{PDF page: printed number} of a PDF or a photographed book, as the converter found them: from the markers
+    of its Markdown, or from its page analysis where slim.py removed that."""
+    if (man.get("source") or {}).get("type") not in ("pdf", "photos"):
+        return {}
+    try:
+        return {int(n): x for n, x in PDF_MARK.findall(draft_markdown(rec, man).read_text()) if x}
+    except FileNotFoundError:
+        f = W / rec / "output" / "analysis.json"
+        pages = json.loads(f.read_text())["pages"] if f.is_file() else []
+        return {p["page"]: str(p["printed"]) for p in pages if p.get("printed")}
+
+
+def load_pages(rec, man=None):
     out, pdft, fallback = [], None, 0
     printed = not reader_numbers_only(rec)
-    for pg in json.load(open(W / rec / "pages.json"))["pages"]:
+    index = json.load(open(W / rec / "pages.json"))["pages"]
+    found = {} if any(pg.get("print_label") for pg in index) else printed_numbers(rec, man or {})
+    for pg in index:
         rt = pg.get("page_text")
         paras = rt if isinstance(rt, list) else ([rt] if rt else [])
         paras = [re.sub(r"\s+", " ", x).strip() for x in paras if x and x.strip()]
@@ -422,7 +440,7 @@ def load_pages(rec):
             if len(" ".join(alt).split()) > len(" ".join(paras).split()):
                 paras = alt
                 fallback += 1
-        label = (pg.get("print_label") or "") if printed else ""
+        label = (pg.get("print_label") or found.get(pg["index"], "")) if printed else ""
         out.append({"page": pg["index"], "label": label, "paras": paras, "text": " ".join(paras)})
     return out, fallback
 
@@ -430,8 +448,8 @@ def load_pages(rec):
 EPUB_MARK = re.compile(r"⟦(?:p\. ([^⟧]+)|¶ (\d+)\.\d+)⟧")
 
 
-def epub_markdown(rec, man):
-    """The converter's page-marked Markdown of an EPUB book (its full_text_draft artifact)."""
+def draft_markdown(rec, man):
+    """The converter's page-marked Markdown of a book (its full_text_draft artifact)."""
     p = pathlib.Path(((man.get("artifacts") or {}).get("full_text_draft") or {}).get("path") or "/nonexistent")
     if p.is_file():
         return p
@@ -688,10 +706,10 @@ def main():  # noqa: C901
             continue
         try:
             if (man.get("source") or {}).get("type") == "epub":
-                pages, epub_divs = load_epub(epub_markdown(rec, man).read_text())
+                pages, epub_divs = load_epub(draft_markdown(rec, man).read_text())
                 fb = 0
             else:
-                pages, fb = load_pages(rec)
+                pages, fb = load_pages(rec, man)
                 epub_divs = None
             divs = divisions(rec, pages[-1]["page"] if pages else 0, epub_divs)
         except (OSError, ValueError, KeyError) as e:

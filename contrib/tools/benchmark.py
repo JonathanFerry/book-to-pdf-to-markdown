@@ -42,6 +42,7 @@ IMAGE_HOSTS = ("thumb.wikimedia.org", "upload.wikimedia.org")
 WIDTH_PX = 1920  # the widest standard page image Wikimedia serves
 PAGE_WIDTH_PT = 432  # 6 inches, so a page image is 320 dpi
 MARK = re.compile(r"⟦PDF (\d+)[^⟧]*⟧")
+LABEL = re.compile(r"⟦PDF (\d+) · p\. ([^⟧]+)⟧")
 NOINCLUDE = re.compile(r"<noinclude>(.*?)</noinclude>", re.S)
 REFERENCES = re.compile(r"<references\s*/>|\{\{\s*(?:small)?ref(?:list|s)?\s*(?:\|[^{}]*)?\}\}", re.I)
 SPLIT = "BENCHMARKPARTEND"
@@ -312,10 +313,27 @@ def score_page(page: dict, got: str, carried: str = "") -> dict[str, int]:
     return best | {"margin": int(bool(word_chars(page["head"] + page["foot"]))), "margin_kept": int(kept)}
 
 
+def page_number(page: dict, got_label: str) -> dict[str, int]:
+    """Whether a page that prints its number was labelled with it ("⟦PDF 9 · p. 53⟧")."""
+    want = re.findall(r"\d+", f"{page['head']} {page['foot']}")
+    return {"numbered": int(bool(want)), "number_right": int(got_label in want)}
+
+
 def total(rows: list[dict]) -> dict[str, float]:
     s = {
         k: sum(r[k] for r in rows)
-        for k in ("chars", "char_errors", "words", "word_errors", "printed", "printed_errors", "margin", "margin_kept")
+        for k in (
+            "chars",
+            "char_errors",
+            "words",
+            "word_errors",
+            "printed",
+            "printed_errors",
+            "margin",
+            "margin_kept",
+            "numbered",
+            "number_right",
+        )
     }
     return s | {
         "cer": s["char_errors"] / max(1, s["chars"]),
@@ -325,7 +343,8 @@ def total(rows: list[dict]) -> dict[str, float]:
 
 
 def interval(by_work: list[list[dict]], key: str, n: int = 2000) -> tuple[float, float]:
-    """95% bootstrap interval that resamples whole works: pages of one book share its type and scan."""
+    """95% bootstrap interval that resamples whole works: pages of one book share its type and scan. With a dozen
+    works, one of them much worse than the rest, it is a rough guide and tends to be too narrow."""
     rng = random.Random(0)
     got = sorted(
         total([r for w in rng.choices(by_work, k=len(by_work)) for r in w])[key] for _ in range(n)
@@ -338,12 +357,14 @@ def score(works: list[dict], out: Path) -> dict:
     by_work = []
     for w in works:
         d = out / str(w["index"])
-        got = pages_of((d / "got.md").read_text(encoding="utf-8"))
+        md = (d / "got.md").read_text(encoding="utf-8")
+        got, labels = pages_of(md), {int(n): x for n, x in LABEL.findall(md)}
         rows = []
         truth = [json.loads((d / f"{n:03d}.json").read_text(encoding="utf-8")) for n in range(1, len(w["pages"]) + 1)]
         carried = carry_broken_words(truth)
         for n, (pageid, rev) in enumerate(w["pages"], 1):
             r = score_page(truth[n - 1], got.get(n, ""), carried[n - 1])
+            r |= page_number(truth[n - 1], labels.get(n, ""))
             rows.append({"page": n, "pageid": pageid, "revision": rev, **r})
         by_work.append(rows)
         stopped = (d / "stopped.txt").exists()
@@ -378,6 +399,9 @@ def report(res: dict) -> str:
     lines.append(f"\nMedian page: {pc(res['median_page_cer'])} character errors.")
     lines.append(
         f"\nRunning heads and page numbers left in the text: {t['margin_kept']} of the {t['margin']} pages that have them."
+    )
+    lines.append(
+        f"\nPages labelled with the right printed number: {t['number_right']} of the {t['numbered']} that print one."
     )
     stopped = [str(w["index"]) for w in res["works"] if w.get("stopped")]
     lines.append(f"\nStopped for review before they were finished: {', '.join(stopped) or 'none'}.")

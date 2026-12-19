@@ -9,9 +9,12 @@ from _lib import cite, db, norm, page_labels
 from pageref import is_page, resolve
 
 a = sys.argv[1:]
-if not a or len(a) % 3 or not all(is_page(a[i + 1]) for i in range(0, len(a), 3)):
-    sys.exit('usage: check.py BOOK_ID PAGE "quote" [BOOK_ID PAGE "quote" ...]   (PAGE: a page as cited, or PDF93)')
+USAGE = 'usage: check.py BOOK_ID PAGE "quote" [BOOK_ID PAGE "quote" ...]   (PAGE: a page as cited, or PDF93)'
+if not a or len(a) % 3:
+    sys.exit(USAGE)
 c = db()
+if not all(is_page(a[i + 1]) or resolve(a[i + 1], page_labels(c, a[i])) for i in range(0, len(a), 3)):
+    sys.exit(USAGE)
 bad = 0
 for i in range(0, len(a), 3):
     b, q = a[i], norm(a[i + 2])
@@ -19,8 +22,10 @@ for i in range(0, len(a), 3):
     pages = resolve(a[i + 1], labels)
     where = f"{b} {cite(pages[0], labels) if pages else a[i + 1]}"
     rows = {pg: norm(t) for pg, t in c.execute("select page, text from p where book=?", (b,))}
-    if q and any(q in "".join(rows.get(x, "") for x in (p - 1, p, p + 1)) for p in pages):
-        print(f"OK         {where}")
+    near = [p for p in pages if q and q in "".join(rows.get(x, "") for x in (p - 1, p, p + 1))]
+    if near:  # two pages can have one printed number: name the one that has the words
+        at = next((p for p in near if q in rows.get(p, "")), near[0])
+        print(f"OK         {b} {cite(at, labels)}")
         continue
     if not q:  # no letter or digit to look for: never "found" (an empty quote is in every page)
         bad += 1
