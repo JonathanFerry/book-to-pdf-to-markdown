@@ -8,8 +8,7 @@ Linux needs `poppler-utils`, `qpdf` and a system word list at `/usr/share/dict/w
 Ubuntu; macOS has one). Tests that need the word list skip themselves with `tests.helpers.needs_word_list`.
 The Linux job also runs the leak guard, Ruff (`ruff check`, `ruff format --check`), mypy over `bookcap` and
 `contrib/bookcap_contrib` (modules with known errors are listed as skipped in `pyproject.toml`), and a
-coverage report. Dependabot proposes pip and GitHub Actions updates
-weekly. Every fixture (page images, PDFs, photos) is generated at run time.
+coverage report. Dependabot proposes security updates only. Every fixture (page images, PDFs, photos) is generated at run time.
 
 ## The capture engine against a fault-injecting simulator
 
