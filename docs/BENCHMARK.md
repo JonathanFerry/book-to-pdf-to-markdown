@@ -204,8 +204,9 @@ at the end of each file, as misread text. The sample and the converter were not 
 
 ## Known problems
 
-- **Two columns can still be read across** when OCR joins nearly every row of the page over the gutter: at least five full
-  lines must stand alone in each column to show where it is. The converter gives no warning.
+- **Two columns can still be read across.** When OCR joins nearly every row of the page over the gutter, as older macOS
+  versions do more often, only the blank strip between the columns shows where it is. If that strip is very narrow or
+  dirty, or the page has few full lines, it isn't found. The converter gives no warning.
 - **Short lists set side by side are read in the wrong order**, as in the cookery book above.
 - **Words inside maps and charts** are kept as text, in no useful order.
 - A running head is recognised by its neighbours, so one that is very short, misread, or printed on only a few pages

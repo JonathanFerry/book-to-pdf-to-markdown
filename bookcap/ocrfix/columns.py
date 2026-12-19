@@ -2,8 +2,9 @@
 
 Vision reads some rows of such a page as one line right across the gutter. With enough of them the page looks like
 a single column and is read straight across. The other rows show where the gutter is: their left halves end, and
-their right halves start, at the same place down the page. The joined rows are cut there, between two words, and
-the place is kept on the page (`ocr["gutter"]`) for the reading order (`analysis.reading_order`).
+their right halves start, at the same place down the page. If every row is joined, the page image shows it: a strip
+that the rows leave blank. The joined rows are cut there, between two words, and the place is kept on the page
+(`ocr["gutter"]`) for the reading order (`analysis.reading_order`).
 
 Only scans and photographs come here. A reader app's own columns have their own rules.
 """
@@ -80,8 +81,10 @@ def _is_table(live: list[dict], lh: float) -> bool:
 def find_gutter(ocr: dict) -> float | None:
     """The x of the gutter of a page set in two columns of running text, else None."""
     g = _find_gutter(ocr)
-    if g is None:
-        return None
+    return None if g is None else _middle(g, ocr)
+
+
+def _middle(g: Gutter, ocr: dict) -> float:
     ys = [_box(ln)[1] for ln in ocr["lines"] if (ln.get("text") or "").strip() and ln.get("box")]
     return sum(g.at(statistics.median(ys))) / 2
 
@@ -181,16 +184,21 @@ def _cut(
     return a, b
 
 
+def _ink(ocr: dict, image: Path) -> tuple[np.ndarray, float, float]:
+    """Where the page image is dark, and its pixels per unit of the OCR's boxes."""
+    with Image.open(image) as im:
+        px = np.asarray(im.convert("L"), dtype=np.int16)
+    kx = px.shape[1] / float(ocr.get("width") or px.shape[1])
+    ky = px.shape[0] / float(ocr.get("height") or px.shape[0])
+    return px < float(np.percentile(px, 95)) - 60, kx, ky
+
+
 def _open_rows(ocr: dict, rows: list[int], g: Gutter, lh: float, image: Path) -> dict[int, bool]:
     """For each of the lines `rows`, whether the gutter is blank beside it, but for the printed rule: one thin stroke, often broken.
     Text set across both columns has a letter there. Empty when the gutter is too narrow to tell."""
     if g.start - g.end < 0.35 * lh:
         return {}
-    with Image.open(image) as im:
-        px = np.asarray(im.convert("L"), dtype=np.int16)
-    kx = px.shape[1] / float(ocr.get("width") or px.shape[1])
-    ky = px.shape[0] / float(ocr.get("height") or px.shape[0])
-    dark = px < float(np.percentile(px, 95)) - 60
+    dark, kx, ky = _ink(ocr, image)
     out = {}
     for i in rows:
         _, y, _, h = _box(ocr["lines"][i])
@@ -228,18 +236,62 @@ def _measured(ocr: dict, image: Path) -> dict:
     return page
 
 
+def _blank_strip(ocr: dict, image: Path) -> Gutter | None:
+    """A strip down the page that nearly every full line leaves blank, but for a printed rule: the gutter of a page
+    whose lines OCR joined one and all. In text set across the page, word spaces don't line up like that. The scan
+    may lean: the widest strip over a few slants is taken."""
+    live = [ln for ln in ocr.get("lines", []) if (ln.get("text") or "").strip() and ln.get("box")]
+    if len(live) < 12:
+        return None
+    lh = statistics.median(_box(ln)[3] for ln in live)
+    x0, x1 = min(_box(ln)[0] for ln in live), max(_box(ln)[0] + _box(ln)[2] for ln in live)
+    full = [_box(ln) for ln in live if _box(ln)[2] > 0.85 * (x1 - x0)]
+    if len(full) < 12 or lh <= 0:
+        return None
+    dark, kx, ky = _ink(ocr, image)
+    a, b = int((x0 + 0.35 * (x1 - x0)) * kx), int((x0 + 0.65 * (x1 - x0)) * kx)
+    rows = [(y, dark[int((y + 0.15 * h) * ky) : int((y + 0.85 * h) * ky)]) for _, y, _, h in full]
+    inked = [(y, band.mean(axis=0) > 0.12) for y, band in rows if band.size]
+    width, found = 0.4 * lh * kx, None
+    for k in range(-8, 9):
+        tilt = k / 400
+        shifted = [at[max(0, a + round(tilt * y * kx)) :][: b - a] for y, at in inked]
+        if any(len(part) != b - a for part in shifted):
+            continue
+        blank = np.flatnonzero(np.mean(shifted, axis=0) <= 0.15)
+        strips = np.split(blank, np.flatnonzero(np.diff(blank) > 0.25 * lh * kx) + 1)  # a rule is no wider than that
+        best = max(strips, key=len)
+        if len(best) > width:
+            width, found = len(best), Gutter(float(a + best[0]) / kx, float(a + best[-1]) / kx, tilt)
+    return found
+
+
+def _is_gutter(page: dict, strip: Gutter) -> bool:
+    """Whether the halves of a page's lines on each side of a blank strip are two columns of running text."""
+    halves: list[dict] = []
+    for ln in page["lines"]:
+        middle = sum(strip.at(_box(ln)[1])) / 2 if ln.get("box") else 0.0
+        ws = [w for w in ln.get("words") or [] if w.get("box") and w.get("text") not in ("|", "\u00a6")]
+        sides = [[w for w in ws if (w["box"][0] + w["box"][2] / 2 < middle) == first] for first in (True, False)]
+        halves += [_part(ln, side) for side in sides] if all(sides) else [ln]
+    return _find_gutter({**page, "lines": halves}) is not None
+
+
 def split_column_lines(ocr: dict, image: Path | None = None) -> int:
     """Cut the lines OCR read across the gutter of a two-column page, and note the gutter on the page. Returns the
     number of lines cut. Text set across both columns stays whole: its words don't leave the gutter free, and in a run of
     such lines most don't."""
     ocr.pop("gutter", None)
-    if _find_gutter(ocr) is None:
+    at, page = _find_gutter(ocr), ocr
+    if image and at:
+        page = _measured(ocr, image)
+        at = _find_gutter(page) or at
+    elif image and (strip := _blank_strip(ocr, image)):
+        page = _measured(ocr, image)
+        at = strip if _is_gutter(page, strip) else None
+    if at is None:
         return 0
-    page = _measured(ocr, image) if image else ocr
-    if _find_gutter(page) is None:
-        page = ocr
-    at, g = _find_gutter(page), find_gutter(page)
-    assert at is not None and g is not None
+    g = _middle(at, page)
     lines = page["lines"]
     live = [ln for ln in lines if (ln.get("text") or "").strip() and ln.get("box")]
     lh = statistics.median(_box(ln)[3] for ln in live)

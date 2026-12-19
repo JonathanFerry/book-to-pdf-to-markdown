@@ -3,6 +3,7 @@ Fixtures are made at run time with invented words."""
 
 import contextlib
 import copy
+import random
 import tempfile
 import unittest
 from pathlib import Path
@@ -135,6 +136,30 @@ class JoinedLines(unittest.TestCase):
                 ocr = wide_page(across)
                 with drawn(ocr, rule) as image:
                     self.assertEqual(ocrfix.split_column_lines(nudged(ocr), image), len(across), (rule, across))
+
+    def test_a_page_whose_lines_are_all_joined(self):
+        """No line shows the gutter: the strip the whole page leaves blank does."""
+        for rule in (False, True):
+            ocr = wide_page(range(16))
+            with drawn(ocr, rule) as image:
+                self.assertEqual(ocrfix.split_column_lines(nudged(ocr)), 0)
+                got = nudged(ocr)
+                self.assertEqual(ocrfix.split_column_lines(got, image), 16)
+            self.assertEqual(firsts(got)[0], [f"left{k}" for k in range(16)] + [f"right{k}" for k in range(16)])
+
+    def test_a_page_set_across_is_not_cut(self):
+        rng = random.Random(3)
+        bank = ["pelm", "durnow", "askel", "vint", "brolly", "tamsin", "ockle", "yarrow", "finch", "o", "ti"]
+        lines = [line(" ".join(rng.choices(bank, k=14)), 100, 200 + k * STEP, 1410) for k in range(30)]
+        for ln in lines:  # words as wide as their letters, so the spaces fall where they may
+            room = 1410 / (len(ln["text"]) + 1)
+            at = 100.0
+            for w in ln["words"]:
+                w["box"] = [at, w["box"][1], room * (len(w["text"]) + 0.6), LH]
+                at += room * (len(w["text"]) + 1)
+        ocr = {"width": 1600, "height": 2400, "lines": lines}
+        with drawn(ocr, False) as image:
+            self.assertEqual(ocrfix.split_column_lines(ocr, image), 0)
 
     def test_a_line_between_two_columns_of_text_is_theirs(self):
         ocr = wide_page([6])
