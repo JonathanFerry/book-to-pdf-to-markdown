@@ -166,8 +166,10 @@ measured to merge distinct pages and to accept loading placeholders (see docs/TE
 ## Completeness rules
 
 See `bookcap/validate.py`. In short: PDF route = the source itself; capture route = navigation proof
-(start, every adjacency, end); photo route = printed page numbers without gaps or repeats **and** an
-expected first/last printed page. Anything weaker is `heuristic` → NEEDS_REVIEW. Heuristic checks
+(start, every adjacency, end); photo route = a printed page number read on every page between an expected
+first and last printed page, without gaps or repeats. A page whose number was only worked out from its
+neighbours doesn't count as read: it could be a picture beside a page nobody photographed. Anything weaker
+is `heuristic` → NEEDS_REVIEW. Heuristic checks
 (OCR overlap at page boundaries, near-duplicate neighbours, printed-number gaps on captures, chapter
 headings) add flags; they never upgrade a book.
 

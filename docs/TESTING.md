@@ -53,6 +53,9 @@ commits **exactly** the book's screens, once each, in order, with start and end 
 | — | `TestQuoteRepair`, `TestFolioRepair`, `TestSuspectFlags` | garbled closing quotes are repaired only inside an open quotation and never eat a real letter ("If", "Jimi", hyphenated words); a folio is corrected only to the predicted number and never duplicated; italic misreads and unread drop caps are flagged, never changed |
 | — | `test_margins.py` | in a scanned book, running heads, page numbers and scanner stamps that repeat or count on across neighbouring pages leave the text; what only looks like one stays: chapter titles, numbered poems, letters and exercises, dates, years, first lines of verse, table heads, repeated last lines; numbered poems don't number the pages; a reader app's screens are untouched; a book whose words are mostly misread is stopped for review, one with British spelling, new words or words broken over lines isn't |
 | — | `TestEpub` | a DRM-free EPUB is preserved byte for byte with paragraph markers; FairPlay, Adobe ADEPT and encrypted EPUBs are skipped; font obfuscation alone is allowed |
+| — | `test_safety_stops.py` | each check that can stop a book is made to fail on its own, and the book stops with that reason: every review flag, the page count, the PDF checks (changed pages, a page without text, two tools reading different text, leftover markup, search), low OCR confidence, missing words against Apple Books' own text, broken links, the start, turns and end of a capture, and an EPUB's missing chapter or contents entry |
+| — | `test_photo_completeness.py` | a photographed book is proven complete only when every page's own number was read; a picture, blank or cover that fills the place of a missing page is named and stops the book |
+| — | `test_damaged_sources.py` | a JPEG or PNG photo that stops early, and a PDF page whose text or picture data is cut off or broken, stop the book; extra bytes after a picture and a missing checksum don't |
 
 ## Failures these tests found in this implementation (and fixed)
 
@@ -62,8 +65,9 @@ commits **exactly** the book's screens, once each, in order, with start and end 
   one-screen book complete (test 10c); a 40-grey-level pixel tolerance accepted a grey loading
   placeholder for a white blank page (pilot). Tolerance is now bit-level with a caret allowance.
 * The printed-page resolver hid a missing page by out-voting the pages before the gap (test 15b);
-  in the photo pilot, placing unnumbered pages into number gaps hid a left-out page until
-  completeness was based on the page count for the expected range.
+  in the photo pilot, placing unnumbered pages into number gaps hid a left-out page. Basing completeness
+  on the page count didn't settle it, because an unnumbered picture or cover makes up the count: since
+  1.5.5 a page counts as proven only when its own number was read.
 * Photo statistics (ink, blur, spread gutter) were taken over the whole frame, so the dark surface
   around a photographed page made a blank page look inked and blurred and hid a spread's gutter.
 * A dropped key during verification, focus loss during verification and placeholders during the

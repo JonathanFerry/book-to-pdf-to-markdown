@@ -32,6 +32,23 @@ class ImageInvalid(Exception):
     pass
 
 
+def is_cut_off(path: Path | str) -> bool:
+    """True for a JPEG or PNG that ends before its picture does, as after an interrupted copy. macOS opens such
+    a file without an error and leaves the rest of the picture empty. It refuses the other photo formats."""
+    try:
+        im = Image.open(path)
+    except (OSError, SyntaxError, ValueError):
+        return False  # not a picture Pillow knows, such as HEIC
+    with im:
+        if im.format not in ("JPEG", "MPO", "PNG"):
+            return False
+        try:
+            im.load()
+        except (OSError, SyntaxError, ValueError):
+            return True
+    return False
+
+
 def is_complete_image(path: Path | str) -> bool:
     """True when `path` is a whole, readable image file. A run stopped while an image was being written
     (killed, crashed, power lost, timed out) can leave a cut-off file behind; callers that reuse earlier

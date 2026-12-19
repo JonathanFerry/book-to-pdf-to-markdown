@@ -443,6 +443,15 @@ class Pipeline:
         os.chmod(orig, 0o444)
         info = pdf_source.inspect_pdf(orig)
         st["pdf_info"] = {k: v for k, v in info.items() if k != "content_hashes"}
+        damaged = pdf_source.damaged_pages(orig)
+        if damaged:
+            b.suspect(
+                "damaged_pages",
+                "review",
+                f"the text or picture data of {len(damaged)} page(s) is cut off or broken (first: {damaged[:5]}), so "
+                "part of them is probably missing: get a whole copy of the PDF",
+                stage="acquire",
+            )
         base = orig
         if info["markup"]:
             clean = b.d("source") / "clean.pdf"
@@ -464,8 +473,7 @@ class Pipeline:
         labels = pdf_source.page_labels(base)
         text_layers = b.d("ocr") / "text_layer"
         text_layers.mkdir(exist_ok=True)
-        need_ocr = [p["page"] for p in per_page if p["chars"] < 20 and (p["ink"] or 0) > 0.002]
-        blank = [p["page"] for p in per_page if p["chars"] < 20 and (p["ink"] or 0) <= 0.002]
+        need_ocr, blank = pdf_source.pages_without_text(per_page)
         # a short caption alone on a page has less ink than a speckled blank one: read such pages before calling
         # them blank, and read them in full like the others when there are words on them
         empty = [p["page"] for p in per_page if p["page"] in set(blank) and p["chars"] == 0]

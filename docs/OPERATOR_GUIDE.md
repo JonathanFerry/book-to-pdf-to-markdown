@@ -33,7 +33,9 @@ bin/bookcap add-books --title "Title as shown in Books" --author "…" \
 
 * Registering the same source twice returns the existing book (no duplicate job).
 * Photos: JPEG, HEIC, PNG, TIFF, WebP; any file names. `--expected-range` lets the system prove the
-  first and last pages are there; without it the book ends in NEEDS_REVIEW. `--order-file` gives an
+  first and last pages are there; without it the book ends in NEEDS_REVIEW. So does a book where a page inside
+  the range shows no number (a chapter's first page, a blank): the message names those photos, so check that each
+  is the page it was taken for, then `accept`. `--order-file` gives an
   explicit order (one photo name per line, `name#left` / `name#right` for spread halves); names that match
   no photo, and photos it leaves out (they go to the end), are printed as warnings and flagged, and an order
   file that names none of the photos is refused. Photos with no
@@ -127,6 +129,10 @@ prints it twice) are listed in `validation.json` under `cleared_by_reader_text`,
 A scan or photo book also stops at a page that looks like two columns read straight across (`columns_read_across`:
 compare the page's text with its image), and when its images show two facing pages each (`facing_pages`: split the
 scan into single pages and add it again, or the page numbers cited are wrong for half the text).
+
+A file that stops early, as after an interrupted copy, stops the book too, because what is left of it still
+looks like a page: a cut-off JPEG or PNG photo (`damaged_photo`) and a PDF page whose text or picture data is cut
+off or broken (`damaged_pages`). Get a whole copy and add it again.
 
 **Decisions stay decided, for the finding you saw.** `bookcap accept` prints how many problems it is
 accepting and where the full list is, then records each one in the book's `options.accepted_flags` under a

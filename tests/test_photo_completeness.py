@@ -44,13 +44,34 @@ ALL = {i: i - 2 for i in range(3, 13)}  # every folio, pages 3-12 = printed 1-10
 class PhotoCompleteness(unittest.TestCase):
     def test_complete_set_with_folios_the_first_pass_missed(self):
         first = {i: ALL[i] for i in (3, 6, 7, 8, 12)}  # the first pass read 5 of 10
-        later = {i: n for i, n in ALL.items() if i != 5}  # the OCR stage read 9 (printed 3 still unread)
-        r = book(first, later)
+        r = book(first, ALL)
         self.assertEqual(r["status"], "verified", r)
         self.assertEqual(r["problems"], [])
-        self.assertIn("printed numbers read on 9 page(s), 1–10", r["evidence"])
-        self.assertIn("1 unnumbered page(s) placed into gaps of the sequence (inferred, not read)", r["evidence"])
+        self.assertIn("printed numbers read on 10 page(s), 1–10", r["evidence"])
         self.assertIn("page count matches printed pages 1–10 (10)", r["evidence"])
+
+    def test_a_number_filled_in_by_count_is_not_proof(self):
+        """The count is right whether photo 1005 is page 3 or a picture beside a page 3 nobody photographed."""
+        r = book({}, {i: n for i, n in ALL.items() if i != 5})
+        self.assertEqual(r["status"], "heuristic", r)
+        self.assertIn("page count matches printed pages 1–10 (10)", r["evidence"])
+        self.assertEqual(len(r["problems"]), 1)
+        self.assertIn(
+            "1 photo(s) show no page number and were placed by count (page 3: IMG_1005.jpg)", r["problems"][0]
+        )
+
+    def test_front_pages_before_the_first_number_are_not_counted_as_page_one(self):
+        """Cover and title page photographed, page 1 forgotten: the title page lands on number 1."""
+        r = book({}, {i: i - 1 for i in range(3, 12)}, photos=11)
+        self.assertEqual(r["status"], "heuristic", r)
+        self.assertIn("(page 1: IMG_1002.jpg)", r["problems"][0])
+
+    def test_a_photo_too_many(self):
+        r = book({}, {i: i for i in range(1, 13)}, expected=(1, 12))
+        self.assertEqual(r["status"], "verified")
+        r = book({}, {i: min(i, 12) for i in range(1, 14)}, expected=(1, 12), photos=13)
+        self.assertEqual(r["status"], "failed")
+        self.assertIn("1 page(s) more than printed pages 1–12", r["problems"][0])
 
     def test_a_missing_page_is_still_caught(self):
         later = {i: i - 2 for i in range(3, 9)} | {9: 8, 10: 9, 11: 10}  # 11 photos: printed 7's is not there
