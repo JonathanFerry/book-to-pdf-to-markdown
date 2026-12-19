@@ -187,12 +187,19 @@ class Command(unittest.TestCase):
             bm.main(["score", "--out", str(ROOT / "bench")])
         self.assertIn("outside this repository", err.getvalue())
 
-    def test_sample_file(self):
-        works = tomllib.loads(bm.SAMPLE.read_text(encoding="utf-8"))["work"]
-        self.assertEqual(len({w["index"] for w in works}), len(works))
-        for w in works:
-            self.assertEqual(len(w["pages"]), 15)
-            self.assertTrue(1800 <= w["year"] < 1930)
+    def test_sample_files(self):
+        seen: list[int] = []
+        for name in ("benchmark.toml", "benchmark-unseen.toml", "benchmark-unseen-2.toml"):
+            works = tomllib.loads(bm.SAMPLE.with_name(name).read_text(encoding="utf-8"))["work"]
+            seen += [w["index"] for w in works]
+            for w in works:
+                self.assertEqual(len(w["pages"]), 15)
+                self.assertTrue(1800 <= w["year"] < 1930)
+        self.assertEqual(len(set(seen)), 30)
+        # the samples are the draw's works, in its order
+        order = [int(x) for x in bm.SAMPLE.with_name("benchmark-works.txt").read_text().split()]
+        draw.random.Random(draw.SEED).shuffle(order)
+        self.assertEqual([x for x in order if x in set(seen)], seen)
 
 
 class Conversion(unittest.TestCase):

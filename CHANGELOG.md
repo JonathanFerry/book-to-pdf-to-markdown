@@ -2,6 +2,24 @@
 
 All notable changes, newest first.
 
+## v1.5.1 — 2026-12-19
+
+- Fixed: in scanned PDFs and photographed books, 1.5.0's rules for running heads could drop the book's own text: titles
+  that count on (numbered poems, letters, exercises, dates, years), a first line of verse level with the page
+  number, a table's column heads, a last line that repeats, a chapter title in bigger type than its running head.
+  These now stay, and numbered poems no longer number the pages. The stricter rules leave more running heads in: 13 of
+  177 benchmark pages keep one (6 in 1.5.0). Apple Books captures are unchanged.
+- Fixed: a page whose lines have no height stopped the analysis with an error.
+- Fixed: the `misread_text` check counted British spellings, recent words and words broken over two lines as
+  misreadings, and missed text whose small words or digits were misread ("tbe", "0f").
+- Fixed: `page.py` and `check.py` find a range (`104-105`), a label that is not a number (`cover`, `a1`, `3-12`) and the
+  pages of files built before 1.4.0; `check.py` names the page that has the quote when two share a number.
+- Fixed: the library files of a PDF or photographed book cite the printed page numbers the converter found.
+- Changed: the [benchmark](docs/BENCHMARK.md) has 12 more works, converted after the rules were final, and
+  `benchmark_draw.py`, which repeats the draw. They show a fault that is not fixed: books in two dense columns are often
+  read across them. The page no longer says that whole pages in two columns are handled, and corrects the count
+  of misread quotation marks; printed page numbers are now scored.
+
 ## v1.5.0 — 2026-12-18
 
 - Added: a public OCR accuracy benchmark (`contrib/tools/benchmark.py`, [docs/BENCHMARK.md](docs/BENCHMARK.md)). It
