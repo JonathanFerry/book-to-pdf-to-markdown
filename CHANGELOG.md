@@ -4,9 +4,11 @@ All notable changes, newest first.
 
 ## v1.5.2 — 2026-12-19
 
-- Fixed: scans and photographs of pages in two dense columns with a narrow gutter were often read straight across both
-  columns. Lines that OCR joined over the gutter are cut there, and each column is read in turn, in the Markdown and in the PDF's
-  text. On the two benchmark books set this way, character errors fall from 65% and 62% to 3% and 4%.
+- Improved: scans and photographs of pages in two dense columns with a narrow gutter are read straight across both
+  columns far less often. Lines that OCR joined over the gutter are cut there, and each column is read in turn, in the
+  Markdown and in the PDF's text. On the two benchmark books set this way, character errors fall from 65% and 62% to 3%
+  and 4%. Not fixed in every case: where OCR skips many lines of a page, it can still be read across without a
+  warning (see [known problems](docs/BENCHMARK.md#known-problems)).
 - Fixed: a short caption alone on an otherwise empty page of a scanned PDF was taken for a blank page.
 - Changed: the [benchmark](docs/BENCHMARK.md) has 12 more works, 42 in all, that the rules were not developed on.
 
