@@ -20,6 +20,11 @@ agree on. Each change is recorded on the line (`repairs`) and the raw OCR stays 
 """
 
 # The repairs live in submodules; every name stays importable from bookcap.ocrfix.
+from .columns import (
+    column_order,
+    find_gutter,
+    split_column_lines,
+)
 from .lines import (
     _CAP_FONTS,
     _CAPTION,

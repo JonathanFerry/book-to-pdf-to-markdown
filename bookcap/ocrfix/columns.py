@@ -1,0 +1,442 @@
+"""Pages set in two dense columns with a narrow gutter (19th-century part works, periodicals).
+
+Vision reads some rows of such a page as one line right across the gutter. With enough of them the page looks like
+a single column and is read straight across. The other rows show where the gutter is: their left halves end, and
+their right halves start, at the same place down the page. If every row is joined, the page image shows it: a strip
+that the rows leave blank. The joined rows are cut there, between two words, and the place is kept on the page
+(`ocr["gutter"]`) for the reading order (`analysis.reading_order`).
+
+Only scans and photographs come here. A reader app's own columns have their own rules.
+"""
+
+from __future__ import annotations
+
+import copy
+import statistics
+from pathlib import Path
+from typing import NamedTuple
+
+import numpy as np
+from PIL import Image
+
+Box = tuple[float, float, float, float]
+Section = tuple[list[int], list[int], list[int]]  # lines left, right, and across both columns before them
+
+
+class Gutter(NamedTuple):
+    """Where the left column's lines end and the right column's start, at the top of the page, and how far both move
+    per unit down it."""
+
+    end: float
+    start: float
+    tilt: float
+
+    def at(self, y: float) -> tuple[float, float]:
+        return self.end + self.tilt * y, self.start + self.tilt * y
+
+
+def _box(line: dict) -> Box:
+    x, y, w, h = line["box"][:4]
+    return float(x), float(y), float(w), float(h)
+
+
+def _tilt(edges: list[list[tuple[float, float]]], lh: float) -> float:
+    """How far the page leans, as x per y, from where its columns' lines start and end: a scan a degree or two off
+    moves each edge steadily down the page."""
+    slopes = [
+        (x - u) / (y - v) for at in edges for k, (x, y) in enumerate(at) for u, v in at[:k] if abs(y - v) > 5 * lh
+    ]
+    return max(-0.035, min(0.035, statistics.median(slopes))) if slopes else 0.0
+
+
+def _spread(at: list[tuple[float, float]], tilt: float) -> float:
+    """The narrowest band that holds three in five of an edge's points (the others: a paragraph's short last line,
+    an indented quotation)."""
+    s = sorted(x - tilt * y for x, y in at)
+    n = -(-3 * len(s) // 5)
+    return min(s[k + n - 1] - s[k] for k in range(len(s) - n + 1))
+
+
+def _small_start(text: str) -> bool:
+    letter = next((c for c in text if c.isalpha()), "")
+    return letter.islower()
+
+
+def _is_table(live: list[dict], lh: float) -> bool:
+    """Cells of text side by side: every few rows, a blank band runs across the whole page."""
+    rows: list[float] = []
+    for y in sorted(_box(ln)[1] for ln in live):
+        if not rows or y - rows[-1] > 0.5 * lh:
+            rows.append(y)
+    steps = [b - a for a, b in zip(rows, rows[1:], strict=False)]
+    groups = [1]
+    for d in steps:
+        if d > 1.4 * statistics.median(steps):
+            groups.append(1)
+        else:
+            groups[-1] += 1
+    return len(groups) >= 4 and max(groups) <= 5
+
+
+def find_gutter(ocr: dict) -> float | None:
+    """The x of the gutter of a page set in two columns of running text, else None."""
+    g = _find_gutter(ocr)
+    return None if g is None else _middle(g, ocr)
+
+
+def _middle(g: Gutter, ocr: dict) -> float:
+    ys = [_box(ln)[1] for ln in ocr["lines"] if (ln.get("text") or "").strip() and ln.get("box")]
+    return sum(g.at(statistics.median(ys))) / 2
+
+
+def _find_gutter(ocr: dict) -> Gutter | None:
+    """The gutter of a page set in two columns of running text, else None. Asks for at least five full lines
+    in each column, side by side, ending and starting at the same place (so ragged lists, verse, tables and a
+    contents page's numbers are not columns), and running text in both."""
+    live = [ln for ln in ocr.get("lines", []) if (ln.get("text") or "").strip() and ln.get("box")]
+    if len(live) < 10:
+        return None
+    lh = statistics.median(_box(ln)[3] for ln in live)
+    if lh <= 0:
+        return None
+    wide = [ln for ln in live if _box(ln)[2] > 8 * lh]
+    if len(wide) < 10:
+        return None
+    starts = sorted(_box(ln)[0] for ln in wide)
+    ends = sorted(_box(ln)[0] + _box(ln)[2] for ln in wide)
+    x0, x1 = starts[len(starts) // 10], ends[(9 * len(ends)) // 10]
+    width = x1 - x0
+    half = [ln for ln in wide if 0.36 * width <= _box(ln)[2] <= 0.56 * width]
+    left = [ln for ln in half if _box(ln)[0] < x0 + 0.1 * width]
+    right = [ln for ln in half if _box(ln)[0] + _box(ln)[2] > x1 - 0.1 * width]
+    if len(left) < 5 or len(right) < 5:
+        return None
+    le = [(_box(ln)[0] + _box(ln)[2], _box(ln)[1]) for ln in left]
+    rs = [(_box(ln)[0], _box(ln)[1]) for ln in right]
+    e, s = statistics.median(x for x, _ in le), statistics.median(x for x, _ in rs)
+    tilt = _tilt([le, rs], lh)
+    if not -0.6 * lh <= s - e <= 4 * lh or max(_spread(le, tilt), _spread(rs, tilt)) > 0.8 * lh:
+        return None
+
+    def beside(a, b):
+        return sum(
+            any(min(_box(p)[1] + _box(p)[3], _box(q)[1] + _box(q)[3]) > max(_box(p)[1], _box(q)[1]) for q in b)
+            for p in a
+        )
+
+    if _is_table(live, lh):
+        return None
+    if beside(left, right) < 0.5 * len(left) or beside(right, left) < 0.5 * len(right):
+        return None
+    if any(sum(_small_start(ln["text"]) for ln in side) < 0.3 * len(side) for side in (left, right)):
+        return None
+    # more columns than two (step captions side by side): most other lines then start somewhere else
+    lone = [ln for ln in live if _box(ln)[2] > 2 * lh and not (_box(ln)[0] < e - lh and sum(_box(ln)[::2]) > s + lh)]
+    edges = (statistics.median(_box(ln)[0] for ln in left), s)
+    if sum(min(abs(_box(ln)[0] - at) for at in edges) < 3 * lh for ln in lone) < 0.6 * len(lone):
+        return None
+    end, start = (statistics.median(x - tilt * y for x, y in at) for at in (le, rs))
+    return Gutter(end, start, tilt)
+
+
+def _cut(
+    line: dict, g: Gutter, lh: float, x0: float, x1: float, is_open: bool | None = None
+) -> tuple[list[dict], list[dict]] | None:
+    """The words of a line on each side of the gutter, when it can be two columns' lines joined: the left part ends
+    and the right part starts where the columns do, and the line starts with the left column or ends with the right
+    one. `is_open` says whether the page is blank there (`_open_rows`). Without it, the space between the parts must
+    be wider than the line's own."""
+    end, start = g.at(line["box"][1])
+    mid = (end + start) / 2
+    ws = [w for w in line.get("words") or [] if w.get("box")]
+    a = [w for w in ws if w["box"][0] + w["box"][2] / 2 < mid]
+    b = [w for w in ws if w["box"][0] + w["box"][2] / 2 >= mid]
+
+    def is_rule(w: dict) -> bool:
+        """The printed rule between the columns, read as a character: it stands between them, not in one's text."""
+        x, _, wide, _ = w["box"]
+        if w.get("text") in ("|", "\u00a6"):
+            return x > end - lh and x + wide < start + lh
+        return (
+            w.get("text") in ("I", "l", "i", "j", "!", "/")
+            and wide < 0.6 * lh
+            and x > end + 0.1 * lh
+            and x + wide < start
+        )
+
+    while a and is_rule(a[-1]):
+        a.pop()
+    while b and is_rule(b[0]):
+        b.pop(0)
+    if not a or not b or is_open is False:
+        return None
+    ends, starts = a[-1]["box"][0] + a[-1]["box"][2], b[0]["box"][0]
+    if ends > end + 0.8 * lh or starts < start - 0.8 * lh:
+        return None
+    own = [q["box"][0] - p["box"][0] - p["box"][2] for side in (a, b) for p, q in zip(side, side[1:], strict=False)]
+    if not is_open and starts - ends < max(0.6 * (start - end), 1.25 * statistics.median(own) if own else 0.0):
+        return None  # a line set across both columns
+    if starts > mid + 4 * lh and ends < mid - 4 * lh:
+        return None  # a title set wide
+    bx = _box(line)
+    if bx[0] > x0 + 4 * lh and bx[0] + bx[2] < x1 - 4 * lh:
+        return None
+    return a, b
+
+
+def _ink(ocr: dict, image: Path) -> tuple[np.ndarray, float, float]:
+    """Where the page image is dark, and its pixels per unit of the OCR's boxes."""
+    with Image.open(image) as im:
+        px = np.asarray(im.convert("L"), dtype=np.int16)
+    kx = px.shape[1] / float(ocr.get("width") or px.shape[1])
+    ky = px.shape[0] / float(ocr.get("height") or px.shape[0])
+    return px < float(np.percentile(px, 95)) - 60, kx, ky
+
+
+def _open_rows(ocr: dict, rows: list[int], g: Gutter, lh: float, image: Path) -> dict[int, bool]:
+    """For each of the lines `rows`, whether the gutter is blank beside it, but for the printed rule: one thin stroke, often broken.
+    Text set across both columns has a letter there. Empty when the gutter is too narrow to tell."""
+    if g.start - g.end < 0.35 * lh:
+        return {}
+    dark, kx, ky = _ink(ocr, image)
+    out = {}
+    for i in rows:
+        _, y, _, h = _box(ocr["lines"][i])
+        end, start = g.at(y)
+        y0, y1 = int((y + 0.15 * h) * ky), int((y + 0.85 * h) * ky)
+        strip = dark[y0:y1, int((end + 0.1 * lh) * kx) : int((start - 0.1 * lh) * kx)]
+        if not strip.size:
+            continue
+        inked = np.flatnonzero(strip.mean(axis=0) > 0.12)  # fainter than this is dirt on the scan
+        out[i] = not len(inked) or bool(inked[-1] - inked[0] + 1 <= 0.25 * lh * kx)
+    return out
+
+
+def _part(line: dict, ws: list[dict]) -> dict:
+    """One column's part of a joined line, with the height of its own words: on a tilted page the whole line's box is
+    much taller."""
+    x, y = min(w["box"][0] for w in ws), min(w["box"][1] for w in ws)
+    r, low = max(w["box"][0] + w["box"][2] for w in ws), max(w["box"][1] + w["box"][3] for w in ws)
+    new = {k: v for k, v in line.items() if k not in ("alternatives", "quad", "words", "text", "box")}
+    new.update(text=" ".join(w["text"] for w in ws), words=ws, box=[x, y, r - x, low - y])
+    new["quad"] = [x, y, r, y, r, low, x, low]
+    new["repairs"] = [*(line.get("repairs") or []), {"kind": "column_cut", "from": line.get("text", "")}]
+    return new
+
+
+def _measured(ocr: dict, image: Path) -> dict:
+    """A copy of the page with each word's box set from its ink: in a line read across the gutter, OCR's own boxes
+    are only estimates, with every space alike."""
+    from .lines import trim_to_ink
+    from .reader_text import fit_word_boxes
+
+    page = copy.deepcopy(ocr)
+    trim_to_ink(page, image)
+    fit_word_boxes(page, image)
+    return page
+
+
+def _blank_strip(ocr: dict, image: Path) -> Gutter | None:
+    """A strip down the page that nearly every full line leaves blank, but for a printed rule: the gutter of a page
+    whose lines OCR joined one and all. In text set across the page, word spaces don't line up like that. The scan
+    may lean: the widest strip over a few slants is taken."""
+    live = [ln for ln in ocr.get("lines", []) if (ln.get("text") or "").strip() and ln.get("box")]
+    if len(live) < 12:
+        return None
+    lh = statistics.median(_box(ln)[3] for ln in live)
+    x0, x1 = min(_box(ln)[0] for ln in live), max(_box(ln)[0] + _box(ln)[2] for ln in live)
+    full = [_box(ln) for ln in live if _box(ln)[2] > 0.85 * (x1 - x0)]
+    if len(full) < 12 or lh <= 0:
+        return None
+    dark, kx, ky = _ink(ocr, image)
+    a, b = int((x0 + 0.35 * (x1 - x0)) * kx), int((x0 + 0.65 * (x1 - x0)) * kx)
+    rows = [(y, dark[int((y + 0.15 * h) * ky) : int((y + 0.85 * h) * ky)]) for _, y, _, h in full]
+    inked = [(y, band.mean(axis=0) > 0.12) for y, band in rows if band.size]
+    width, found = 0.4 * lh * kx, None
+    for k in range(-8, 9):
+        tilt = k / 400
+        shifted = [at[max(0, a + round(tilt * y * kx)) :][: b - a] for y, at in inked]
+        if any(len(part) != b - a for part in shifted):
+            continue
+        blank = np.flatnonzero(np.mean(shifted, axis=0) <= 0.15)
+        strips = np.split(blank, np.flatnonzero(np.diff(blank) > 0.25 * lh * kx) + 1)  # a rule is no wider than that
+        best = max(strips, key=len)
+        if len(best) > width:
+            width, found = len(best), Gutter(float(a + best[0]) / kx, float(a + best[-1]) / kx, tilt)
+    return found
+
+
+def _is_gutter(page: dict, strip: Gutter) -> bool:
+    """Whether the halves of a page's lines on each side of a blank strip are two columns of running text."""
+    halves: list[dict] = []
+    for ln in page["lines"]:
+        middle = sum(strip.at(_box(ln)[1])) / 2 if ln.get("box") else 0.0
+        ws = [w for w in ln.get("words") or [] if w.get("box") and w.get("text") not in ("|", "\u00a6")]
+        sides = [[w for w in ws if (w["box"][0] + w["box"][2] / 2 < middle) == first] for first in (True, False)]
+        halves += [_part(ln, side) for side in sides] if all(sides) else [ln]
+    return _find_gutter({**page, "lines": halves}) is not None
+
+
+def split_column_lines(ocr: dict, image: Path | None = None) -> int:
+    """Cut the lines OCR read across the gutter of a two-column page, and note the gutter on the page. Returns the
+    number of lines cut. Text set across both columns stays whole: its words don't leave the gutter free, and in a run of
+    such lines most don't."""
+    ocr.pop("gutter", None)
+    at, page = _find_gutter(ocr), ocr
+    if image and at:
+        page = _measured(ocr, image)
+        at = _find_gutter(page) or at
+    elif image and (strip := _blank_strip(ocr, image)):
+        page = _measured(ocr, image)
+        at = strip if _is_gutter(page, strip) else None
+    if at is None:
+        return 0
+    g = _middle(at, page)
+    lines = page["lines"]
+    live = [ln for ln in lines if (ln.get("text") or "").strip() and ln.get("box")]
+    lh = statistics.median(_box(ln)[3] for ln in live)
+    ocr["gutter"] = round(g, 1)
+    x0, x1 = min(_box(ln)[0] for ln in live), max(_box(ln)[0] + _box(ln)[2] for ln in live)
+    across = [i for i, ln in enumerate(lines) if ln in live and _box(ln)[0] < g - lh and sum(_box(ln)[::2]) > g + lh]
+    across.sort(key=lambda i: _box(lines[i])[1])
+    one_sided = [_box(ln) for i, ln in enumerate(lines) if ln in live and i not in set(across)]
+    runs: list[list[int]] = []
+    for i in across:
+        y, h = _box(lines[i])[1], _box(lines[i])[3]
+        if runs:
+            py = _box(lines[runs[-1][-1]])[1]
+            between = any(py + 0.5 * h < b[1] + b[3] / 2 < y for b in one_sided)
+            if y - py < 2.2 * lh and not between:
+                runs[-1].append(i)
+                continue
+        runs.append([i])
+    blank = _open_rows(page, across, at, lh, image) if image else {}
+    clear = dict(blank)
+    for i in across:
+        # both columns' own text just above and just below: a line between them is theirs too, however it fills the gutter
+        _, y, _, _ = _box(lines[i])
+        near = {(b[1] < y, b[0] >= g - lh) for b in one_sided if 0.6 * lh < abs(b[1] - y) < 1.6 * lh and b[2] > 8 * lh}
+        joined = [_box(lines[j])[1] for j in across if clear.get(j)]
+        near |= {(by < y, right) for by in joined if 0.6 * lh < abs(by - y) < 1.6 * lh for right in (False, True)}
+        if blank.get(i) is False and len(near) == 4:
+            blank[i] = True
+    cut: dict[int, tuple[list[dict], list[dict]]] = {}
+    for run in runs:
+        parts = {i: c for i in run if (c := _cut(lines[i], at, lh, x0, x1, blank.get(i)))}
+        if len(parts) >= 0.7 * len(run):
+            cut.update(parts)
+    if cut:
+        out: list[dict] = []
+        for i, ln in enumerate(ocr["lines"]):
+            out += [_part(lines[i], side) for side in cut[i]] if i in cut else [ln]
+        ocr["lines"] = out
+    return len(cut)
+
+
+def column_lines(lines: list[dict], g: float) -> set[int]:
+    """The lines of a page with a gutter at `g` that are plainly one of its columns' text: in one column, with a line
+    of that column close above or below that is long too. A running head, a page number or a printer's mark
+    isn't: it stands apart, or is short."""
+    live = [i for i, ln in enumerate(lines) if (ln.get("text") or "").strip() and ln.get("box")]
+    if not live:
+        return set()
+    lh = statistics.median(_box(lines[i])[3] for i in live)
+    sides: tuple[list[int], list[int]] = ([], [])
+    for i in live:
+        x, _, w, _ = _box(lines[i])
+        if x + w <= g + lh or x >= g - lh:
+            sides[int(x >= g - lh)].append(i)
+    out: set[int] = set()
+    for side in sides:
+        if not side:
+            continue
+        full = statistics.median(_box(lines[i])[2] for i in side)
+        ys = sorted(_box(lines[i])[1] for i in side)
+        steps = [b - a for a, b in zip(ys, ys[1:], strict=False) if b - a > 0.5 * lh]
+        close = min(1.8 * lh, 1.4 * statistics.median(steps)) if steps else 1.8 * lh
+        for i in side:
+            _, y, w, h = _box(lines[i])
+            near = [j for j in side if j != i and abs(_box(lines[j])[1] - y) < close and _box(lines[j])[2] > 0.6 * full]
+            if near and (w > 0.6 * full or any(_box(lines[j])[1] < y for j in near)) and w > 2 * h:
+                out.add(i)
+    return out
+
+
+def _joins(a: str, b: str) -> int:
+    """How well text ending with line `a` runs on into line `b` (a capital says little: it can be a name)."""
+    a, b = a.rstrip(" \"'\u201d\u2019)"), b.lstrip(" \"'\u201c\u2018(\u00ab")
+    if not a or not b:
+        return 0
+    small = _small_start(b)
+    if a[-1] in "-\u00ac":
+        return 2 if small else -1
+    if a[-1] in ".!?:":
+        return -1 if small else 1
+    return 1 if small else 0
+
+
+def _heading_like(line: dict, lh: float) -> bool:
+    """Whether a line between two sections looks like a heading: in capitals, or in larger type."""
+    letters = [c for c in line.get("text") or "" if c.isalpha()]
+    return len(letters) > 2 and (_box(line)[3] > 1.45 * lh or sum(c.isupper() for c in letters) > 0.7 * len(letters))
+
+
+def _runs_on(up: Section, low: Section, lines: list[dict], lh: float) -> bool:
+    """Whether two columns go on down the page past what stands between two sections of it."""
+    if not (up[0] and up[1] and low[0] and low[1]):
+        return False
+
+    def t(i: int) -> str:
+        return (lines[i].get("text") or "").strip()
+
+    down = _joins(t(up[0][-1]), t(low[0][0])) + _joins(t(up[1][-1]), t(low[1][0])) + _joins(t(low[0][-1]), t(up[1][0]))
+    over = _joins(t(up[0][-1]), t(up[1][0])) + _joins(t(up[1][-1]), t(low[0][0])) + _joins(t(low[0][-1]), t(low[1][0]))
+    bottom = max(_box(lines[i])[1] + _box(lines[i])[3] for i in up[0] + up[1])
+    if min(_box(lines[i])[1] for i in low[0] + low[1]) - bottom <= 5 * lh:
+        return down > over
+    # a picture set into the page: the columns run on under it, unless the text above it came to its end, or the
+    # words say otherwise, or say nothing and a heading stands there
+    ends = [t(side[-1]).rstrip("\"'\u201d\u2019)")[-1:] in (".", "!", "?") for side in up[:2]]
+    if not any(ends):
+        return True
+    if all(ends) and not any(_small_start(t(side[0])) for side in low[:2]):
+        return False
+    return down > over or (down == over and not any(_heading_like(lines[i], lh) for i in low[2]))
+
+
+def column_order(lines: list[dict], body: list[int], g: float) -> list[int]:
+    """`body` (line indices) of a page with a gutter at `g`, in reading order. A line across both columns, or a blank
+    band across the page, ends a section, whose left column is read before its right one. Columns that run on past
+    a picture in the middle of the page (`_runs_on`) are read down the page, and its caption follows them."""
+    lh = statistics.median(_box(lines[i])[3] for i in body)
+
+    def side(i: int) -> int:
+        x, _, w, _ = _box(lines[i])
+        if x + w <= g + lh:
+            return 0
+        if x >= g - lh:
+            return 1
+        return 2 if x + w > g + 0.1 * w and x < g - 0.1 * w else int(x + w / 2 >= g)
+
+    def top(i: int) -> tuple[float, float]:
+        return _box(lines[i])[1], _box(lines[i])[0]
+
+    sections: list[Section] = [([], [], [])]
+    bottom = None
+    for i in sorted(body, key=top):
+        _, y, _, h = _box(lines[i])
+        s = side(i)
+        if (sections[-1][0] or sections[-1][1]) and (s == 2 or (bottom is not None and y - bottom > 2.5 * lh)):
+            sections.append(([], [], []))
+        sections[-1][s].append(i)
+        bottom = max(bottom or 0.0, y + h)
+    out: list[int] = []
+    cur, after = sections[0], []
+    for nxt in sections[1:]:
+        if _runs_on(cur, nxt, lines, lh):
+            after += nxt[2]
+            cur = (cur[0] + nxt[0], cur[1] + nxt[1], cur[2])
+        else:
+            out += [*cur[2], *cur[0], *cur[1], *after]
+            cur, after = nxt, []
+    return [*out, *cur[2], *cur[0], *cur[1], *after]

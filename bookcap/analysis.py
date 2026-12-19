@@ -25,6 +25,7 @@ import numpy as np
 
 from . import imaging
 from .ocrfix import wordlist
+from .ocrfix.columns import column_lines, column_order
 from .util import word_chars
 
 _CONFUSABLE = str.maketrans({"I": "1", "l": "1", "|": "1", "O": "0", "o": "0"})
@@ -402,19 +403,19 @@ def _rows_order(lines: list[dict], idx: list[int]) -> list[int]:
 
 
 def reading_order(
-    lines: list[dict], W: float, H: float, roles: dict[int, str], rules: list | None = None
+    lines: list[dict], W: float, H: float, roles: dict[int, str], rules: list | None = None, gutter: float | None = None
 ) -> tuple[list[int], int]:
     """_reading_order, with a picture's labels (lines marked "label" at OCR) read after the page's text."""
     labels = [i for i, ln in enumerate(lines) if ln.get("label") and (ln.get("text") or "").strip()]
     if not labels:
-        return _reading_order(lines, W, H, roles, rules)
+        return _reading_order(lines, W, H, roles, rules, gutter)
     keep = [ln if not ln.get("label") else {**ln, "text": ""} for ln in lines]
-    order, cols = _reading_order(keep, W, H, roles, rules)
+    order, cols = _reading_order(keep, W, H, roles, rules, gutter)
     return order + sorted(labels, key=lambda i: (_box(lines[i])[1], _box(lines[i])[0])), cols
 
 
 def _reading_order(
-    lines: list[dict], W: float, H: float, roles: dict[int, str], rules: list | None = None
+    lines: list[dict], W: float, H: float, roles: dict[int, str], rules: list | None = None, gutter: float | None = None
 ) -> tuple[list[int], int]:
     """Order lines top-to-bottom, splitting the page into a header band, column
     sections and a footer band. Two columns are recognised when a vertical gutter
@@ -426,6 +427,10 @@ def _reading_order(
 
     def top(i):
         return _box(lines[i])[1]
+
+    if gutter and body:  # two dense columns (`ocrfix.columns`)
+        body_order = column_order(lines, body, gutter)
+        return sorted(head, key=lambda i: (top(i), _box(lines[i])[0])) + body_order + sorted(foot, key=top), 2
 
     # columns (two or more: step captions side by side, a sidebar beside the text), each read in turn (step captions side by side, a sidebar beside the text)
     hs = sorted(_box(lines[i])[3] for i in body if _box(lines[i])[3] > 0)
@@ -638,7 +643,12 @@ def analyze_page(
     lines = ocr.get("lines", [])
     W, H = float(ocr.get("width", 1)), float(ocr.get("height", 1))
     roles, printed, headings, cands = classify_roles_ex(lines, W, H)
-    order, columns = reading_order(lines, W, H, roles, [r["x"] for r in ocr.get("rules", [])])
+    if ocr.get("gutter"):
+        # the first and last lines of two dense columns stand where a page's head and foot do
+        for i in column_lines(lines, ocr["gutter"]):
+            if roles.get(i) in ("header", "footer"):
+                roles[i] = "body"
+    order, columns = reading_order(lines, W, H, roles, [r["x"] for r in ocr.get("rules", [])], ocr.get("gutter"))
     confs = [float(ln.get("confidence", 1.0)) for ln in lines if ln.get("text", "").strip()]
     chars = sum(len(ln.get("text", "")) for ln in lines)
     mean_conf = float(np.mean(confs)) if confs else 0.0

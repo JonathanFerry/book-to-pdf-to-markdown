@@ -376,6 +376,43 @@ class Books(TempWorkspace):
         self.assertTrue(any(x.startswith("text layer kept: it reads in another order") for x in logs), logs)
         self.assertFalse([s for s in b.m["suspects"] if s["kind"] == "text_layer_replaced"])
 
+    def test_a_lone_caption_a_blank_page_and_two_dense_columns(self):
+        """An image-only scan: a short caption alone on its page is read, an empty page stays blank, and two
+        columns with a narrow gutter are read one after the other."""
+        from PIL import Image, ImageDraw, ImageFont
+
+        rng = random.Random(5)
+        bank = BOOKS["en"][2].lower().split()
+        small = ImageFont.truetype(BOOKS["en"][5], 26)
+        pages = [Image.new("L", (1240, 1754), 252) for _ in range(5)]
+        ImageDraw.Draw(pages[0]).text((480, 1500), "The Old Granary", fill=15, font=small)
+        for n, im in enumerate(pages[2:]):
+            d = ImageDraw.Draw(im)
+            for side, x in (("west", 90), ("east", 650)):
+                for k in range(36):
+                    t = f"{side} " if k in (0, 35) else ""
+                    while d.textlength(t + "lanterns ", font=small) < 530:
+                        t += rng.choice(bank) + " "
+                    ws = t.split()
+                    room = (530 - sum(d.textlength(w, font=small) for w in ws)) / (len(ws) - 1)
+                    at = x
+                    for w in ws:
+                        d.text((at, 150 + 40 * k), w, fill=15, font=small)
+                        at += d.textlength(w, font=small) + room
+            d.text((600, 1660), str(n + 3), fill=15, font=small)
+        pdf = self.tmp / "dense.pdf"
+        pages[0].save(pdf, save_all=True, append_images=pages[1:], resolution=150)
+        self.cfg.ocr_languages = "en-US"
+        b, md, _ = self.run_book(pdf, "Dense Columns")
+        acq = b.stage("acquire")
+        self.assertEqual(acq["captions_on_empty_pages"], [1])
+        self.assertIn("The Old Granary", md)
+        self.assertEqual(md.count("{Blank page}"), 1)
+        for n in (3, 4, 5):
+            text = md.split(f"⟦PDF {n}", 1)[1].split(f"⟦PDF {n + 1}", 1)[0]
+            marks = re.findall(r"\b(?:west|east)\b", text)
+            self.assertEqual(marks, ["west", "west", "east", "east"], text[:600])
+
     def test_a_replaced_layer_is_reported(self):
         """The existing wrong-layer case, end to end, now also says why the layer was replaced."""
         from tests import test_scripts

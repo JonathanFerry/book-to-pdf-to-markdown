@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -30,6 +31,7 @@ from typing import Any
 import pikepdf
 
 from .. import imaging, ocr as ocr_mod, pdfverify
+from ..ocrfix import wordlist
 from ..pdfverify import letters, similarity
 from ..util import Skip, atomic_copy, run
 
@@ -151,6 +153,17 @@ def page_text_and_ink(pdf: Path, workdir: Path, dpi: int = 40) -> list[dict]:
             ink = st.ink_fraction
         out.append({"page": i + 1, "chars": chars, "ink": ink, "layer": page})
     return out
+
+
+def has_words(ocr: dict) -> bool:
+    """Whether OCR of a nearly empty page found words, rather than specks or the other side showing through: at
+    least two words of three letters or more on lines it is sure of, or one of five, and one of them in the
+    dictionary (where the system has one)."""
+    sure = [ln.get("text") or "" for ln in ocr.get("lines", []) if float(ln.get("confidence", 0)) >= 0.5]
+    ws = [w for t in sure for w in re.findall(r"[^\W\d_]{3,}", t)]
+    return (len(ws) >= 2 or any(len(w) >= 5 for w in ws)) and (
+        not wordlist.dictionary() or any(wordlist.known_word(w.lower()) for w in ws)
+    )
 
 
 def render_page(pdf: Path, page: int, dst: Path, dpi: int = 300) -> None:

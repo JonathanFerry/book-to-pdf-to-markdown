@@ -149,9 +149,9 @@ What the tests prove, and what stays heuristic: [docs/TESTING.md](docs/TESTING.m
 - Apple Books capture drives the app's interface: the Mac must stay unlocked and awake, and it costs
   about three key presses per page.
 - Built and tested on a personal library of about 80 books; the demo shows behaviour, not accuracy.
-- OCR isn't perfect. Of 30 public-domain books drawn at random (1826 to 1928, 15 pages each), 28 have 0.92% of
-  characters and 2.02% of words wrong against proofread transcriptions. The other two, set in two dense columns,
-  are read across the columns and come out unusable. [Benchmark, method and how to repeat it](docs/BENCHMARK.md).
+- OCR isn't perfect. On 42 public-domain books drawn at random (1819 to 1928, 15 pages each), 1.5% of characters and
+  3.0% of words differ from proofread transcriptions; half the books have 0.3% of characters or less, the worst 11%.
+  [Benchmark, known problems and how to repeat it](docs/BENCHMARK.md).
 
 ## Legal use
 
