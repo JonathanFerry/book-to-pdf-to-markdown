@@ -148,6 +148,9 @@ On the 12 works with the dense columns:
 
 The six works in between, and the twelve unseen ones, come out the same in both versions.
 
+Version 1.5.3 gives a column's last line back its place: three of the 42 works improve, none gets worse, and character
+errors over all of them go from 1.57% to 1.52%. The tables on this page are for 1.5.2.
+
 Version 1.5.1 leaves more running heads in than 1.5.0 on purpose. The rules of 1.5.0 could take a numbered poem's
 title or a first line of verse for one and drop it; a head left in is untidy, a line left out is lost.
 
