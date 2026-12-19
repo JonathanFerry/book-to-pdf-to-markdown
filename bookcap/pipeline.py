@@ -1702,7 +1702,9 @@ class Pipeline:
             if texts and img and o.get("lines"):
                 # checked as it will be in the PDF: without the lines the owner asked to leave out
                 img, o, _, _ = strip_mod.strip_page(img, o, texts, self.book.d("work") / "stripped")
-            pa = analysis.analyze_page(e["index"], o, img, None, L.low_confidence_line, L.low_confidence_page)
+            pa = analysis.analyze_page(
+                e["index"], o, img, None, L.low_confidence_line, L.low_confidence_page, scan=idx["route"] != "capture"
+            )
             if e.get("label"):
                 # The PDF's own page labels are the strongest page-number evidence.
                 pa.printed_candidates.insert(0, (e["label"], 5, "pdf-label"))

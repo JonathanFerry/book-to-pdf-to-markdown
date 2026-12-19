@@ -2,6 +2,16 @@
 
 All notable changes, newest first.
 
+## v1.5.3 — 2026-12-19
+
+Scanned PDFs and photographed books:
+
+- Fixed: the last line of a column was taken for a page foot where the text runs close to the paper's edge, as on
+  landscape pages. It became a heading, and the last line of a left column came after the right column.
+- Fixed: an ordinary line became a heading in mid-sentence when OCR gave it a box much taller than its letters.
+
+Apple Books captures are unchanged.
+
 ## v1.5.2 — 2026-12-19
 
 - Improved: scans and photographs of pages in two dense columns with a narrow gutter are read straight across both
