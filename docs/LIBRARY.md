@@ -114,6 +114,10 @@ Words printed inside a picture are left out of the text on purpose (`bookcap/fig
 not read pictures: a picture page is listed with its PDF page number, to look at. The report flags; it never
 corrects. Library files are unchanged by it.
 
+A book the script can't check (its PDF can't be read, or a slimmed book's Drive folder isn't there) is named
+under **Not checked**, with the reason, and is in none of the counts. The script then exits with status 2; it
+exits 0 only when every built book was checked, and 1 when there is no build or a record named is not in it.
+
 Two finished books whose library files would have the same name (a PDF and its `--rescan`, or two books
 with one title) both get a file: the one registered first keeps the plain name, the other gets its record's
 source digest added, as in `Title - Author (c028d8ce-rescan).md` (and the same on its Drive name). The build
