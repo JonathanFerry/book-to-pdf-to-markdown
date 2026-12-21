@@ -66,6 +66,8 @@ EXCLUDE: dict[str, str] = _c.get("exclude", {})  # bookcap record -> why it is l
 SHEET_TITLE: dict[str, str] = _c.get("sheet_title", {})  # bookcap record -> its Book List title, where they differ
 STRUCTURE_OK: dict[str, str] = _c.get("structure_ok", {})  # exact CHECK line -> why it was checked and is fine
 REVIEW_OK: dict[str, str] = _c.get("review_ok", {})  # bookcap record stopped at NEEDS_REVIEW -> why it is fine
+# bookcap record -> PDF pages before its first section to keep in the library anyway (build_library.py flags them)
+KEEP_FRONT: dict[str, list[int]] = _c.get("keep_front", {})
 SUPPLEMENTAL = _c.get("supplemental_script", "")  # optional: script that builds Part C of the master file
 GDOC_BOOK: dict = _c.get("gdoc_book", {})  # optional: one book whose highlights come from a Google Doc export
 OUTSIDE_EXTRACTOR: set[str] = set(_c.get("outside_extractor", []))  # highlight notes made by hand, not extract_books.py

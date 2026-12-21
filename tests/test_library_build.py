@@ -545,6 +545,72 @@ class LibraryBuild(unittest.TestCase):
         self.assertIn("- **Lanterns** — The Glass Orchard pp. 1–3\n", master)
         self.assertIn("- **River** — The Glass Orchard PDF 1\n", master)
 
+    def front_matter_book(self):
+        """A copyright page, a note from the author and a title page, then Chapter 1 on PDF page 4."""
+        d = self.pdf_book()
+        legal = (
+            "Copyright 2001 by A. Author. All rights reserved. No part of this book may be reproduced in any form "
+            "without permission from the publisher, except for brief quotations in reviews. Printed in the United "
+            "States of America. First edition."
+        )
+        note = (
+            "Read this first. The orchard in these pages is real, and so are its rules. Never walk the rows after dark. "
+            "Never pick a lantern before it has burned a full night. Never tell a stranger where the river bends. "
+            "Everything that follows depends on these three rules."
+        )
+        texts = [legal, note, "The Glass Orchard, a novel by A. Author", sentence(4), sentence(5)]
+        pages = [{"index": i, "page_text": x, "print_label": None} for i, x in enumerate(texts, 1)]
+        (d / "pages.json").write_text(json.dumps({"pages": pages}))
+        divs = [{"title": "Chapter 1", "kind": "chapter", "pdf_page": 4}]
+        (d / "output" / "structure.json").write_text(json.dumps({"divisions": divs}))
+        return note
+
+    def test_a_page_before_the_first_section_that_may_be_the_books_text_is_flagged(self):
+        note = self.front_matter_book()
+        err = self.build()
+        text = (self.text_dir / "The Glass Orchard - A. Author.md").read_text()
+        self.assertNotIn("Read this first", text)  # left out, as before
+        self.assertNotIn("All rights reserved", text)
+        flagged = [line for line in err.splitlines() if "before the first section" in line]
+        self.assertEqual(len(flagged), 1, err)  # the note; not the copyright page or the title page
+        self.assertIn(f"PDF p. 2 ({len(note.split())} words)", flagged[0])
+        self.assertTrue(flagged[0].startswith("CHECK glass-orchard: "), flagged[0])
+        self.assertIn('add "glass-orchard-0000aaaa" = [2] to library.toml [keep_front]', flagged[0])
+
+    def test_keep_front_puts_the_pages_it_names_in_the_library(self):
+        self.front_matter_book()
+        with (self.ws / "library.toml").open("a", encoding="utf-8") as f:
+            f.write('[keep_front]\n"glass-orchard-0000aaaa" = [2]\n')
+        for m in ("settings", "build_library"):
+            sys.modules.pop(m, None)
+        self.bl = importlib.import_module("build_library")
+        err = self.build()
+        text = (self.text_dir / "The Glass Orchard - A. Author.md").read_text()
+        self.assertIn("Read this first.", text)
+        self.assertLess(text.index("Read this first."), text.index(sentence(4)))
+        self.assertNotIn("All rights reserved", text)  # only the page named
+        self.assertNotIn("before the first section", err)
+
+    def test_what_a_page_before_the_first_section_is(self):
+        sentences = " ".join(sentence(k) for k in range(4))
+        cases = {
+            "short": "The Glass Orchard. A novel.",
+            "contents": "Contents " + " ".join(f"Chapter {k} The Lantern Keeper {k * 9}" for k in range(1, 9)),
+            "copyright": "Copyright 2001 A. Author. All rights reserved. " + sentences,
+            "praise": "“A luminous, unforgettable book about light and patience and what we owe the dark.” —The "
+            "Review " + sentences,
+            "publisher": "Also by A. Author " + sentences,
+            "about the author": "A. AUTHOR is the author of six books about orchards. " + sentences,
+            "dedication": "For my mother, who kept the lanterns lit through every long winter by the river, and "
+            "who taught me that patience is a kind of light. With love, always, and for the years to come.",
+            "epigraph": "The lantern does not ask the dark for permission; it burns, and the dark makes room for "
+            "it, slowly, the way the river makes room for the stone. —Old Orchard Saying",
+            "": "Read this first. " + sentences,
+        }
+        for want, page in cases.items():
+            with self.subTest(want=want):
+                self.assertEqual(self.bl.front_kind(page), want)
+
     def test_epub_book_gets_library_text(self):
         for paged in (False, True):
             with self.subTest(paged=paged):
