@@ -2,6 +2,18 @@
 
 All notable changes, newest first.
 
+## Unreleased
+
+- Fixed: on a scanned page in two columns, ink at the end of the left column (the top of a letter just outside its
+  line's box) could be taken for a bullet and joined to the line beside it in the right column, which then ran across
+  both columns and put the page out of order. The step that gives lines back their bullets and numbers no longer
+  looks past the gutter. macOS 27.3 brought this out: its Vision draws line boxes a little differently.
+- Changed: the Russian and Chinese scan test has five chapters, so one page number that OCR misses on the contents
+  page no longer leaves it with too few entries.
+- Docs: the [benchmark](docs/BENCHMARK.md) says what macOS 27.3 changes: ordinary pages read as before, while the two
+  works in dense columns have 5.94% and 5.29% of characters wrong instead of 3.00% and 3.65%. A contents page with
+  only three entries is a new known problem.
+
 ## v1.5.5 — 2026-12-19
 
 Three faults in the source that went unnoticed now stop the book for review (`NEEDS_REVIEW`):
