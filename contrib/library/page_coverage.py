@@ -32,6 +32,13 @@ Each page that is in the library is compared word for word with the PDF's text l
 
 A page whose text came from the PDF layer (no reader text) matches it and is not compared further. These
 are flags for review, never corrections: nothing here replaces any text.
+
+A book that can't be checked (its PDF can't be read, say) is named in the report under "Not checked", with the
+reason, and is in none of the counts. Exit status:
+
+  0  every built book was checked
+  1  no build to check, or a record named that is not in it (no report)
+  2  the report was written, but some books could not be checked
 """
 
 from __future__ import annotations
@@ -209,7 +216,9 @@ LISTED = ("possibly missed", "picture", "unexplained")  # left-out kinds listed 
 KINDS = ("blank", "front matter", "back matter", "picture", "possibly missed", "unexplained")
 
 
-def render(rows: list[dict], everything: bool = False) -> str:
+def render(rows: list[dict], everything: bool = False, unchecked: list[tuple[str, str]] | None = None) -> str:
+    """The report. unchecked: (record, why) for each book that could not be checked."""
+    unchecked = unchecked or []
     books = [r for r in rows if not r.get("epub")]
     total = collections.Counter()
     for r in books:
@@ -219,7 +228,9 @@ def render(rows: list[dict], everything: bool = False) -> str:
     out = [
         "# Library page coverage",
         "",
-        f"{len(books)} PDF books checked ({len(rows) - len(books)} EPUB books have no PDF pages). "
+        f"{len(books)} PDF books checked"
+        + (f", {len(unchecked)} could not be (see Not checked)" if unchecked else "")
+        + f" ({len(rows) - len(books)} EPUB books have no PDF pages). "
         f"PDF pages: {sum(r['pdf_pages'] for r in books):,}; in the library: {sum(r['in_library'] for r in books):,}; "
         f"left out: {sum(total.values()):,}.",
         "",
@@ -233,6 +244,9 @@ def render(rows: list[dict], everything: bool = False) -> str:
         "",
         "Read only: nothing was changed. contrib/library/page_coverage.py says what each kind means.",
     ]
+    if unchecked:
+        out += ["", "## Not checked", "", "These books are in none of the counts above:", ""]
+        out += [f"- {rec}: {why}" for rec, why in sorted(unchecked)]
     for r in sorted(books, key=lambda r: r["book"]):
         listed = [(n, k, note) for k, v in r["left_out"].items() if everything or k in LISTED for n, note in v]
         if not listed and not r["differs"]:
@@ -269,18 +283,22 @@ def main(argv: list[str] | None = None) -> int:
             print(f"not in the last build: {', '.join(sorted(unknown))}", file=sys.stderr)
             return 1
         built = [b for b in built if b["record"] in args.records]
-    rows = []
+    rows, unchecked = [], []
     for b in built:
         try:
             rows.append(check_book(b))
-        except (OSError, ValueError, KeyError) as e:
+        except Exception as e:  # whatever stops one book, the report names it and the rest are checked
+            unchecked.append((b["record"], f"{type(e).__name__}: {e}"))
             print(f"{b['record']}: could not be checked ({type(e).__name__}: {e})", file=sys.stderr)
-    text = render(rows, args.all)
+    text = render(rows, args.all, unchecked)
     if args.output:
         args.output.write_text(text, encoding="utf-8")
         print(f"wrote {args.output}", file=sys.stderr)
     else:
         sys.stdout.write(text)
+    if unchecked:
+        print(f"{len(unchecked)} of {len(built)} books could not be checked: the report names them", file=sys.stderr)
+        return 2
     return 0
 
 

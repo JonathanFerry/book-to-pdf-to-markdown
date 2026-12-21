@@ -8,6 +8,7 @@ import io
 import json
 import sys
 import unittest
+import unittest.mock
 
 from tests import test_library_build as lb
 from tests.test_library_build import sentence
@@ -121,6 +122,25 @@ class PageCoverage(unittest.TestCase):
         rc, _, err = self.run_report(pc, "no-such-book-0000ffff")
         self.assertEqual(rc, 1)
         self.assertIn("not in the last build: no-such-book-0000ffff", err)
+
+    def test_a_book_that_cannot_be_checked_is_named_in_the_report_and_the_run_fails(self):
+        pc = self.book()
+        (built,) = json.loads((pc.L.OUT / "manifest.json").read_text())
+        rec = built["record"]
+        pc.L.final_pdf(rec).unlink()  # its PDF is gone: its pages can't be read
+        out = self.ws / "coverage.md"
+        rc, report, err = self.run_report(pc, "-o", str(out))
+        self.assertEqual(rc, 2)
+        self.assertEqual(report, "")  # the report went to -o
+        text = out.read_text(encoding="utf-8")
+        self.assertIn("0 PDF books checked, 1 could not be (see Not checked)", text)
+        self.assertIn(f"## Not checked\n\nThese books are in none of the counts above:\n\n- {rec}: OSError: ", text)
+        self.assertIn("1 of 1 books could not be checked: the report names them", err)
+        # Any other error in one book is reported the same way, not a stop with no report.
+        with unittest.mock.patch.object(pc, "check_book", side_effect=IndexError("list index out of range")):
+            rc, report, _ = self.run_report(pc)
+        self.assertEqual(rc, 2)
+        self.assertIn(f"- {rec}: IndexError: list index out of range", report)
 
 
 if __name__ == "__main__":

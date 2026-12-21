@@ -2,7 +2,7 @@
 
 All notable changes, newest first.
 
-## Unreleased
+## v1.5.6 — 2026-12-21
 
 - Fixed: `bin/bookcap regress` did not report a book whose full-text check failed more often than its answer key
   says. It now does.
@@ -15,7 +15,9 @@ All notable changes, newest first.
   the book's file. Without `[keep_front]` the files are the same as before.
 - Added: `contrib/library/page_coverage.py`, a read-only report of the PDF pages each library file leaves out (blank,
   front or back matter, picture, possibly missed, unexplained) and of library pages whose text differs from the
-  PDF's: a passage missing, text on the wrong page, or the end of a page repeated on the next.
+  PDF's: a passage missing, text on the wrong page, or the end of a page repeated on the next. A book it can't check
+  (its PDF can't be read, say) is named in the report under "Not checked", with the reason, and the run then exits
+  with status 2, so an incomplete check is never taken for a clean one.
 - Changed: the Russian and Chinese scan test has five chapters, so one page number that OCR misses on the contents
   page no longer leaves it with too few entries.
 - Docs: the [benchmark](docs/BENCHMARK.md) says what macOS 27.3 changes: ordinary pages read as before, while the two
