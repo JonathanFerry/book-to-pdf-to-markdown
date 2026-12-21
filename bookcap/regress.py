@@ -242,6 +242,10 @@ def _diff(exp: dict, got: dict) -> list[str]:
     has_overlap = s_got.get("word_overlap") is not None or s_exp.get("word_overlap") is not None
     if has_overlap and (s_got.get("word_overlap") or 0) < min(0.98, (s_exp.get("word_overlap") or 0.98) - 0.005):
         out.append(f"source from PDF: word overlap {s_got.get('word_overlap')} (was {s_exp.get('word_overlap')})")
+    if (s_got.get("fulltext_fails") or 0) > (s_exp.get("fulltext_fails") or 0):
+        out.append(
+            f"source from PDF: full-text check fails {s_got['fulltext_fails']} times (was {s_exp.get('fulltext_fails') or 0})"
+        )
     return out
 
 

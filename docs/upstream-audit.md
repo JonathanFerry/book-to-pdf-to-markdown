@@ -68,9 +68,9 @@ pointer moves. Neither is handled upstream.
 | F13 | Searchable PDF builder + independent verification; existing PDFs preserved | `pdfbuild.py`, `pdfverify.py`, `routes/pdf_source.py` | test_16, TestPDFRoute |
 | F14 | Order from printed page numbers, cross-checked with EXIF time and filename; spreads, duplicates, blur | `routes/photos.py` | test_15, 15b, 15c |
 | F15 | Cloud Reader capture removed | — | — |
-| F16 | Theme/note generation removed; summary handoff to the existing framework instead | `summary_iface.py` | — |
+| F16 | Theme/note generation removed; summary handoff to the existing framework instead (opt-in, in contrib) | `contrib/bookcap_contrib/handoff.py` | — |
 
-Removed upstream files (still in Git history at `ab057b8`): `scripts/*.mjs`, `scripts/vision-ocr.swift`
+Removed upstream files (in upstream's history at `ab057b8`, and in this repository's at `b4b3628`): `scripts/*.mjs`, `scripts/vision-ocr.swift`
 (replaced by `native/BookcapNative.swift`), `commands/`, `agents/content-writer.md`, `skills/`,
 `templates/`, `.claude-plugin/`, upstream community files. `agents/ocr-reader.md` became
 `examples/page-reviewer.md` with stricter rules.

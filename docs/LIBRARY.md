@@ -43,6 +43,7 @@ toc_baseline = ""                               # optional: JSON of chapter head
 [review_ok]     # bookcap record stopped at NEEDS_REVIEW -> why it is fine: built like a finished book
 [gdoc_book]     # optional: one book whose notes were typed into a Google Doc (title, author, doc_words)
 [structure_ok]  # exact CHECK line from build_library.py -> why it was checked and is fine (stops it repeating)
+[keep_front]    # bookcap record -> PDF pages before its first section to put in its file anyway, as [2, 3]
 ```
 
 Pages are cited by their printed number where the book has them: `[p. 105 · PDF 93]` starts PDF page 93, cited as
@@ -82,7 +83,36 @@ python3 contrib/library/search.py "habit loop" -k 5
 python3 contrib/library/page.py <book id> 51
 python3 contrib/library/check.py <book id> 51 "a quote to verify"
 python3 contrib/library/slim.py               # dry run: trim finished books whose PDF is on Drive (same SHA-256)
+python3 contrib/library/page_coverage.py -o coverage.md   # read only: pages left out, and pages whose text differs from the PDF
 ```
+
+### Pages before the first section
+
+A book's file starts at its first section (chapter, introduction, foreword...). The pages before it are left
+out: the cover, title page, contents, copyright page, praise, the publisher's lists. Some books print their own
+text there too, such as a preamble, a pledge or a warning before chapter 1. The build prints a `CHECK` line for
+each page before the first section that has 30 words or more and does not look like front matter (contents,
+copyright, praise, a publisher's page, a note on the author, a dedication or an epigraph). The line names the
+`[keep_front]` entry that would keep the page, as in `"glass-orchard-0000aaaa" = [2]`; with it, the page goes
+in the file before the first section. If the page is front matter after all, accept the line with
+`[structure_ok]`. Nothing is added unless `[keep_front]` names it, so a build with no `[keep_front]` writes the
+same files as before.
+
+### Page coverage
+
+`page_coverage.py` reads the last build and each book's PDF and reports, without changing anything:
+
+- every PDF page that is in no library file, as **blank**, **front matter** (with its kind), **back matter**
+  (the index, a publisher's sample of another book), **picture** (ink but no text), **possibly missed** (as the
+  `CHECK` line above) or **unexplained**; the first three are counted, the rest listed page by page (`--all`
+  lists every page);
+- every library page whose words differ from the PDF's text layer for that page: a **missing passage** (12 or
+  more words in a row that are on no nearby library page, not just in another order), text **on another page**
+  (the page before or after), or text **repeated** at the start of the next page when the PDF has it once.
+
+Words printed inside a picture are left out of the text on purpose (`bookcap/figures.py`), so the report does
+not read pictures: a picture page is listed with its PDF page number, to look at. The report flags; it never
+corrects. Library files are unchanged by it.
 
 Two finished books whose library files would have the same name (a PDF and its `--rescan`, or two books
 with one title) both get a file: the one registered first keeps the plain name, the other gets its record's

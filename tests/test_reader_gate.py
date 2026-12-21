@@ -157,6 +157,22 @@ class PagesDiff(unittest.TestCase):
         self.assertTrue(diffs and "[2]" in diffs[0])
 
 
+class SourceFromPdfDiff(unittest.TestCase):
+    def snap(self, **source):
+        return {"pages": 3, "source_from_pdf": {"state": "SUMMARY_PENDING", **source}}
+
+    def test_more_full_text_failures_are_a_difference(self):
+        diffs = regress._diff(self.snap(fulltext_fails=2), self.snap(fulltext_fails=5))
+        self.assertEqual(diffs, ["source from PDF: full-text check fails 5 times (was 2)"])
+        diffs = regress._diff(self.snap(), self.snap(fulltext_fails=1))  # an answer key from before the count
+        self.assertEqual(diffs, ["source from PDF: full-text check fails 1 times (was 0)"])
+
+    def test_the_same_or_fewer_failures_are_not(self):
+        for exp, got in ((3, 3), (3, 1), (0, 0), (None, None), (0, None)):
+            with self.subTest(exp=exp, got=got):
+                self.assertEqual(regress._diff(self.snap(fulltext_fails=exp), self.snap(fulltext_fails=got)), [])
+
+
 class FillLostRuns(unittest.TestCase):
     def _page(self, rows):
         from PIL import Image, ImageDraw

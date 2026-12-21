@@ -2,6 +2,19 @@
 
 All notable changes, newest first.
 
+## Unreleased
+
+- Fixed: `bin/bookcap regress` did not report a book whose full-text check failed more often than its answer key
+  says. It now does.
+- Added: the library build flags a page before a book's first section that may be the book's own text (30 words or
+  more, not contents, copyright, praise or a publisher's page), and `library.toml [keep_front]` puts such a page in
+  the book's file. Without `[keep_front]` the files are the same as before.
+- Added: `contrib/library/page_coverage.py`, a read-only report of the PDF pages each library file leaves out (blank,
+  front or back matter, picture, possibly missed, unexplained) and of library pages whose text differs from the
+  PDF's: a passage missing, text on the wrong page, or the end of a page repeated on the next.
+
+The text and PDF of every book are unchanged.
+
 ## v1.5.5 — 2026-12-19
 
 Three faults in the source that went unnoticed now stop the book for review (`NEEDS_REVIEW`):

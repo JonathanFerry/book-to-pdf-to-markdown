@@ -592,6 +592,76 @@ def divisions(rec, npages, found=None):
     return divs
 
 
+# A page before a book's first section is left out of the library. When it is one of these kinds it is not the
+# book's own text and is left out without a word; anything else with FRONT_WORDS words or more is flagged (CHECK),
+# to be kept with library.toml [keep_front] or accepted with [structure_ok].
+FRONT_WORDS = 30
+_SENTENCE = re.compile(r"[a-z)][.?!][\"”’]?(\s|$)")
+_FRONT = (  # kind, pattern (searched in the lower-cased page)
+    ("contents", r"^\W*(table of )?contents\b|\bchapter \d+\b.*\bchapter \d+\b"),
+    (
+        "copyright",
+        r"copyright|all rights reserved|\bisbn\b|library of congress|personal use only|printed in the united|"
+        r"published by|e-?book edition|cover design|first (edition|published)",
+    ),
+    ("praise", r"praise for|acclaim for|advance praise|what (people|readers) are saying"),
+    (
+        "publisher",
+        r"also by|also available|books available|other books by|related .{0,20}titles|^\W*by [a-z.]+ [a-z.]+|"
+        r"sign up|newsletter|publishing ministry|visit (us|www)|buy the book|read an excerpt|about the publisher|"
+        r"free ebook|editor-in-chief|advisory board",
+    ),
+    (
+        "about the author",
+        r"\b(is|was) the (author|bestselling author|co-?author) of\b|\b(his|her) (first|previous) book",
+    ),
+    ("dedication", r"^\W*(\d+\s+)?dedication\b|\bthis book is dedicated\b"),
+    ("epigraph", r"^\W*(\d+\s+)?epigraphs?\b"),
+)
+
+
+def front_kind(text):
+    """What a page before the first section is: "short", "contents", "copyright", "praise", "publisher",
+    "about the author", "dedication" or "epigraph"; "" when it may be the book's own text."""
+    words = text.split()
+    n = len(words)
+    if n < FRONT_WORDS:
+        return "short"
+    low = text.lower()
+    for kind, rx in _FRONT:
+        if re.search(rx, low):
+            return kind
+    sentences = len(_SENTENCE.findall(text))
+    alpha = [w for w in words if w[:1].isalpha()]
+    if alpha and sum(w[0].isupper() for w in alpha) > 0.5 * len(alpha) and sentences <= n / 40:
+        return "contents"  # a list of titles (the contents continued, a series, credits), not sentences
+    if re.search(r"[“\"‘][^”\"’]{20,}[”\"’]\s*[—–-]\s*[A-Z]", text) or (
+        re.match(r"\W*[“\"‘]", text) and re.search(r"[—–]\s*[A-Z]|author of", text)
+    ):
+        return "praise"  # quoted endorsements: “...” —Name
+    if re.search(r"\b[A-Z]{2,}(?: [A-Z]\.)?(?: [A-Z]{2,})+ (is|was) (an?|the)\b", text):
+        return "about the author"  # "JANE DOE is a ..."
+    if n < 60 and re.match(r"\W*(for|to|in memory of|dedicated to)\b", low):
+        return "dedication"
+    if n < 90 and (re.search(r"[—–]\s*[A-Z]", text) or re.search(r"\b\d+:\d+\b", text)):
+        return "epigraph"  # a short quotation and whom it is from
+    return ""
+
+
+def front_checks(bid, rec, pages, first, skip, kept):
+    """CHECK lines for pages before the first section that are left out but may be the book's own text."""
+    out = []
+    for p in pages:
+        if p["page"] < first and p["page"] not in skip and p["page"] not in kept and p["paras"]:
+            if not front_kind(p["text"]):
+                out.append(
+                    f"{bid}: PDF p. {p['page']} ({len(p['text'].split())} words) is before the first section, so "
+                    "it is left out, but it is not contents, copyright, praise or a publisher's page; to keep it, "
+                    f'add "{rec}" = [{p["page"]}] to library.toml [keep_front], or accept this line'
+                )
+    return out
+
+
 def structure_checks(bid, divs, pages):
     """Flag capture structure that looks wrong (fix with `bookcap structure set`, then rebuild)."""
     out, n = [], (pages[-1]["page"] if pages else 0)
@@ -800,7 +870,11 @@ def main():  # noqa: C901
                 skip |= set(range(d["pdf_page"], d["pdf_end"] + 1))
         checks += structure_checks(bid, divs, pages)
         first = min((d["pdf_page"] for d in divs), default=1)
-        keep = [p for p in pages if p["page"] >= first and p["page"] not in skip and p["paras"]]
+        kept_front = set(S.KEEP_FRONT.get(rec, []))  # chosen by hand: none unless library.toml names them
+        checks += front_checks(bid, rec, pages, first, skip, kept_front)
+        keep = [
+            p for p in pages if (p["page"] >= first or p["page"] in kept_front) and p["page"] not in skip and p["paras"]
+        ]
         labels = {p["page"]: p["label"] for p in pages if p["label"]}  # the printed page numbers
         unit = "PDF" if epub_divs is None else "file page"
         intro = "book_file_intro"
