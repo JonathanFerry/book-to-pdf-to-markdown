@@ -574,7 +574,9 @@ def attach_line_starts(ocr: dict, image_path) -> int:  # noqa: C901
     joined to its text), so a page's selection and copied text lose them here and there. A marker read as
     a line of its own joins the line to its right; ink just left of a line that no word covers is read:
     a solid dot or square is a bullet, a thin bar a blank, anything else is OCR'd alone and kept only if
-    it reads as a number or letter marker. Returns the number of lines changed."""
+    it reads as a number or letter marker. On a page in two columns (`ocr["gutter"]`) neither reaches over the
+    gutter: what lies there belongs to the other column, such as the top of a letter just outside its line's box.
+    Returns the number of lines changed."""
     import tempfile
 
     import numpy as np
@@ -584,6 +586,12 @@ def attach_line_starts(ocr: dict, image_path) -> int:  # noqa: C901
     if len(lines) < 3:
         return 0
     changed = 0
+    gutter = ocr.get("gutter")
+    gutter = float(gutter) if isinstance(gutter, (int, float)) else None
+
+    def across(a: float, b: float) -> bool:
+        """Whether going left from x = b to x = a crosses the gutter between two columns."""
+        return gutter is not None and a < gutter < b
 
     def prepend(line, text, box):
         nonlocal changed
@@ -630,6 +638,7 @@ def attach_line_starts(ocr: dict, image_path) -> int:  # noqa: C901
             if ln is not m
             and ln["box"][0] > mx + mw * 0.5
             and ln["box"][0] - (mx + mw) < 4 * mh
+            and not across(mx + mw, ln["box"][0])
             and min(my + mh, ln["box"][1] + ln["box"][3]) - max(my, ln["box"][1]) > 0.5 * min(mh, ln["box"][3])
         ]
         if right:
@@ -657,6 +666,8 @@ def attach_line_starts(ocr: dict, image_path) -> int:  # noqa: C901
             x, y, w, h = line["box"]
             y0, y1 = int(y * sy), int((y + h) * sy)
             xa, xb = max(0, int((x - 4.5 * h) * sx)), int((x - 2) * sx)
+            if gutter is not None and across(x - 4.5 * h, x):
+                xa = max(xa, int(gutter * sx))  # this column only
             if xb - xa < 4 or y1 <= y0:
                 continue
             ink = (g[y0:y1, xa:xb] < 140) & ~covered[y0:y1, xa:xb]

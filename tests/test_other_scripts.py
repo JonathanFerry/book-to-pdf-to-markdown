@@ -76,17 +76,20 @@ def scanned_book(
     two_columns: bool = False,
     layer: bool = True,
     layer_edit: Callable[[int, list[dict]], list[dict]] | None = None,
+    more_titles: list[str] | None = None,
 ) -> Path:
     """A five-page book as a scan with an invisible text layer that says what is printed: a contents page
     (titles on the left, page numbers in a column on the right), a preface, and three chapters, each page with
     its folio. Laid out in points on a 420 x 595 page, drawn at 150 dpi. `two_columns`: the chapter pages are
     set in two columns. `layer` False: an image-only scan, read by OCR. `layer_edit(page, lines)`: the layer's
-    lines of a page (OCR-shaped, the folio last), changed: a layer that is wrong in a chosen way."""
+    lines of a page (OCR-shaped, the folio last), changed: a layer that is wrong in a chosen way. `more_titles`:
+    chapters after the three, each on a page of its own and in the contents."""
     from PIL import Image, ImageDraw, ImageFont
 
     from bookcap import pdfbuild
 
     head, titles, bank, sep, _, fontp = BOOKS[lang]
+    titles = titles + (more_titles or [])
     bank_words = bank.split()
     rng = random.Random(3)
     sc = 1240 / 420
@@ -325,11 +328,14 @@ class Books(TempWorkspace):
 
     def test_scans_in_russian_and_chinese(self):
         """Image-only scans, read by Vision: chapter titles from the contents page, and Chinese lines joined
-        without a space at the line ends."""
+        without a space at the line ends. Five chapters: a contents page needs three entries with a page number,
+        and OCR can miss one of the numbers (Vision on macOS 27.3 misses the first one on the Russian page)."""
+        more = {"ru": ["Берег", "Луга"], "zh": ["河岸", "草地"]}
         for lang, title in (("ru", "Мельница"), ("zh", "磨坊")):
             with self.subTest(lang=lang):
                 self.cfg.ocr_languages = BOOKS[lang][4]
-                b, md, _ = self.run_book(scanned_book(self.tmp, lang, layer=False), f"Scan {lang}")
+                pdf = scanned_book(self.tmp, lang, layer=False, more_titles=more[lang])
+                b, md, _ = self.run_book(pdf, f"Scan {lang}")
                 self.assertEqual(b.state, "PDF_READY", b.m.get("validation"))
                 self.assertEqual(b.stage("acquire")["mode"], "repair")
                 self.assertIn(f"## Chapter 1: {title}", md)
