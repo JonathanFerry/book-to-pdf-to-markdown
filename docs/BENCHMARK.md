@@ -202,7 +202,12 @@ at the end of each file, as misread text. The sample and the converter were not 
   languages or scripts.
 - **It measures the text of a scan.** A PDF with a sound text layer keeps that layer, and an EPUB is not read by
   OCR at all.
-- Apple Vision is part of macOS, so another macOS version can give slightly different numbers.
+- **Apple Vision is part of macOS**, so another macOS version can give other numbers, and the converter can't ask
+  for the older reading: Vision gives the same revision number (3) on macOS 27.2.1 and 27.3. Measured on macOS 27.3
+  on 2026-12-21 with 1.5.5: six works of the main sample are within 0.06 points of the tables' character errors.
+  The two works in dense columns get worse: 5.94% and 5.29% of characters wrong instead of 3.00% and 3.65%, and
+  2040286 has the right printed page number on 2 of its 15 pages. Some of their rows are read across both columns,
+  and the check added in 1.5.4 doesn't stop them.
 - "As printed" is a little high where a running head in small capitals was kept: Wikisource stores it in lower case.
 
 ## Known problems
@@ -212,7 +217,10 @@ at the end of each file, as misread text. The sample and the converter were not 
   dirty, or the page has few full lines, it isn't found. OCR can also skip many lines of such a page, which are then
   read again across both columns. Since 1.5.4 the converter checks the finished lines and stops the book at a page
   that looks read across. On hard test scans made for this, it caught 39 of 53 pages in the wrong order and stopped at
-  none in the right order. On the benchmark's pages it stops at none.
+  none in the right order. On the benchmark's pages it stops at none. On macOS 27.3 it happens more often (above).
+- **A contents page with only three entries can be lost.** It is used when at least three entries have a page
+  number, and OCR can miss one: Vision on macOS 27.3 misses some numbers set in a column apart from their titles.
+  The book can then end up with no chapters, as a three-chapter Russian test book did.
 - **A scan of an open book, two pages to an image, cites one printed page number for both.** Since 1.5.4 such a book
   stops for review when both numbers are read on two or more images. Split the scan into single pages first.
 - **Short lists set side by side are read in the wrong order**, as in the cookery book above.

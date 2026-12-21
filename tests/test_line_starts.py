@@ -68,6 +68,32 @@ class LineStarts(unittest.TestCase):
         _, ocr = self.run_on(im, lines)
         self.assertEqual(ocr["lines"][0]["text"], "CHOICE")
 
+    def test_nothing_from_over_a_column_gutter(self):
+        """On a page in two columns, ink at the end of the left column (here a speck just outside its line's box) is
+        not taken for the start of the right column's line beside it."""
+
+        def draw(d):
+            for y in (36, 96, 156):
+                d.rectangle((40, y, 255, y + 18), fill=0)  # the left column's lines
+                d.rectangle((300, y, 550, y + 18), fill=0)  # the right column's
+            d.rectangle((262, 40, 268, 46), fill=0)  # the speck
+
+        def lines():
+            return [
+                self.line(t, x, y, 215 if x == 40 else 250) for y in (30, 90, 150) for t, x in (("w", 40), ("e", 300))
+            ]
+
+        _, alone = self.run_on(_page(draw), lines())
+        self.assertEqual(alone["lines"][1]["text"], "\u2022 e")  # without a gutter it reads as a bullet
+        im = _page(draw)
+        ocr = {"width": im.width, "height": im.height, "lines": lines(), "gutter": 280.0}
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "p.png"
+            im.save(p)
+            self.assertEqual(ocrfix.attach_line_starts(ocr, p), 0)
+        self.assertEqual([ln["text"] for ln in ocr["lines"]], ["w", "e"] * 3)
+        self.assertEqual(ocr["lines"][1]["box"], [300, 30, 250, 30])
+
 
 class HighlightOverPicture(unittest.TestCase):
     def test_multiplied_greys_come_back(self):
