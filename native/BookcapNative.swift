@@ -598,7 +598,9 @@ func cmdAXTexts(_ args: [String]) {
             let desc = axString(el, kAXDescriptionAttribute) ?? ""
             let title = axString(el, kAXTitleAttribute) ?? ""
             if !(value.isEmpty && desc.isEmpty && title.isEmpty) {
-                texts.append(["role": role, "value": value, "description": desc, "title": title])
+                // the box tells a line printed twice on the page from one element listed twice
+                texts.append(["role": role, "value": value, "description": desc, "title": title,
+                              "position": axPointSize(el, kAXPositionAttribute) ?? [], "size": axPointSize(el, kAXSizeAttribute) ?? []])
             }
         }
         if depth < 12 {

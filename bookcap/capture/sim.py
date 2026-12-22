@@ -16,6 +16,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from .driver import Clock, Context, Location, Preflight
+from .pagetext import visible_text
 
 
 class VirtualClock(Clock):
@@ -495,3 +496,20 @@ class SimReader:
             path.write_bytes(buf.getvalue()[: len(buf.getvalue()) // 3])
             return
         im.save(path, format="PNG", compress_level=1)
+
+
+class SimBooks(SimReader):
+    """A simulated reader that also gives each screen's text and links, as Apple Books' accessibility tree does:
+    `pages` has, per screen, the items of `ax-texts` and the links the driver lists. The tree can give one element
+    twice, gives a heading's level as its value, and lists a line that is nothing but a link only as a link."""
+
+    def __init__(self, screens: list[np.ndarray], pages: list[tuple[list[dict], list[dict]]], **kw):
+        super().__init__(screens, **kw)
+        self.pages = pages
+
+    def links(self) -> list[dict]:
+        return self.pages[self._shown_index()][1]
+
+    def page_text(self, links: list[dict] | None = None) -> list[str]:
+        texts = self.pages[self._shown_index()][0]
+        return visible_text(texts, links or [], self.bounds[:2], lambda v: v == self.title)

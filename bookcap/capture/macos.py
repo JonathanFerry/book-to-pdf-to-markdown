@@ -22,6 +22,7 @@ from .. import native
 from ..imaging import ImageInvalid
 from ..util import NeedsIntervention, applescript_string, run, words as util_words
 from .driver import Clock, Context, Location, Preflight
+from .pagetext import visible_text
 
 logger = logging.getLogger(__name__)
 
@@ -502,9 +503,10 @@ class MacReaderDriver:
             self.clock.sleep(0.4)
         return labels[0] if labels else None
 
-    def page_text(self) -> list[str] | None:
+    def page_text(self, links: list[dict] | None = None) -> list[str] | None:
         """The visible page's text as the reader exposes it (Apple Books keeps note references in it,
-        e.g. "all.1", where OCR drops the superscript). Running title and page label left out."""
+        e.g. "all.1", where OCR drops the superscript). Running title and page label left out. `links`: the page's
+        links (`links()`), whose text the reader gives nowhere else when a line is nothing but a link."""
         w = self._win or self._target()
         if not w:
             return None
@@ -514,12 +516,13 @@ class MacReaderDriver:
             logger.debug("could not read the window's accessibility text", exc_info=True)
             return None
         title = (ax.get("window_title") or "").strip()
-        out = []
-        for t in ax.get("texts", []):
-            v = (t.get("value") or "").strip()
-            if v and v != title and not parse_location([v]) and v not in out:
-                out.append(v)
-        return out
+        return visible_text(
+            ax.get("texts", []),
+            links or [],
+            w["bounds"][:2],
+            # (a paragraph that says "page 4 of 9" in passing is the book's)
+            lambda v: v == title or (len(v.split()) <= 6 and parse_location([v]) is not None),
+        )
 
     def links(self) -> list[dict]:
         """Links on the visible page, from the reader's accessibility tree: text, URL when the reader

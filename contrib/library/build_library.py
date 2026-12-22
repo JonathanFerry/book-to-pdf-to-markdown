@@ -12,10 +12,15 @@ SHA-256s in <highlights_data>/books_sha.tsv).
 Only finished books are built (state PDF_READY or later, or NEEDS_REVIEW and listed in library.toml
 [review_ok]); any other record is reported as SKIPPED and left out. The new Text/ files are written to a staging folder and replace the old ones only once every book is
 done, so a build that stops part way leaves the previous build in place.
+
+Apple Books can leave a line out of a page's text. The build compares each page with the book's PDF and puts such
+lines back (reader_gaps.py): it prints one RESTORED line for each, to be read against the page, and an IN DOUBT line for a
+book with printed lines it could not place (page_coverage.py lists them).
 """
 
 import bisect
 import collections
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -33,6 +38,7 @@ if __name__ == "__main__":  # --help before anything is read (the workspace's li
     ).parse_args()
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "library"))
+import reader_gaps  # noqa: E402
 import settings as S  # noqa: E402
 from pageref import marker, ref  # noqa: E402
 
@@ -487,7 +493,8 @@ def load_pages(rec, man=None):
         rt = pg.get("page_text")
         paras = rt if isinstance(rt, list) else ([rt] if rt else [])
         paras = [re.sub(r"\s+", " ", x).strip() for x in paras if x and x.strip()]
-        if len(" ".join(paras).split()) < 5:  # no reader text (print scans, some figure pages): PDF text layer
+        reader = len(" ".join(paras).split()) >= 5
+        if not reader:  # no reader text (print scans, some figure pages): PDF text layer
             if pdft is None:
                 pdft, columns = pdf_text(rec), column_pages(rec)
             alt = pdf_paras(pdft[pg["index"] - 1]) if pg["index"] - 1 < len(pdft) else []
@@ -497,8 +504,48 @@ def load_pages(rec, man=None):
                 paras = alt
                 fallback += 1
         label = (pg.get("print_label") or found.get(pg["index"], "")) if printed else ""
-        out.append({"page": pg["index"], "label": label, "paras": paras, "text": " ".join(paras)})
+        out.append({"page": pg["index"], "label": label, "paras": paras, "text": " ".join(paras), "reader": reader})
     return out, fallback
+
+
+def pdf_layout(rec):
+    """The printed lines of each page of the book's PDF; OSError if it can't be read."""
+    pdf = final_pdf(rec)
+    if pdf == pathlib.Path("/nonexistent"):
+        raise NoPdfError("the record names no PDF")
+    return reader_gaps.read_layout(pdf)
+
+
+class NoPdfError(OSError):
+    """A record with no PDF, so nothing to compare the reader's text with."""
+
+
+def restore_lines(rec, pages, divs, layout=None):
+    """Put the lines the reader's text leaves out back in `pages` (load_pages), from the book's PDF; returns the
+    changes made and the lines in doubt (reader_gaps.Change). OSError if the PDF can't be read."""
+    reader = {p["page"]: p["paras"] for p in pages if p["reader"]}
+    if not reader:
+        return []
+    layout = layout or pdf_layout(rec)
+    index = json.loads((W / rec / "pages.json").read_text())["pages"]
+    dpi = {pg["index"]: pg.get("dpi") or 144 for pg in index}
+    f = W / rec / "output" / "analysis.json"
+    figures = {
+        p["page"]: [tuple(v * 72 / dpi.get(p["page"], 144) for v in x["bbox"]) for x in p["figures"]]
+        for p in (json.loads(f.read_text())["pages"] if f.is_file() else [])
+        if p.get("figures")
+    }
+    heads = {}
+    for d in divs:
+        heads.setdefault(d["pdf_page"], []).append(d["title"])
+    links = {pg["index"]: [x["text"] for x in pg.get("links") or [] if (x.get("text") or "").strip()] for pg in index}
+    checked = {pg["index"] for pg in index if pg.get("page_text_checked")}
+    fixed, changes = reader_gaps.repair(reader, layout, figures, heads, links, checked)
+    for p in pages:
+        if p["reader"]:
+            p["paras"] = fixed[p["page"]]
+            p["text"] = " ".join(p["paras"])
+    return changes
 
 
 EPUB_MARK = re.compile(r"⟦(?:p\. ([^⟧]+)|¶ (\d+)\.\d+)⟧")
@@ -758,7 +805,7 @@ def main():  # noqa: C901
     )
     db.execute("create table h(book, page, kind, text)")
     used_notes = set()
-    checks = []
+    checks, restored, doubts = [], [], []
     prev = previous_build()
 
     # Library file names in this build: name_key -> the book holding it. Two books whose files would have the
@@ -820,6 +867,13 @@ def main():  # noqa: C901
 
     mans = {rec: read_manifest(W / rec / "manifest.json") for rec in recs}
     ids = book_ids(recs, mans, prev)
+    readers = [
+        r
+        for r, m in mans.items()
+        if not isinstance(m, Exception) and finished(r, m) and (m.get("source") or {}).get("type") != "epub"
+    ]
+    pool = concurrent.futures.ThreadPoolExecutor(4)  # reading the PDFs takes longer than all the rest
+    layouts = {r: pool.submit(pdf_layout, r) for r in readers}
     for rec in recs:
         bid = ids[rec]
         man = mans[rec]
@@ -838,6 +892,12 @@ def main():  # noqa: C901
                 pages, fb = load_pages(rec, man)
                 epub_divs = None
             divs = divisions(rec, pages[-1]["page"] if pages else 0, epub_divs)
+            changes = []
+            if epub_divs is None and any(p["reader"] for p in pages):
+                try:
+                    changes = restore_lines(rec, pages, divs, layouts.pop(rec).result())
+                except NoPdfError as e:
+                    doubts.append(f"{bid}: not checked for lines the reader left out ({e})")
         except (OSError, ValueError, KeyError) as e:
             skipped.append(unreadable(f"{bid}: its bookcap output could not be read ({type(e).__name__}: {e})", rec))
             continue
@@ -875,6 +935,13 @@ def main():  # noqa: C901
         keep = [
             p for p in pages if (p["page"] >= first or p["page"] in kept_front) and p["page"] not in skip and p["paras"]
         ]
+        kept_pages = {p["page"] for p in keep}
+        restored += [
+            f"{bid} PDF p. {c.page}, {c.kind}: {c.text}" for c in changes if c.page in kept_pages and c.kind != "unsure"
+        ]
+        unsure = sum(1 for c in changes if c.page in kept_pages and c.kind == "unsure")
+        if unsure:
+            doubts.append(f"{bid}: printed lines not in its text: {unsure} (page_coverage.py {rec} lists them)")
         labels = {p["page"]: p["label"] for p in pages if p["label"]}  # the printed page numbers
         unit = "PDF" if epub_divs is None else "file page"
         intro = "book_file_intro"
@@ -1015,6 +1082,7 @@ def main():  # noqa: C901
         if not tag:
             holders[key]["entry"] = entry
         print(f"{bid[:40]:40s} parts={len(parts)} pdftext_pages={fb} hl={len(hl):3d} {stats}", file=sys.stderr)
+    pool.shutdown()
     db.execute(
         "create virtual table hf using fts5(book unindexed, page unindexed, kind unindexed, text, tokenize='porter unicode61')"
     )
@@ -1049,6 +1117,10 @@ def main():  # noqa: C901
         print("NAME CLASH", c, file=sys.stderr)
     for p in problems:
         print("PROBLEM", p, file=sys.stderr)
+    for r in restored:
+        print("RESTORED", r, file=sys.stderr)
+    for d in doubts:
+        print("IN DOUBT", d, file=sys.stderr)
     shown, accepted, stale = split_accepted(checks, S.STRUCTURE_OK)
     for c in shown:
         print("CHECK", c, file=sys.stderr)

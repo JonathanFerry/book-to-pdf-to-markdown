@@ -2,6 +2,31 @@
 
 All notable changes, newest first.
 
+## v1.6.0 — 2026-12-22
+
+Lines were missing from the library text of books captured from Apple Books, with nothing to show for it. The PDFs
+were complete: they are made from the picture of each page. The text was not, for three reasons, all fixed:
+
+- Fixed: a line the book prints twice on one page (an answer in a dialogue, the scale under each question of a form,
+  a value in a table) was recorded once. The capture dropped every repeated piece of text, because the reader can list
+  one piece twice. It now drops a repeat only when it lies in the same place on the page.
+- Fixed: a line that is nothing but a link (a web address, a title in a list of books) was recorded only among the
+  page's links. It is now in the page's text too, in its place.
+- Fixed: a whole paragraph that says "page 4 of 9" or the like was taken for the page number and left out.
+- Added: Apple Books itself can give a paragraph at the edge of a page without its first or last line, or run on into
+  the next page. The library build now compares each page with the book's PDF, puts such lines back, cuts what ran on,
+  and prints a `RESTORED` line for each, to be read against the page. In a book captured before this version it puts
+  back repeats and links as well, where their place is certain.
+- Added: printed lines that are not in the text and that the build could not place are counted (`IN DOUBT`), and
+  `page_coverage.py` lists them, with the restored ones. A page a person has checked is marked
+  `"page_text_checked": true` in `pages.json` and is then left as it is.
+- Changed: the library build reads the PDF of every captured book. If it can't, the book keeps its library file
+  from the last build and is named as skipped.
+
+This does not prove a page complete: a line the PDF's text layer has wrong too can't be seen. The capture change is
+tested on the simulated reader and on the accessibility helper, not yet on a new capture from Apple Books. The PDF of
+a book already captured is unchanged. See [docs/LIBRARY.md](docs/LIBRARY.md#lines-the-reader-leaves-out).
+
 ## v1.5.6 — 2026-12-21
 
 - Fixed: `bin/bookcap regress` did not report a book whose full-text check failed more often than its answer key

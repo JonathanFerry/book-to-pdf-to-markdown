@@ -20,7 +20,8 @@ import numpy as np
 from bookcap import imaging
 from bookcap.capture import engine as engine_mod
 from bookcap.capture.engine import CaptureEngine
-from bookcap.capture.sim import Faults, SimCrash, SimReader, make_text_screens
+from bookcap.capture.pagetext import visible_text
+from bookcap.capture.sim import Faults, SimBooks, SimCrash, SimReader, make_text_screens
 from bookcap.config import Limits
 from bookcap.manifest import Book
 from bookcap.util import NeedsIntervention, Skip, read_jsonl
@@ -395,6 +396,97 @@ class TestGuards(EngineCase):
         fr = [engine_mod.diff_fraction(a, b) for a, b in zip(screens, screens[1:], strict=False)]
         self.assertGreater(min(fr), engine_mod.SAME_FRACTION * 10)
         self.assertEqual(engine_mod.diff_fraction(screens[3], screens[3].copy()), 0.0)
+
+
+def piece(value: str, x: float, y: float, w: float = 300, h: float = 20, role: str = "AXStaticText") -> dict:
+    return {"role": role, "value": value, "position": [x, y], "size": [w, h]}
+
+
+def link(text: str, x: float, y: float, w: float = 200, h: float = 20) -> dict:
+    return {"text": text, "url": "", "rect_pt": [x, y, w, h]}
+
+
+class TestPageText(EngineCase):
+    """The reader's own text of each screen, recorded with it."""
+
+    def test_the_text_recorded_has_every_line_of_the_page(self):
+        """A line the page prints twice is recorded twice, one element listed twice once, and a line that is
+        nothing but a link in its place, though the reader lists it only among the links."""
+        pages = [
+            (
+                [
+                    piece("2", 100, 110, 200, 30, "AXHeading"),
+                    piece("The Lantern Test", 100, 110, 200, 30),
+                    piece("How bright is the first lantern?", 100, 160),
+                    piece("Not at all", 100, 190),
+                    piece("Not at all", 101, 191, 298, 18),  # the element inside the last one
+                    piece("How bright is the second lantern?", 100, 220),
+                    piece("Not at all", 100, 250),
+                    piece("See the orchard map for both.", 100, 310),
+                ],
+                [link("example.org/lanterns", 0, 180), link("orchard map", 60, 210, 80)],
+            )
+        ] * 3
+        screens, _ = make_text_screens(3)
+        self.screens = screens
+        self.sim = SimBooks(screens, pages)
+        self.book = Book.create(self.tmp / "text", "b", {"type": "sim", "title": "Sim"})
+        self.limits = Limits()
+        self.engine().run()
+        for r in read_jsonl(self.book.captures_journal):
+            self.assertEqual(
+                r["page_text"],
+                [
+                    "The Lantern Test",
+                    "How bright is the first lantern?",
+                    "Not at all",
+                    "How bright is the second lantern?",
+                    "Not at all",
+                    "example.org/lanterns",
+                    "See the orchard map for both.",
+                ],
+            )
+
+    def test_the_windows_own_text_is_left_out(self):
+        texts = [piece("The Glass Orchard", 0, 0), piece("Page 4", 0, 700), piece("Lanterns burn low.", 0, 50)]
+        got = visible_text(texts, [link("Page 4", 0, 700)], (0, 0), lambda v: v in ("The Glass Orchard", "Page 4"))
+        self.assertEqual(got, ["Lanterns burn low."])
+
+    def test_a_link_goes_in_its_own_column_and_after_the_last_line(self):
+        texts = [piece("Left top.", 0, 0), piece("Left foot.", 0, 100), piece("Right top.", 400, 0)]
+        got = visible_text(
+            texts, [link("left.example", 0, 50), link("right.example", 400, 50)], (0, 0), lambda v: False
+        )
+        self.assertEqual(got, ["Left top.", "left.example", "Left foot.", "Right top.", "right.example"])
+        self.assertEqual(visible_text([], [link("only.example", 0, 0)], (0, 0), lambda v: False), ["only.example"])
+
+    def test_without_boxes_a_repeat_can_not_be_told_from_a_second_listing(self):
+        texts = [{"value": "Not at all"}, {"value": "Very much"}, {"value": "Not at all"}]
+        got = visible_text(texts, [link("example.org", 0, 0)], (0, 0), lambda v: False)
+        self.assertEqual(got, ["Not at all", "Very much"])  # the links are still recorded beside the text
+
+
+class TestMacReaderText(unittest.TestCase):
+    def test_a_sentence_that_names_a_page_is_the_books_own(self):
+        """Only a piece that is the page number is the window's; and a link's box is in the window's points."""
+        from bookcap.capture import macos
+
+        d = macos.MacReaderDriver.__new__(macos.MacReaderDriver)
+        d._win = {"pid": 1, "title": "The Glass Orchard", "bounds": (500.0, 40.0, 800.0, 1000.0)}
+        said = "The keeper marked page 4 of 9 in red before the frost came."
+        ax = {
+            "window_title": "The Glass Orchard",
+            "texts": [
+                piece("The Glass Orchard", 520, 50),
+                piece(said, 520, 100),
+                piece("Then he slept.", 520, 200),
+                piece("Page 4", 520, 900),
+                piece("4 of 9", 520, 920),
+            ],
+        }
+        with mock.patch.object(macos.native, "ax_texts", return_value=ax):
+            self.assertEqual(d.page_text([link("example.org", 20, 100)]), [said, "example.org", "Then he slept."])
+            self.assertEqual(d.page_text(), [said, "Then he slept."])
 
 
 if __name__ == "__main__":
