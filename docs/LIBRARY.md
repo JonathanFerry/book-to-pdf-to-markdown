@@ -104,8 +104,9 @@ The text of a captured book comes from the reader app, which has the right words
 But Apple Books can leave a line out: a paragraph that meets the edge of the page may be given from its second
 line on, or its only line on the page not at all. The converter's PDF is made from the picture of the page and
 has every line, so the build compares the two (`contrib/library/reader_gaps.py`) and puts such a line back. It
-also cuts words of the next page that ran on into this one, and, for a book captured before 1.6.0, puts back a
-line the page prints twice and a line that is nothing but a link; since 1.6.0 the capture itself keeps those.
+also cuts words of the next page that ran on into this one (from inside a word, if the page breaks it), and, for
+a book captured before 1.6.0, puts back a line the page prints twice and a line that is nothing but a link; since
+1.6.0 the capture itself keeps those.
 
 Apple Books also gives many a paragraph that opens a page (one carried over from the page before) without its
 last character: a full stop, a closing quotation mark, the last figure of a note's number. The build puts it back
@@ -116,6 +117,10 @@ text layer has no more than the reader: look at the page.
 
 Sometimes the reader gives, in place of a lost line, a copy of words from further down. The copy is taken out when
 the lost line is put back, and only then.
+
+It can also give text twice: a list item that holds a list or paragraphs of its own comes with their text inside it,
+and then they come again as paragraphs. The build takes the text out of the item, where it all comes again right
+after and the page prints it fewer times than the reader gives it.
 
 The build prints a `RESTORED` line for each line it put back. Read it against the page: unless it is a repeat
 or a link, its wording is the PDF's text layer, which is OCR. Last characters are only counted, on one `RESTORED`
