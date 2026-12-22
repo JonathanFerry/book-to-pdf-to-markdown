@@ -551,7 +551,7 @@ class CaptureEngine:
             fn = getattr(self.d, "page_text", None)
             if fn:
                 try:
-                    txt = fn()
+                    txt = fn(links)
                 except Exception:
                     logger.debug("could not read the reader's page text", exc_info=True)
                     txt = None

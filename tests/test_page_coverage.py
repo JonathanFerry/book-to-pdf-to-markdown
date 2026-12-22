@@ -77,9 +77,10 @@ class PageCoverage(unittest.TestCase):
         )
         self.assertEqual(row["left_out"]["front matter"], [(1, "copyright")])
         self.assertEqual((row["pdf_pages"], row["in_library"]), (9, 4))
-        self.assertEqual([n for n, _ in row["differs"]], [5, 7])
+        self.assertEqual([n for n, _ in row["differs"]], [5, 5, 7])
         self.assertTrue(row["differs"][0][1].startswith("missing passage: 13 words, from “copper kettles"))
-        self.assertTrue(row["differs"][1][1].startswith("repeated: its last 12 words open library page 8"))
+        self.assertTrue(row["differs"][1][1].startswith("line in doubt: “"))
+        self.assertTrue(row["differs"][2][1].startswith("repeated: its last 12 words open library page 8"))
         rc, report, _ = self.run_report(pc)
         self.assertEqual(rc, 0)
         self.assertIn("| possibly missed | 1 |", report)
@@ -92,7 +93,7 @@ class PageCoverage(unittest.TestCase):
     def test_text_the_pdf_itself_prints_twice_is_not_called_repeated(self):
         pc = self.book(twice_in_pdf=True)
         (row,) = [pc.check_book(b) for b in json.loads((pc.L.OUT / "manifest.json").read_text())]
-        self.assertEqual([n for n, _ in row["differs"]], [5])
+        self.assertEqual([x.split(":")[0] for _, x in row["differs"]], ["missing passage", "line in doubt"])
 
     def test_the_same_words_in_another_order_are_not_a_missing_passage(self):
         pc = self.book()

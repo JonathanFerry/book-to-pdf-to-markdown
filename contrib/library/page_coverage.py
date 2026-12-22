@@ -29,6 +29,13 @@ Each page that is in the library is compared word for word with the PDF's text l
   on another page  most of the PDF page's words are on the library page before or after, not this one
   repeated         the end of a library page is repeated at the start of the next one, and the PDF has it
                    only once (text the book itself prints twice is not reported)
+  restored line    a line the reader left out, or words of the next page it put on this one, that the build
+                   corrected from the PDF (reader_gaps.py): read it against the page
+  line in doubt    a printed line of three words or more (or a web address, or the first or last line of the
+                   page) that is not in the text and that the build could not place
+
+A page read against the print is not reported again: its entry in the book's pages.json then has
+"page_text_checked": true, and page_text is as it should be.
 
 A page whose text came from the PDF layer (no reader text) matches it and is not compared further. These
 are flags for review, never corrections: nothing here replaces any text.
@@ -156,6 +163,10 @@ def check_book(entry: dict) -> dict:
     pages, _ = L.load_pages(rec, man)
     npages = pages[-1]["page"] if pages else 0
     divs = L.divisions(rec, npages)
+    try:
+        changes = L.restore_lines(rec, pages, divs)  # as the build does
+    except L.NoPdfError:
+        changes = []  # final_pdf's reason is given just below
     skip = set()
     for d in divs:
         if L.is_dropped(d):
@@ -167,11 +178,7 @@ def check_book(entry: dict) -> dict:
     by_page = {p["page"]: p for p in pages}
     in_lib = library_pages(entry)
     lib = {n: words(t) for n, t in in_lib.items()}
-    reader = set()  # pages whose library text is the reader's, not the PDF layer's (load_pages' rule)
-    for pg in json.loads((L.W / rec / "pages.json").read_text())["pages"]:
-        rt = pg.get("page_text")
-        if len(" ".join(rt if isinstance(rt, list) else [rt or ""]).split()) >= 5:
-            reader.add(pg["index"])
+    reader = {p["page"] for p in pages if p["reader"]}  # their library text is the reader's, not the PDF layer's
     left_out: dict[str, list] = collections.defaultdict(list)
     differs = []
     for n in range(1, len(layer_text) + 1):
@@ -202,6 +209,11 @@ def check_book(entry: dict) -> dict:
                 left_out["possibly missed"].append((n, f"{nw} words"))
         else:
             left_out["unexplained"].append((n, f"{nw} words"))
+    for c in changes:
+        if c.page in lib:
+            what = "line in doubt:" if c.kind == "unsure" else f"restored line: {c.kind},"
+            differs.append((c.page, f"{what} “{c.text}”"))
+    differs.sort(key=lambda d: d[0])
     return {
         "record": rec,
         "book": entry.get("id", rec),
@@ -213,6 +225,7 @@ def check_book(entry: dict) -> dict:
 
 
 LISTED = ("possibly missed", "picture", "unexplained")  # left-out kinds listed page by page (--all: every kind)
+DIFFERS = ("missing passage", "on another page", "repeated", "restored line", "line in doubt")
 KINDS = ("blank", "front matter", "back matter", "picture", "possibly missed", "unexplained")
 
 
@@ -240,7 +253,7 @@ def render(rows: list[dict], everything: bool = False, unchecked: list[tuple[str
         "",
         "| Library page differs from its PDF page | Pages |",
         "|---|---:|",
-        *(f"| {k} | {kinds[k]:,} |" for k in ("missing passage", "on another page", "repeated")),
+        *(f"| {k} | {kinds[k]:,} |" for k in DIFFERS),
         "",
         "Read only: nothing was changed. contrib/library/page_coverage.py says what each kind means.",
     ]

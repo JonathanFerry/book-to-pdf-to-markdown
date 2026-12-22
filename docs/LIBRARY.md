@@ -98,6 +98,26 @@ in the file before the first section. If the page is front matter after all, acc
 `[structure_ok]`. Nothing is added unless `[keep_front]` names it, so a build with no `[keep_front]` writes the
 same files as before.
 
+### Lines the reader leaves out
+
+The text of a captured book comes from the reader app, which has the right words where OCR might misread them.
+But Apple Books can leave a line out: a paragraph that meets the edge of the page may be given from its second
+line on, or its only line on the page not at all. The converter's PDF is made from the picture of the page and
+has every line, so the build compares the two (`contrib/library/reader_gaps.py`) and puts such a line back. It
+also cuts words of the next page that ran on into this one, and, for a book captured before 1.6.0, puts back a
+line the page prints twice and a line that is nothing but a link; since 1.6.0 the capture itself keeps those.
+
+The build prints a `RESTORED` line for each line it put back. Read it against the page: unless it is a repeat
+or a link, its wording is the PDF's text layer, which is OCR. An `IN DOUBT` line counts the printed lines that
+are not in the text and that the build could not place; `page_coverage.py <record>` lists them. Most are words
+in a picture or a chart, which are left out on purpose; a table's repeated cells can be among them too.
+
+To correct a page by hand, change its `page_text` in the record's `pages.json` (a list of paragraphs) and add
+`"page_text_checked": true` beside it. The build then takes the page as it is and does not report it again.
+
+Two limits: a line that the PDF's text layer has wrong as well can't be seen, and nothing here proves a page
+is complete. A book whose PDF can't be read keeps its library file from the last build.
+
 ### Page coverage
 
 `page_coverage.py` reads the last build and each book's PDF and reports, without changing anything:
@@ -108,7 +128,8 @@ same files as before.
   lists every page);
 - every library page whose words differ from the PDF's text layer for that page: a **missing passage** (12 or
   more words in a row that are on no nearby library page, not just in another order), text **on another page**
-  (the page before or after), or text **repeated** at the start of the next page when the PDF has it once.
+  (the page before or after), or text **repeated** at the start of the next page when the PDF has it once;
+- every **restored line** and **line in doubt** (above) on a library page.
 
 Words printed inside a picture are left out of the text on purpose (`bookcap/figures.py`), so the report does
 not read pictures: a picture page is listed with its PDF page number, to look at. The report flags; it never
