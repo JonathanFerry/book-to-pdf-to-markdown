@@ -28,8 +28,8 @@ what fits these patterns exactly:
 
 Any other printed line of three words or more that the reader's text lacks is returned as `unsure`: look at the page.
 So is a shorter one that opens or ends the page or is a web address. Not reported at all: other short lines, headings,
-page numbers, lines printed on many pages (running heads, link labels), words in a figure, and lines the reader has
-other words for. The reader's text is otherwise untouched.
+page numbers, lines printed on many pages that the reader's text leaves out (running heads, link labels), words in a
+figure, and lines the reader has other words for. The reader's text is otherwise untouched.
 
 A page whose text a person has read against the print is left as it is: its entry in the book's pages.json has
 `"page_text_checked": true`. Correct `page_text` there when a restored line is misread or should not be in the text.
@@ -202,6 +202,17 @@ def _level(a: Line, b: Line) -> bool:
     return min(a.y1, b.y1) - max(a.y0, b.y0) > 0.5 * min(a.height, b.height)
 
 
+def _labels(layout: list[Page], joined: dict[int, str]) -> set[str]:
+    """The lines printed on many pages that the reader's text leaves out: running heads, link labels. A line it has on
+    most of its pages is text (an entry in the reading list of each chapter, the scale under a form)."""
+    on = collections.defaultdict(set)
+    for n, pg in enumerate(layout, 1):
+        for ln in pg.lines:
+            on["".join(_words(ln.text))].add(n)
+    often = {k: ns for k, ns in on.items() if k and len(ns) >= FURNITURE}
+    return {k for k, ns in often.items() if 2 * sum(k in joined.get(n, "") for n in ns) <= len(ns)}
+
+
 def _is_label(key: str, labels: set[str]) -> bool:
     """Whether a line is one of those printed on many pages, allowing for a misread letter or two."""
     return key in labels or any(
@@ -341,10 +352,6 @@ def repair(
     text = " ".join(p for ps in pages.values() for p in ps)
     curly = text.count("’") + text.count("“") > text.count("'") + text.count('"')
     vocabulary = collections.Counter(w.lower() for w in re.findall(r"[^\W\d_]+(?:-[^\W\d_]+)*", text))
-    seen: collections.Counter = collections.Counter()
-    for pg in layout:
-        seen.update({"".join(_words(ln.text)) for ln in pg.lines})
-    labels = {k for k, c in seen.items() if c >= FURNITURE and k}
 
     changes: list[Change] = []
     cuts = {n: at for n, at in _overruns(readers, printed).items() if n not in checked}
@@ -357,6 +364,7 @@ def repair(
         changes.append(Change(n, "overrun", lost, len(readers[n].paras) - 1))
 
     joined = {n: "".join(r.words) for n, r in readers.items()}
+    labels = _labels(layout, joined)
     whole = {n: {"".join(_words(p)) for p in r.paras} for n, r in readers.items()}
     out = {n: list(p) for n, p in pages.items()}
     for n, r in readers.items():
@@ -442,7 +450,15 @@ def _repair_page(  # noqa: C901
         for li, v in _linked(links, order, missing - repeats, keys).items()
         if not any("".join(_words(v[0])) in t for t in titles)
     }
-    lone, until = missing - repeats, -1
+    # a line is put back only when it is lost alone; beside one that runs on into the text, numbers, words in a picture
+    # and labels don't count (a line of its own there may be a chart's title)
+    lost = missing - repeats
+    aside = {
+        li
+        for li in lost
+        if keys[li].isdigit() or _in_figure(lines[li], figures) or _is_label("".join(_words(lines[li].text)), labels)
+    }
+    until = -1
     for at, li in enumerate(order):
         if li not in missing or at <= until:
             continue
@@ -484,13 +500,14 @@ def _repair_page(  # noqa: C901
             else:
                 before.setdefault(into, []).append((link, "link", li))
             continue
-        alone = (at == 0 or order[at - 1] not in lone) and (at + 1 == len(order) or order[at + 1] not in lone)
         first = next((p for w, p in r.starts.items() if prev < w <= nxt), None)
         under = lines[on[below]] if below is not None else None
         if under is not None and _HYPHEN.search(ln.text):
             under = lines[li + 1]  # it can hold no more than the end of the word broken here
         near_it = under is not None and under.y0 - ln.y0 < 2.2 * max(height, ln.height)
         one = near_it and _goes_on(ln, under, column, right)
+        company = lost - aside if one else lost
+        alone = not company & {order[i] for i in (at - 1, at + 1) if 0 <= i < len(order)}
         # a chapter's first line can be tall: its drop cap reaches down beside the next one
         drop = one and first is not None and len(of[li]) >= 6 and SIZE[1] * height < ln.height < 5 * height
         sized = drop or SIZE[0] * height <= ln.height <= SIZE[1] * height
