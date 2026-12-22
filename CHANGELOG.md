@@ -2,6 +2,23 @@
 
 All notable changes, newest first.
 
+## v1.6.2 — 2026-12-22
+
+Two more faults in the text Apple Books gives, both corrected by the library build from the book's PDF.
+
+- Fixed: the paragraph that opens a page often came without its last character (a full stop, a closing quotation
+  mark, the last figure of a note's number, a letter of a word broken at the foot of the page). The build puts it back
+  where the PDF prints the same words and one character more. A character that OCR is likely to have misread is
+  reported instead, and so is a paragraph that ends without a mark, or a quotation that does not close, where the
+  PDF's text layer has no more than the reader.
+- Fixed: a lost line was missed when the reader gave a copy of words from further down in its place, when one word
+  beside it was misread, or when its letters happened to occur inside other words of the page. A copy is taken out only
+  when the lost line is put back.
+- Added: the build counts the last characters it put back, on one `RESTORED` line for each book, and `page_coverage.py`
+  counts them as `last mark`; `--all` lists them.
+
+A mark that is missing from the PDF's text layer too can't be put back, only suspected. The PDFs are unchanged.
+
 ## v1.6.1 — 2026-12-22
 
 The library build puts back a few lost lines that 1.6.0 only reported, or missed. A lost line is still put back only

@@ -7,6 +7,10 @@ The page's text then has one or more of these faults, with nothing in it to show
   a lost first line   the paragraph starts at its second line ("nised that the first line was gone")
   a lost last line    the one line of a paragraph that fits at the foot of the page is not there at all
   an overrun          the page's last paragraph goes on into the first words of the next page
+  a lost last mark    the paragraph that opens the page ends one character short: a full stop, a closing quote, the
+                      last figure of a note's number, a letter of a word broken at the foot of the page
+  a stray copy        a paragraph with one line on the page is not there, and its length of the text one line further
+                      down stands in its place: the first words of the next paragraph, or of the next page
 
 Captures made before 1.6.0 have two faults more:
 
@@ -24,7 +28,10 @@ what fits these patterns exactly:
   - it is one printed line, in the type size of the page's text, outside every figure the converter found;
   - it stands right before a paragraph of the reader's text, or is the first or last line of the page;
   - a link is put back only where its text is printed on lines of its own, in the wording kept with the link;
-  - an overrun is cut only where the next page prints it as its first words and, once repaired, holds it.
+  - an overrun is cut only where the next page prints it as its first words and, once repaired, holds it;
+  - a last mark is added only to a page's first paragraph, where the printed line ends as the paragraph does but for
+    that one character;
+  - a stray copy is taken out only where the line it stands for is put back.
 
 Any other printed line of three words or more that the reader's text lacks is returned as `unsure`: look at the page.
 So is a shorter one that opens or ends the page or is a web address. Not reported at all: other short lines, headings,
@@ -46,6 +53,7 @@ from __future__ import annotations
 import collections
 import difflib
 import html
+import itertools
 import re
 import statistics
 import subprocess
@@ -58,12 +66,16 @@ FURNITURE = 4  # a line printed on this many pages is a running head or a link l
 SIZE = (0.72, 1.35)  # a line's height against the page's text: outside it, a title, a caption or a footnote mark
 LEAST = 3  # words: a shorter line (a drop cap, a label, the end of a word) is never put back, and seldom reported
 SHORT = 12  # letters and digits: a shorter line can match a neighbouring page by chance
+RUNS = 90  # characters: a paragraph this long is on two lines or more
+LONG = 16  # and a line this long can not, even in the middle of a word
 
 _TOKEN = re.compile(r"[^\W_]+(?:['’ʼ][^\W_]+)*")
 _APOS = re.compile(r"['’ʼ]")
 _HYPHEN = re.compile(r"[^\W\d_][-\u2010\u00ad]$")
 _ADDRESS = re.compile(r"^\S*[a-z]\.[a-z]{2,}\S*$")  # a web address
 _OPENERS = "“‘\"'([{—– "
+_MARKS = ".,;:?!…)]\"'"  # what the last character of a paragraph can be, with quotes straight
+_STRAIGHT = str.maketrans({**dict.fromkeys("“”", '"'), **dict.fromkeys("‘’ʼ", "'"), **dict.fromkeys("—–‐", "-")})
 
 
 @dataclass
@@ -91,7 +103,8 @@ class Page:
 @dataclass
 class Change:
     page: int
-    kind: str  # "first line", "last line", "own line", "repeated line", "link", "overrun" or "unsure"
+    # "first line", "last line", "own line", "repeated line", "link", "overrun", "stray copy", "last mark" or "unsure"
+    kind: str
     text: str  # the words put back, cut, or in doubt
     para: int = -1  # the paragraph of the repaired page that holds them
     line: int = -1  # the printed line they are on (its place in Page.lines)
@@ -176,25 +189,50 @@ def _align(words: list[str], on: list[int], reader: list[str]) -> list[int]:
     def whole(a, b):
         return (a == 0 or on[a] != on[a - 1]) and (b == len(on) or on[b] != on[b - 1])
 
-    for (i, j, k), (i2, j2, k2) in zip(blocks, blocks[1:], strict=False):
-        a, b = i + k, i2
-        if a == b or j + k != j2 or whole(a, b):
+    for at, ((i, j, k), (i2, j2, k2)) in enumerate(zip(blocks, blocks[1:], strict=False)):
+        misread = j2 - j - k  # one word of the line below, in the reader's words and not matched
+        a, b = i + k, i2 - misread
+        if misread > 1 or a >= b or whole(a, b):
             continue
+        i0, j0, k0 = blocks[at - 1] if at else (0, 0, 0)
         back = ahead = 0
         while back < k and words[a - 1 - back] == words[b - 1 - back]:
             back += 1
-            if whole(a - back, b - back):
+            # when all of the block moves down, the printed words just above it join the gap
+            top = i0 + k0 if back == k and j0 + k0 == j else a - back
+            if whole(top, b - back):
                 for d in range(back):
                     match[b - 1 - d], match[a - 1 - d] = match[a - 1 - d], -1
                 break
         else:
-            while ahead < k2 and words[a + ahead] == words[b + ahead]:
+            while not misread and ahead < k2 and words[a + ahead] == words[b + ahead]:
                 ahead += 1
                 if whole(a + ahead, b + ahead):
                     for d in range(ahead):
                         match[a + d], match[b + d] = match[b + d], -1
                     break
     return match
+
+
+def _holds(words: list[str], key: str) -> bool:
+    """Whether the words, run together, hold `key`; a short one from the start of a word on ("D: Did she answer?" is not
+    in "And did she answer?")."""
+    text, starts = "".join(words), {0, *itertools.accumulate(len(w) for w in words)}
+    at = text.find(key)
+    while at >= 0 and at not in starts and len(key) < LONG:
+        at = text.find(key, at + 1)
+    return at >= 0
+
+
+def _same_letters(printed: list[str], reader: list[str], back: bool = False) -> int:
+    """How many of the reader's words, from the first on, are together the printed ones, split otherwise; 0 if not.
+    With `back`, both lists run backwards."""
+    want, got = "".join(printed[::-1] if back else printed), ""
+    for k, w in enumerate(reader, 1):
+        got = w + got if back else got + w
+        if len(got) >= len(want):
+            return k if got == want else 0
+    return 0
 
 
 def _level(a: Line, b: Line) -> bool:
@@ -293,7 +331,8 @@ def _overruns(readers: dict[int, _Reader], printed: dict[int, tuple[list[str], l
     """{page: index of the first word of its reader text that belongs to the next page}."""
     out = {}
     for n, r in readers.items():
-        here, ahead = printed.get(n, ([], []))[0], printed.get(n + 1, ([], []))[0]
+        (here, on), ahead = printed.get(n, ([], [])), printed.get(n + 1, ([], []))[0]
+        above = [w for w, li in zip(here, on, strict=True) if li != on[-1]]
         if not here or not ahead or len(r.words) < 8:
             continue
         for k in range(min(len(r.words) - 4, len(ahead), 200), 1, -1):
@@ -301,7 +340,9 @@ def _overruns(readers: dict[int, _Reader], printed: dict[int, tuple[list[str], l
             # the last word can be cut short, and the first can be the end of a word broken across the pages
             if tail[:-1] != ahead[: k - 1] or not ahead[k - 1].startswith(tail[-1]):
                 continue
-            if len("".join(tail)) >= 8 and here[-k:] != tail and here[-3:] == r.words[-k - 3 : -k]:
+            # a paragraph that is all the next page's words can stand where this page's last line should
+            stands = len(r.words) - k in r.starts and above[-3:] == r.words[-k - 3 : -k]
+            if len("".join(tail)) >= 8 and here[-k:] != tail and (here[-3:] == r.words[-k - 3 : -k] or stands):
                 out[n] = len(r.words) - k
             break
         if n not in out and n + 1 in readers:
@@ -325,6 +366,77 @@ def _doubled(words: list[str], following: list[str], here: list[str], ahead: lis
         both = sum(tuple(tail[i : i + 4]) in parts for i in range(k - 3)) > 0.2 * (k - 3)
         return k if there and not both else 0
     return 0
+
+
+def _plain(s: str) -> str:
+    """`s` without spaces and with straight quotes and hyphens, to compare the reader's text with OCR."""
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", s)).replace("...", "…").translate(_STRAIGHT)
+
+
+def _last_mark(r: _Reader, page: Page, printed: tuple[list[str], list[int]], curly: bool) -> tuple[str, int]:
+    """(the character the page prints after the reader's first paragraph and the reader leaves out, its line), or
+    ("", -1); ("", its line) if the character printed can hardly stand there. The printed line must end as the paragraph
+    does, but for that character."""
+    words, on = printed
+    last = max((i for i, (k, _, _) in enumerate(r.where) if k == 0), default=-1)
+    if last < 0 or not words:
+        return "", -1
+    place = {j: i for i, j in enumerate(_align(words, on, r.words)) if j >= 0}
+    if last in place:
+        li = on[place[last]]
+    elif last - 1 in place and place[last - 1] + 1 < len(words):  # the last word is itself cut short
+        li = on[place[last - 1] + 1]
+    else:
+        return "", -1
+    end = _plain(r.paras[0][r.where[last][1] :])  # its last word and what follows it
+    for i in (li, li + 1):
+        if i >= len(page.lines) or (i > li and not _HYPHEN.search(page.lines[li].text)):
+            break  # the next line only when it has the rest of a word broken here
+        text = _plain(page.lines[i].text)
+        broken = len(r.paras) == 1 and i == on[-1] and bool(_HYPHEN.search(page.lines[i].text))
+        text = text[:-1] if broken else text
+        if not text[:-1].endswith(end) and not (i > li and end.endswith(text[:-1])):
+            continue
+        c = text[-1]
+        # OCR misreads a note's number for a mark and the reverse, and adds commas: only what can stand here is taken
+        if len(r.paras) > 1 and _plain(r.paras[1]) == c:
+            break  # it is a paragraph of its own in the reader's text
+        if c == ",":
+            fits = len(r.paras) > 1 and r.paras[1][:1] in "“‘\"'"
+        elif c in ".?!…:;":
+            fits = end[-1] not in ".?!:;" and not (c in "?!" and re.search(r"[\"'.?!)\]]\d*$", _plain(r.paras[0][-8:])))
+        elif c.isdigit():
+            fits = not end[-1].isalpha()
+        else:
+            fits = c in _MARKS or (broken and c.isalpha())
+        if fits:
+            return ({'"': "”", "'": "’"}.get(c, c) if curly else c), i
+        if c in _MARKS or c.isdigit():
+            return "", i
+    return "", -1
+
+
+def _unmarked(r: _Reader, before: _Reader | None, after: _Reader | None) -> str:
+    """What seems to be missing at the end of the page's first paragraph when the PDF's text layer has no more than the
+    reader's text, or "": a paragraph that goes on from the page before runs over lines and ends in a bare letter with
+    another paragraph below it, or a quotation opens in it and does not close."""
+    first = r.paras[0]
+    above = before.paras[-1] if before and before.paras else ""
+    goes_on = bool(above) and not re.search(r"[.?!:][\"'”’)\]\d]*$", above)
+    if len(r.paras) > 1 and goes_on and len(first) > RUNS and first[-1].isalpha():
+        return "its paragraph ends without a mark"
+    below = r.paras[1] if len(r.paras) > 1 else after.paras[0] if after and after.paras else ""
+    whole = f"{above} {first}" if goes_on else first
+    if first[-1] in ".?!,…—" and whole.count("“") > whole.count("”") and not below.startswith("“"):
+        return "a quotation opens and does not close"
+    return ""
+
+
+def _stray(r: _Reader, here: list[str]) -> bool:
+    """Whether the page's first paragraph is only a copy of the words after it, which the page prints once."""
+    n = sum(k == 0 for k, _, _ in r.where)
+    first, rest = "".join(r.words[:n]), "".join(r.words[n:])
+    return len(first) >= SHORT and rest.startswith(first) and "".join(here).count(first[: 2 * SHORT]) < 2
 
 
 def repair(
@@ -363,29 +475,54 @@ def repair(
         readers[n] = _Reader(paras[:k] + ([kept] if kept else []))
         changes.append(Change(n, "overrun", lost, len(readers[n].paras) - 1))
 
+    for n, r in readers.items():
+        whole_cut = n in cuts and len(r.paras) == 1  # what is left of the page's only paragraph ends where it should
+        if n in checked or not r.words or whole_cut or _stray(r, printed[n][0]):
+            continue
+        mark, li = _last_mark(r, layout[n - 1], printed[n], curly)
+        if mark:
+            readers[n] = _Reader([r.paras[0] + mark, *r.paras[1:]])
+            changes.append(Change(n, "last mark", f"{r.paras[0][-30:]}{mark}", 0, li))
+        elif li >= 0:
+            changes.append(Change(n, "unsure", f"{r.paras[0][-30:]} [its last character is unclear]", 0, li))
+        elif why := _unmarked(r, readers.get(n - 1), readers.get(n + 1)):
+            changes.append(Change(n, "unsure", f"{r.paras[0][-30:]} [{why}]", 0))
+
     joined = {n: "".join(r.words) for n, r in readers.items()}
     labels = _labels(layout, joined)
     whole = {n: {"".join(_words(p)) for p in r.paras} for n, r in readers.items()}
+    texts = {n: r.words for n, r in readers.items()}
     out = {n: list(p) for n, p in pages.items()}
     for n, r in readers.items():
         if n in checked:
             continue
-        out[n], found = _repair_page(
-            n,
-            r,
-            layout[n - 1],
-            printed[n],
-            joined,
-            whole,
-            labels,
-            figures.get(n, []),
-            everywhere,
-            titles.get(n, []),
-            links.get(n, []),
-            column,
-            curly,
-            vocabulary,
-        )
+
+        def repaired(r, n=n):
+            return _repair_page(
+                n,
+                r,
+                layout[n - 1],
+                printed[n],
+                texts,
+                joined,
+                whole,
+                labels,
+                figures.get(n, []),
+                everywhere,
+                titles.get(n, []),
+                links.get(n, []),
+                column,
+                curly,
+                vocabulary,
+            )
+
+        if _stray(r, printed[n][0]):
+            paras, found = repaired(_Reader(r.paras[1:]))
+            if any(c.para == 0 and c.line == printed[n][1][0] and c.kind != "unsure" for c in found):
+                out[n] = paras
+                changes += [Change(n, "stray copy", r.paras[0]), *found]
+                continue
+        out[n], found = repaired(r)
         changes += found
     for c in [c for c in changes if c.kind == "overrun"]:
         # the next page must hold what was cut here, or the cut would lose it
@@ -414,7 +551,7 @@ def _linked(links: list[str], order: list[int], missing: set[int], keys: dict[in
 
 
 def _repair_page(  # noqa: C901
-    n, r, page, printed, joined, whole, labels, figures, headings, titles, links, column, curly, vocabulary
+    n, r, page, printed, texts, joined, whole, labels, figures, headings, titles, links, column, curly, vocabulary
 ):
     words, on = printed
     paras = list(r.paras)
@@ -434,7 +571,7 @@ def _repair_page(  # noqa: C901
     tables = [f for f in boxes if f not in figures]
     height = statistics.median(lines[li].height for li in body)
     right = max(lines[li].x1 for li in body)
-    beside = "|".join(joined.get(m, "") for m in (n - 1, n, n + 1))
+    beside = [texts[m] for m in (n - 1, n, n + 1) if m in texts]
     near = set().union(*(whole.get(m, set()) for m in (n - 1, n, n + 1)))
 
     changes: list[Change] = []
@@ -477,12 +614,16 @@ def _repair_page(  # noqa: C901
             continue
         if not (repeat or link) and (key in headings or printed_key in headings):
             continue
-        if not (repeat or link) and (key in near or (len(key) >= SHORT and key in beside)):
+        if not (repeat or link) and (key in near or (len(key) >= SHORT and any(_holds(t, key) for t in beside))):
             continue
         # the reader's words on either side of the line, and what the reader has in its place
-        prev = next((match[i] for i in range(of[li][0] - 1, -1, -1) if match[i] >= 0), -1)
+        above = next((i for i in range(of[li][0] - 1, -1, -1) if match[i] >= 0), -1)
+        prev = match[above] if above >= 0 else -1
         below = next((i for i in range(of[last][-1] + 1, len(words)) if match[i] >= 0), None)
         nxt = match[below] if below is not None else len(r.words)
+        # words the two split otherwise ("don-t-/say") are not in the line's place
+        prev += _same_letters(words[above + 1 : of[li][0]], r.words[prev + 1 : nxt])
+        nxt -= _same_letters(words[of[last][-1] + 1 : below][::-1], r.words[prev + 1 : nxt][::-1], back=True)
         instead = "".join(r.words[prev + 1 : nxt])
         if nxt - prev - 1 > 2 or difflib.SequenceMatcher(None, instead, key).ratio() > 0.5:
             continue  # the reader has other words here: the line was misread, not lost

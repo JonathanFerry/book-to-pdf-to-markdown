@@ -46,6 +46,95 @@ def one(paras, *rows, **kw):
     return out[1], [(c.kind, c.text) for c in ch]
 
 
+class LastMark(unittest.TestCase):
+    """The paragraph that opens a page comes without its last character."""
+
+    def ends(self, given, printed, *below, second=None, prose=None):
+        """What the first paragraph `given` (its last line, after BODY) becomes, and the kinds of change."""
+        paras = [" ".join(BODY) + " " + given, *([second] if second else []), prose or " ".join(MORE)]
+        got, ch = one(paras, *BODY, printed, *below, *MORE)
+        self.assertEqual(got[1:], paras[1:])
+        return got[0].removeprefix(" ".join(BODY) + " "), [k for k, _ in ch]
+
+    def test_a_full_stop(self):
+        self.assertEqual(self.ends("He went home", "He went home."), ("He went home.", ["last mark"]))
+
+    def test_a_closing_quote_in_the_books_own_form(self):
+        self.assertEqual(self.ends("“He went home.", '"He went home."'), ("“He went home.”", ["last mark"]))
+
+    def test_the_last_figure_of_a_notes_number(self):
+        self.assertEqual(self.ends("He went home.1", "He went home.14"), ("He went home.14", ["last mark"]))
+
+    def test_an_ellipsis_is_one_character(self):
+        self.assertEqual(self.ends("He went home", "He went home..."), ("He went home…", ["last mark"]))
+
+    def test_a_letter_of_a_word_broken_at_the_foot_of_the_page(self):
+        got, ch = one([" ".join(BODY) + " The children painted the lad"], *BODY, "The children painted the ladd-")
+        self.assertTrue(got[0].endswith("painted the ladd"), got)
+        self.assertEqual([k for k, _ in ch], ["last mark"])
+
+    def test_a_paragraph_that_is_whole_stays(self):
+        for given, printed in (("He went home.", "He went home."), ("11", "11"), ("He went home", "He went home")):
+            self.assertEqual(self.ends(given, printed), (given, []))
+
+    def test_a_mark_that_is_a_paragraph_of_its_own(self):
+        self.assertEqual(self.ends("He went home", "He went home ...", second="…"), ("He went home", []))
+
+    def test_a_comma_only_before_a_quotation(self):
+        self.assertEqual(self.ends("The keeper said", "The keeper said,"), ("The keeper said", ["unsure"]))
+        quoted = "“" + " ".join(MORE) + "”"
+        self.assertEqual(self.ends("The keeper said", "The keeper said,", prose=quoted)[0], "The keeper said,")
+
+    def test_a_character_ocr_is_likely_to_have_misread_is_reported(self):
+        for given, printed in (
+            ("He went home", "He went home3"),  # a figure right after a letter
+            ("He went home.", "He went home.!"),  # a note's number read as a mark
+            ("He went home.2", "He went home.2?"),
+        ):
+            self.assertEqual(self.ends(given, printed), (given, ["unsure"]))
+
+    def carried_over(self, end, first=MORE[0]):
+        """Page 2 opens with a paragraph from page 1 that ends as `end`, in the reader's text and in the PDF's."""
+        rows = [*BODY, end, first, *MORE[1:]]
+        pages = {1: ["The bell rang again and"], 2: [" ".join([*BODY, end]), " ".join([first, *MORE[1:]])]}
+        out, ch = G.repair(pages, [page("The bell rang again and"), page(*rows)])
+        self.assertEqual(out, pages)
+        return [c.text.split("[")[-1] for c in ch]
+
+    def test_an_end_the_pdfs_text_layer_lacks_too_is_reported(self):
+        self.assertEqual(self.carried_over("He went home"), ["its paragraph ends without a mark]"])
+        self.assertEqual(self.carried_over("“He went home."), ["a quotation opens and does not close]"])
+        self.assertEqual(self.carried_over("“He went home."[1:]), [])
+        self.assertEqual(self.carried_over("“He went home.", "“In spring the children painted the ladders,"), [])
+
+    def test_a_checked_page_is_left_alone(self):
+        got, ch = one([" ".join(BODY)[:-1], " ".join(MORE)], *BODY, *MORE, checked={1})
+        self.assertEqual((got[0], ch), (" ".join(BODY)[:-1], []))
+
+
+class StrayCopy(unittest.TestCase):
+    """In place of a paragraph's one line on the page, the reader gives as many characters from the next line on."""
+
+    def test_at_the_head_of_the_page(self):
+        lost = "ladders in the frozen wall before the snow."
+        got, ch = one([BODY[0][: len(lost)], " ".join(BODY), " ".join(MORE)], lost, *BODY, *MORE)
+        self.assertEqual(got, [lost, " ".join(BODY), " ".join(MORE)])
+        self.assertEqual([k for k, _ in ch], ["stray copy", "own line"])
+
+    def test_at_the_foot_of_the_page(self):
+        foot = "The river gate was the last thing on his mind"
+        pages = {1: [" ".join(BODY), MORE[0][: len(foot)]], 2: [" ".join(MORE)]}
+        out, ch = G.repair(pages, [page(*BODY, foot), page(*MORE)])
+        self.assertEqual(out, {1: [" ".join(BODY), foot], 2: pages[2]})
+        self.assertEqual(sorted(c.kind for c in ch), ["last line", "overrun"])
+
+    def test_a_copy_stays_where_no_lost_line_can_be_put_back(self):
+        paras = [BODY[0], " ".join(BODY), " ".join(MORE)]
+        got, ch = one(paras, *BODY, *MORE)
+        self.assertEqual(got, paras)
+        self.assertNotIn("stray copy", [k for k, _ in ch])
+
+
 class PutBack(unittest.TestCase):
     def test_a_lost_first_line_is_joined_to_its_paragraph(self):
         got, ch = one([" ".join(BODY[1:]), " ".join(MORE)], *BODY, *MORE)
@@ -93,6 +182,27 @@ class PutBack(unittest.TestCase):
         paras = {n: [" ".join(BODY), f"{entry} {rest}"] if n % 3 == 2 else [" ".join(MORE)] for n in rows}
         got, ch = G.repair(paras | {8: [" ".join(BODY), rest]}, [page(*rows[n]) for n in rows])
         self.assertEqual((got, [(c.page, c.kind, c.text) for c in ch]), (paras, [(8, "first line", entry)]))
+
+    def test_a_lost_line_whose_letters_are_inside_another_line(self):
+        ask = "D: Did he answer?"  # "and did he answer" has the same letters in a row
+        got, ch = one(
+            [" ".join(BODY), "And did he answer? " + " ".join(MORE)],
+            *BODY,
+            ask,
+            "And did he answer?",
+            *MORE,
+        )
+        self.assertIn(ask, got)
+        self.assertEqual([k for k, _ in ch], ["own line"])
+
+    def test_a_lost_line_beside_a_misread_word(self):
+        # "copy of" is on both lines, and the word after it is misread on the second
+        lost, below = (
+            "The keeper kept just one copy of the old letter and one",
+            "copy of a map of the wall in every lantern room.",
+        )
+        got, _ = one([" ".join(MORE), below, " ".join(BODY)], *MORE, lost, below.replace("of a", "of o"), *BODY)
+        self.assertEqual(got, [" ".join(MORE), f"{lost} {below}", " ".join(BODY)])
 
     def test_a_short_line_stays_a_paragraph_of_its_own(self):
         rows = [*BODY, None, line("for the river children", 4, x=140), None, *MORE]
@@ -284,6 +394,25 @@ class InTheLibrary(unittest.TestCase):
             self.assertEqual(pc.main([]), 0)
         self.assertIn(f"- PDF p. 1: restored line: first line, “{self.lost}”", out.getvalue())
         self.assertIn("| restored line | 1 |", out.getvalue())
+
+    def test_last_marks_are_counted(self):
+        d = self.book()
+        index = json.loads((d / "pages.json").read_text())
+        whole = f"{self.lost} {self.rest}"
+        index["pages"][0]["page_text"] = [whole[:-1]]
+        (d / "pages.json").write_text(json.dumps(index))
+        err = self.build()
+        self.assertIn(whole, self.library_text())
+        self.assertIn("RESTORED glass-orchard: the last character of a page's first paragraph, pages: 1 ", err)
+        self.assertNotIn("last mark", err)
+        sys.modules.pop("page_coverage", None)
+        pc = importlib.import_module("page_coverage")
+        for argv, listed in (([], False), (["--all"], True)):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(pc.main(argv), 0)
+            self.assertIn("| last mark | 1 |", out.getvalue())
+            self.assertEqual("- PDF p. 1: last mark: “" in out.getvalue(), listed)
 
     def test_a_checked_page_stays_as_it_is(self):
         self.book(page_text_checked=True)

@@ -107,8 +107,19 @@ has every line, so the build compares the two (`contrib/library/reader_gaps.py`)
 also cuts words of the next page that ran on into this one, and, for a book captured before 1.6.0, puts back a
 line the page prints twice and a line that is nothing but a link; since 1.6.0 the capture itself keeps those.
 
+Apple Books also gives many a paragraph that opens a page (one carried over from the page before) without its
+last character: a full stop, a closing quotation mark, the last figure of a note's number. The build puts it back
+where the PDF prints the same words and then one character more. OCR reads such small marks badly, so one that can
+hardly stand there (a comma with no quotation after it, a question mark after a note's number) is reported and not
+used. So is a paragraph that ends without a mark, or a quotation that opens and does not close, where the PDF's
+text layer has no more than the reader: look at the page.
+
+Sometimes the reader gives, in place of a lost line, a copy of words from further down. The copy is taken out when
+the lost line is put back, and only then.
+
 The build prints a `RESTORED` line for each line it put back. Read it against the page: unless it is a repeat
-or a link, its wording is the PDF's text layer, which is OCR. An `IN DOUBT` line counts the printed lines that
+or a link, its wording is the PDF's text layer, which is OCR. Last characters are only counted, on one `RESTORED`
+line for each book; `page_coverage.py <record> --all` lists them. An `IN DOUBT` line counts the printed lines that
 are not in the text and that the build could not place; `page_coverage.py <record>` lists them. Most are words
 in a picture or a chart, which are left out on purpose; a table's repeated cells can be among them too.
 
@@ -129,7 +140,8 @@ is complete. A book whose PDF can't be read keeps its library file from the last
 - every library page whose words differ from the PDF's text layer for that page: a **missing passage** (12 or
   more words in a row that are on no nearby library page, not just in another order), text **on another page**
   (the page before or after), or text **repeated** at the start of the next page when the PDF has it once;
-- every **restored line** and **line in doubt** (above) on a library page.
+- every **restored line** and **line in doubt** (above) on a library page, and the number of **last marks** put back
+  (`--all` lists them).
 
 Words printed inside a picture are left out of the text on purpose (`bookcap/figures.py`), so the report does
 not read pictures: a picture page is listed with its PDF page number, to look at. The report flags; it never
