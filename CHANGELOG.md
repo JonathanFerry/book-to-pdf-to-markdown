@@ -2,6 +2,18 @@
 
 All notable changes, newest first.
 
+## v1.6.1 — 2026-12-22
+
+The library build puts back a few lost lines that 1.6.0 only reported, or missed. A lost line is still put back only
+when it is lost alone, with its place certain.
+
+- Fixed: a line was taken to be lost together with its neighbour when that neighbour was only a number, a link label
+  printed on many pages, or words in a picture. Those no longer count beside a line that runs on into the text below
+  it. Beside a line that stands alone they still do, since it may be a chart's title; it is reported, as before.
+- Fixed: a line printed on many pages was always taken for a running head or a link label, and left out without a
+  word if it was lost from one of them (an entry in the reading list of each chapter, say). It is now taken for one
+  only when the reader's text leaves it out on most of its pages.
+
 ## v1.6.0 — 2026-12-22
 
 Lines were missing from the library text of books captured from Apple Books, with nothing to show for it. The PDFs

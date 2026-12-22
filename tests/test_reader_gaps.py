@@ -75,6 +75,25 @@ class PutBack(unittest.TestCase):
         got, _ = one([" ".join(BODY)], *BODY, "In spring the children painted the ladders blue be-")
         self.assertEqual(got[1], "In spring the children painted the ladders blue be")  # as the reader breaks it
 
+    def test_a_lost_line_beside_a_link_label(self):
+        layout = [page(*BODY, "Return to the contents", *(MORE if n == 2 else ())) for n in range(1, 5)]
+        paras = {n: [" ".join(BODY), *([" ".join(MORE)] if n == 2 else [])] for n in range(1, 5)}
+        got, ch = G.repair(paras | {2: [" ".join(BODY), " ".join(MORE[1:])]}, layout)
+        self.assertEqual((got, [(c.page, c.kind, c.text) for c in ch]), (paras, [(2, "first line", MORE[0])]))
+
+    def test_a_lost_line_beside_words_in_a_picture(self):
+        fig = {1: [(LEFT - 5, TOP + 3 * STEP - 5, 380, 20)]}
+        rows = [*BODY, "lanterns lit in each winter", *MORE]
+        got, ch = one([" ".join(BODY), " ".join(MORE[1:])], *rows, figures=fig)
+        self.assertEqual((got, ch), ([" ".join(BODY), " ".join(MORE)], [("first line", MORE[0])]))
+
+    def test_an_entry_in_the_reading_list_of_every_chapter(self):
+        entry, rest = "Pearson, A. (2000). Lanterns: Their Makers and Keepers,", "second edition, Orchard Press."
+        rows = {n: [*BODY, entry, rest] if n % 3 == 2 else MORE for n in range(1, 15)}  # five chapters
+        paras = {n: [" ".join(BODY), f"{entry} {rest}"] if n % 3 == 2 else [" ".join(MORE)] for n in rows}
+        got, ch = G.repair(paras | {8: [" ".join(BODY), rest]}, [page(*rows[n]) for n in rows])
+        self.assertEqual((got, [(c.page, c.kind, c.text) for c in ch]), (paras, [(8, "first line", entry)]))
+
     def test_a_short_line_stays_a_paragraph_of_its_own(self):
         rows = [*BODY, None, line("for the river children", 4, x=140), None, *MORE]
         got, ch = one([" ".join(BODY), " ".join(MORE)], *rows)
@@ -204,6 +223,10 @@ class LeaveAlone(unittest.TestCase):
     def test_a_few_words_the_page_has_elsewhere_are_not_added(self):
         rows = [*BODY[:2], "Nobody had told him to go by 5 mL.1", None, "5 mL.1", None, *MORE]
         self.same([" ".join(rows[:3]), " ".join(MORE)], *rows, kinds=["unsure"])
+
+    def test_a_charts_title_beside_its_numbers_is_reported(self):
+        rows = [*BODY, None, "Lanterns lit on an average day", "10", None, *MORE]
+        self.same([" ".join(BODY), " ".join(MORE)], *rows, kinds=["unsure"])
 
     def test_two_lost_lines_together_are_reported(self):
         self.same([" ".join(BODY), MORE[2]], *BODY, *MORE, kinds=["unsure", "unsure"])
