@@ -31,6 +31,8 @@ Each page that is in the library is compared word for word with the PDF's text l
                    only once (text the book itself prints twice is not reported)
   restored line    a line the reader left out, or words of the next page it put on this one, that the build
                    corrected from the PDF (reader_gaps.py): read it against the page
+  last mark        the last character of the page's first paragraph, which the reader left out and the build put
+                   back in the same way; only counted, unless --all is given
   line in doubt    a printed line of three words or more (or a web address, or the first or last line of the
                    page) that is not in the text and that the build could not place
 
@@ -211,7 +213,7 @@ def check_book(entry: dict) -> dict:
             left_out["unexplained"].append((n, f"{nw} words"))
     for c in changes:
         if c.page in lib:
-            what = "line in doubt:" if c.kind == "unsure" else f"restored line: {c.kind},"
+            what = {"unsure": "line in doubt:", "last mark": "last mark:"}.get(c.kind, f"restored line: {c.kind},")
             differs.append((c.page, f"{what} “{c.text}”"))
     differs.sort(key=lambda d: d[0])
     return {
@@ -225,7 +227,7 @@ def check_book(entry: dict) -> dict:
 
 
 LISTED = ("possibly missed", "picture", "unexplained")  # left-out kinds listed page by page (--all: every kind)
-DIFFERS = ("missing passage", "on another page", "repeated", "restored line", "line in doubt")
+DIFFERS = ("missing passage", "on another page", "repeated", "restored line", "last mark", "line in doubt")
 KINDS = ("blank", "front matter", "back matter", "picture", "possibly missed", "unexplained")
 
 
@@ -262,7 +264,8 @@ def render(rows: list[dict], everything: bool = False, unchecked: list[tuple[str
         out += [f"- {rec}: {why}" for rec, why in sorted(unchecked)]
     for r in sorted(books, key=lambda r: r["book"]):
         listed = [(n, k, note) for k, v in r["left_out"].items() if everything or k in LISTED for n, note in v]
-        if not listed and not r["differs"]:
+        differs = [(n, note) for n, note in r["differs"] if everything or not note.startswith("last mark:")]
+        if not listed and not differs:
             continue
         counts = ", ".join(f"{k} {len(r['left_out'][k])}" for k in KINDS if r["left_out"].get(k))
         out += [
@@ -274,7 +277,7 @@ def render(rows: list[dict], everything: bool = False, unchecked: list[tuple[str
         ]
         for n, k, note in sorted(listed):
             out.append(f"- PDF p. {n}: left out, {k}" + (f" ({note})" if note else ""))
-        for n, note in r["differs"]:
+        for n, note in differs:
             out.append(f"- PDF p. {n}: {note}")
     return "\n".join(out) + "\n"
 
@@ -283,7 +286,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("records", nargs="*", help="only these bookcap records (default: every built book)")
     ap.add_argument("-o", "--output", type=Path, help="write the report here instead of to stdout")
-    ap.add_argument("--all", action="store_true", help="list every page left out, not just the ones to look at")
+    ap.add_argument(
+        "--all", action="store_true", help="list every page left out and every last mark, not just what to look at"
+    )
     args = ap.parse_args(argv)
     try:
         built = json.loads((L.OUT / "manifest.json").read_text())

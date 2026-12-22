@@ -15,7 +15,8 @@ done, so a build that stops part way leaves the previous build in place.
 
 Apple Books can leave a line out of a page's text. The build compares each page with the book's PDF and puts such
 lines back (reader_gaps.py): it prints one RESTORED line for each, to be read against the page, and an IN DOUBT line for a
-book with printed lines it could not place (page_coverage.py lists them).
+book with printed lines it could not place (page_coverage.py lists them). It also leaves out the last character of many a
+page's first paragraph; those the build only counts, one RESTORED line for a book.
 """
 
 import bisect
@@ -937,8 +938,16 @@ def main():  # noqa: C901
         ]
         kept_pages = {p["page"] for p in keep}
         restored += [
-            f"{bid} PDF p. {c.page}, {c.kind}: {c.text}" for c in changes if c.page in kept_pages and c.kind != "unsure"
+            f"{bid} PDF p. {c.page}, {c.kind}: {c.text}"
+            for c in changes
+            if c.page in kept_pages and c.kind not in ("unsure", "last mark")
         ]
+        marks = sum(1 for c in changes if c.page in kept_pages and c.kind == "last mark")
+        if marks:
+            restored.append(
+                f"{bid}: the last character of a page's first paragraph, pages: {marks} "
+                f"(page_coverage.py {rec} --all lists them)"
+            )
         unsure = sum(1 for c in changes if c.page in kept_pages and c.kind == "unsure")
         if unsure:
             doubts.append(f"{bid}: printed lines not in its text: {unsure} (page_coverage.py {rec} lists them)")
