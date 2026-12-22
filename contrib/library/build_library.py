@@ -493,7 +493,8 @@ def load_pages(rec, man=None):
     for pg in index:
         rt = pg.get("page_text")
         paras = rt if isinstance(rt, list) else ([rt] if rt else [])
-        paras = [re.sub(r"\s+", " ", x).strip() for x in paras if x and x.strip()]
+        given = [x for x in paras if x and x.strip()]  # with its line breaks, for restore_lines
+        paras = [re.sub(r"\s+", " ", x).strip() for x in given]
         reader = len(" ".join(paras).split()) >= 5
         if not reader:  # no reader text (print scans, some figure pages): PDF text layer
             if pdft is None:
@@ -506,6 +507,8 @@ def load_pages(rec, man=None):
                 fallback += 1
         label = (pg.get("print_label") or found.get(pg["index"], "")) if printed else ""
         out.append({"page": pg["index"], "label": label, "paras": paras, "text": " ".join(paras), "reader": reader})
+        if reader:
+            out[-1]["given"] = given
     return out, fallback
 
 
@@ -524,7 +527,7 @@ class NoPdfError(OSError):
 def restore_lines(rec, pages, divs, layout=None):
     """Put the lines the reader's text leaves out back in `pages` (load_pages), from the book's PDF; returns the
     changes made and the lines in doubt (reader_gaps.Change). OSError if the PDF can't be read."""
-    reader = {p["page"]: p["paras"] for p in pages if p["reader"]}
+    reader = {p["page"]: p["given"] for p in pages if p["reader"]}
     if not reader:
         return []
     layout = layout or pdf_layout(rec)

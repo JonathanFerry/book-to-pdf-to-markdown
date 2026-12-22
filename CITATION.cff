@@ -6,7 +6,7 @@ abstract: >-
   Apple Books title you may capture) into validated, searchable PDFs, then page-cited
   Markdown text.
 type: software
-version: "1.6.2"
+version: "1.6.3"
 date-released: "2026-12-22"
 authors:
   - family-names: Ferry

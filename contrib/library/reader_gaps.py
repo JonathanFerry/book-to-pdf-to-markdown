@@ -12,6 +12,11 @@ The page's text then has one or more of these faults, with nothing in it to show
   a stray copy        a paragraph with one line on the page is not there, and its length of the text one line further
                       down stands in its place: the first words of the next paragraph, or of the next page
 
+And anywhere on a page:
+
+  text given twice    a paragraph that holds others (a list item with its own list or second paragraph) is given with
+                      their text inside it, line under line, and then they are given again as paragraphs
+
 Captures made before 1.6.0 have two faults more:
 
   a repeat            a line the book prints twice on a page (an answer in a dialogue, the scale under each question
@@ -29,6 +34,8 @@ what fits these patterns exactly:
   - it stands right before a paragraph of the reader's text, or is the first or last line of the page;
   - a link is put back only where its text is printed on lines of its own, in the wording kept with the link;
   - an overrun is cut only where the next page prints it as its first words and, once repaired, holds it;
+  - text given twice is cut from the paragraph that holds it only where all of it comes again right after, and the page
+    prints it fewer times than the reader's text has it;
   - a last mark is added only to a page's first paragraph, where the printed line ends as the paragraph does but for
     that one character;
   - a stray copy is taken out only where the line it stands for is put back.
@@ -103,7 +110,8 @@ class Page:
 @dataclass
 class Change:
     page: int
-    # "first line", "last line", "own line", "repeated line", "link", "overrun", "stray copy", "last mark" or "unsure"
+    # "first line", "last line", "own line", "repeated line", "link", "overrun", "stray copy", "given twice",
+    # "last mark" or "unsure"
     kind: str
     text: str  # the words put back, cut, or in doubt
     para: int = -1  # the paragraph of the repaired page that holds them
@@ -327,8 +335,31 @@ def _column(layout: list[Page]) -> tuple[float, float]:
     )
 
 
-def _overruns(readers: dict[int, _Reader], printed: dict[int, tuple[list[str], list[int]]]) -> dict[int, int]:
-    """{page: index of the first word of its reader text that belongs to the next page}."""
+def _nested(paras: list[str], here: list[str]) -> tuple[list[str], list[tuple[int, str]]]:
+    """(the page's paragraphs without the inner lines that the paragraphs right after them give again, [(paragraph, the
+    text cut from its end)]). `here`: the page's printed words."""
+    printed = "".join(here)
+    keys = ["".join(_words(p)) for p in paras]
+    whole = "".join(keys)
+    out, cuts = [], []
+    for i, p in enumerate(paras):
+        parts = p.split("\n")
+        again = set(itertools.accumulate(keys[i + 1 :]))
+        for a in range(len(parts) if len(parts) > 1 else 0):
+            key = "".join(_words(" ".join(parts[a:])))
+            start = key[: 2 * SHORT]
+            if key in again and printed.count(start) < whole.count(start):
+                cuts.append((len(out), " ".join(" ".join(parts[a:]).split())))
+                parts = parts[:a]
+                break
+        if kept := " ".join(" ".join(parts).split()):
+            out.append(kept)
+    return out, cuts
+
+
+def _overruns(readers: dict[int, _Reader], printed: dict[int, tuple[list[str], list[int]]]) -> dict[int, tuple]:
+    """{page: (index of the first word of its reader text that belongs to the next page, how many of that word's letters
+    are this page's)}."""
     out = {}
     for n, r in readers.items():
         (here, on), ahead = printed.get(n, ([], [])), printed.get(n + 1, ([], []))[0]
@@ -343,21 +374,25 @@ def _overruns(readers: dict[int, _Reader], printed: dict[int, tuple[list[str], l
             # a paragraph that is all the next page's words can stand where this page's last line should
             stands = len(r.words) - k in r.starts and above[-3:] == r.words[-k - 3 : -k]
             if len("".join(tail)) >= 8 and here[-k:] != tail and (here[-3:] == r.words[-k - 3 : -k] or stands):
-                out[n] = len(r.words) - k
+                out[n] = len(r.words) - k, 0
             break
         if n not in out and n + 1 in readers:
             k = _doubled(r.words, readers[n + 1].words, here, ahead)
             if k:
-                out[n] = len(r.words) - k
+                first = r.words[-k]
+                out[n] = len(r.words) - k, len(first) - len(readers[n + 1].words[0])
     return out
 
 
 def _doubled(words: list[str], following: list[str], here: list[str], ahead: list[str]) -> int:
     """How many of the page's last words open the next page's text as well, when only that page prints them. (The
-    reader has them in full on both, so the print need not be read without a fault to tell.)"""
+    reader has them in full on both, so the print need not be read without a fault to tell.) The first can be a word
+    broken across the pages: whole here, its end there."""
     end = words[-1]
     for k in range(min(len(words) - 4, len(following)), 7, -1):
-        if following[k - 1] != end or words[-k:] != following[:k]:
+        if following[k - 1] != end or words[-k + 1 :] != following[1:k]:
+            continue
+        if words[-k] != following[0] and words[-k] != here[-1] + following[0]:
             continue
         tail = words[-k:]
         blocks = difflib.SequenceMatcher(None, tail, ahead[: k + 10], autojunk=False).get_matching_blocks()
@@ -449,7 +484,8 @@ def repair(
 ) -> tuple[dict[int, list[str]], list[Change]]:
     """({PDF page: its paragraphs, repaired}, changes) for a book's reader text.
 
-    `pages`: {PDF page: the reader's paragraphs}, only pages whose text is the reader's. `layout`: the PDF's pages.
+    `pages`: {PDF page: the reader's paragraphs, with their line breaks}, only pages whose text is the reader's.
+    `layout`: the PDF's pages.
     `figures`: {PDF page: (x, y, width, height) boxes in points}. `headings`: {PDF page: titles of the sections that
     start on it}, which the library prints itself. `links`: {PDF page: the texts of its links}. `checked`: pages a
     person has read against the print, which stay as they are."""
@@ -459,16 +495,22 @@ def repair(
     titles = {n: ["".join(_words(h)) for h in hs] for n, hs in (headings or {}).items()}
     everywhere = {h for hs in titles.values() for h in hs if h}
     column = _column(layout)
-    readers = {n: _Reader(list(p)) for n, p in pages.items() if 1 <= n <= len(layout)}
     printed = {n: _printed(layout[n - 1].lines) for n in range(1, len(layout) + 1)}
+    changes: list[Change] = []
+    for n in [n for n in pages if n in printed and n not in checked]:
+        paras, cuts = _nested(pages[n], printed[n][0])
+        pages = {**pages, n: paras} if cuts else pages
+        changes += [Change(n, "given twice", t, k) for k, t in cuts]
+    pages = {n: [" ".join(p.split()) for p in ps] for n, ps in pages.items()}
+    readers = {n: _Reader(list(p)) for n, p in pages.items() if 1 <= n <= len(layout)}
     text = " ".join(p for ps in pages.values() for p in ps)
     curly = text.count("’") + text.count("“") > text.count("'") + text.count('"')
     vocabulary = collections.Counter(w.lower() for w in re.findall(r"[^\W\d_]+(?:-[^\W\d_]+)*", text))
 
-    changes: list[Change] = []
     cuts = {n: at for n, at in _overruns(readers, printed).items() if n not in checked}
-    for n, at in cuts.items():
+    for n, (at, letters) in cuts.items():
         k, a, _ = readers[n].where[at]
+        a += letters
         paras = readers[n].paras
         lost = " ".join([paras[k][a:], *paras[k + 1 :]])
         kept = paras[k][:a].rstrip(_OPENERS)

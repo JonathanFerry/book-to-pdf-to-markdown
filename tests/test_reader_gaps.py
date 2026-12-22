@@ -135,6 +135,47 @@ class StrayCopy(unittest.TestCase):
         self.assertNotIn("stray copy", [k for k, _ in ch])
 
 
+class GivenTwice(unittest.TestCase):
+    """A paragraph that holds others is given with their text in it, line under line, and then they come again."""
+
+    ITEM, SECOND, THIRD = "1. Light the lanterns before dusk.", "Start at the river gate.", "Then climb to the mill."
+
+    def cut(self, paras, *rows):
+        got, ch = one([" ".join(BODY), *paras, " ".join(MORE)], *BODY, *rows, *MORE)
+        self.assertEqual((got[0], got[-1]), (" ".join(BODY), " ".join(MORE)))
+        return got[1:-1], ch
+
+    def test_the_paragraphs_inside_a_list_item(self):
+        rows = [self.ITEM, self.SECOND, self.THIRD]
+        got, ch = self.cut(["\n".join(rows), self.SECOND, self.THIRD], *rows)
+        self.assertEqual((got, ch), (rows, [("given twice", f"{self.SECOND} {self.THIRD}")]))
+
+    def test_a_list_inside_a_list_item_that_has_no_text_of_its_own(self):
+        rows = [self.ITEM, self.SECOND]
+        got, ch = self.cut(["\n".join(rows), *rows], *rows)
+        self.assertEqual((got, ch), (rows, [("given twice", " ".join(rows))]))
+
+    def test_a_table_inside_a_list_item(self):
+        cells = ["Lantern", "River gate", "Mill door", "Ladder"]
+        inside = f"{self.ITEM}\n{cells[0]}\t \t{cells[1]}\n{cells[2]}\t \t{cells[3]}"
+        got, ch = self.cut([inside, *cells], self.ITEM, *cells)
+        self.assertEqual((got, [k for k, _ in ch]), ([self.ITEM, *cells], ["given twice"]))
+
+    def test_a_line_the_book_prints_twice_stays_twice(self):
+        got, ch = self.cut([f"{self.ITEM}\n{self.SECOND}", self.SECOND], self.ITEM, self.SECOND, self.SECOND)
+        self.assertEqual((got, ch), ([f"{self.ITEM} {self.SECOND}", self.SECOND], []))
+
+    def test_lines_that_do_not_come_again_at_once_stay(self):
+        rows = [self.ITEM, self.SECOND, self.THIRD]
+        got, ch = self.cut([f"{self.ITEM}\n{self.SECOND}", self.THIRD], *rows)
+        self.assertEqual((got, ch), ([f"{self.ITEM} {self.SECOND}", self.THIRD], []))
+
+    def test_a_checked_page_is_left_alone(self):
+        paras = [f"{self.ITEM}\n{self.SECOND}", self.SECOND]
+        got, ch = one(paras, self.ITEM, self.SECOND, checked={1})
+        self.assertEqual((got, ch), ([f"{self.ITEM} {self.SECOND}", self.SECOND], []))
+
+
 class PutBack(unittest.TestCase):
     def test_a_lost_first_line_is_joined_to_its_paragraph(self):
         got, ch = one([" ".join(BODY[1:]), " ".join(MORE)], *BODY, *MORE)
@@ -266,6 +307,14 @@ class Overrun(unittest.TestCase):
         got, ch = G.repair(paras, layout)
         self.assertEqual(got, {1: [" ".join(BODY)], 2: paras[2]})
         self.assertEqual([(c.page, c.kind) for c in ch], [(1, "overrun")])
+
+    def test_a_word_broken_across_the_pages_is_cut_where_the_page_breaks_it(self):
+        rest = "terns were all blue again and the oldest of the children was the first to say that it was a pity"
+        pages = {1: [f"{' '.join(BODY)} By morning the lan{rest}."], 2: [f"{rest}.", " ".join(MORE)]}
+        layout = [page(*BODY, "By morning the lan-"), page(rest[:50], rest[51:] + ".", *MORE)]
+        got, ch = G.repair(pages, layout)
+        self.assertEqual(got, {1: [f"{' '.join(BODY)} By morning the lan"], 2: pages[2]})
+        self.assertEqual([(c.page, c.kind, c.text) for c in ch], [(1, "overrun", f"{rest}.")])
 
     def test_a_passage_the_book_prints_on_both_pages_stays(self):
         rest = " ".join(MORE)
@@ -413,6 +462,15 @@ class InTheLibrary(unittest.TestCase):
                 self.assertEqual(pc.main(argv), 0)
             self.assertIn("| last mark | 1 |", out.getvalue())
             self.assertEqual("- PDF p. 1: last mark: “" in out.getvalue(), listed)
+
+    def test_text_given_twice_is_cut_and_named(self):
+        d = self.book()
+        index = json.loads((d / "pages.json").read_text())
+        index["pages"][0]["page_text"] = [f"{self.lost}\n{self.rest}", self.rest]
+        (d / "pages.json").write_text(json.dumps(index))
+        err = self.build()
+        self.assertEqual(self.library_text().count(self.rest), 1)
+        self.assertIn(f"RESTORED glass-orchard PDF p. 1, given twice: {self.rest}", err)
 
     def test_a_checked_page_stays_as_it_is(self):
         self.book(page_text_checked=True)

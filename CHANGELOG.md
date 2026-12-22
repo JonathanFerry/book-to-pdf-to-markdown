@@ -2,6 +2,16 @@
 
 All notable changes, newest first.
 
+## v1.6.3 — 2026-12-22
+
+- Fixed: text the page prints once was in the library text twice. Apple Books gives a list item that holds a list or
+  paragraphs of its own with their text inside it, and then gives them again as paragraphs. The build now takes the
+  text out of the item, where all of it comes again right after and the PDF prints it fewer times than the reader
+  gives it, and prints a `RESTORED … given twice` line for each.
+- Fixed: words of the next page that ran on into this one were not cut when the page breaks a word at its foot.
+
+A page marked `"page_text_checked": true` is still taken as it is. The PDFs are unchanged.
+
 ## v1.6.2 — 2026-12-22
 
 Two more faults in the text Apple Books gives, both corrected by the library build from the book's PDF.
