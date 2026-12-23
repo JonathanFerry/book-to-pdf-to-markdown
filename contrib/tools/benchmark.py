@@ -313,6 +313,28 @@ def score_page(page: dict, got: str, carried: str = "") -> dict[str, int]:
     return best | {"margin": int(bool(word_chars(page["head"] + page["foot"]))), "margin_kept": int(kept)}
 
 
+def box_moved(body: str, got: str) -> str:
+    """The transcription with one block of up to five whole paragraphs moved to where it fits `got` best. A box or a
+    picture's caption set into two columns has no one place in the text: the volunteers put it before the text, after it
+    or between any two paragraphs. The words and the order of everything else count as before."""
+    from rapidfuzz.distance import Levenshtein
+
+    ps = [p for p in body.split("\n") if word_chars(p)]
+    letters, g = [word_chars(p) for p in ps], word_chars(got)
+    best, found = Levenshtein.distance("".join(letters), g), body
+    for i in range(len(ps)):
+        for j in range(i + 1, min(len(ps), i + 5) + 1):
+            if not 40 <= sum(map(len, letters[i:j])) <= 2500:
+                continue
+            rest = [*range(i), *range(j, len(ps))]
+            for k in range(len(rest) + 1):
+                order = [*rest[:k], *range(i, j), *rest[k:]]
+                e = Levenshtein.distance("".join(letters[n] for n in order), g, score_cutoff=best)
+                if e < best:
+                    best, found = e, "\n".join(ps[n] for n in order)
+    return found
+
+
 def page_number(page: dict, got_label: str) -> dict[str, int]:
     """Whether a page that prints its number was labelled with it ("⟦PDF 9 · p. 53⟧")."""
     want = re.findall(r"\d+", f"{page['head']} {page['foot']}")
@@ -352,7 +374,7 @@ def interval(by_work: list[list[dict]], key: str, n: int = 2000) -> tuple[float,
     return got[int(n * 0.025)], got[int(n * 0.975) - 1]
 
 
-def score(works: list[dict], out: Path) -> dict:
+def score(works: list[dict], out: Path, box_anywhere: bool = False) -> dict:
     result: dict = {"works": []}
     by_work = []
     for w in works:
@@ -363,7 +385,11 @@ def score(works: list[dict], out: Path) -> dict:
         truth = [json.loads((d / f"{n:03d}.json").read_text(encoding="utf-8")) for n in range(1, len(w["pages"]) + 1)]
         carried = carry_broken_words(truth)
         for n, (pageid, rev) in enumerate(w["pages"], 1):
-            r = score_page(truth[n - 1], got.get(n, ""), carried[n - 1])
+            t, text = truth[n - 1], got.get(n, "")
+            r = score_page(t, text, carried[n - 1])
+            if box_anywhere:
+                moved = score_page(t | {"body": box_moved(t["body"], text)}, text, carried[n - 1])
+                r = min(r, moved, key=lambda x: x["char_errors"])
             r |= page_number(truth[n - 1], labels.get(n, ""))
             rows.append({"page": n, "pageid": pageid, "revision": rev, **r})
         by_work.append(rows)
@@ -413,6 +439,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("command", choices=("fetch", "run", "score"))
     ap.add_argument("--out", required=True, type=Path, help="working folder, outside this repository")
     ap.add_argument("--work", type=int, action="append", help="only this index id (repeatable)")
+    ap.add_argument(
+        "--box-anywhere", action="store_true", help="don't count where a box set into the columns stands in the text"
+    )
     ap.add_argument("--sample", type=Path, default=SAMPLE, help="another list of works, such as benchmark-unseen.toml")
     a = ap.parse_args(argv)
     out = a.out.expanduser().resolve()
@@ -433,7 +462,7 @@ def main(argv: list[str] | None = None) -> None:
             t0 = time.monotonic()
             convert(w, out)
             print(f"{w['index']}: converted in {time.monotonic() - t0:.0f} s", flush=True)
-    res = score(works, out)
+    res = score(works, out, a.box_anywhere)
     (out / "results.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
     print(report(res))
 

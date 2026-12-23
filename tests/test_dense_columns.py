@@ -383,6 +383,26 @@ class Order(unittest.TestCase):
         self.assertEqual({roles[k] for k in ("left0", "right0", "right1", "left49", "right49")}, {"body"})
         self.assertNotEqual(roles["ZORBEL"], "body")
 
+    def test_a_columns_first_and_last_lines_beside_rows_in_pieces(self):
+        """OCR gave the second and the next to last row in pieces, none of them long: a whole row stands there all the
+        same, so the lines at the top and the foot of the column are text."""
+        ocr = page(n=50, extra=[line("ZORBEL HEAD", 600, 60, 400)])
+        for ln in ocr["lines"][:-1]:
+            ln["box"][1] += ln["box"][1] * 0.08 - 80
+        ocrfix.split_column_lines(ocr)
+        for name in ("right1", "right48"):
+            k = next(i for i, ln in enumerate(ocr["lines"]) if ln["text"].startswith(name + " "))
+            y = ocr["lines"][k]["box"][1]
+            ocr["lines"][k : k + 1] = [
+                line(f"{name} yavel", RIGHT, y + 2, 220),
+                line("plim tarrock", RIGHT + 240, y, 210),
+                line("wem osk", RIGHT + 470, y + 1, 220),
+            ]
+        got, pa = firsts(ocr)
+        roles = {ocr["lines"][i]["text"].split()[0]: r for i, r in pa.roles.items()}
+        self.assertEqual({roles[k] for k in ("left0", "right0", "left49", "right49")}, {"body"})
+        self.assertEqual(got[got.index("right48") :][:4], ["right48", "plim", "wem", "right49"])
+
     def test_a_short_line_that_reaches_over_the_gutter_beside_the_other_columns_line(self):
         """The left column has a line of its own in that row, so the box is too wide and the line isn't set across."""
         ocr = page()

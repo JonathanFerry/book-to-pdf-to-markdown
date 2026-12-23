@@ -22,6 +22,7 @@ bookcap/
     quotes.py         garbled closing quotes in the text, the book's vocabulary
     quote_ink.py      punctuation before a closing quote, read from the ink
     columns.py        two dense columns: lines OCR read across the gutter are cut there, each column read in turn
+    insets.py         a box or picture set into both columns, the text running round it: told from the columns
     pronoun.py        the pronoun "I" that OCR read as the number 1
     lines.py          folios, glyph confusions, line-level repairs (merged, missed, clipped lines; figures)
     reader_text.py    words and lines corrected from the reader's own page text
