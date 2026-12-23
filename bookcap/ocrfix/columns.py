@@ -329,6 +329,8 @@ def split_column_lines(ocr: dict, image: Path | None = None) -> int:
     for run in runs:
         text = [i for i in run if not _centred(lines[i], one_sided, lh, x0, x1)]  # a head says nothing about the text
         parts = {i: c for i in text if (c := _cut(lines[i], at, lh, blank.get(i)))}
+        # nor does one column's line whose box only leans into the gutter
+        text = [i for i in text if i in parts or min(g - _box(lines[i])[0], sum(_box(lines[i])[::2]) - g) > 2 * lh]
         if len(parts) >= 0.7 * len(text):
             cut.update(parts)
     if cut:

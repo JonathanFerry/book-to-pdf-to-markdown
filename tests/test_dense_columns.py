@@ -205,6 +205,15 @@ class JoinedLines(unittest.TestCase):
         got = [t for t in firsts(ocr)[0] if t[-1].isdigit()]
         self.assertEqual(got, [f"left{k}" for k in range(16)] + [f"right{k}" for k in range(16)])
 
+    def test_a_line_above_one_that_leans_into_the_gutter(self):
+        """A right-hand line whose box starts a little too far left can't be cut, and says nothing about its neighbour."""
+        ocr = page(across=[6])
+        lean = next(ln for ln in ocr["lines"] if ln["text"].startswith("right7 "))
+        lean["box"] = [RIGHT - 50, lean["box"][1], WIDTH + 50, LH]
+        self.assertEqual(ocrfix.split_column_lines(ocr), 1)
+        got = [t for t in firsts(ocr)[0] if t[-1].isdigit()]
+        self.assertEqual(got, [f"left{k}" for k in range(16)] + [f"right{k}" for k in range(16)])
+
     def test_each_part_has_the_height_of_its_own_words(self):
         ocr = page(across=[4])
         whole = next(ln for ln in ocr["lines"] if ln.get("alternatives"))
