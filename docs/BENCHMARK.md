@@ -14,7 +14,7 @@ Version 1.6.4, macOS 27.3 (Apple Vision revision 3), 2026-12-23: 42 works, drawn
 - **The 12 works the rules were not developed on: 1.58% and 2.81%.**
 - **The right printed page number** on 506 of the 546 pages that print one.
 - **A running head or page number left in the text** on 119 of the 563 pages that have one.
-- **Five more works in dense columns: 7.05% and 10.41%** ([below](#five-more-works-in-dense-columns)). Very small
+- **Five more works in dense columns: 7.05% and 10.40%** ([below](#five-more-works-in-dense-columns)). Very small
   type and pages with pictures set into the columns are the hard cases.
 
 What the three rates count:
@@ -232,9 +232,11 @@ listed in [`benchmark-columns.toml`](../contrib/tools/benchmark-columns.toml) an
 | [1044774](https://en.wikisource.org/?curid=1044774) | 1926, magazine | 13,294 | 11.42% | 11.41% | 15.27% | 15.27% |
 | [683323](https://en.wikisource.org/?curid=683323) | 1892, biographical dictionary | 11,334 | 3.51% | 3.19% | 9.15% | 8.80% |
 | [314853](https://en.wikisource.org/?curid=314853) | 1891, biographical dictionary | 13,497 | 4.33% | 3.57% | 7.32% | 6.48% |
-| **All** | | 74,093 | 7.31% | **7.05%** | 10.68% | **10.41%** |
+| **All** | | 74,093 | 7.31% | **7.05%** | 10.68% | **10.40%** |
 
-- All five improve and no page gets worse, but not by much: 1.6.3 already read most of these pages in the right order.
+- All five improve, but not by much: 1.6.3 already read most of these pages in the right order.
+- One page of 1558558 has 343 wrong characters instead of 338; no other page gets worse. Vision doesn't always read
+  the same picture the same way: a faint piece of a line there is found in about one try of eight, by both versions.
 - The dictionaries are set in very small, partly worn type, and most of what is left is single letters misread. Some
   footnotes stand in another place than in the transcription.
 - In 1060311, two pages have a picture or a box set into both columns, with the text running round it, and come out
