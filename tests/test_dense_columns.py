@@ -383,6 +383,19 @@ class Order(unittest.TestCase):
         self.assertEqual({roles[k] for k in ("left0", "right0", "right1", "left49", "right49")}, {"body"})
         self.assertNotEqual(roles["ZORBEL"], "body")
 
+    def test_a_short_line_that_reaches_over_the_gutter_beside_the_other_columns_line(self):
+        """The left column has a line of its own in that row, so the box is too wide and the line isn't set across."""
+        ocr = page()
+        ocrfix.split_column_lines(ocr)
+        short = next(ln for ln in ocr["lines"] if ln["text"].startswith("right7 "))
+        short["box"] = [RIGHT - 58, short["box"][1], 280, LH]
+        got = [t for t in firsts(ocr)[0] if t[-1].isdigit()]
+        self.assertEqual(got, [f"left{k}" for k in range(16)] + [f"right{k}" for k in range(16)])
+        # with nothing beside it, it is a heading set across both
+        ocr["lines"] = [ln for ln in ocr["lines"] if not ln["text"].startswith("left7 ")]
+        got = [t for t in firsts(ocr)[0] if t[-1].isdigit()]
+        self.assertEqual(got[:9], [f"left{k}" for k in range(7)] + ["right0", "right1"])
+
 
 class LoneCaptions(unittest.TestCase):
     def words(self, *texts, conf=1.0):

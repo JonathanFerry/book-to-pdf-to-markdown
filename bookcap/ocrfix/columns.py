@@ -386,6 +386,20 @@ def _side(box: Box, g: float, lh: float) -> int:
     return 2 if x + w > g + 0.1 * w and x < g - 0.1 * w else int(x + w / 2 >= g)
 
 
+def _sides(lines: list[dict], which: list[int], g: float, lh: float) -> dict[int, int]:
+    """`_side` of each of the lines `which`. A line that seems to run a little way over the gutter, where the other
+    column has a line of its own in the same row, belongs to one column: a speck or a dirty edge made its box wider."""
+    out = {i: _side(_box(lines[i]), g, lh) for i in which}
+    for i in [i for i in which if out[i] == 2]:
+        x, y, w, h = _box(lines[i])
+        over = (g - x, x + w - g)
+        less = int(over[1] < over[0])
+        row = [_box(lines[j]) for j in which if out[j] == less]
+        if over[less] < 2 * lh and any(abs(b[1] + b[3] / 2 - y - h / 2) < 0.5 * lh and b[2] > 4 * lh for b in row):
+            out[i] = 1 - less
+    return out
+
+
 def column_lines(lines: list[dict], g: float) -> set[int]:
     """The lines of a page with a gutter at `g` that are plainly one of its columns' text: in one column, with a line
     of that column close above or below that is long too. A running head, a page number or a printer's mark
@@ -395,8 +409,8 @@ def column_lines(lines: list[dict], g: float) -> set[int]:
         return set()
     lh = statistics.median(_box(lines[i])[3] for i in live)
     sides: tuple[list[int], list[int], list[int]] = ([], [], [])
-    for i in live:
-        sides[_side(_box(lines[i]), g, lh)].append(i)
+    for i, s in _sides(lines, live, g, lh).items():
+        sides[s].append(i)
     out: set[int] = set()
     for side in sides[:2]:
         if not side:
@@ -464,11 +478,12 @@ def column_order(lines: list[dict], body: list[int], g: float) -> list[int]:
     def top(i: int) -> tuple[float, float]:
         return _box(lines[i])[1], _box(lines[i])[0]
 
+    side = _sides(lines, body, g, lh)
     sections: list[Section] = [([], [], [])]
     bottom = None
     for i in sorted(body, key=top):
         _, y, _, h = _box(lines[i])
-        s = _side(_box(lines[i]), g, lh)
+        s = side[i]
         if (sections[-1][0] or sections[-1][1]) and (s == 2 or (bottom is not None and y - bottom > 2.5 * lh)):
             sections.append(([], [], []))
         sections[-1][s].append(i)
