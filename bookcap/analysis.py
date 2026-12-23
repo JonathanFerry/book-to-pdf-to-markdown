@@ -25,7 +25,7 @@ import numpy as np
 
 from . import imaging
 from .ocrfix import wordlist
-from .ocrfix.columns import column_lines, column_order
+from .ocrfix.columns import caption_tails, column_lines, column_order
 from .util import word_chars
 
 _CONFUSABLE = str.maketrans({"I": "1", "l": "1", "|": "1", "O": "0", "o": "0"})
@@ -650,6 +650,9 @@ def _settle_roles(ocr: dict, roles: dict[int, str], headings: list[int], scan: b
         # the first and last lines of two dense columns stand where a page's head and foot do
         for i in column_lines(lines, ocr["gutter"]):
             if roles.get(i) in ("header", "footer"):
+                roles[i] = "body"
+        for i, above in caption_tails(lines, ocr["gutter"]).items():
+            if roles.get(i) == "footer" and roles.get(above) not in ("header", "footer"):
                 roles[i] = "body"
 
 

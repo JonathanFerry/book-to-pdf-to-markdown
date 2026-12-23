@@ -1254,7 +1254,7 @@ class Pipeline:
         hand = set((b.m.get("options") or {}).get("handwriting_pages") or [])
         pen: dict[int, dict] = {}
         for e in todo:
-            if e.get("ocr_image_for") == "handwriting":
+            if e.get("ocr_image_for") in ("handwriting", "facing page"):
                 e.pop("ocr_image", None)
                 e.pop("ocr_image_for", None)
             if e["index"] in hand:
@@ -1268,6 +1268,23 @@ class Pipeline:
         # OCR reads it as well as any page), so cleaning the picture never changes the searchable text.
         imgs = [self.absp(e.get("ocr_image") or e["image"]) for e in todo]
         res = ocr_mod.ocr_images(imgs, b.d("ocr") / "cache", self.cfg.ocr_languages, self.cfg.limits.max_ocr_workers)
+        strips: dict[int, ocrfix.Strip] = {}
+        if idx["route"] != "capture":
+            # a strip of the facing page at the edge of a scan: such a page is read again from a copy without it
+            strips = ocrfix.facing_strips([(res[img], img) for img in imgs])
+            first = {k: res[imgs[k]] for k in strips}
+            for k, strip in strips.items():
+                e = todo[k]
+                imgs[k] = ocrfix.blank_strip(
+                    imgs[k], strip, b.d("work") / "ocr-no-facing" / f"page_{e['index']:04d}.png"
+                )
+                e["ocr_image"] = self.rel(imgs[k])
+                e.setdefault("ocr_image_for", "facing page")
+            res |= ocr_mod.ocr_images(
+                [imgs[k] for k in strips], b.d("ocr") / "cache", self.cfg.ocr_languages, self.cfg.limits.max_ocr_workers
+            )
+            st["facing_strip_pages"] = [todo[k]["index"] for k in strips]
+            st["facing_strip_scraps"] = sum(len(s.scraps) for s in strips.values())
         st["languages"] = self.cfg.ocr_languages
         st["ocr_cache_schema"] = ocr_mod.CACHE_SCHEMA
         datas = []
@@ -1276,8 +1293,15 @@ class Pipeline:
             data["image_sha256"] = sha256_file(img)
             if e.get("ocr_image_for") == "handwriting":
                 data["read_from"] = "a copy with the reader's handwriting whited out (the page image keeps it)"
+            elif e.get("ocr_image_for") == "facing page":
+                data["read_from"] = "a copy without the strip of the facing page at its edge (the page image keeps it)"
             elif e.get("ocr_image"):
                 data["read_from"] = "original capture (highlights removed from the page image only)"
+            if (k := len(datas)) in strips:
+                data["facing_strip"] = strips[k].scraps  # what was left out
+                if kept := ocrfix.keep_missed(data, first[k], strips[k]):
+                    data["first_reading_kept"] = kept
+                    st["facing_strip_words_kept"] = st.get("facing_strip_words_kept", 0) + len(" ".join(kept).split())
             datas.append(data)
         passes = (b.m.get("options") or {}).get("ocr_passes")
         if passes:

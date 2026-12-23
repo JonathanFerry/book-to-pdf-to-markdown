@@ -26,6 +26,13 @@ from .columns import (
     mark_read_across,
     split_column_lines,
 )
+from .facing import (
+    Strip,
+    blank_strip,
+    facing_strip,
+    facing_strips,
+    keep_missed,
+)
 from .lines import (
     _CAP_FONTS,
     _CAPTION,

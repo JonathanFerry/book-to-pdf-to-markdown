@@ -2102,7 +2102,8 @@ def attach_blanks(ocr: dict, image_path) -> int:  # noqa: C901
     read as one underscore: thin bars on a line's baseline that no word with letters stands over become
     underscores in their place in the line. A line of blanks and tick marks with no letters (a rating
     scale "_/______/_____/__") becomes a line of its own. A single long rule (a table border, a separator)
-    and an underline under words are left alone. Returns the number of blanks added."""
+    and an underline under words are left alone. On a page in two columns, so is a bar beside the other column's
+    line, such as the edge of a picture. Returns the number of blanks added."""
     import numpy as np
     from PIL import Image
 
@@ -2121,6 +2122,14 @@ def attach_blanks(ocr: dict, image_path) -> int:  # noqa: C901
     col0 = min(ln["box"][0] for ln in lines) - 0.5 * med
     col1 = max(ln["box"][0] + ln["box"][2] for ln in lines) + 0.5 * med
     c0, c1 = max(0, int(col0 * sx)), min(g.shape[1], int(col1 * sx))
+
+    gutter = ocr.get("gutter")
+
+    def same_column(ln, x0, x1):
+        a, b = ln["box"][0], ln["box"][0] + ln["box"][2]
+        if not gutter or (a < gutter - med and b > gutter + med):
+            return True
+        return (a + b < 2 * gutter) == (x0 + x1 < 2 * gutter)
 
     def lettered(t):
         return bool(re.search(r"[A-Za-z0-9]", re.sub(r"_+", "", t or "")))
@@ -2188,9 +2197,10 @@ def attach_blanks(ocr: dict, image_path) -> int:  # noqa: C901
             if around.size and (around > 200).mean() < 0.85:
                 continue
             px0, px1 = (c0 + x0) / sx, (c0 + x1) / sx
+            near = [ln for ln in row if same_column(ln, px0, px1)]
             # in running text only: a row of at least three words, one of them right beside the blank
             # (a diagram's arrow next to a one- or two-word label is not a blank)
-            rw = [w for ln in row for w in ln["words"] if lettered(w.get("text"))]
+            rw = [w for ln in near for w in ln["words"] if lettered(w.get("text"))]
             if len(rw) < 3 or not any(
                 -0.3 * med <= px0 - (w["box"][0] + w["box"][2]) <= 1.0 * med
                 or -0.3 * med <= w["box"][0] - px1 <= 1.0 * med
@@ -2200,13 +2210,13 @@ def attach_blanks(ocr: dict, image_path) -> int:  # noqa: C901
             if any(
                 re.fullmatch(r"[^\w_]+", w.get("text") or "")
                 and (abs(px0 - (w["box"][0] + w["box"][2])) <= 0.15 * med or abs(w["box"][0] - px1) <= 0.15 * med)
-                for ln in row
+                for ln in near
                 for w in ln["words"]
             ):
                 continue  # part of a symbol drawn with a dash ("—|")
             k = max(2, int(round((px1 - px0) / (0.5 * med))))
             box = [px0, bl - 0.75 * med, px1 - px0, 0.95 * med]
-            words = [(ln, w) for ln in row for w in ln["words"]]
+            words = [(ln, w) for ln in near for w in ln["words"]]
             over = [
                 (ln, w)
                 for ln, w in words
@@ -2246,7 +2256,7 @@ def attach_blanks(ocr: dict, image_path) -> int:  # noqa: C901
                     continue
             # otherwise a new word in the line it sits in (or beside)
             ln = min(
-                row,
+                near,
                 key=lambda ln: (
                     0
                     if ln["box"][0] <= px0 <= ln["box"][0] + ln["box"][2]
