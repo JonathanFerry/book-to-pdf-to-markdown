@@ -131,8 +131,17 @@ in a picture or a chart, which are left out on purpose; a table's repeated cells
 To correct a page by hand, change its `page_text` in the record's `pages.json` (a list of paragraphs) and add
 `"page_text_checked": true` beside it. The build then takes the page as it is and does not report it again.
 
+That changes the library file only. The PDF's text layer keeps its reading, so a search in the PDF still finds the
+old words.
+
 Two limits: a line that the PDF's text layer has wrong as well can't be seen, and nothing here proves a page
 is complete. A book whose PDF can't be read keeps its library file from the last build.
+
+**A book read by OCR (a scan or photos) has only one reading.** Its library text and its PDF's text layer come from the
+same pass, so comparing them says nothing about misread or missing words, and a build or a coverage report without a
+complaint is no proof. To check such a book, find a second reading: the text layer the original file came with, if the
+converter didn't keep it, or another OCR program. Then settle each difference on the page picture. A mistake that both
+readings share stays unseen.
 
 ### Page coverage
 
