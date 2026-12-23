@@ -13,7 +13,7 @@ cites its page**, and checks its own work before calling it done.
   `bookcap accept` (your note is recorded).
 - **Measured accuracy.** On 42 public-domain books drawn at random (printed 1819 to 1928), half have 0.3% of
   characters wrong or less. Over all pages, including dense columns and maps, 1.5% of characters and 3.0% of words
-  differ from proofread text ([benchmark, method and known problems](docs/BENCHMARK.md)).
+  differ from proofread text (measured on macOS 27.2.1; [benchmark, method and known problems](docs/BENCHMARK.md)).
 - **Sources.** PDFs, DRM-free EPUBs, photos of a print book, and Apple Books titles, for books you're allowed to
   use. Text recognition runs on the Mac (Apple Vision), and an interrupted capture resumes where it stopped.
 
@@ -143,7 +143,7 @@ bash scripts/setup.sh --dev
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 ```
 
-- Over 1,100 tests. GitHub Actions runs two jobs on every pull request: Linux (leak guard, Ruff, mypy,
+- Over 1,300 tests. GitHub Actions runs two jobs on every pull request: Linux (leak guard, Ruff, mypy,
   every test that doesn't need macOS, coverage, a package build) and macOS (the full suite, including
   Vision OCR and PDFKit).
 - All fixtures are generated at run time; no book content is needed.
@@ -162,7 +162,8 @@ What the tests prove, and what stays heuristic: [docs/TESTING.md](docs/TESTING.m
 - Built and tested on a personal library of about 80 books; the demo shows behaviour, not accuracy.
 - OCR isn't perfect. On 42 public-domain books drawn at random (1819 to 1928, 15 pages each), 1.5% of characters and
   3.0% of words differ from proofread transcriptions; half the books have 0.3% of characters or less, the worst 11%.
-  [Benchmark, known problems and how to repeat it](docs/BENCHMARK.md).
+  That was on macOS 27.2.1. Apple Vision is part of macOS: on 27.3, eight of the books were measured again, and the
+  two in dense columns read worse. [Benchmark, known problems and how to repeat it](docs/BENCHMARK.md).
 
 ## Legal use
 
