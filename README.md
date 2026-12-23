@@ -12,8 +12,8 @@ cites its page**, and checks its own work before calling it done.
   check passes; otherwise it stops at `NEEDS_REVIEW` with the reason, until you've looked and accepted it with
   `bookcap accept` (your note is recorded).
 - **Measured accuracy.** On 42 public-domain books drawn at random (printed 1819 to 1928), half have 0.3% of
-  characters wrong or less. Over all pages, including dense columns and maps, 1.5% of characters and 3.0% of words
-  differ from proofread text (measured on macOS 27.2.1; [benchmark, method and known problems](docs/BENCHMARK.md)).
+  characters wrong or less. Over all pages, including dense columns and maps, 1.9% of characters and 3.4% of words
+  differ from proofread text (measured on macOS 27.3; [benchmark, method and known problems](docs/BENCHMARK.md)).
 - **Sources.** PDFs, DRM-free EPUBs, photos of a print book, and Apple Books titles, for books you're allowed to
   use. Text recognition runs on the Mac (Apple Vision), and an interrupted capture resumes where it stopped.
 
@@ -160,10 +160,11 @@ What the tests prove, and what stays heuristic: [docs/TESTING.md](docs/TESTING.m
 - Apple Books capture drives the app's interface: the Mac must stay unlocked and awake, and it costs
   about three key presses per page.
 - Built and tested on a personal library of about 80 books; the demo shows behaviour, not accuracy.
-- OCR isn't perfect. On 42 public-domain books drawn at random (1819 to 1928, 15 pages each), 1.5% of characters and
-  3.0% of words differ from proofread transcriptions; half the books have 0.3% of characters or less, the worst 11%.
-  That was on macOS 27.2.1. Apple Vision is part of macOS: on 27.3, eight of the books were measured again, and the
-  two in dense columns read worse. [Benchmark, known problems and how to repeat it](docs/BENCHMARK.md).
+- OCR isn't perfect. On 42 public-domain books drawn at random (1819 to 1928, 15 pages each), 1.9% of characters and
+  3.4% of words differ from proofread transcriptions; half the books have 0.3% of characters or less, the worst 10%.
+  Two books in dense columns make up over half of the character errors. Apple Vision is part of macOS, so the figures
+  change with it: on 27.2.1 they were 1.5% and 3.0%, because it read those two better.
+  [Benchmark, known problems and how to repeat it](docs/BENCHMARK.md).
 
 ## Legal use
 
