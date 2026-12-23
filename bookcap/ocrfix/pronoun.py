@@ -134,6 +134,8 @@ def is_pronoun(before: str, token: str, after: str, second: bool = False) -> boo
     clause = True if re.match('["\u201c\u00ab]', token) else _starts_clause(before)  # said "1 never saw it"
     if clause is False or not after[:1].islower():
         return False
+    if word == "am" and _core(before) in ("until", "till", "before", "after", "since", "about", "around", "past"):
+        return False  # a time of day
     if word in _AFTER and word not in _EITHER:
         counted = word in _COUNTS and (before.endswith(",") or _core(before) in ("and", "or", "which", "whom"))
         return second or (clause is True and not counted)

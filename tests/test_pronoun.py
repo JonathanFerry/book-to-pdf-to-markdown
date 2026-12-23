@@ -51,6 +51,7 @@ class Pronoun(unittest.TestCase):
             "Add 1 cup of milk and 1 egg, then 1 more.",
             "Chapter 1 was short. Of these, 1 was lost.",
             "Five were black and 1 was white.",
+            "The lamps burned until 1 am and went out.",
             "The lodge at Camp No. 1 had burned.",
             "On Jan. 1 came the news. On day 1 came more.",
             "At 1 went the bell; the 1 left was 1.5 long.",
