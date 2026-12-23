@@ -481,7 +481,8 @@ def _sides(lines: list[dict], which: list[int], g: float, lh: float) -> dict[int
     """`_side` of each of the lines `which`. A line that seems to run a little way over the gutter, where the other
     column has a line of its own in the same row, belongs to one column: a speck or a dirty edge made its box wider.
     The last line of a caption across both columns goes with it (`_tails`). A tall box that several rows of a column
-    run out of is a misreading, not a title, and cuts no column."""
+    run out of is a misreading, not a title, and cuts no column; nor does a line without a letter or digit, which can be
+    the pattern of a photo."""
     out = {i: _side(_box(lines[i]), g, lh) for i in which}
     for i in [i for i in which if out[i] == 2]:
         x, y, w, h = _box(lines[i])
@@ -490,6 +491,8 @@ def _sides(lines: list[dict], which: list[int], g: float, lh: float) -> dict[int
         row = [_box(lines[j]) for j in which if out[j] == less]
         if over[less] < 2 * lh and any(abs(b[1] + b[3] / 2 - y - h / 2) < 0.5 * lh and b[2] > 4 * lh for b in row):
             out[i] = 1 - less
+        elif not any(c.isalnum() for c in lines[i].get("text") or ""):
+            out[i] = int(less == 0)
     for i in [i for i in which if out[i] == 2 and _box(lines[i])[3] > 2 * lh]:
         x, y, w, h = _box(lines[i])
         beside = [_box(lines[j]) for j in which if out[j] != 2]
@@ -754,6 +757,9 @@ def _column_order(lines: list[dict], body: list[int], g: float, lh: float) -> li
         sections[-1][s].append(i)
         bottom = max(bottom or 0.0, y + h)
     text = column_lines(lines, g)
+    if text:  # a first or last line that stands a little apart is as wide as the others; words in a picture aren't
+        full = statistics.median(_box(lines[i])[2] for i in text)
+        text |= {i for i in body if side[i] != 2 and _box(lines[i])[2] > 0.6 * full and _box(lines[i])[3] < 2 * lh}
     kept = sections[:1]
     for left, right, across in sections[1:]:
         if across or any(i in text for i in left + right) or not kept[-1][0] + kept[-1][1]:

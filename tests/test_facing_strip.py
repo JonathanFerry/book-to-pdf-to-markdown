@@ -256,6 +256,12 @@ class PicturesInColumns(unittest.TestCase):
         got.remove("wet")
         self.assertEqual(got, [f"left{k}" for k in range(44)] + [f"right{k}" for k in range(44)])
 
+    def test_a_line_without_words_across_both_columns(self):
+        """The pattern of a photo in the left column, read as a blank to fill in."""
+        lines = [column_line(k) for k in (*range(6), *range(18, 44))] + [column_line(k, True) for k in range(44)]
+        got = self.captioned([*lines, line("____/____/________", LEFT + 20, 200 + 12 * STEP, 900)])
+        self.assertEqual([w for w in got if "_" not in w][:7], [*(f"left{k}" for k in range(6)), "left18"])
+
     def test_words_in_pictures_do_not_part_the_columns(self):
         """A picture in each column at the same height, with words in it: no column's text ends or starts there."""
         rows = (*range(12), *range(28, 44))
@@ -270,6 +276,21 @@ class PicturesInColumns(unittest.TestCase):
             lines.append(line(text, x, 200 + k * STEP, 30 * len(text), 24))
         got = [word for word in self.captioned(lines) if word[:4] in ("left", "righ")]
         self.assertEqual(got, [f"left{k}" for k in rows] + [f"right{k}" for k in rows])
+
+    def test_a_columns_first_and_last_lines_count(self):
+        """Under a picture across the page they stand a little apart from the other lines, but only they show that the
+        columns run on."""
+        rows = (*range(12), *range(28, 44))
+        words = {"left11": "left11 zorbel under-", "right11": "right11 zorbel fasp.", "right28": "Right28 zorbel fasp"}
+        words |= {"left29": "Left29 zorbel fasp", "left42": "left42 zorbel fasp."}
+        lines = []
+        for side, name in ((False, "left"), (True, "right")):
+            for k in rows:
+                y = 200 + k * STEP + {28: -20, 43: 20}.get(k, 0)
+                text = words.get(f"{name}{k}", f"{name}{k} zorbel quindle fasp")
+                lines.append(line(text, RIGHT if side else LEFT, y, WIDTH))
+        got = self.captioned(lines, ("Caption zorbel quindle", 25, 600, 400))
+        self.assertEqual([w for w in got if w != "caption"], [f"{n}{k}" for n in ("left", "right") for k in rows])
 
     def test_a_caption_goes_before_the_whole_heading(self):
         """The caption of a picture in the middle of the left column, over a heading in two lines."""

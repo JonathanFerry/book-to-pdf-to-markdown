@@ -171,7 +171,7 @@ and word errors from 2.98% to 2.67%. 26 pages of the two works in dense columns 
 
 Version 1.6.6 changes magazine pages with pictures ([below](#magazine-pages-with-a-box-or-a-picture)). The text of the
 42 works comes out the same as in 1.6.5 to the letter, so their figures stand. In the five more works in dense columns
-below, three of 75 pages differ by a few letters and the figures stay the same.
+below, four of 75 pages differ by a few letters and the figures stay the same.
 
 Version 1.5.1 leaves more running heads in than 1.5.0 on purpose. The rules of 1.5.0 could take a numbered poem's
 title or a first line of verse for one and drop it; a head left in is untidy, a line left out is lost.
@@ -263,12 +263,13 @@ Magazine pages in two columns were the worst case left in 1.6.4. Two versions ha
 
 - **1.6.5: a box or a picture set into both columns**, with the text running round it. The columns beside it are read in
   order and the box apart from them. This was written on ten such pages of one magazine issue.
-- **1.6.6: a strip of the facing page, and pictures that hide the columns.** This was written on 42 pages of a second
-  magazine, which had gained little from 1.6.5. More than half of its scans show a thin strip of the facing page at one edge,
-  and the cut-off line ends in it were read as text and mixed into the page. That did more harm than the pictures, which
-  had been blamed in the notes on 1.6.5. OCR now reads a copy of the page without the strip. On more than half of the
-  pages the columns were not recognised, mostly because a picture fills or narrows one of them; now they are on all 42.
-  A caption keeps its last line and no longer breaks up a sentence of the text beside it.
+- **1.6.6: a strip of the facing page, and pictures that hide the columns.** This was written on pages of a second
+  magazine, which had gained little from 1.6.5. Many of its scans show a thin strip of the facing page at one edge, and
+  the cut-off line ends in it were read as text and mixed into the page. That did more harm than the pictures, which
+  had been blamed in the notes on 1.6.5. OCR now reads a copy of the page without the strip, and the words that only
+  the first reading had are kept. The columns are recognised where a picture fills or narrows one of them, and a
+  misread box, a photo's pattern or words inside a picture no longer cut them in two. A caption keeps its last line and
+  no longer breaks up a sentence of the text beside it.
 
 Each result is given twice. *All* counts every letter that stands elsewhere than in the transcription. *Place left open*
 allows one block of up to five whole paragraphs to stand anywhere on the page: the volunteers put a box before the text,
@@ -276,34 +277,39 @@ after it or between two paragraphs, as they saw fit, so its place says nothing a
 
 | Pages | Characters wrong, all: 1.6.4 | 1.6.5 | 1.6.6 | Place left open: 1.6.4 | 1.6.5 | 1.6.6 |
 |---|---|---|---|---|---|---|
-| **60 unseen pages** | – | 10.7% | 9.5% | – | 7.1% | **6.0%** |
-| of these, 30 of the second magazine, 1928 ([4452592](https://en.wikisource.org/?curid=4452592)) | – | 15.4% | 14.0% | – | 9.6% | 8.4% |
-| and 30 of a third, 1891 ([3627887](https://en.wikisource.org/?curid=3627887)) | – | 6.4% | 5.4% | – | 4.7% | 3.8% |
-| 20 of one magazine, 1926 ([4106732](https://en.wikisource.org/?curid=4106732), [4106733](https://en.wikisource.org/?curid=4106733), [2935647](https://en.wikisource.org/?curid=2935647), [2657151](https://en.wikisource.org/?curid=2657151)) | 49.3% | 25.6% | 24.7% | 33.2% | 6.5% | 5.1% |
-| 12 of another, 1928 ([4452592](https://en.wikisource.org/?curid=4452592)), picked by eye; 1.6.6 was written on them | 13.0% | 12.6% | 5.4% | 10.3% | 9.7% | 2.6% |
-| 30 more of that one, drawn at random; 1.6.6 was written on them | 16.7% | 15.0% | 9.5% | 9.7% | 8.6% | 4.6% |
+| **60 pages, as they came out unseen** | – | 10.5% | 9.5% | – | 7.5% | **6.3%** |
+| the same 60 after the two corrections they led to | – | 10.5% | 8.3% | – | 7.5% | 6.0% |
+| of these, 20 of the second magazine, 1928 ([4452592](https://en.wikisource.org/?curid=4452592)) | – | 17.2% | 12.5% | – | 12.7% | 9.9% |
+| and 40 of a third, 1891 ([3627887](https://en.wikisource.org/?curid=3627887)) | – | 7.4% | 6.4% | – | 5.2% | 4.2% |
+| 120 earlier pages of these two; 1.6.6 was corrected on them | – | 10.6% | 7.3% | – | 7.0% | 4.5% |
+| 42 more of the second; 1.6.6 was written on them | 15.7% | 14.4% | 8.4% | 9.9% | 8.9% | 3.9% |
+| 20 of one magazine, 1926 ([4106732](https://en.wikisource.org/?curid=4106732), [4106733](https://en.wikisource.org/?curid=4106733), [2935647](https://en.wikisource.org/?curid=2935647), [2657151](https://en.wikisource.org/?curid=2657151)) | 49.3% | 25.6% | 24.3% | 33.2% | 6.5% | 4.7% |
 
-- **The 60 unseen pages are the fair test of 1.6.6.** They were drawn at random before any was looked at, and
-  converted once the rules were final. With the place left open, 13 of them improve and 43 stay the same. **Four get
-  slightly worse**, by 5 to 19 letters each: on two a caption or a line of lettering stands elsewhere, and on two a
-  few letters are read or joined differently. 10 of the 60 still have more than 10% of characters wrong, and the
-  converter stops the book at only one of those.
-- The gain is much smaller than on the practice pages. The columns are recognised on 56 of the 60 (37 in 1.6.5), but
-  on many of these pages 1.6.5 already had the text in order without knowing them.
-- **Which pages were unseen.** The 20 pages were not seen before the rules of 1.6.5 were final, but one of them was
-  looked at for 1.6.6. The 12 and the 30 are practice pages now: their gain shows what the rules were made for, not
-  what to expect elsewhere. The lists are [`benchmark-boxes.toml`](../contrib/tools/benchmark-boxes.toml),
-  [`benchmark-boxes-2.toml`](../contrib/tools/benchmark-boxes-2.toml) and
-  [`benchmark-boxes-3.toml`](../contrib/tools/benchmark-boxes-3.toml).
-- On the 42 practice pages no page is worse by both measures. On three the score with the place left open rises by 2
-  to 21 letters, and on two the other one does, mostly because a caption stands elsewhere.
-- **The strip** is found on 23 of the 42 practice pages and 9 of the 60 unseen ones, each time rightly, and on none
-  of the 726 pages of the 42 works, the works in dense columns and the first magazine. One of those does show a strip,
-  which is missed.
-- On 3 of the 20 pages the box leaves too few full lines to show where the columns are. They are still read across, and
-  the converter stops the book at all three.
-- **Still wrong:** a framed list across both columns, itself in columns (45% wrong on one page), and lettering inside
-  pictures, which the transcription leaves out.
+- **The first row is the fair test of 1.6.6.** The 60 pages were drawn at random before any was looked at, and converted
+  with the rules as they stood. With the place left open, 17 improve, 35 stay the same and eight get worse. Two of the
+  eight were clearly worse, and each showed a fault that could be put right: a photo's pattern read as a line across
+  both columns, and a first line of a column that wasn't counted as its text. The other six are worse by 2 to 51
+  letters, and stay as they are.
+- **Three rounds.** Before that, two other draws of 60 pages were converted unseen, in turn, and each led to
+  corrections. As they came out, the first went from 7.1% to 6.0% (four pages slightly worse) and the second from 6.8%
+  to 4.8% (eight worse, five of them clearly). They are the 120 earlier pages in the table: what they gain now shows
+  what the rules were made for, not what to expect elsewhere.
+- **Three of the 222 pages are still worse than in 1.6.5** with the place left open, by 47, 51 and 173 letters. With
+  the place counted all three are better. On the last one a chart leaves only four full lines in its column, so the
+  columns aren't recognised, and the chart's numbers and captions are mixed into the text beside it. No page is worse
+  by more than three letters on both counts.
+- The columns are recognised on 56 of the 60 pages (36 in 1.6.5). 11 of the 60 still have more than 10% of characters
+  wrong, and the converter stops the book at none of them: a magazine's text needs reading against its pages.
+- The lists are [`benchmark-boxes.toml`](../contrib/tools/benchmark-boxes.toml) (the 20 and 12 of the 42),
+  [`-2.toml`](../contrib/tools/benchmark-boxes-2.toml) (the other 30), [`-3.toml`](../contrib/tools/benchmark-boxes-3.toml)
+  and [`-4.toml`](../contrib/tools/benchmark-boxes-4.toml) (the 120), and
+  [`-5.toml`](../contrib/tools/benchmark-boxes-5.toml) (the last 60).
+- **The strip** is found on 51 of the 222 pages, and on none of the 726 pages of the 42 works, the works in dense
+  columns and the first magazine. One of those does show a strip, which is missed.
+- On two of the 20 pages the box leaves too few full lines to show where the columns are. They are still read across, and
+  the converter stops the book at both.
+- **Still wrong:** a framed list across both columns, itself in columns, and lettering inside pictures, which the
+  transcription leaves out. On the worst of the last 60 pages 40% of characters are out of place.
 
 ## macOS 27.2.1 and 27.3
 
@@ -363,7 +369,7 @@ Needs the development setup (`bash scripts/setup.sh --dev`) and a folder outside
 For the other samples, add `--sample contrib/tools/benchmark-unseen.toml` or `-2.toml`, `-3.toml` and
 use another folder for each.
 
-For the magazine pages, use `--sample contrib/tools/benchmark-boxes.toml`, or `-2.toml`, `-3.toml`; `--box-anywhere`
+For the magazine pages, use `--sample contrib/tools/benchmark-boxes.toml`, or `-2.toml` to `-5.toml`; `--box-anywhere`
 leaves out where the box or caption stands in the text.
 
 `fetch` sends one request at a time and waits when Wikisource asks it to, so it takes about half an hour; `run`

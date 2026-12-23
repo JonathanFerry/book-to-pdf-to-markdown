@@ -8,17 +8,22 @@ Scanned PDFs and photographed books, mostly magazines in two columns with pictur
 
 - Fixed: a scan often shows a strip of the facing page at its edge, and the cut-off line ends in it were read as text
   and mixed into the page. Such a page is now read from a copy without the strip. The page image keeps it, and the
-  words left out are recorded with the page (`facing_strip`).
+  words left out are recorded with the page (`facing_strip`). Words of the page itself that only the first reading had
+  are kept (`first_reading_kept`).
 - Fixed: the columns of a page weren't recognised where a picture fills one of them for most of its height, or reaches
   into the other and makes its lines shorter.
+- Fixed: a page in two columns could be cut in two, and its text put in the wrong order, by a misread box or a photo's
+  pattern across both columns, by words inside pictures, or by the last line of a paragraph above the columns.
 - Fixed: a picture's caption could stand in the middle of a sentence of the column beside it, and the last line of a
   caption at the foot of a page was left out as a footer. A caption is now kept whole, and read before the paragraph
-  that starts nearest its picture.
+  that starts nearest its picture, never between two lines of a heading.
 - Fixed: a picture's edge in one column could be read as a bullet or a blank to fill in on a line of the other.
 - Benchmark, macOS 27.3, against 1.6.5: the text of the 42 books is the same to the letter. On 60 magazine pages not
-  seen before, 7.1% of characters wrong goes to 6.0%, the place of a box or caption not counted (10.7% to 9.5% with
-  it). 13 of the 60 improve and four get slightly worse, by 5 to 19 letters each. On the 42 pages the rules were
-  written on, 8.9% goes to 4.0% ([docs/BENCHMARK.md](docs/BENCHMARK.md#magazine-pages-with-a-box-or-a-picture)).
+  seen before, 7.5% of characters wrong goes to 6.3%, the place of a box or caption not counted (10.5% to 9.5% with
+  it); 17 improve, eight get worse. The two clearly worse ones led to two more corrections: 6.0% now. On three of all
+  222 pages 47 to 173 more letters are out of place than in 1.6.5; on one of them a chart's numbers and captions are
+  mixed into the column beside it. On the 162 pages the rules were written on, 7.4% goes to 4.4%
+  ([docs/BENCHMARK.md](docs/BENCHMARK.md#magazine-pages-with-a-box-or-a-picture)).
 
 The notes on 1.6.5 blamed these pages' errors on pictures set into one column. The strip of the facing page did more
 harm. The text of books captured from Apple Books is unchanged.

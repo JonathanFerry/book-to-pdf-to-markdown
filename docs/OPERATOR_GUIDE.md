@@ -137,7 +137,8 @@ cut-off ends of that page's lines. Where three or more of them stand hard agains
 page between them and its own text, they are not read as text: OCR reads a copy without the strip, and the page image
 keeps it. Once a book has three such pages, one or two scraps on the same side of another page are enough. The pages
 are listed in the manifest under `stages.ocr.facing_strip_pages`, and the words left out in each page's
-`ocr/page_NNNN.json` under `facing_strip`.
+`ocr/page_NNNN.json` under `facing_strip`. The second reading can pass over a word or a short line of the page itself;
+what only the first one had is kept, and listed under `first_reading_kept`.
 
 A file that stops early, as after an interrupted copy, stops the book too, because what is left of it still
 looks like a page: a cut-off JPEG or PNG photo (`damaged_photo`) and a PDF page whose text or picture data is cut

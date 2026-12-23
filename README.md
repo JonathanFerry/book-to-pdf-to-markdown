@@ -163,7 +163,7 @@ What the tests prove, and what stays heuristic: [docs/TESTING.md](docs/TESTING.m
 - OCR isn't perfect. On 42 public-domain books drawn at random (1819 to 1928, 15 pages each), 1.2% of characters and
   2.7% of words differ from proofread transcriptions; half the books have 0.3% of characters or less, the worst 10%.
   Two books in dense columns make up 28% of the character errors. Dictionaries and magazines in small type and two
-  columns are harder: 4% on five of them, and 6% on 60 magazine pages with pictures, not counting where a caption
+  columns are harder: 4% on five of them, and 6% on the last 60 magazine pages with pictures, not counting where a caption
   stands. Apple Vision is part of macOS, so the figures can change with it.
   [Benchmark, known problems and how to repeat it](docs/BENCHMARK.md).
 
