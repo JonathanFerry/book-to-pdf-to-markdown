@@ -1477,6 +1477,9 @@ class Pipeline:
             else 0
         )
         st["glyph_repairs"] = ocrfix.repair_glyphs(datas)
+        # the pronoun "I" read as the number 1 ("so 1 made"): scans in English only (a reader's own text settles it)
+        if idx["route"] != "capture" and self.cfg.ocr_languages.lower().startswith("en"):
+            st["pronoun_repairs"] = ocrfix.fix_pronoun(datas)
         # pages with no reader text (pictures of pages, forms): a letter misread in rounded type
         # ("taced" / "faced"), where one usual confusion explains the word and the spell checker agrees
         if idx["route"] == "capture":
