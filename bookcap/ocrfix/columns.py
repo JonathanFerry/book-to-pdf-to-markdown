@@ -53,6 +53,18 @@ def _spread(at: list[tuple[float, float]], tilt: float) -> float:
     return min(s[k + n - 1] - s[k] for k in range(len(s) - n + 1))
 
 
+def _full_lines(at: list[tuple[float, float]], tilt: float, lh: float) -> list[int]:
+    """The edge points `at` (x, y; x growing towards the gutter) of the lines that fill their column: the innermost ones
+    that stand together, five or more. A picture that reaches in from the other column makes the lines beside it
+    shorter, and there can be more of those."""
+    v = [x - tilt * y for x, y in at]
+    for x in sorted(v, reverse=True):
+        near = [k for k, u in enumerate(v) if x - 0.8 * lh <= u <= x]
+        if len(near) >= 5:
+            return near
+    return []
+
+
 def _small_start(text: str) -> bool:
     letter = next((c for c in text if c.isalpha()), "")
     return letter.islower()
@@ -87,8 +99,8 @@ def _middle(g: Gutter, ocr: dict) -> float:
 
 def _find_gutter(ocr: dict) -> Gutter | None:
     """The gutter of a page set in two columns of running text, else None. Asks for at least five full lines
-    in each column, side by side, ending and starting at the same place (so ragged lists, verse, tables and a
-    contents page's numbers are not columns), and running text in both."""
+    in each column, ending and starting at the same place (so ragged lists, verse, tables and a contents page's
+    numbers are not columns), three or more of them side by side, and running text in both."""
     live = [ln for ln in ocr.get("lines", []) if (ln.get("text") or "").strip() and ln.get("box")]
     if len(live) < 10:
         return None
@@ -111,8 +123,25 @@ def _find_gutter(ocr: dict) -> Gutter | None:
     rs = [(_box(ln)[0], _box(ln)[1]) for ln in right]
     e, s = statistics.median(x for x, _ in le), statistics.median(x for x, _ in rs)
     tilt = _tilt([le, rs], lh)
-    if not -0.6 * lh <= s - e <= 4 * lh or max(_spread(le, tilt), _spread(rs, tilt)) > 0.8 * lh:
-        return None
+
+    def edges_meet() -> bool:
+        return -0.6 * lh <= s - e <= 4 * lh and max(_spread(le, tilt), _spread(rs, tilt)) <= 0.8 * lh
+
+    if not edges_meet():
+        # lines made shorter by a picture that reaches in from the other column say nothing about the gutter, nor about
+        # the page's lean: the columns' outer edges do
+        outer_ends = [(sum(_box(ln)[::2]), _box(ln)[1]) for ln in right]
+        tilt = _tilt([[(_box(ln)[0], _box(ln)[1]) for ln in left], outer_ends], lh)
+        left = [left[k] for k in _full_lines(le, tilt, lh)]
+        right = [right[k] for k in _full_lines([(-x, -y) for x, y in rs], tilt, lh)]
+        if not left or not right:
+            return None
+        le = [(_box(ln)[0] + _box(ln)[2], _box(ln)[1]) for ln in left]
+        rs = [(_box(ln)[0], _box(ln)[1]) for ln in right]
+        e, s = statistics.median(x for x, _ in le), statistics.median(x for x, _ in rs)
+        tilt = _tilt([le, rs], lh)
+        if not edges_meet():
+            return None
 
     def beside(a, b):
         return sum(
@@ -122,7 +151,8 @@ def _find_gutter(ocr: dict) -> Gutter | None:
 
     if _is_table(live, lh):
         return None
-    if beside(left, right) < 0.5 * len(left) or beside(right, left) < 0.5 * len(right):
+    # a picture can fill either column for most of the page, so a few are enough
+    if beside(left, right) < 3 or beside(right, left) < 3:
         return None
     if any(sum(_small_start(ln["text"]) for ln in side) < 0.3 * len(side) for side in (left, right)):
         return None
@@ -136,8 +166,11 @@ def _find_gutter(ocr: dict) -> Gutter | None:
         if i not in boxed and _box(ln)[2] > 2 * lh and not (_box(ln)[0] < e - lh and sum(_box(ln)[::2]) > s + lh)
     ]
     edges = [statistics.median(_box(ln)[0] for ln in left), s]
+    outer = statistics.median(_box(ln)[0] + _box(ln)[2] for ln in right)
 
     def at_edge(b: Box) -> bool:
+        if b[0] > s - lh and abs(b[0] + b[2] - outer) < 1.5 * lh:  # beside a picture that reaches into this column
+            return True
         beside_box = [q.right.edge for q in insets if q.right.beside(b[1] + b[3] / 2, 1.5 * lh)]
         return min(abs(b[0] - at) for at in edges + beside_box) < 3 * lh
 
@@ -446,7 +479,8 @@ def _side(box: Box, g: float, lh: float) -> int:
 
 def _sides(lines: list[dict], which: list[int], g: float, lh: float) -> dict[int, int]:
     """`_side` of each of the lines `which`. A line that seems to run a little way over the gutter, where the other
-    column has a line of its own in the same row, belongs to one column: a speck or a dirty edge made its box wider."""
+    column has a line of its own in the same row, belongs to one column: a speck or a dirty edge made its box wider.
+    The last line of a caption across both columns goes with it (`_tails`)."""
     out = {i: _side(_box(lines[i]), g, lh) for i in which}
     for i in [i for i in which if out[i] == 2]:
         x, y, w, h = _box(lines[i])
@@ -455,7 +489,36 @@ def _sides(lines: list[dict], which: list[int], g: float, lh: float) -> dict[int
         row = [_box(lines[j]) for j in which if out[j] == less]
         if over[less] < 2 * lh and any(abs(b[1] + b[3] / 2 - y - h / 2) < 0.5 * lh and b[2] > 4 * lh for b in row):
             out[i] = 1 - less
+    out |= dict.fromkeys(_tails(lines, which, out, lh), 2)
     return out
+
+
+def _tails(lines: list[dict], which: list[int], side: dict[int, int], lh: float) -> dict[int, int]:
+    """The shorter rows centred right under a line across both columns, in one piece or several: a caption's last lines.
+    Each piece with the line above it."""
+    out: dict[int, int] = {}
+    for i in sorted((i for i in which if side[i] == 2), key=lambda i: _box(lines[i])[1]):
+        x, y, w, h = _box(lines[i])
+        while w > 0:
+            under = []
+            for j in (j for j in which if j != i and j not in out):
+                a, b, c, d = _box(lines[j])
+                inside = a > x + 0.3 * lh and a + c < x + w - 0.3 * lh
+                if inside and -0.25 * lh < b + d / 2 - y - h / 2 and b - y - h < 0.5 * lh:
+                    under.append(j)
+            a, b, c, d = _extent([_box(lines[j]) for j in under]) if under else (0.0, 0.0, 0.0, 0.0)
+            if not under or d > 2 * lh or abs(a + c / 2 - x - w / 2) > 1.5 * lh:
+                break
+            out |= dict.fromkeys(under, i)
+            x, y, w, h = a, b, c, d
+    return out
+
+
+def caption_tails(lines: list[dict], g: float) -> dict[int, int]:
+    """`_tails` of a page with a gutter at `g`: what stands at its foot can be the end of a caption."""
+    live = [i for i, ln in enumerate(lines) if (ln.get("text") or "").strip() and ln.get("box")]
+    lh = statistics.median(_box(lines[i])[3] for i in live) if live else 0.0
+    return _tails(lines, live, {i: _side(_box(lines[i]), g, lh) for i in live}, lh)
 
 
 def column_lines(lines: list[dict], g: float) -> set[int]:
@@ -508,11 +571,15 @@ def _heading_like(line: dict, lh: float) -> bool:
 
 def _runs_on(up: Section, low: Section, lines: list[dict], lh: float) -> bool:
     """Whether two columns go on down the page past what stands between two sections of it."""
-    if not (up[0] and up[1] and low[0] and low[1]):
-        return False
 
     def t(i: int) -> str:
         return (lines[i].get("text") or "").strip()
+
+    if bool(up[0]) != bool(up[1]):  # a picture fills one of them above, and its caption stands in the way
+        s = 0 if up[0] else 1
+        return bool(low[s]) and _small_start(t(low[s][0])) and _joins(t(up[s][-1]), t(low[s][0])) > 0
+    if not (up[0] and up[1] and low[0] and low[1]):
+        return False
 
     down = _joins(t(up[0][-1]), t(low[0][0])) + _joins(t(up[1][-1]), t(low[1][0])) + _joins(t(low[0][-1]), t(up[1][0]))
     over = _joins(t(up[0][-1]), t(up[1][0])) + _joins(t(up[1][-1]), t(low[0][0])) + _joins(t(low[0][-1]), t(low[1][0]))
@@ -606,22 +673,37 @@ def _run_past(lines: list[dict], which: list[int], g: float, lh: float) -> list[
             clear = [_box(lines[i]) for i in which if side[i] == s and _box(lines[i])[2] > 4 * lh]
             clear = [b for b in clear if b[0] + b[2] < x + 0.5 * lh or b[0] > x + w - 0.5 * lh]
             down = [b[1] + b[3] / 2 - y for b in clear]
-            # four lines or more, down to beside it: not pieces of the caption itself
-            if any(-0.5 * lh < d < h + 0.5 * lh for d in down) and sum(-6 * lh < d < h + 0.5 * lh for d in down) >= 4:
-                out.append((caption, 1 - s))
+            # four lines or more, down to beside it or on from there: not pieces of the caption itself
+            if any(-0.5 * lh < d < h + 0.5 * lh for d in down) and sum(-6 * lh < d < h + 6 * lh for d in down) >= 4:
+                for j in which:  # OCR can give a caption's rows in pieces
+                    a, b, c, d = _box(lines[j])
+                    inside = x - 0.5 * lh < a and a + c < x + w + 0.5 * lh
+                    beside = side[j] == 1 - s and min(abs(a - x - w), abs(x - a - c)) < 2 * lh
+                    if j not in caption and y < b + d / 2 < y + h and (inside or beside):
+                        caption.append(j)
+                out.append((_rows(lines, caption), 1 - s))
                 break
     return out
 
 
 def _place_caption(caption: list[int], filled: int, lines: list[dict], order: list[int], g: float, lh: float) -> int:
     """Where in `order` the caption of a picture that fills a column is read: like a box (`_place`), before the
-    paragraph of that column that starts nearest the picture's top. After the text when none starts there."""
+    paragraph of that column that starts nearest the picture's top. A picture at the top of the column goes with the
+    text under it: its caption is read after the heading there. After the text when no paragraph starts there."""
     top = _box(lines[caption[0]])[1]
     own = [(k, _box(lines[i])) for k, i in enumerate(order) if (_box(lines[i])[0] >= g) == bool(filled)]
     above = [b[1] + b[3] for _, b in own if b[1] + b[3] / 2 < top]
-    if not above:
+    if not own:
         return len(order)
     edge = sorted(b[0] for _, b in own)[len(own) // 4]
+    if not above:
+        end = sorted(b[0] + b[2] for _, b in own)[3 * len(own) // 4]
+        place = {i: k for k, i in enumerate(order)}
+        for row in _row_groups(lines, [order[k] for k, _ in own]):
+            x, _, w, _ = _extent([_box(lines[i]) for i in row])
+            if 0.6 * lh < x - edge < 3.5 * lh and end - x - w < 0.6 * lh:  # a heading's lines are centred
+                return min(place[i] for i in row)
+        return len(order)
     starts = [(abs(b[1] - max(above)), k) for k, b in own if 0.6 * lh < b[0] - edge < 3.5 * lh and b[2] > 4 * lh]
     return min(starts)[1] if starts else len(order)
 
@@ -644,7 +726,7 @@ def _column_order(lines: list[dict], body: list[int], g: float, lh: float) -> li
             sections.append(([], [], []))
         sections[-1][s].append(i)
         bottom = max(bottom or 0.0, y + h)
-    sections = [(_rows(lines, left), _rows(lines, right), across) for left, right, across in sections]
+    sections = [(_rows(lines, left), _rows(lines, right), _rows(lines, across)) for left, right, across in sections]
     out: list[int] = []
     cur, after = sections[0], []
     for nxt in sections[1:]:

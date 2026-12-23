@@ -2,6 +2,27 @@
 
 All notable changes, newest first.
 
+## v1.6.6 — 2026-12-23
+
+Scanned PDFs and photographed books, mostly magazines in two columns with pictures:
+
+- Fixed: a scan often shows a strip of the facing page at its edge, and the cut-off line ends in it were read as text
+  and mixed into the page. Such a page is now read from a copy without the strip. The page image keeps it, and the
+  words left out are recorded with the page (`facing_strip`).
+- Fixed: the columns of a page weren't recognised where a picture fills one of them for most of its height, or reaches
+  into the other and makes its lines shorter.
+- Fixed: a picture's caption could stand in the middle of a sentence of the column beside it, and the last line of a
+  caption at the foot of a page was left out as a footer. A caption is now kept whole, and read before the paragraph
+  that starts nearest its picture.
+- Fixed: a picture's edge in one column could be read as a bullet or a blank to fill in on a line of the other.
+- Benchmark, macOS 27.3, against 1.6.5: the text of the 42 books is the same to the letter. On 60 magazine pages not
+  seen before, 7.1% of characters wrong goes to 6.0%, the place of a box or caption not counted (10.7% to 9.5% with
+  it). 13 of the 60 improve and four get slightly worse, by 5 to 19 letters each. On the 42 pages the rules were
+  written on, 8.9% goes to 4.0% ([docs/BENCHMARK.md](docs/BENCHMARK.md#magazine-pages-with-a-box-or-a-picture)).
+
+The notes on 1.6.5 blamed these pages' errors on pictures set into one column. The strip of the facing page did more
+harm. The text of books captured from Apple Books is unchanged.
+
 ## v1.6.5 — 2026-12-23
 
 Scanned PDFs and photographed books set in two dense columns:

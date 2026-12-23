@@ -6,7 +6,7 @@ Wikisource have proofread twice.
 
 ## Results in short
 
-Version 1.6.5, macOS 27.3 (Apple Vision revision 3), 2026-12-23: 42 works, drawn at random, 15 pages of each.
+Version 1.6.6, macOS 27.3 (Apple Vision revision 3), 2026-12-23: 42 works, drawn at random, 15 pages of each.
 
 - **1.19% character errors** (95% interval 0.64% to 1.79%) **and 2.67% word errors** (1.57% to 3.71%). Half the works
   have 0.25% of characters wrong or less, and 30 of the 42 are under 1%. The worst has 10.34%.
@@ -169,6 +169,10 @@ a picture set into both columns no longer breaks up their text. Over the 42 work
 and word errors from 2.98% to 2.67%. 26 pages of the two works in dense columns improve, none gets worse, and the other
 40 works come out the same to the letter.
 
+Version 1.6.6 changes magazine pages with pictures ([below](#magazine-pages-with-a-box-or-a-picture)). The text of the
+42 works comes out the same as in 1.6.5 to the letter, so their figures stand. In the five more works in dense columns
+below, three of 75 pages differ by a few letters and the figures stay the same.
+
 Version 1.5.1 leaves more running heads in than 1.5.0 on purpose. The rules of 1.5.0 could take a numbered poem's
 title or a first line of verse for one and drop it; a head left in is untidy, a line left out is lost.
 
@@ -255,36 +259,51 @@ listed in [`benchmark-columns.toml`](../contrib/tools/benchmark-columns.toml) an
 
 ## Magazine pages with a box or a picture
 
-A box or a picture set into both columns, with the text running round it, was the worst case left in 1.6.4: such pages
-came out half in the wrong order. Version 1.6.5 reads the columns beside it in order and the box apart from them. It was
-written on ten such pages of one magazine issue and measured on 62 pages of other issues.
+Magazine pages in two columns were the worst case left in 1.6.4. Two versions have worked on them:
+
+- **1.6.5: a box or a picture set into both columns**, with the text running round it. The columns beside it are read in
+  order and the box apart from them. This was written on ten such pages of one magazine issue.
+- **1.6.6: a strip of the facing page, and pictures that hide the columns.** This was written on 42 pages of a second
+  magazine, which had gained little from 1.6.5. More than half of its scans show a thin strip of the facing page at one edge,
+  and the cut-off line ends in it were read as text and mixed into the page. That did more harm than the pictures, which
+  had been blamed in the notes on 1.6.5. OCR now reads a copy of the page without the strip. On more than half of the
+  pages the columns were not recognised, mostly because a picture fills or narrows one of them; now they are on all 42.
+  A caption keeps its last line and no longer breaks up a sentence of the text beside it.
 
 Each result is given twice. *All* counts every letter that stands elsewhere than in the transcription. *Place left open*
 allows one block of up to five whole paragraphs to stand anywhere on the page: the volunteers put a box before the text,
 after it or between two paragraphs, as they saw fit, so its place says nothing about the reading.
 
-| Pages | Characters wrong, all: 1.6.4 | 1.6.5 | Place left open: 1.6.4 | 1.6.5 |
-|---|---|---|---|---|
-| 20 of one magazine, 1926 ([4106732](https://en.wikisource.org/?curid=4106732), [4106733](https://en.wikisource.org/?curid=4106733), [2935647](https://en.wikisource.org/?curid=2935647), [2657151](https://en.wikisource.org/?curid=2657151)) | 49.3% | 25.6% | 33.2% | **6.5%** |
-| 12 of another, 1928 ([4452592](https://en.wikisource.org/?curid=4452592)), picked by eye | 13.0% | 12.6% | 10.3% | 9.7% |
-| 30 more of that one, drawn at random | 16.7% | 15.0% | 9.7% | **8.6%** |
+| Pages | Characters wrong, all: 1.6.4 | 1.6.5 | 1.6.6 | Place left open: 1.6.4 | 1.6.5 | 1.6.6 |
+|---|---|---|---|---|---|---|
+| **60 unseen pages** | – | 10.7% | 9.5% | – | 7.1% | **6.0%** |
+| of these, 30 of the second magazine, 1928 ([4452592](https://en.wikisource.org/?curid=4452592)) | – | 15.4% | 14.0% | – | 9.6% | 8.4% |
+| and 30 of a third, 1891 ([3627887](https://en.wikisource.org/?curid=3627887)) | – | 6.4% | 5.4% | – | 4.7% | 3.8% |
+| 20 of one magazine, 1926 ([4106732](https://en.wikisource.org/?curid=4106732), [4106733](https://en.wikisource.org/?curid=4106733), [2935647](https://en.wikisource.org/?curid=2935647), [2657151](https://en.wikisource.org/?curid=2657151)) | 49.3% | 25.6% | 24.7% | 33.2% | 6.5% | 5.1% |
+| 12 of another, 1928 ([4452592](https://en.wikisource.org/?curid=4452592)), picked by eye; 1.6.6 was written on them | 13.0% | 12.6% | 5.4% | 10.3% | 9.7% | 2.6% |
+| 30 more of that one, drawn at random; 1.6.6 was written on them | 16.7% | 15.0% | 9.5% | 9.7% | 8.6% | 4.6% |
 
-- **The 20 pages and the 30 were not seen before the rules were final.** The 12 were not either, but the first run made
-  one of them much worse (5% to 54%): the caption of a picture that fills one column and reaches into the other was
-  taken for the end of a section. That was corrected, so the 12 are no longer unseen, and the 30 were drawn to
-  test the correction. They are listed in [`benchmark-boxes.toml`](../contrib/tools/benchmark-boxes.toml) and
-  [`benchmark-boxes-2.toml`](../contrib/tools/benchmark-boxes-2.toml).
-- Of the 62 pages, 31 improve and 30 stay the same with the place left open. **One gets worse**, by 20 letters of 3,024: a
-  framed parts list across both columns, itself in two columns, is woven into the text in both versions (32% wrong).
-- Counting every letter, two more pages come out worse, though their text is better: on one the lettering inside a
-  picture, which the transcription leaves out, now stands together (35% to 40%), on the other a caption stands
-  elsewhere (5% to 9%).
-- On 3 of the 20 pages the box leaves too few full lines to show where the columns are. They are still read across (24%
-  to 62% wrong). The converter now stops the book at all three; 1.6.4 stopped at none of them. That was put right after
-  these results were known, and changes no text.
-- The 1928 magazine gains little: a picture set into one column, or several short articles to a page, is not what these
-  rules are for. With the place left open, 11 of its 42 pages have more than 10% of characters wrong, and the converter
-  stops at only one of them.
+- **The 60 unseen pages are the fair test of 1.6.6.** They were drawn at random before any was looked at, and
+  converted once the rules were final. With the place left open, 13 of them improve and 43 stay the same. **Four get
+  slightly worse**, by 5 to 19 letters each: on two a caption or a line of lettering stands elsewhere, and on two a
+  few letters are read or joined differently. 10 of the 60 still have more than 10% of characters wrong, and the
+  converter stops the book at only one of those.
+- The gain is much smaller than on the practice pages. The columns are recognised on 56 of the 60 (37 in 1.6.5), but
+  on many of these pages 1.6.5 already had the text in order without knowing them.
+- **Which pages were unseen.** The 20 pages were not seen before the rules of 1.6.5 were final, but one of them was
+  looked at for 1.6.6. The 12 and the 30 are practice pages now: their gain shows what the rules were made for, not
+  what to expect elsewhere. The lists are [`benchmark-boxes.toml`](../contrib/tools/benchmark-boxes.toml),
+  [`benchmark-boxes-2.toml`](../contrib/tools/benchmark-boxes-2.toml) and
+  [`benchmark-boxes-3.toml`](../contrib/tools/benchmark-boxes-3.toml).
+- On the 42 practice pages no page is worse by both measures. On three the score with the place left open rises by 2
+  to 21 letters, and on two the other one does, mostly because a caption stands elsewhere.
+- **The strip** is found on 23 of the 42 practice pages and 9 of the 60 unseen ones, each time rightly, and on none
+  of the 726 pages of the 42 works, the works in dense columns and the first magazine. One of those does show a strip,
+  which is missed.
+- On 3 of the 20 pages the box leaves too few full lines to show where the columns are. They are still read across, and
+  the converter stops the book at all three.
+- **Still wrong:** a framed list across both columns, itself in columns (45% wrong on one page), and lettering inside
+  pictures, which the transcription leaves out.
 
 ## macOS 27.2.1 and 27.3
 
@@ -319,10 +338,13 @@ reading: Vision gives the same revision number (3) on both.
   stops for review when both numbers are read on two or more images. Split the scan into single pages first.
 - **Short lists set side by side are read in the wrong order**, as in the cookery book above.
 - **A picture or a box set into both columns**, with the text running round it, as in magazines: since 1.6.5 the
-  columns beside it are read in order and the box apart from them ([below the table](#magazine-pages-with-a-box-or-a-picture)).
-  On a page with too few full lines to show where its columns are, they are still read across, and the book stops for
-  review. A box or picture set into one column only, or a framed list across the page, can still put lines out of order,
-  mostly without a warning.
+  columns beside it are read in order and the box apart from them ([below the
+  table](#magazine-pages-with-a-box-or-a-picture)). On a page with too few full lines to show where its columns are,
+  they are still read across, and the book stops for review. A framed list across the page, or several captions close
+  together, can still put lines out of order, mostly without a warning.
+- **A strip of the facing page** at the edge of a scan is left out since 1.6.6 where it shows three or more cut-off
+  lines (one or two, once the book has three such pages). A strip that touches the page's own text, or is wider than a
+  tenth of the page, is not recognised and stays in the text.
 - **Words inside maps and charts** are kept as text, in no useful order.
 - A running head is recognised by its neighbours, so one that is very short, misread, or printed on only a few pages
   can stay in the text. So can a scanner's stamp that OCR misreads.
@@ -341,7 +363,7 @@ Needs the development setup (`bash scripts/setup.sh --dev`) and a folder outside
 For the other samples, add `--sample contrib/tools/benchmark-unseen.toml` or `-2.toml`, `-3.toml` and
 use another folder for each.
 
-For the magazine pages, use `--sample contrib/tools/benchmark-boxes.toml` or `benchmark-boxes-2.toml`; `--box-anywhere`
+For the magazine pages, use `--sample contrib/tools/benchmark-boxes.toml`, or `-2.toml`, `-3.toml`; `--box-anywhere`
 leaves out where the box or caption stands in the text.
 
 `fetch` sends one request at a time and waits when Wikisource asks it to, so it takes about half an hour; `run`

@@ -132,6 +132,13 @@ middle of the columns was, or where text runs round a box and too few full lines
 two facing pages each (`facing_pages`: split the scan into single pages and add it again, or the page numbers cited
 are wrong for half the text).
 
+**What a scan's text leaves out.** The picture of a page often shows a strip of the facing page at its edge, with the
+cut-off ends of that page's lines. Where three or more of them stand hard against the edge, with a clear band down the
+page between them and its own text, they are not read as text: OCR reads a copy without the strip, and the page image
+keeps it. Once a book has three such pages, one or two scraps on the same side of another page are enough. The pages
+are listed in the manifest under `stages.ocr.facing_strip_pages`, and the words left out in each page's
+`ocr/page_NNNN.json` under `facing_strip`.
+
 A file that stops early, as after an interrupted copy, stops the book too, because what is left of it still
 looks like a page: a cut-off JPEG or PNG photo (`damaged_photo`) and a PDF page whose text or picture data is cut
 off or broken (`damaged_pages`). Get a whole copy and add it again.
