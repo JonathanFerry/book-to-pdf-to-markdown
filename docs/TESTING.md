@@ -1,8 +1,8 @@
 # Testing: what is proven and what stays heuristic
 
-Run: `.venv/bin/python -m unittest discover -b -s tests -t .` (over 1,100 tests;
+Run: `.venv/bin/python -m unittest discover -b -s tests -t .` (1,403 tests as of v1.6.6;
 `-b` hides the output of passing tests). CI runs every test on a macOS runner. On Linux it
-runs the same discovery: tests that need macOS (Vision, PDFKit, textutil) skip themselves with
+runs the same discovery: tests that need macOS (Vision, PDFKit, textutil; 125 in that job) skip themselves with
 `skipUnless(native.is_macos())`, so a new portable test runs on both without being listed anywhere.
 Linux needs `poppler-utils`, `qpdf` and a system word list at `/usr/share/dict/words` (`wamerican` on Debian and
 Ubuntu; macOS has one). Tests that need the word list skip themselves with `tests.helpers.needs_word_list`.
