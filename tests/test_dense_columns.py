@@ -175,6 +175,45 @@ class JoinedLines(unittest.TestCase):
         with drawn(ocr, True) as image:
             self.assertEqual(ocrfix.split_column_lines(ocr, image), 0)
 
+    def test_a_line_under_a_running_head_or_a_caption(self):
+        """What stands in the middle of the page says nothing about the line next to it."""
+        for y in (160, 240 + 6 * STEP):
+            ocr = page(across=[0 if y == 160 else 7], extra=[line("ZORBEL QUINDLE", 600, y, 400)])
+            if y != 160:
+                ocr["lines"] = [ln for ln in ocr["lines"] if "ft6 " not in ln["text"] and "ht6 " not in ln["text"]]
+            self.assertEqual(ocrfix.split_column_lines(ocr), 1, y)
+            self.assertIn("ZORBEL QUINDLE", [ln["text"] for ln in ocr["lines"]])
+
+    def test_the_rest_of_a_line_that_ocr_broke_at_a_wide_space(self):
+        """ "... were well founded." | "But the king had" + "their ruin.": the second line starts and ends in mid-page."""
+        ocr = wide_page([6])
+        k = next(i for i, ln in enumerate(ocr["lines"]) if ln.get("alternatives"))
+        ws = ocr["lines"][k]["words"]
+        first, rest = ws[:2], ws[2:9]
+        ocr["lines"][k : k + 1] = [
+            line(
+                " ".join(w["text"] for w in part),
+                part[0]["box"][0],
+                ws[0]["box"][1],
+                sum(part[-1]["box"][::2]) - part[0]["box"][0],
+            )
+            | {"words": part}
+            for part in (first, rest)
+        ]
+        with drawn(ocr, True) as image:
+            self.assertEqual(ocrfix.split_column_lines(ocr, image), 1)
+        got = [t for t in firsts(ocr)[0] if t[-1].isdigit()]
+        self.assertEqual(got, [f"left{k}" for k in range(16)] + [f"right{k}" for k in range(16)])
+
+    def test_a_line_above_one_that_leans_into_the_gutter(self):
+        """A right-hand line whose box starts a little too far left can't be cut, and says nothing about its neighbour."""
+        ocr = page(across=[6])
+        lean = next(ln for ln in ocr["lines"] if ln["text"].startswith("right7 "))
+        lean["box"] = [RIGHT - 50, lean["box"][1], WIDTH + 50, LH]
+        self.assertEqual(ocrfix.split_column_lines(ocr), 1)
+        got = [t for t in firsts(ocr)[0] if t[-1].isdigit()]
+        self.assertEqual(got, [f"left{k}" for k in range(16)] + [f"right{k}" for k in range(16)])
+
     def test_each_part_has_the_height_of_its_own_words(self):
         ocr = page(across=[4])
         whole = next(ln for ln in ocr["lines"] if ln.get("alternatives"))
@@ -264,6 +303,14 @@ class LeftAlone(unittest.TestCase):
             ln["box"][1] += (ln["box"][1] - 200) // STEP // 3 * STEP
         self.unchanged(ocr)
 
+    def test_a_running_head_between_its_date_and_page_number(self):
+        head = [
+            line("[ZORBEL.", 100, 100, 150),
+            line("QUINDLE OF THE TARROCK", 500, 100, 600),
+            line("481", 1440, 100, 50),
+        ]
+        self.assertEqual(ocrfix.split_column_lines(page(extra=head)), 0)
+
     def test_a_centred_title(self):
         ocr = page(extra=[line("The Quindle Tarrock", 600, 100, 400)])
         self.assertEqual(ocrfix.split_column_lines(ocr), 0)
@@ -322,6 +369,32 @@ class Order(unittest.TestCase):
         roles = {ocr["lines"][i]["text"].split()[0]: r for i, r in pa.roles.items()}
         self.assertEqual({roles[k] for k in ("left0", "right0", "left49", "right49")}, {"body"})
         self.assertNotEqual(roles["ZORBEL"], "body")
+
+    def test_a_columns_first_lines_that_reach_into_the_gutter(self):
+        """On a scan that leans, OCR's box for a line can start in the gutter: its lines are text all the same."""
+        ocr = page(n=50, extra=[line("ZORBEL HEAD", 600, 60, 400)])
+        for ln in ocr["lines"][:-1]:
+            ln["box"][1] += ln["box"][1] * 0.08 - 80
+        ocrfix.split_column_lines(ocr)
+        second = next(ln for ln in ocr["lines"] if ln["text"].startswith("right1 "))
+        second["box"] = [second["box"][0] - 70, second["box"][1], second["box"][2] + 70, LH]
+        _, pa = firsts(ocr)
+        roles = {ocr["lines"][i]["text"].split()[0]: r for i, r in pa.roles.items()}
+        self.assertEqual({roles[k] for k in ("left0", "right0", "right1", "left49", "right49")}, {"body"})
+        self.assertNotEqual(roles["ZORBEL"], "body")
+
+    def test_a_short_line_that_reaches_over_the_gutter_beside_the_other_columns_line(self):
+        """The left column has a line of its own in that row, so the box is too wide and the line isn't set across."""
+        ocr = page()
+        ocrfix.split_column_lines(ocr)
+        short = next(ln for ln in ocr["lines"] if ln["text"].startswith("right7 "))
+        short["box"] = [RIGHT - 58, short["box"][1], 280, LH]
+        got = [t for t in firsts(ocr)[0] if t[-1].isdigit()]
+        self.assertEqual(got, [f"left{k}" for k in range(16)] + [f"right{k}" for k in range(16)])
+        # with nothing beside it, it is a heading set across both
+        ocr["lines"] = [ln for ln in ocr["lines"] if not ln["text"].startswith("left7 ")]
+        got = [t for t in firsts(ocr)[0] if t[-1].isdigit()]
+        self.assertEqual(got[:9], [f"left{k}" for k in range(7)] + ["right0", "right1"])
 
 
 class LoneCaptions(unittest.TestCase):

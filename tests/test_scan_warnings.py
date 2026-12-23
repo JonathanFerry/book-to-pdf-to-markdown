@@ -45,6 +45,22 @@ class TestReadAcross(unittest.TestCase):
         ocr["gutter"] = 800.0
         self.assertFalse(flagged(ocr))
 
+    def test_one_line_left_whole_in_the_middle_of_the_columns(self):
+        """It cuts both columns in two there, so the order is lost."""
+        ocr = page()
+        ocr["gutter"] = 800.0
+        self.assertFalse(flagged(ocr))
+        ocr["lines"][16:18] = [line("zorbel quindle fasp morrow tarn wem yavel osk plim", 350, 200 + 8 * STEP, 900)]
+        self.assertTrue(flagged(ocr))
+
+    def test_a_heading_across_the_middle_of_the_columns(self):
+        ocr = page()
+        for ln in ocr["lines"][16:]:
+            ln["box"][1] += 3 * STEP
+        ocr["gutter"] = 800.0
+        ocr["lines"].append(line("ZORBEL OF THE QUINDLE", 500, 200 + 9 * STEP, 600))
+        self.assertFalse(flagged(ocr))
+
     def test_one_column(self):
         lines = [line(f"zorbel{k} quindle fasp morrow tarn", 100, 200 + k * STEP, 690) for k in range(20)]
         self.assertFalse(flagged({"width": 900, "height": 1400, "lines": lines}))

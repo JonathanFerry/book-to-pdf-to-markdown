@@ -139,13 +139,21 @@ def _find_gutter(ocr: dict) -> Gutter | None:
     return Gutter(end, start, tilt)
 
 
-def _cut(
-    line: dict, g: Gutter, lh: float, x0: float, x1: float, is_open: bool | None = None
-) -> tuple[list[dict], list[dict]] | None:
+def _centred(line: dict, others: list[Box], lh: float, x0: float, x1: float) -> bool:
+    """Whether a line across the gutter is set in the middle of the page, like a running head or a caption: it reaches
+    neither column's outer edge, and none of `others` carries on its row. (OCR can break a column's line at a wide
+    space and join only the rest of it to the other column. A running head's page number stands well apart.)"""
+    x, y, w, h = _box(line)
+    if x <= x0 + 4 * lh or x + w >= x1 - 4 * lh:
+        return False
+    row = [b for b in others if abs(b[1] + b[3] / 2 - y - h / 2) < 0.5 * lh]
+    return not any(-0.5 * lh < gap < 2 * lh for b in row for gap in (x - b[0] - b[2], b[0] - x - w))
+
+
+def _cut(line: dict, g: Gutter, lh: float, is_open: bool | None = None) -> tuple[list[dict], list[dict]] | None:
     """The words of a line on each side of the gutter, when it can be two columns' lines joined: the left part ends
-    and the right part starts where the columns do, and the line starts with the left column or ends with the right
-    one. `is_open` says whether the page is blank there (`_open_rows`). Without it, the space between the parts must
-    be wider than the line's own."""
+    and the right part starts where the columns do. `is_open` says whether the page is blank there (`_open_rows`).
+    Without it, the space between the parts must be wider than the line's own. The caller sees to centred lines."""
     end, start = g.at(line["box"][1])
     mid = (end + start) / 2
     ws = [w for w in line.get("words") or [] if w.get("box")]
@@ -178,9 +186,6 @@ def _cut(
         return None  # a line set across both columns
     if starts > mid + 4 * lh and ends < mid - 4 * lh:
         return None  # a title set wide
-    bx = _box(line)
-    if bx[0] > x0 + 4 * lh and bx[0] + bx[2] < x1 - 4 * lh:
-        return None
     return a, b
 
 
@@ -322,8 +327,11 @@ def split_column_lines(ocr: dict, image: Path | None = None) -> int:
             blank[i] = True
     cut: dict[int, tuple[list[dict], list[dict]]] = {}
     for run in runs:
-        parts = {i: c for i in run if (c := _cut(lines[i], at, lh, x0, x1, blank.get(i)))}
-        if len(parts) >= 0.7 * len(run):
+        text = [i for i in run if not _centred(lines[i], one_sided, lh, x0, x1)]  # a head says nothing about the text
+        parts = {i: c for i in text if (c := _cut(lines[i], at, lh, blank.get(i)))}
+        # nor does one column's line whose box only leans into the gutter
+        text = [i for i in text if i in parts or min(g - _box(lines[i])[0], sum(_box(lines[i])[::2]) - g) > 2 * lh]
+        if len(parts) >= 0.7 * len(text):
             cut.update(parts)
     if cut:
         out: list[dict] = []
@@ -331,6 +339,14 @@ def split_column_lines(ocr: dict, image: Path | None = None) -> int:
             out += [_part(lines[i], side) for side in cut[i]] if i in cut else [ln]
         ocr["lines"] = out
     return len(cut)
+
+
+def _inside_columns(box: Box, one_sided: list[Box], g: float, lh: float) -> bool:
+    """Whether both columns' own lines stand close above and close below a line."""
+    near = {
+        (b[1] < box[1], b[0] >= g - lh) for b in one_sided if 0.6 * lh < abs(b[1] - box[1]) < 1.6 * lh and b[2] > 8 * lh
+    }
+    return len(near) == 4
 
 
 def mark_read_across(ocr: dict, image: Path) -> bool:
@@ -350,9 +366,38 @@ def mark_read_across(ocr: dict, image: Path) -> bool:
         across = sum(b[0] < g - 2 * lh and b[0] + b[2] > g + 2 * lh and b[2] > 0.6 * width for b in live)
         one_sided = sum(b[2] > 4 * lh for b in live) - across  # two of these to a row
         found = across > 0.25 * (across + one_sided / 2) and _blank_strip(ocr, image) is not None
+        # even one line left whole in the middle of the text splits both columns there, and their order is lost
+        crossing = [b for b in live if b[0] < g - 2 * lh and b[0] + b[2] > g + 2 * lh]
+        sides = [b for b in live if b[0] + b[2] <= g + lh or b[0] >= g - lh]
+        found = found or any(_inside_columns(b, sides, g, lh) for b in crossing)
     if found:
         ocr["read_across"] = True
     return found
+
+
+def _side(box: Box, g: float, lh: float) -> int:
+    """0 for a line of the left column, 1 for the right one, 2 across both. On a scan that leans, a column's line can
+    reach a little into the gutter."""
+    x, _, w, _ = box
+    if x + w <= g + lh:
+        return 0
+    if x >= g - lh:
+        return 1
+    return 2 if x + w > g + 0.1 * w and x < g - 0.1 * w else int(x + w / 2 >= g)
+
+
+def _sides(lines: list[dict], which: list[int], g: float, lh: float) -> dict[int, int]:
+    """`_side` of each of the lines `which`. A line that seems to run a little way over the gutter, where the other
+    column has a line of its own in the same row, belongs to one column: a speck or a dirty edge made its box wider."""
+    out = {i: _side(_box(lines[i]), g, lh) for i in which}
+    for i in [i for i in which if out[i] == 2]:
+        x, y, w, h = _box(lines[i])
+        over = (g - x, x + w - g)
+        less = int(over[1] < over[0])
+        row = [_box(lines[j]) for j in which if out[j] == less]
+        if over[less] < 2 * lh and any(abs(b[1] + b[3] / 2 - y - h / 2) < 0.5 * lh and b[2] > 4 * lh for b in row):
+            out[i] = 1 - less
+    return out
 
 
 def column_lines(lines: list[dict], g: float) -> set[int]:
@@ -363,13 +408,11 @@ def column_lines(lines: list[dict], g: float) -> set[int]:
     if not live:
         return set()
     lh = statistics.median(_box(lines[i])[3] for i in live)
-    sides: tuple[list[int], list[int]] = ([], [])
-    for i in live:
-        x, _, w, _ = _box(lines[i])
-        if x + w <= g + lh or x >= g - lh:
-            sides[int(x >= g - lh)].append(i)
+    sides: tuple[list[int], list[int], list[int]] = ([], [], [])
+    for i, s in _sides(lines, live, g, lh).items():
+        sides[s].append(i)
     out: set[int] = set()
-    for side in sides:
+    for side in sides[:2]:
         if not side:
             continue
         full = statistics.median(_box(lines[i])[2] for i in side)
@@ -432,22 +475,15 @@ def column_order(lines: list[dict], body: list[int], g: float) -> list[int]:
     a picture in the middle of the page (`_runs_on`) are read down the page, and its caption follows them."""
     lh = statistics.median(_box(lines[i])[3] for i in body)
 
-    def side(i: int) -> int:
-        x, _, w, _ = _box(lines[i])
-        if x + w <= g + lh:
-            return 0
-        if x >= g - lh:
-            return 1
-        return 2 if x + w > g + 0.1 * w and x < g - 0.1 * w else int(x + w / 2 >= g)
-
     def top(i: int) -> tuple[float, float]:
         return _box(lines[i])[1], _box(lines[i])[0]
 
+    side = _sides(lines, body, g, lh)
     sections: list[Section] = [([], [], [])]
     bottom = None
     for i in sorted(body, key=top):
         _, y, _, h = _box(lines[i])
-        s = side(i)
+        s = side[i]
         if (sections[-1][0] or sections[-1][1]) and (s == 2 or (bottom is not None and y - bottom > 2.5 * lh)):
             sections.append(([], [], []))
         sections[-1][s].append(i)

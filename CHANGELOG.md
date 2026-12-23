@@ -2,6 +2,25 @@
 
 All notable changes, newest first.
 
+## v1.6.4 — 2026-12-23
+
+Scanned PDFs and photographed books:
+
+- Fixed: on a page set in two dense columns, a line that OCR had read across both of them could stay whole, and one
+  such line puts the rest of the page in the wrong order. A line was left whole when a running head or a caption stood
+  next to it, when it began in the middle of a column because OCR had broken it at a wide space, or when the line
+  below it leaned a little into the space between the columns.
+- Fixed: the first lines of a column could be taken for a running head on a scan that leans a little.
+- Fixed: the pronoun "I" read as the number 1 ("so 1 made a fire"). It is put right only where the words around it
+  settle it; a number stays ("Chapter 1 was", "and 1 cup", "of these, 1 was lost", "until 1 am"). English books only.
+- Added: one line left whole in the middle of two columns now stops the book for review (`columns_read_across`). Before,
+  such a page passed without a word.
+- Benchmark, on macOS 27.3 against 1.6.3: character errors over the 42 books go from 1.92% to 1.52%, word errors from
+  3.40% to 2.98%. No page of any book gets worse. Five more books in dense columns, picked before they were converted,
+  are in `contrib/tools/benchmark-columns.toml`; their character errors go from 7.31% to 7.05%.
+
+The text of books captured from Apple Books is unchanged.
+
 ## v1.6.3 — 2026-12-22
 
 - Fixed: text the page prints once was in the library text twice. Apple Books gives a list item that holds a list or

@@ -101,6 +101,7 @@ from .lines import (
     split_merged_lines,
     trim_to_ink,
 )
+from .pronoun import fix_pronoun
 from .quote_ink import (
     _QP_NOTE,
     _QP_TAIL,

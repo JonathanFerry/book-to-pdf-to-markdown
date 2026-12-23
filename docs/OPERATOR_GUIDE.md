@@ -126,9 +126,10 @@ ink without words, two pages alike) stop a book only when Apple's text doesn't s
 text matches Apple's, a page Apple shows no words on either (a picture), a page Apple shows twice (the book
 prints it twice) are listed in `validation.json` under `cleared_by_reader_text`, not asked about.
 
-A scan or photo book also stops at a page that looks like two columns read straight across (`columns_read_across`:
-compare the page's text with its image), and when its images show two facing pages each (`facing_pages`: split the
-scan into single pages and add it again, or the page numbers cited are wrong for half the text).
+A scan or photo book also stops at a page that looks like two columns read straight across, or where one line in the
+middle of the columns was (`columns_read_across`: compare the page's text with its image), and when its images show
+two facing pages each (`facing_pages`: split the scan into single pages and add it again, or the page numbers cited
+are wrong for half the text).
 
 A file that stops early, as after an interrupted copy, stops the book too, because what is left of it still
 looks like a page: a cut-off JPEG or PNG photo (`damaged_photo`) and a PDF page whose text or picture data is cut
