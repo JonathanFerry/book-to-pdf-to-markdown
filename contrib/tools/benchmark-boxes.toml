@@ -1,0 +1,65 @@
+# Magazine pages with a box or a picture set into both columns and the text running round it, picked by eye from small
+# page images before the code for them was written (docs/BENCHMARK.md). Every such page found in four issues of one
+# magazine, and twelve pages of another whose pictures break into its columns. They are not part of the figures for the 42.
+
+[[work]]
+index = 4106732
+year = 1926
+pages = [
+    [4892939, 15501392],
+    [4891439, 15400112],
+    [4887388, 15403425],
+    [4894406, 15416428],
+    [4889391, 15400116],
+    [4887660, 15404952],
+    [4904318, 15403555],
+]
+
+[[work]]
+index = 4106733
+year = 1926
+pages = [
+    [4921199, 15448919],
+    [4950150, 15741343],
+    [5041625, 15741349],
+    [4942208, 15739122],
+    [5053904, 15792293],
+    [5041622, 15738935],
+]
+
+[[work]]
+index = 2935647
+year = 1926
+pages = [
+    [3679670, 12087620],
+    [3721643, 16090243],
+    [5168131, 16128594],
+    [5136499, 16009128],
+]
+
+[[work]]
+index = 2657151
+year = 1926
+pages = [
+    [2934895, 13795507],
+    [2934910, 13304311],
+    [2934913, 13068037],
+]
+
+[[work]]
+index = 4452592
+year = 1928
+pages = [
+    [4453226, 13989715],
+    [4453379, 13989717],
+    [4454574, 13989723],
+    [4454576, 13989725],
+    [4454579, 13989727],
+    [4454583, 13989729],
+    [4454671, 13989734],
+    [4455305, 13989738],
+    [4455314, 14872943],
+    [4455356, 13989758],
+    [4456519, 13989771],
+    [4456560, 13989784],
+]

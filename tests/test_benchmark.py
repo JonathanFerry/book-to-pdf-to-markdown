@@ -204,6 +204,28 @@ class Command(unittest.TestCase):
         columns = tomllib.loads(bm.SAMPLE.with_name("benchmark-columns.toml").read_text(encoding="utf-8"))["work"]
         self.assertEqual({len(w["pages"]) for w in columns}, {15})
         self.assertTrue({w["index"] for w in columns} <= set(order) - set(seen))
+        # single pages with a box in their columns, of works that are in none of the other lists
+        boxes = tomllib.loads(bm.SAMPLE.with_name("benchmark-boxes.toml").read_text(encoding="utf-8"))["work"]
+        self.assertEqual(sum(len(w["pages"]) for w in boxes), 32)
+        self.assertFalse({w["index"] for w in boxes} & (set(seen) | {w["index"] for w in columns}))
+        more = tomllib.loads(bm.SAMPLE.with_name("benchmark-boxes-2.toml").read_text(encoding="utf-8"))["work"]
+        self.assertEqual([len(w["pages"]) for w in more], [30])
+        ids = [page for w in boxes + more for page, _ in w["pages"]]
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_the_place_of_a_box(self):
+        """A block of whole paragraphs may stand elsewhere; anything else out of place still counts."""
+        first, second = "Zorbel quindle fasp morrow tarn.", "Yavel plim tarrock wem osk brindle."
+        box = "Dorvik hask lumeth sorn pell, ambrel tock ferrin wist."
+        body = f"{box}\n{first}\n{second}"
+        page = {"head": "", "foot": "", "body": body}
+        got = f"{first} {box} {second}"
+        self.assertGreater(bm.score_page(page, got)["char_errors"], 30)
+        moved = page | {"body": bm.box_moved(body, got)}
+        self.assertEqual(bm.score_page(moved, got)["char_errors"], 0)
+        # inside a sentence is not a place
+        got = f"{first[:14]} {box} {first[14:]} {second}"
+        self.assertGreater(bm.score_page(page | {"body": bm.box_moved(body, got)}, got)["char_errors"], 10)
 
 
 class Conversion(unittest.TestCase):

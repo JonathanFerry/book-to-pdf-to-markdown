@@ -6,16 +6,16 @@ Wikisource have proofread twice.
 
 ## Results in short
 
-Version 1.6.4, macOS 27.3 (Apple Vision revision 3), 2026-12-23: 42 works, drawn at random, 15 pages of each.
+Version 1.6.5, macOS 27.3 (Apple Vision revision 3), 2026-12-23: 42 works, drawn at random, 15 pages of each.
 
-- **1.52% character errors** (95% interval 0.74% to 2.25%) **and 2.98% word errors** (1.64% to 4.22%). Half the works
+- **1.19% character errors** (95% interval 0.64% to 1.79%) **and 2.67% word errors** (1.57% to 3.71%). Half the works
   have 0.25% of characters wrong or less, and 30 of the 42 are under 1%. The worst has 10.34%.
-- **Two works in dense columns make up 44% of the character errors.** The other 40 together: 1.06% and 2.16%.
+- **Two works in dense columns make up 28% of the character errors.** The other 40 together: 1.06% and 2.16%.
 - **The 12 works the rules were not developed on: 1.58% and 2.81%.**
 - **The right printed page number** on 506 of the 546 pages that print one.
 - **A running head or page number left in the text** on 119 of the 563 pages that have one.
-- **Five more works in dense columns: 7.05% and 10.40%** ([below](#five-more-works-in-dense-columns)). Very small
-  type and pages with pictures set into the columns are the hard cases.
+- **Five more works in dense columns: 4.05% and 7.29%** ([below](#five-more-works-in-dense-columns)). Very small
+  type and [magazine pages with pictures set into the columns](#magazine-pages-with-a-box-or-a-picture) are the hard cases.
 
 What the three rates count:
 
@@ -111,14 +111,14 @@ too are no longer unseen:
 | [1632397](https://en.wikisource.org/?curid=1632397) | 1883 | 15 | 1,050 | 6.82% | 10.95% | 6.91% |
 | [3748310](https://en.wikisource.org/?curid=3748310) | 1922 | 15 | 55 | 0.71% | 9.09% | 1.34% |
 | [3143512](https://en.wikisource.org/?curid=3143512) | 1861 | 15 | 4,297 | 0.10% | 0.33% | 0.30% |
-| [2040286](https://en.wikisource.org/?curid=2040286) | 1865 | 15 | 13,259 | 3.15% | 6.58% | 3.72% |
-| [1399922](https://en.wikisource.org/?curid=1399922) | 1865 | 15 | 13,034 | 3.94% | 6.88% | 4.28% |
+| [2040286](https://en.wikisource.org/?curid=2040286) | 1865 | 15 | 13,259 | 1.59% | 5.18% | 2.12% |
+| [1399922](https://en.wikisource.org/?curid=1399922) | 1865 | 15 | 13,034 | 1.92% | 4.81% | 2.17% |
 | [1641485](https://en.wikisource.org/?curid=1641485) | 1905 | 15 | 2,895 | 0.14% | 0.52% | 0.23% |
 | [4403722](https://en.wikisource.org/?curid=4403722) | 1928 | 15 | 1,404 | 1.21% | 2.35% | 1.42% |
 | [4404055](https://en.wikisource.org/?curid=4404055) | 1926 | 15 | 3,879 | 0.30% | 0.82% | 0.44% |
 | [1260558](https://en.wikisource.org/?curid=1260558) | 1902 | 15 | 3,224 | 0.25% | 0.68% | 0.33% |
 | [2733457](https://en.wikisource.org/?curid=2733457) | 1923 | 15 | 1,642 | 4.05% | 5.24% | 11.76% |
-| **All** (95% interval) | | 180 | 49,863 | **2.27%** (0.48% to 3.19%) | **4.28%** (1.14% to 5.85%) | **2.82%** (0.90% to 3.89%) |
+| **All** (95% interval) | | 180 | 49,863 | **1.30%** (0.48% to 1.79%) | **3.37%** (1.14% to 4.49%) | **1.82%** (0.86% to 2.75%) |
 
 - 2040286 and 1399922 are volumes in two dense columns with a narrow gutter. Version 1.5.1 read many of their pages
   straight across: 65% and 62% of characters were wrong or out of order. What is left is mostly single letters misread
@@ -163,6 +163,11 @@ Version 1.6.4, measured on macOS 27.3 against 1.6.3, makes two changes. Characte
 - One line read across both columns no longer puts the rest of its page in the wrong order. Two pages with such lines
   had made up a fifth of all character errors.
 - The pronoun "I" read as the number 1 is put right where the words around it settle it.
+
+Version 1.6.5 changes only pages in dense columns: the pieces of a printed line are read from left to right, and a box or
+a picture set into both columns no longer breaks up their text. Over the 42 works, character errors go from 1.52% to 1.19%
+and word errors from 2.98% to 2.67%. 26 pages of the two works in dense columns improve, none gets worse, and the other
+40 works come out the same to the letter.
 
 Version 1.5.1 leaves more running heads in than 1.5.0 on purpose. The rules of 1.5.0 could take a numbered poem's
 title or a first line of verse for one and drop it; a head left in is untidy, a line left out is lost.
@@ -225,39 +230,74 @@ were picked for version 1.6.4, from the same list of works: dictionaries and mag
 the draw, and of those the ones whose page image shows two columns. None was replaced after it was converted. They are
 listed in [`benchmark-columns.toml`](../contrib/tools/benchmark-columns.toml) and are not part of the figures above.
 
-| Wikisource index | Year, kind | Words | Character errors, 1.6.3 | 1.6.4 | Word errors, 1.6.3 | 1.6.4 |
-|---|---|---|---|---|---|---|
-| [1558558](https://en.wikisource.org/?curid=1558558) | 1849, naval dictionary | 20,610 | 7.66% | 7.61% | 10.44% | 10.40% |
-| [1060311](https://en.wikisource.org/?curid=1060311) | 1926, magazine | 15,358 | 8.85% | 8.60% | 11.13% | 10.83% |
-| [1044774](https://en.wikisource.org/?curid=1044774) | 1926, magazine | 13,294 | 11.42% | 11.41% | 15.27% | 15.27% |
-| [683323](https://en.wikisource.org/?curid=683323) | 1892, biographical dictionary | 11,334 | 3.51% | 3.19% | 9.15% | 8.80% |
-| [314853](https://en.wikisource.org/?curid=314853) | 1891, biographical dictionary | 13,497 | 4.33% | 3.57% | 7.32% | 6.48% |
-| **All** | | 74,093 | 7.31% | **7.05%** | 10.68% | **10.40%** |
+| Wikisource index | Year, kind | Words | Character errors, 1.6.3 | 1.6.4 | 1.6.5 | Word errors, 1.6.3 | 1.6.4 | 1.6.5 |
+|---|---|---|---|---|---|---|---|---|
+| [1558558](https://en.wikisource.org/?curid=1558558) | 1849, naval dictionary | 20,610 | 7.66% | 7.61% | 3.74% | 10.44% | 10.40% | 6.55% |
+| [1060311](https://en.wikisource.org/?curid=1060311) | 1926, magazine | 15,358 | 8.85% | 8.60% | 3.07% | 11.13% | 10.83% | 5.05% |
+| [1044774](https://en.wikisource.org/?curid=1044774) | 1926, magazine | 13,294 | 11.42% | 11.41% | 9.77% | 15.27% | 15.27% | 13.62% |
+| [683323](https://en.wikisource.org/?curid=683323) | 1892, biographical dictionary | 11,334 | 3.51% | 3.19% | 2.44% | 9.15% | 8.80% | 8.02% |
+| [314853](https://en.wikisource.org/?curid=314853) | 1891, biographical dictionary | 13,497 | 4.33% | 3.57% | 1.33% | 7.32% | 6.48% | 4.11% |
+| **All** | | 74,093 | 7.31% | 7.05% | **4.05%** | 10.68% | 10.40% | **7.29%** |
 
-- All five improve, but not by much: 1.6.3 already read most of these pages in the right order.
-- One page of 1558558 has 343 wrong characters instead of 338; no other page gets worse. Vision doesn't always read
-  the same picture the same way: a faint piece of a line there is found in about one try of eight, by both versions.
+- In 1.6.5, 68 of the 75 pages improve and none gets worse. Most of the gain is one fault: OCR gives many printed lines
+  in several pieces, and words changed places within a line. About a fifth is the two pages with a box in 1060311. The
+  five were looked at while this was corrected, so they are no longer unseen.
+- Vision doesn't always read the same picture the same way: a faint piece of a line on one page of 1558558 is found in
+  about one try of eight.
 - The dictionaries are set in very small, partly worn type, and most of what is left is single letters misread. Some
   footnotes stand in another place than in the transcription.
-- In 1060311, two pages have a picture or a box set into both columns, with the text running round it, and come out
-  partly in the wrong order. In 1044774, two pages are advertisements and one is the contents page. Without those five
-  pages the two magazines have 4.2% and 2.9% of characters wrong.
+- In 1060311, two pages have a picture or a box set into both columns, with the text running round it
+  ([below](#magazine-pages-with-a-box-or-a-picture)). In 1044774, two pages are advertisements and one is the contents page:
+  they make up most of its errors.
 - The first build of 1.6.4 stopped 314853 for review, rightly: one line on one page was still read across both columns.
   The two rules behind it were then corrected, which changes that page and no other page of the seven works in columns.
   So that work is no longer unseen.
 
+## Magazine pages with a box or a picture
+
+A box or a picture set into both columns, with the text running round it, was the worst case left in 1.6.4: such pages
+came out half in the wrong order. Version 1.6.5 reads the columns beside it in order and the box apart from them. It was
+written on ten such pages of one magazine issue and measured on 62 pages of other issues.
+
+Each result is given twice. *All* counts every letter that stands elsewhere than in the transcription. *Place left open*
+allows one block of up to five whole paragraphs to stand anywhere on the page: the volunteers put a box before the text,
+after it or between two paragraphs, as they saw fit, so its place says nothing about the reading.
+
+| Pages | Characters wrong, all: 1.6.4 | 1.6.5 | Place left open: 1.6.4 | 1.6.5 |
+|---|---|---|---|---|
+| 20 of one magazine, 1926 ([4106732](https://en.wikisource.org/?curid=4106732), [4106733](https://en.wikisource.org/?curid=4106733), [2935647](https://en.wikisource.org/?curid=2935647), [2657151](https://en.wikisource.org/?curid=2657151)) | 49.3% | 25.6% | 33.2% | **6.5%** |
+| 12 of another, 1928 ([4452592](https://en.wikisource.org/?curid=4452592)), picked by eye | 13.0% | 12.6% | 10.3% | 9.7% |
+| 30 more of that one, drawn at random | 16.7% | 15.0% | 9.7% | **8.6%** |
+
+- **The 20 pages and the 30 were not seen before the rules were final.** The 12 were not either, but the first run made
+  one of them much worse (5% to 54%): the caption of a picture that fills one column and reaches into the other was
+  taken for the end of a section. That was corrected, so the 12 are no longer unseen, and the 30 were drawn to
+  test the correction. They are listed in [`benchmark-boxes.toml`](../contrib/tools/benchmark-boxes.toml) and
+  [`benchmark-boxes-2.toml`](../contrib/tools/benchmark-boxes-2.toml).
+- Of the 62 pages, 31 improve and 30 stay the same with the place left open. **One gets worse**, by 20 letters of 3,024: a
+  framed parts list across both columns, itself in two columns, is woven into the text in both versions (32% wrong).
+- Counting every letter, two more pages come out worse, though their text is better: on one the lettering inside a
+  picture, which the transcription leaves out, now stands together (35% to 40%), on the other a caption stands
+  elsewhere (5% to 9%).
+- On 3 of the 20 pages the box leaves too few full lines to show where the columns are. They are still read across (24%
+  to 62% wrong). The converter now stops the book at all three; 1.6.4 stopped at none of them. That was put right after
+  these results were known, and changes no text.
+- The 1928 magazine gains little: a picture set into one column, or several short articles to a page, is not what these
+  rules are for. With the place left open, 11 of its 42 pages have more than 10% of characters wrong, and the converter
+  stops at only one of them.
+
 ## macOS 27.2.1 and 27.3
 
-The same 630 pages were converted on both; their scans were downloaded again for the second run:
+The same 630 pages were converted on both; their scans were downloaded again for macOS 27.3:
 
-| | macOS 27.2.1, version 1.5.2 | macOS 27.3, version 1.6.3 | macOS 27.3, version 1.6.4 |
-|---|---|---|---|
-| Character errors | 1.53% | 1.92% | 1.52% |
-| Word errors | 3.01% | 3.40% | 2.98% |
-| The two works in dense columns (2040286, 1399922) | 3.32%, 6.52% of words | 5.62%, 8.89% of words | 3.54%, 6.73% of words |
-| The other 40 works | 1.12%, 2.25% of words | 1.07%, 2.20% of words | 1.06%, 2.16% of words |
-| Pages with the right printed page number | 514 of 546 | 506 of 546 | 506 of 546 |
-| Pages with a running head or page number left in | 112 of 563 | 120 of 563 | 119 of 563 |
+| | macOS 27.2.1, version 1.5.2 | macOS 27.3, version 1.6.3 | macOS 27.3, version 1.6.4 | macOS 27.3, version 1.6.5 |
+|---|---|---|---|---|
+| Character errors | 1.53% | 1.92% | 1.52% | 1.19% |
+| Word errors | 3.01% | 3.40% | 2.98% | 2.67% |
+| The two works in dense columns (2040286, 1399922) | 3.32%, 6.52% of words | 5.62%, 8.89% of words | 3.54%, 6.73% of words | 1.75%, 5.00% of words |
+| The other 40 works | 1.12%, 2.25% of words | 1.07%, 2.20% of words | 1.06%, 2.16% of words | 1.06%, 2.16% of words |
+| Pages with the right printed page number | 514 of 546 | 506 of 546 | 506 of 546 | 506 of 546 |
+| Pages with a running head or page number left in | 112 of 563 | 120 of 563 | 119 of 563 | 119 of 563 |
 
 With version 1.6.3 the text recognition of 27.3 gave more errors, all of them in the two works in dense columns: it
 joins the lines of both columns more often. Version 1.6.4 makes up for that. The converter can't ask for the older
@@ -278,8 +318,11 @@ reading: Vision gives the same revision number (3) on both.
 - **A scan of an open book, two pages to an image, cites one printed page number for both.** Since 1.5.4 such a book
   stops for review when both numbers are read on two or more images. Split the scan into single pages first.
 - **Short lists set side by side are read in the wrong order**, as in the cookery book above.
-- **A picture or a box set into both columns**, with the text running round it, as in magazines: parts of such a page
-  come out in the wrong order, and nothing warns of it.
+- **A picture or a box set into both columns**, with the text running round it, as in magazines: since 1.6.5 the
+  columns beside it are read in order and the box apart from them ([below the table](#magazine-pages-with-a-box-or-a-picture)).
+  On a page with too few full lines to show where its columns are, they are still read across, and the book stops for
+  review. A box or picture set into one column only, or a framed list across the page, can still put lines out of order,
+  mostly without a warning.
 - **Words inside maps and charts** are kept as text, in no useful order.
 - A running head is recognised by its neighbours, so one that is very short, misread, or printed on only a few pages
   can stay in the text. So can a scanner's stamp that OCR misreads.
@@ -297,6 +340,9 @@ Needs the development setup (`bash scripts/setup.sh --dev`) and a folder outside
 
 For the other samples, add `--sample contrib/tools/benchmark-unseen.toml` or `-2.toml`, `-3.toml` and
 use another folder for each.
+
+For the magazine pages, use `--sample contrib/tools/benchmark-boxes.toml` or `benchmark-boxes-2.toml`; `--box-anywhere`
+leaves out where the box or caption stands in the text.
 
 `fetch` sends one request at a time and waits when Wikisource asks it to, so it takes about half an hour; `run`
 takes about a minute per work. Both continue where they stopped. `results.json` in that folder has every page.

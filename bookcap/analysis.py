@@ -748,7 +748,7 @@ def analyze_page(
     )
     if columns == 2:
         pa.flag("multi_column", "info", "two-column layout detected; reading order is left column then right")
-    if ocr.get("read_across") and (columns == 1 or ocr.get("gutter")):
+    if ocr.get("read_across") and (columns == 1 or ocr.get("gutter") or ocr.get("box_unread")):
         pa.flag(
             "columns_read_across", "review", "looks like two columns read straight across: check the order of the text"
         )

@@ -1347,7 +1347,6 @@ class Pipeline:
                 ocrfix.split_column_lines(d, self.absp(e.get("ocr_image") or e["image"]))
                 for e, d in zip(todo, datas, strict=False)
             )
-            st["two_column_pages"] = [e["index"] for e, d in zip(todo, datas, strict=False) if d.get("gutter")]
         # one printed line read twice (OCR's own reading and our re-read), one of them garbled
         st["reread_duplicates_dropped"] = sum(ocrfix.drop_reread_duplicates(d) for d in datas)
         # whole lines OCR skipped (re-read from the band of ink no OCR line covers)
@@ -1373,6 +1372,13 @@ class Pipeline:
                 unread = max(0, unread - a) if a else unread
         st["missed_lines_recovered"] = missed
         st["missed_lines_pages"] = missed_pages
+        if idx["route"] != "capture":
+            # with most of one column skipped, a page didn't look like two columns until now
+            for k in again:
+                if not datas[k].get("gutter"):
+                    img_k = self.absp(todo[k].get("ocr_image") or todo[k]["image"])
+                    st["column_lines_cut"] += ocrfix.split_column_lines(datas[k], img_k)
+            st["two_column_pages"] = [e["index"] for e, d in zip(todo, datas, strict=False) if d.get("gutter")]
         # a line OCR marked as unreadable in places (¿ for lost curly quotes), whether OCR's own reading or
         # a skipped line just re-read: read again on its own
         st["marked_lines_reread"] = sum(

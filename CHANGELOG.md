@@ -2,6 +2,30 @@
 
 All notable changes, newest first.
 
+## v1.6.5 — 2026-12-23
+
+Scanned PDFs and photographed books set in two dense columns:
+
+- Fixed: OCR often gives one printed line in several pieces. They were put in order by their height on the page alone, so
+  words changed places within a line. The pieces of a row are now read from left to right.
+- Fixed: a column's first or last line could be taken for a running head or a page number when the line next to it came
+  in pieces, and was left out.
+- Fixed: a page with a box or a picture set into both columns, the text running round it, came out half in the wrong
+  order. The columns beside it are now read in order, and the box apart from them, before the paragraph that starts
+  nearest its top. The caption of a picture that fills one column and reaches into the other no longer cuts both.
+- Fixed: a page whose second column OCR had mostly skipped was not looked at again for columns once its lines were
+  read.
+- Added: a page with such a box but too few full lines to show its columns stops the book for review
+  (`columns_read_across`).
+- Benchmark, macOS 27.3, against 1.6.4: character errors over the 42 books go from 1.52% to 1.19%, word errors from
+  2.98% to 2.67%, and no page of any book gets worse. The five books in dense columns go from 7.05% to 4.05% of characters
+  wrong, and none of their pages gets worse. On 20 magazine pages with a box, not seen before, 33.2% goes to 6.5%, and on 30
+  drawn at random from another magazine 9.7% goes to 8.6%, the place of the box not counted. One of those 30 gets
+  slightly worse ([docs/BENCHMARK.md](docs/BENCHMARK.md#magazine-pages-with-a-box-or-a-picture)).
+
+A picture or box set into one column only can still put lines out of order. The text of books captured from Apple Books is
+unchanged.
+
 ## v1.6.4 — 2026-12-23
 
 Scanned PDFs and photographed books:
