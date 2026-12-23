@@ -31,6 +31,7 @@ from .facing import (
     blank_strip,
     facing_strip,
     facing_strips,
+    keep_missed,
 )
 from .lines import (
     _CAP_FONTS,

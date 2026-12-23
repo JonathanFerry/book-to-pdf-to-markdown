@@ -480,7 +480,8 @@ def _side(box: Box, g: float, lh: float) -> int:
 def _sides(lines: list[dict], which: list[int], g: float, lh: float) -> dict[int, int]:
     """`_side` of each of the lines `which`. A line that seems to run a little way over the gutter, where the other
     column has a line of its own in the same row, belongs to one column: a speck or a dirty edge made its box wider.
-    The last line of a caption across both columns goes with it (`_tails`)."""
+    The last line of a caption across both columns goes with it (`_tails`). A tall box that several rows of a column
+    run out of is a misreading, not a title, and cuts no column."""
     out = {i: _side(_box(lines[i]), g, lh) for i in which}
     for i in [i for i in which if out[i] == 2]:
         x, y, w, h = _box(lines[i])
@@ -489,6 +490,14 @@ def _sides(lines: list[dict], which: list[int], g: float, lh: float) -> dict[int
         row = [_box(lines[j]) for j in which if out[j] == less]
         if over[less] < 2 * lh and any(abs(b[1] + b[3] / 2 - y - h / 2) < 0.5 * lh and b[2] > 4 * lh for b in row):
             out[i] = 1 - less
+    for i in [i for i in which if out[i] == 2 and _box(lines[i])[3] > 2 * lh]:
+        x, y, w, h = _box(lines[i])
+        beside = [_box(lines[j]) for j in which if out[j] != 2]
+        out_of_it = [
+            b for b in beside if y < b[1] + b[3] / 2 < y + h and (b[0] < x < b[0] + b[2] or b[0] < x + w < b[0] + b[2])
+        ]
+        if out_of_it and max(b[1] for b in out_of_it) - min(b[1] for b in out_of_it) > 0.5 * lh:
+            out[i] = int(x + w / 2 >= g)
     out |= dict.fromkeys(_tails(lines, which, out, lh), 2)
     return out
 
@@ -569,14 +578,21 @@ def _heading_like(line: dict, lh: float) -> bool:
     return len(letters) > 2 and (_box(line)[3] > 1.45 * lh or sum(c.isupper() for c in letters) > 0.7 * len(letters))
 
 
-def _runs_on(up: Section, low: Section, lines: list[dict], lh: float) -> bool:
-    """Whether two columns go on down the page past what stands between two sections of it."""
+def _runs_on(up: Section, low: Section, lines: list[dict], lh: float, text: set[int]) -> bool:
+    """Whether two columns go on down the page past what stands between two sections of it. `text` is the columns' own
+    lines (`column_lines`): where both sections have them on both sides, the words in a picture are not a column's last or
+    first."""
+    own = [[i for i in side if i in text] for side in (*up[:2], *low[:2])]
+    if all(own):
+        up, low = (own[0], own[1], up[2]), (own[2], own[3], low[2])
 
     def t(i: int) -> str:
         return (lines[i].get("text") or "").strip()
 
     if bool(up[0]) != bool(up[1]):  # a picture fills one of them above, and its caption stands in the way
         s = 0 if up[0] else 1
+        if len(_row_groups(lines, up[s])) < 3:  # the end of a paragraph across both columns, not a column
+            return False
         return bool(low[s]) and _small_start(t(low[s][0])) and _joins(t(up[s][-1]), t(low[s][0])) > 0
     if not (up[0] and up[1] and low[0] and low[1]):
         return False
@@ -658,7 +674,8 @@ def column_order(lines: list[dict], body: list[int], g: float) -> list[int]:
 
 def _run_past(lines: list[dict], which: list[int], g: float, lh: float) -> list[tuple[list[int], int]]:
     """The lines across both columns that end neither, since one column's own text comes down beside them: the caption
-    of a picture that fills the other column and reaches into this one. Each caption with the column filled."""
+    of a picture that fills the other column and reaches into this one. Each caption with the column filled: where both
+    have text beside it, the one with fewer lines above it."""
     side = _sides(lines, which, g, lh)
     captions: list[list[int]] = []
     for i in sorted((i for i in which if side[i] == 2), key=lambda i: _box(lines[i])[1]):
@@ -669,7 +686,8 @@ def _run_past(lines: list[dict], which: list[int], g: float, lh: float) -> list[
     out = []
     for caption in captions:
         x, y, w, h = _extent([_box(lines[i]) for i in caption])
-        for s in (0, 1):
+        over = [sum(side[i] == s and y - 12 * lh < _box(lines[i])[1] < y for i in which) for s in (0, 1)]
+        for s in (0, 1) if over[0] >= over[1] else (1, 0):
             clear = [_box(lines[i]) for i in which if side[i] == s and _box(lines[i])[2] > 4 * lh]
             clear = [b for b in clear if b[0] + b[2] < x + 0.5 * lh or b[0] > x + w - 0.5 * lh]
             down = [b[1] + b[3] / 2 - y for b in clear]
@@ -705,7 +723,16 @@ def _place_caption(caption: list[int], filled: int, lines: list[dict], order: li
                 return min(place[i] for i in row)
         return len(order)
     starts = [(abs(b[1] - max(above)), k) for k, b in own if 0.6 * lh < b[0] - edge < 3.5 * lh and b[2] > 4 * lh]
-    return min(starts)[1] if starts else len(order)
+    if not starts:
+        return len(order)
+    k = min(starts)[1]
+    own_places = [q for q, _ in own]
+    while (n := own_places.index(k)) and own_places[n - 1] == k - 1:  # before a heading's first line, not its second
+        a, b = lines[order[k - 1]], lines[order[k]]
+        if not (_heading_like(a, lh) and _heading_like(b, lh) and _box(b)[1] - _box(a)[1] < 2.5 * lh):
+            break
+        k -= 1
+    return k
 
 
 def _column_order(lines: list[dict], body: list[int], g: float, lh: float) -> list[int]:
@@ -726,11 +753,18 @@ def _column_order(lines: list[dict], body: list[int], g: float, lh: float) -> li
             sections.append(([], [], []))
         sections[-1][s].append(i)
         bottom = max(bottom or 0.0, y + h)
-    sections = [(_rows(lines, left), _rows(lines, right), _rows(lines, across)) for left, right, across in sections]
+    text = column_lines(lines, g)
+    kept = sections[:1]
+    for left, right, across in sections[1:]:
+        if across or any(i in text for i in left + right) or not kept[-1][0] + kept[-1][1]:
+            kept.append((left, right, across))
+        else:  # words in a picture between two parts of the columns
+            kept[-1] = (kept[-1][0] + left, kept[-1][1] + right, kept[-1][2])
+    sections = [(_rows(lines, left), _rows(lines, right), _rows(lines, across)) for left, right, across in kept]
     out: list[int] = []
     cur, after = sections[0], []
     for nxt in sections[1:]:
-        if _runs_on(cur, nxt, lines, lh):
+        if _runs_on(cur, nxt, lines, lh, text):
             after += nxt[2]
             cur = (cur[0] + nxt[0], cur[1] + nxt[1], cur[2])
         else:

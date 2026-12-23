@@ -8,11 +8,13 @@ The scraps are told by where they stand: hard against the edge, some of them cut
 down between them and the page's own text. A note or a line number in the margin has paper around it, and a row of
 numbers never counts.
 
-Only scans and photographs come here. The page's picture is never changed: OCR reads a copy with the strip blank.
+Only scans and photographs come here. The page's picture is never changed: OCR reads a copy with the strip blank, and
+what only the first reading has of the page's own words is kept.
 """
 
 from __future__ import annotations
 
+import itertools
 import statistics
 from pathlib import Path
 from typing import NamedTuple
@@ -98,6 +100,41 @@ def facing_strips(pages: list[tuple[dict, Path]]) -> dict[int, Strip]:
         rest = ((k, facing_strip(*page, least=1, sides=sides)) for k, page in enumerate(pages) if k not in found)
         found |= {k: s for k, s in rest if s}
     return found
+
+
+def keep_missed(ocr: dict, before: dict, strip: Strip) -> list[str]:
+    """Add to `ocr`, read from the copy without the strip, the words that only the first reading `before` has: Vision can
+    pass over a short line or the end of one in one picture of a page and not in the other. Returns them."""
+    lines = ocr["lines"]
+    live = [_box(ln)[3] for ln in before.get("lines", []) if ln.get("box")]
+    lh = statistics.median(live) if live else 0.0
+    read = [_box(w) for ln in lines for w in ln.get("words") or [ln]]
+    width, height = float(before["width"]), float(before["height"])
+
+    def missed(word: dict) -> bool:
+        x, y, w, h = _box(word)
+        cx, cy = x + w / 2, y + h / 2
+        edge = (strip.top + (strip.bottom - strip.top) * cy / height) * width
+        if (x + w > edge if strip.right else x < edge) or not any(c.isalnum() for c in word.get("text") or ""):
+            return False
+        return not any(a < cx < a + c and b - 0.1 * lh < cy < b + d + 0.1 * lh for a, b, c, d in read)
+
+    kept = []
+    for ln in before.get("lines", []):
+        for lost, group in itertools.groupby(ln.get("words") or [ln], missed):
+            words = list(group)
+            if not lost:
+                continue
+            boxes = [_box(w) for w in words]
+            x, y = min(b[0] for b in boxes), min(b[1] for b in boxes)
+            box = [x, y, max(b[0] + b[2] for b in boxes) - x, max(b[1] + b[3] for b in boxes) - y]
+            text = " ".join(w["text"] for w in words)
+            piece = {"text": text, "box": box, "confidence": ln.get("confidence", 0.0), "first_reading": True}
+            if ln.get("words"):
+                piece["words"] = [dict(w) for w in words]
+            lines.append(piece)
+            kept.append(text)
+    return kept
 
 
 def blank_strip(image: Path, strip: Strip, dst: Path) -> Path:

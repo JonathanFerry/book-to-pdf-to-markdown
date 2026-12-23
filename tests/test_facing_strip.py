@@ -85,6 +85,23 @@ class FacingStrip(Scan):
             with self.subTest(x=x):
                 self.assertIsNone(ocrfix.facing_strip(*self.scan(self.page(x=x))))
 
+    def test_words_only_the_first_reading_has_are_kept(self):
+        """The copy without the strip is read again, and that reading passes over a short line and the end of a long one."""
+        short = line("Yavel.", 200, 200 + 40 * STEP, 90)
+        first = [*self.page(n=40), short, line("• |", 700, 200 + 40 * STEP, 60)]
+        ocr, image = self.scan(first)
+        strip = ocrfix.facing_strip(ocr, image)
+        again = [text_line(k, 200, W - 400) for k in range(40)]
+        again[7]["text"], again[7]["words"] = "row7 zorbel quindle fasp morrow", again[7]["words"][:5]
+        last = again[7]["words"][-1]["box"]
+        again[7]["box"][2] = last[0] + last[2] - 200
+        read = {"width": W, "height": H, "lines": again}
+        self.assertEqual(ocrfix.keep_missed(read, ocr, strip), ["tarn yavel plim", "Yavel."])
+        end, alone = read["lines"][-2:]
+        self.assertGreater(end["box"][0], last[0] + last[2] - 1)
+        self.assertEqual((alone["text"], alone["box"]), ("Yavel.", [float(v) for v in short["box"]]))
+        self.assertEqual(ocrfix.keep_missed(read, ocr, strip), [])
+
     def test_line_numbers_stay(self):
         lines = [text_line(k) for k in range(40)] + [line(str(5 * k), 0, 208 + 3 * k * STEP, 40) for k in range(1, 9)]
         self.assertIsNone(ocrfix.facing_strip(*self.scan(lines)))
@@ -122,7 +139,7 @@ class FacingStripInAScan(TempWorkspace):
         self.assertEqual(stage["facing_strip_pages"], [1, 2, 3])
         for k, (text, page) in enumerate(zip(texts, read_json(b.root / "pages.json")["pages"], strict=True)):
             data = read_json(b.root / page["ocr"])
-            self.assertGreater(len(data["facing_strip"]), 5)
+            self.assertGreaterEqual(len(data["facing_strip"]), 3)  # how many Vision reads depends on macOS
             self.assertIn("facing page", data["read_from"])
             self.assertLess(cer(" ".join(wrap(text, 70)), " ".join(ln["text"] for ln in data["lines"])), 0.02, k)
 
@@ -211,6 +228,71 @@ class PicturesInColumns(unittest.TestCase):
         caption = ("Caption zorbel quindle fasp morrow tarn yavel plim wem", 43, LEFT, 900)
         got = self.captioned(lines, caption, ("tail zorbel", 43.7, 460, 180))
         self.assertEqual(got[got.index("caption") + 1], "tail")
+
+    def test_a_caption_with_text_beside_it_in_both_columns(self):
+        """The picture takes up the left column and part of the right one; both have text beside the caption."""
+        lines = [column_line(k, True, 480 if k < 21 else WIDTH) for k in range(44)]
+        lines += [column_line(k, False, 600) for k in (17, 18, 19, *range(21, 44))]
+        lines += [line("Start yavel plim osk", LEFT + 50, 200 + 20 * STEP, 550)]
+        got = self.captioned(lines, ("Caption", 19.4, 692, 126))
+        self.assertEqual(got[got.index("caption") + 1], "start")
+
+    def test_the_end_of_a_paragraph_across_the_page_is_no_column(self):
+        """Its last line, short and in two pieces, one on either side of the gutter."""
+        intro = [line(f"intro{k} zorbel quindle fasp morrow tarn", LEFT, 200 + k * STEP, 1400) for k in range(8)]
+        intro += [
+            line("ends zorbel quindle fasp", LEFT, 200 + 8 * STEP, 820),
+            line("last tarn", 960, 200 + 8 * STEP, 300),
+        ]
+        columns = [column_line(k, side) for side in (False, True) for k in range(12, 44)]
+        got = self.captioned([*intro, *columns])
+        self.assertEqual(got[8:10], ["ends", "last"])
+        self.assertEqual(got[10:], [f"left{k}" for k in range(12, 44)] + [f"right{k}" for k in range(12, 44)])
+
+    def test_a_misread_box_across_both_columns(self):
+        """OCR takes pieces of several rows of both columns for one tall line."""
+        lines = [column_line(k, side) for side in (False, True) for k in range(44)]
+        got = self.captioned([*lines, line("wet endea for", 600, 200 + 6 * STEP, 460, 4 * STEP)])
+        got.remove("wet")
+        self.assertEqual(got, [f"left{k}" for k in range(44)] + [f"right{k}" for k in range(44)])
+
+    def test_words_in_pictures_do_not_part_the_columns(self):
+        """A picture in each column at the same height, with words in it: no column's text ends or starts there."""
+        rows = (*range(12), *range(28, 44))
+        lines = [column_line(k, side) for side in (False, True) for k in rows]
+        for k, x, text in (
+            (14, 200, "HEAVY BAND"),
+            (14, 1100, "LUG CASE"),
+            (19, 1200, "88"),
+            (23, 1200, "89"),
+            (26, 250, "PLATES CUT"),
+        ):
+            lines.append(line(text, x, 200 + k * STEP, 30 * len(text), 24))
+        got = [word for word in self.captioned(lines) if word[:4] in ("left", "righ")]
+        self.assertEqual(got, [f"left{k}" for k in rows] + [f"right{k}" for k in rows])
+
+    def test_a_caption_goes_before_the_whole_heading(self):
+        """The caption of a picture in the middle of the left column, over a heading in two lines."""
+        lines = [column_line(k, True, 480 if 8 < k < 27 else WIDTH) for k in range(44)]
+        lines += [column_line(k) for k in range(9)]
+        lines += [line("MORROW ZORBEL TARN QUINDLE", LEFT, 200 + 26 * STEP, WIDTH)]
+        lines += [line("QUINDLE FASP YAVEL", LEFT + 90, 200 + 27 * STEP, 510)]
+        lines += [self.article(27)[2], *(column_line(k) for k in range(31, 44))]
+        got = self.captioned(lines, ("Caption zorbel quindle fasp morrow tarn yavel plim wem", 24.6, LEFT, 900))
+        self.assertEqual(got[8:13], ["left8", "caption", "morrow", "quindle", "start"])
+
+    def test_the_authors_name_in_a_drawn_title(self):
+        columns = [column_line(k) for k in range(10, 44)] + [column_line(k, True) for k in range(10, 44)]
+        title = line("Zorbel Quindle", LEFT, 200, 1300, 5 * LH)
+        author = line("by Morrow Tarn", RIGHT + 100, 200 + 4 * LH, 400)
+        ocr = {"width": W, "height": H, "lines": [title, author, *columns]}
+        ocrfix.split_column_lines(ocr)
+        self.assertEqual(order(ocr)[:3], ["zorbel", "by", "left10"])
+        # a tall box over several rows of the text is a misread, not a title
+        ocr = {"width": W, "height": H, "lines": [line("zorbel fasp", 700, 200 + 30 * STEP, 500, 4 * STEP), *columns]}
+        ocrfix.split_column_lines(ocr)
+        got = [w for w in order(ocr) if w != "zorbel"]
+        self.assertEqual(got.index("right34"), got.index("right33") + 1)
 
     def test_blocks_of_text_that_never_stand_side_by_side(self):
         lines = [column_line(k) for k in range(20)] + [column_line(k, True) for k in range(24, 44)]

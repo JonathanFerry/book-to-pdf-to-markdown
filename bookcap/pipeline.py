@@ -1272,6 +1272,7 @@ class Pipeline:
         if idx["route"] != "capture":
             # a strip of the facing page at the edge of a scan: such a page is read again from a copy without it
             strips = ocrfix.facing_strips([(res[img], img) for img in imgs])
+            first = {k: res[imgs[k]] for k in strips}
             for k, strip in strips.items():
                 e = todo[k]
                 imgs[k] = ocrfix.blank_strip(
@@ -1296,8 +1297,11 @@ class Pipeline:
                 data["read_from"] = "a copy without the strip of the facing page at its edge (the page image keeps it)"
             elif e.get("ocr_image"):
                 data["read_from"] = "original capture (highlights removed from the page image only)"
-            if len(datas) in strips:
-                data["facing_strip"] = strips[len(datas)].scraps  # what was left out
+            if (k := len(datas)) in strips:
+                data["facing_strip"] = strips[k].scraps  # what was left out
+                if kept := ocrfix.keep_missed(data, first[k], strips[k]):
+                    data["first_reading_kept"] = kept
+                    st["facing_strip_words_kept"] = st.get("facing_strip_words_kept", 0) + len(" ".join(kept).split())
             datas.append(data)
         passes = (b.m.get("options") or {}).get("ocr_passes")
         if passes:
