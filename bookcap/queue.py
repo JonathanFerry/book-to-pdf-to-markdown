@@ -89,7 +89,7 @@ def job_to_source(job: dict) -> tuple[dict, dict, dict | None]:
         if not isinstance(note, str) or not note.strip():
             raise BookcapError(
                 f"job '{src['title'] or src.get('path')}': authorized must be a quoted, non-empty "
-                f'reason (for example: authorized = "my own purchase, for personal study")'
+                f'reason (for example: authorized = "the publisher permits a personal copy")'
             )
         auth = {"note": note.strip(), "recorded": now_iso()}
     rng = opts.get("expected_printed_range")
