@@ -21,6 +21,7 @@ import settings as S  # noqa: E402
 from bookcap.util import words as util_words  # noqa: E402  (settings put the repository on sys.path)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import book_order  # noqa: E402
 import extracted_date  # noqa: E402
 
 DATA = str(S.HIGHLIGHTS_DATA)  # hand-approved fixes and lists: private, outside Git
@@ -481,12 +482,13 @@ def render(aid, hl, title, author, category, read, slug, header_extra=None, head
         # Highlights from an older copy of the same book (different file, so positions aren't comparable). A highlight already
         # in this copy (same text, or contained in / containing one) is a duplicate and is skipped; it also serves as an anchor.
         # Each new one goes right after the latest anchor or inserted highlight in the same chapter, else at that chapter's start.
+        # Where the book has been captured, its page text then puts them in exact order (book_order.py).
         def wsn(t):
             return " ".join(util_words(t))  # editions differ in punctuation (“in-love” vs in-love)
 
         mk = [h for h in sorted(merge_hl, key=lambda h: (h["key"], h["cd"])) if h["sel"] and h["sel"].strip()]
         tn = [wsn(h["sel"]) for h in keep]
-        last, dups, added = {}, 0, 0
+        last, dups, added = {}, 0, []
         for m in mk:
             s_ = wsn(m["sel"])
             i = next(
@@ -507,8 +509,19 @@ def render(aid, hl, title, author, category, read, slug, header_extra=None, head
             keep.insert(pos, m)
             tn.insert(pos, s_)
             last[m["ch"]] = m
-            added += 1
-        merge_info = {"merged_highlights": len(mk), "merge_duplicates": dups, "merge_added": added}
+            added.append(m)
+        book = book_order.book_text([h["sel"] for h in keep], S.BOOKS) if added else ""
+        moved = 0
+        if book:
+            keep, moved = book_order.reorder(keep, added, book)
+        elif added:
+            print(f"CHECK {slug}: {len(added)} highlights from an older copy are placed by chapter only (no page text)")
+        merge_info = {
+            "merged_highlights": len(mk),
+            "merge_duplicates": dups,
+            "merge_added": len(added),
+            "merge_reordered": moved,
+        }
     # Chapter names: a blank name takes the nearest named highlight's name in the same file (previous, else next);
     # a file whose names alternate (A, B, A) uses its most common name throughout.
     files = collections.OrderedDict()

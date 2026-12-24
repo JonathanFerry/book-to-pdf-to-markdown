@@ -98,6 +98,13 @@ in the file before the first section. If the page is front matter after all, acc
 `[structure_ok]`. Nothing is added unless `[keep_front]` names it, so a build with no `[keep_front]` writes the
 same files as before.
 
+### Highlights from an older copy
+
+`orphan_books.json` can merge an older copy of a book into the current one. Positions in two copies can't be compared,
+so `extract_books.py` looks up where each of the older copy's highlights stands in the captured book's text, inside its
+chapter. A highlight whose words are not there exactly once, or a book that hasn't been captured, falls back to its
+place after the nearest shared highlight in the chapter. With no page text at all it prints a `CHECK` line.
+
 ### A highlight on the wrong page
 
 The build finds a highlight's page by looking for its words. Where the right page's text lacks them (they stand in a

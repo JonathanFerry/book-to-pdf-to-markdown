@@ -8,6 +8,8 @@ All notable changes, newest first.
   edition) could be given a wrong page, and take its neighbours along. The build now prints a `CHECK` line for each
   highlight whose page is out of order or a guess, and the page can be corrected by hand in `highlight_pages.json`
   ([docs/LIBRARY.md](docs/LIBRARY.md#a-highlight-on-the-wrong-page)). A page that is only a picture can hold highlights.
+- Highlights: those merged in from an older copy of a book were placed by chapter only, so two highlights close
+  together could stand in the wrong order. Where the book has been captured, its own text now decides the order.
 
 ## v1.6.6 — 2026-12-23
 
