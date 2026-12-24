@@ -232,6 +232,66 @@ def parse_highlights(body):
     return out
 
 
+def page_fixes(rec):
+    """The hand-checked highlight pages of one book (<highlights_data>/highlight_pages.json); empty when there is no file."""
+    f = S.HIGHLIGHTS_DATA / "highlight_pages.json"
+    if not f.is_file():
+        return []
+    return [x for x in json.loads(f.read_text(encoding="utf-8"))["pages"] if x["book"] == rec]
+
+
+def fix_pages(highlights, pages, fixes):
+    """Put each highlight a fix names on the fix's PDF page, before `pin` places the rest. A fix gives the highlight's
+    whole text, or at least its first 15 letters; where several have that text, `occurrence` says which (1 is the
+    first). Returns a problem line for each fix that doesn't fit exactly one."""
+    have, problems = {p["page"] for p in pages}, []
+    for x in fixes:
+        n = norm(x["text"])
+        hits = [
+            h for h in highlights if n and (norm(h["text"]) == n or (len(n) >= 15 and norm(h["text"]).startswith(n)))
+        ]
+        if x.get("occurrence"):
+            hits = hits[x["occurrence"] - 1 : x["occurrence"]]
+        if len(hits) != 1 or x["pdf_page"] not in have:
+            why = (
+                f"fits {len(hits)} highlights"
+                if len(hits) != 1
+                else f"PDF p. {x['pdf_page']} is not in the library file"
+            )
+            problems.append(f"highlight_pages.json, {x['text'][:40]!r}: {why}; not used")
+            continue
+        hits[0].update(page=x["pdf_page"], approx=bool(x.get("approximate")), fixed=True)
+    return problems
+
+
+def page_doubts(highlights):
+    """A line for each pinned highlight whose page needs a look: one out of order with the others (highlights are in
+    book order, so their pages never go back), or one whose page is a guess, its words not found in the text. A
+    hand-checked page is no guess. What this can't see: words found on a wrong page that still falls in order."""
+    placed = [h for h in highlights if "page" in h]
+    # The longest run of pages that never goes back; what it leaves out is out of order.
+    ends, tails, back, kept = [], [], [], []
+    for i, h in enumerate(placed):
+        at = bisect.bisect_right(ends, h["page"])
+        back.append(tails[at - 1] if at else None)
+        ends[at : at + 1] = [h["page"]]
+        tails[at : at + 1] = [i]
+    i = tails[-1] if tails else None
+    while i is not None:
+        kept.append(i)
+        i = back[i]
+    in_order, doubts = set(kept), []
+    for i, h in enumerate(placed):
+        if i not in in_order:
+            why = "out of order with the highlights around it"
+        elif h.get("guess"):
+            why = "a guess, its words are not in the page text"
+        else:
+            continue
+        doubts.append(f"highlight {' '.join(h['text'].split())[:50]!r} on PDF p. {h['page']}: {why}")
+    return doubts
+
+
 def pin(highlights, pages):
     if not pages:  # no text to pin to: every highlight stays without a page
         return {
@@ -255,7 +315,11 @@ def pin(highlights, pages):
         return pages[bisect.bisect_right(starts, off) - 1]["page"]
 
     cursor, stats = 0, {"exact": 0, "partial": 0, "short": 0, "picture": 0, "approx": 0}
+    first_at = {pg["page"]: at for pg, at in zip(pages, starts, strict=True)}
     for h in highlights:
+        if h.get("fixed"):
+            cursor = first_at[h["page"]]
+            continue
         if h["kind"] == "picture":
             continue
         n = norm(h["text"])
@@ -290,6 +354,7 @@ def pin(highlights, pages):
                     sc = len(hw & _long_words(pg["text"])) / len(hw)
                     if sc > bs:
                         best, bs = pg["page"], sc
+            h["guess"] = True
             if best and bs >= 0.6 and len(hw) >= 4:
                 h["page"] = best
                 stats["fuzzy"] += 1
@@ -298,7 +363,7 @@ def pin(highlights, pages):
                 h["approx"] = True
                 stats["approx"] += 1
     for i, h in enumerate(highlights):
-        if h["kind"] != "picture":
+        if h["kind"] != "picture" or h.get("fixed"):
             continue
         prev = next((x["page"] for x in reversed(highlights[:i]) if "page" in x), pages[0]["page"])
         nxt = next((x["page"] for x in highlights[i + 1 :] if "page" in x), pages[-1]["page"])
@@ -317,6 +382,7 @@ def pin(highlights, pages):
                     best, bs = pg["page"], sc
         h["page"] = best if best and bs >= 3 else prev
         h["approx"] = not (best and bs >= 3)
+        h["guess"] = True
         stats["picture"] += 1
     stats["unplaced"] = sum(1 for h in highlights if "page" not in h)
     return stats
@@ -936,8 +1002,14 @@ def main():  # noqa: C901
         first = min((d["pdf_page"] for d in divs), default=1)
         kept_front = set(S.KEEP_FRONT.get(rec, []))  # chosen by hand: none unless library.toml names them
         checks += front_checks(bid, rec, pages, first, skip, kept_front)
+        fixes = page_fixes(rec)
+        pictured = {x["pdf_page"] for x in fixes}  # a page that is one picture has no text, but can have highlights
         keep = [
-            p for p in pages if (p["page"] >= first or p["page"] in kept_front) and p["page"] not in skip and p["paras"]
+            p
+            for p in pages
+            if (p["page"] >= first or p["page"] in kept_front)
+            and p["page"] not in skip
+            and (p["paras"] or p["page"] in pictured)
         ]
         kept_pages = {p["page"] for p in keep}
         restored += [
@@ -963,7 +1035,9 @@ def main():  # noqa: C901
             intro = "book_file_intro_reader"
         outline = body.strip() if fm.get("source") == "gdoc" else ""
         hl = parse_highlights(body) if body and not outline else []
+        checks += [f"{bid}: {x}" for x in fix_pages(hl, keep, fixes)]
         stats = pin(hl, keep) if hl else {}
+        checks += [f"{bid}: {x}" for x in page_doubts(hl)]
         by_page = {}
         for h in hl:
             if "page" in h:
@@ -975,7 +1049,7 @@ def main():  # noqa: C901
                 d = pending.pop(0)
                 cur = d
                 blocks.append(("div", d, f"\n## {d['title']}\n"))
-            s = f"\n{marker(p['page'], p['label'], bool(labels), unit)}\n\n" + "\n\n".join(p["paras"]) + "\n"
+            s = f"\n{marker(p['page'], p['label'], bool(labels), unit)}\n" + "".join(f"\n{x}\n" for x in p["paras"])
             for h in by_page.get(p["page"], []):
                 if h["kind"] == "text":
                     s += (

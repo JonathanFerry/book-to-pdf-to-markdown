@@ -379,6 +379,91 @@ class LibraryBuild(unittest.TestCase):
         hl = [{"kind": "text", "chapter": "", "text": sentence(1)}, {"kind": "picture", "chapter": "", "text": "x"}]
         self.assertEqual(self.bl.pin(hl, [])["unplaced"], 2)
 
+    def test_a_hand_checked_page_beats_a_later_copy_of_the_words(self):
+        def highlights():
+            texts = ["Lanterns and rivers and orchards", "The Glass", sentence(3)]
+            return [{"kind": "text", "chapter": "", "text": t} for t in texts]
+
+        texts = [sentence(1), "The Glass in detail", sentence(3), "Lanterns and rivers and orchards. The Glass"]
+        pages = [{"page": i, "text": t} for i, t in enumerate(texts, 1)]
+        hl = highlights()
+        self.bl.pin(hl, pages)
+        self.assertEqual([h["page"] for h in hl], [4, 4, 3])  # the words' only copy is on a later page
+        hl = highlights()
+        fix = {"text": "Lanterns and rivers", "pdf_page": 1, "approximate": True}
+        self.assertEqual(self.bl.fix_pages(hl, pages, [fix]), [])
+        self.bl.pin(hl, pages)
+        self.assertEqual([h["page"] for h in hl], [1, 2, 3])
+        self.assertEqual([bool(h.get("approx")) for h in hl], [True, False, False])
+
+    def test_a_page_out_of_order_or_guessed_is_reported(self):
+        def doubts(*pages, **marks):
+            hl = [{"text": f"Lantern {i}", "page": p} for i, p in enumerate(pages)]
+            for k, mark in marks.items():
+                hl[int(k[1:])][mark] = True
+            return [(int(x.split("Lantern ")[1][0]), x.rsplit(": ", 1)[1][:7]) for x in self.bl.page_doubts(hl)]
+
+        self.assertEqual(self.bl.page_doubts([]), [])
+        self.assertEqual(doubts(1, 2, 2, 5), [])
+        self.assertEqual(doubts(1, 9, 2, 3, 4), [(1, "out of ")])  # the one stray, not all that follow it
+        self.assertEqual(doubts(5, 6, 1, 7), [(2, "out of ")])
+        self.assertEqual(doubts(1, 2, 3, h1="guess"), [(1, "a guess")])
+        self.assertEqual(self.bl.page_doubts([{"text": "No page"}]), [])
+
+    def test_words_the_page_text_lacks_are_a_guess_until_checked(self):
+        pages = [{"page": i, "text": sentence(i)} for i in (1, 2, 3)]
+
+        def highlights():
+            picture = {"kind": "picture", "chapter": "", "text": "{Highlighted image: a lantern}"}
+            return [
+                {"kind": "text", "chapter": "", "text": sentence(1)},
+                picture,
+                {"kind": "text", "chapter": "", "text": "Zzyzx quartz vex"},
+                {"kind": "text", "chapter": "", "text": sentence(3)},
+            ]
+
+        hl = highlights()
+        self.bl.pin(hl, pages)
+        self.assertEqual(len(self.bl.page_doubts(hl)), 2)
+        hl = highlights()
+        fixes = [{"text": "{Highlighted image: a lantern}", "pdf_page": 2}, {"text": "Zzyzx quartz vex", "pdf_page": 2}]
+        self.assertEqual(self.bl.fix_pages(hl, pages, fixes), [])
+        self.bl.pin(hl, pages)
+        self.assertEqual(self.bl.page_doubts(hl), [])
+
+    def test_a_page_fix_can_name_one_of_several_with_the_same_text(self):
+        hl = [{"kind": "text", "chapter": "", "text": "Explain your answer"} for _ in range(2)]
+        pages = [{"page": i, "text": sentence(i)} for i in (1, 2)]
+        fix = {"text": "Explain your answer", "pdf_page": 2}
+        self.assertIn("fits 2 highlights", self.bl.fix_pages(hl, pages, [fix])[0])
+        self.assertEqual(self.bl.fix_pages(hl, pages, [{**fix, "occurrence": 2}]), [])
+        self.assertEqual([h.get("page") for h in hl], [None, 2])
+        self.assertEqual(len(self.bl.fix_pages(hl, pages, [{**fix, "occurrence": 3}])), 1)
+
+    def test_a_page_that_is_only_a_picture_can_hold_a_checked_highlight(self):
+        d = self.pdf_book()
+        pages = [{"index": 1, "page_text": sentence(1)}, {"index": 2}, {"index": 3, "page_text": sentence(2)}]
+        (d / "pages.json").write_text(json.dumps({"pages": pages}))
+        fix = {"text": sentence(2), "pdf_page": 2}
+        book_file = self.text_dir / "The Glass Orchard - A. Author.md"
+        with mock.patch.object(self.bl, "pdf_text", return_value=["", "", ""]):
+            self.build_with_highlights()
+            self.assertNotIn("[p. 2]", book_file.read_text())  # no text, no highlight: nothing to show
+            with mock.patch.object(self.bl, "page_fixes", return_value=[fix]):
+                err = self.build_with_highlights()
+        self.assertNotIn("highlight_pages.json", err)
+        self.assertIn(f"[p. 2]\n\n★ {sentence(2)}\n", book_file.read_text())
+
+    def test_a_page_fix_that_fits_nothing_is_reported(self):
+        hl = [{"kind": "text", "chapter": "", "text": t} for t in ("You", "You and others")]
+        pages = [{"page": 1, "text": "You and others"}]
+        fixes = [{"text": "Gone", "pdf_page": 1}, {"text": "You", "pdf_page": 9}, {"text": "You", "pdf_page": 1}]
+        problems = self.bl.fix_pages(hl, pages, fixes)
+        self.assertEqual(len(problems), 2)
+        self.assertIn("fits 0 highlights", problems[0])
+        self.assertIn("PDF p. 9 is not in", problems[1])
+        self.assertEqual([h.get("page") for h in hl], [1, None])
+
     def test_missing_inputs_are_explained_before_anything_is_written(self):
         shutil.rmtree(self.books)
         with self.assertRaises(SystemExit) as cm:

@@ -144,7 +144,7 @@ bash scripts/setup.sh --dev
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 ```
 
-- 1,403 tests. GitHub Actions runs two jobs on every pull request: Linux (leak guard, Ruff, mypy,
+- 1,409 tests. GitHub Actions runs two jobs on every pull request: Linux (leak guard, Ruff, mypy,
   every test that doesn't need macOS, coverage, a package build) and macOS (the full suite, including
   Vision OCR and PDFKit).
 - All fixtures are generated at run time; no book content is needed.
