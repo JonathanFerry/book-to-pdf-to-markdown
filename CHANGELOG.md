@@ -2,6 +2,13 @@
 
 All notable changes, newest first.
 
+## Unreleased
+
+- Library: a highlight whose words are missing from its own page's text (they stand in a picture, or come from another
+  edition) could be given a wrong page, and take its neighbours along. The build now prints a `CHECK` line for each
+  highlight whose page is out of order or a guess, and the page can be corrected by hand in `highlight_pages.json`
+  ([docs/LIBRARY.md](docs/LIBRARY.md#a-highlight-on-the-wrong-page)). A page that is only a picture can hold highlights.
+
 ## v1.6.6 — 2026-12-23
 
 Scanned PDFs and photographed books, mostly magazines in two columns with pictures:

@@ -98,6 +98,31 @@ in the file before the first section. If the page is front matter after all, acc
 `[structure_ok]`. Nothing is added unless `[keep_front]` names it, so a build with no `[keep_front]` writes the
 same files as before.
 
+### A highlight on the wrong page
+
+The build finds a highlight's page by looking for its words. Where the right page's text lacks them (they stand in a
+picture, or the highlight comes from another edition) it has to guess, or takes another page that has them. It prints a
+`CHECK` line for each highlight whose page is:
+
+- **out of order**: highlights are in book order, so a page that goes back is wrong, or a page near it is;
+- **a guess**: the words are not in the page text. The page was picked by the words it shares, or by its neighbours.
+
+Look at the PDF, then write the page in `<highlights_data>/highlight_pages.json`, also when the guess was right. The
+`CHECK` line goes away.
+
+```json
+{"pages": [{"book": "glass-orchard-0000aaaa", "text": "The lanterns by the river", "pdf_page": 12, "approximate": true}]}
+```
+
+`text` is the highlight's whole text, or at least its first 15 letters; `pdf_page` is the page in the PDF, not the
+printed number; `approximate` is optional; `occurrence` (1, 2, …) says which one, where several highlights have the same
+text. The highlights after it are then looked for from that page on. A page that is only a picture gets its place in the
+file when a highlight is put on it. An entry that doesn't fit exactly one highlight is not used, and the build prints a
+`CHECK` line for it.
+
+No `CHECK` line is not proof. Words printed twice close together (a heading and a mention of it) can be given the wrong
+one of the two pages, which is still in order.
+
 ### Lines the reader leaves out
 
 The text of a captured book comes from the reader app, which has the right words where OCR might misread them.
