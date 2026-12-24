@@ -13,7 +13,8 @@ cites its page**, and checks its own work before calling it done.
   `bookcap accept` (your note is recorded).
 - **Measured accuracy.** On 42 public-domain books drawn at random (printed 1819 to 1928), half have 0.25% of
   characters wrong or less. Over all pages, including dense columns and maps, 1.2% of characters and 2.7% of words
-  differ from proofread text (measured on macOS 27.3; [benchmark, method and known problems](docs/BENCHMARK.md)).
+  differ from proofread text. 30 of the books were used to develop or check the rules; on the 12 that weren't, it is
+  1.6% and 2.8% (measured on macOS 27.3; [benchmark, method and known problems](docs/BENCHMARK.md)).
 - **Sources.** PDFs, DRM-free EPUBs, photos of a print book, and Apple Books titles, for books you're allowed to
   use. Text recognition runs on the Mac (Apple Vision), and an interrupted capture resumes where it stopped.
 
@@ -101,8 +102,8 @@ flowchart LR
   the owner's LLM summary workflow, off unless config.toml sets `summary_handoff = true`. It imports
   `bookcap`; `bookcap` loads it only for that opt-in hand-off. See [contrib/README.md](contrib/README.md).
 - **Leak guard.** `tools/check_no_content.py` runs in the pre-commit, commit-msg and pre-push hooks and
-  in CI. It refuses book files, images outside `docs/img/`, titles from a local list and secrets, so the repository
-  never holds book content.
+  in CI. It refuses book files, images outside `docs/img/`, titles from a local list and secrets, to keep book
+  content out of the repository.
 
 More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -121,7 +122,7 @@ More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - **Test UI automation without the UI.** A reader simulator with a virtual clock injects double turns,
   skipped pages and crashes, so the capture engine is tested in CI with no app or screen.
 - **Keep the converter small and the repo clean.** Optional workflows live in `contrib/`, tests generate
-  their fixtures at run time, and the leak guard keeps book content out of Git.
+  their fixtures at run time, and the leak guard checks every commit for book content.
 
 ## Requirements
 
@@ -162,7 +163,9 @@ What the tests prove, and what stays heuristic: [docs/TESTING.md](docs/TESTING.m
 - Built and tested on a personal library of about 80 books; the demo shows behaviour, not accuracy.
 - OCR isn't perfect. On 42 public-domain books drawn at random (1819 to 1928, 15 pages each), 1.2% of characters and
   2.7% of words differ from proofread transcriptions; half the books have 0.25% of characters wrong or less, and 30 of the 42
-  are under 1%. The single worst book has 10.34%: a cookery book whose words are read nearly all correctly, but whose
+  are under 1%. The 12 books the rules were not developed or checked on have 1.6% of characters wrong (95% interval
+  0.5% to 3.3%) and 2.8% of words. All 42 are English works that volunteers proofread on Wikisource, so other books can
+  differ. The single worst book has 10.34%: a cookery book whose words are read nearly all correctly, but whose
   ingredient lists, set side by side, come out in the wrong order. Two books in dense columns make up 28% of the
   character errors. Dictionaries and magazines in small type and two
   columns are harder: 4% on five of them, and 6% on the last 60 magazine pages with pictures, not counting where a caption
@@ -174,7 +177,8 @@ What the tests prove, and what stays heuristic: [docs/TESTING.md](docs/TESTING.m
 Use it only on books you're allowed to copy for your own use. It does no DRM removal, no bypassing of
 protected windows or platform controls, no credential extraction and no stealth automation. A window
 that refuses capture is reported and skipped, and encrypted PDFs are skipped, not decrypted. Apple Books
-jobs need a recorded reason the capture is permitted; owning the book isn't treated as permission.
+jobs need a recorded reason the capture is permitted. The tool records the reason but can't judge it, and
+owning the book isn't enough by itself.
 
 ## Documentation
 

@@ -108,7 +108,7 @@ allow-list or the audit's; the CLI gets no bare Glob, Grep, `ls` or `wc` rule.
 
 ## Warnings and dependencies
 
-- CI runs on every push and pull request. Check a change for unclosed files with
+- CI runs on every pull request and every push to `main`. Check a change for unclosed files with
   `.venv/bin/python -W always::ResourceWarning -m unittest discover -s tests -t .`: it should report none.
 - GitHub Actions in `.github/workflows/checks.yml` are pinned to full commit SHAs, with the release they
   came from in a comment. To update one, look up the new release's commit

@@ -28,7 +28,7 @@ bin/bookcap add-pdf "/path/Book.pdf" --title "Full Title: Subtitle" --author "Au
 bin/bookcap add-epub "/path/Book.epub" --title "…" --author "…"     # DRM-free only; kept as is
 bin/bookcap add-photos "/path/photo-folder" --title "…" --author "…" --expected-range 1 320
 bin/bookcap add-books --title "Title as shown in Books" --author "…" \
-    --authorized "Personal copy; private study notes (2026-11-23)"
+    --authorized "Publisher permits a personal copy (their e-mail of 2026-11-23)"
 ```
 
 * Registering the same source twice returns the existing book (no duplicate job).
