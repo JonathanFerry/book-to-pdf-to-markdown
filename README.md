@@ -11,8 +11,8 @@ cites its page**, and checks its own work before calling it done.
 - **Validated output.** Every PDF it builds is read back with independent tools. A book ends as `PDF_READY` when every
   check passes; otherwise it stops at `NEEDS_REVIEW` with the reason, until you've looked and accepted it with
   `bookcap accept` (your note is recorded).
-- **Measured accuracy.** On 42 public-domain books drawn at random (printed 1819 to 1928), half have 0.25% of
-  characters wrong or less. Over all pages, including dense columns and maps, 1.2% of characters and 2.7% of words
+- **Measured accuracy.** On 42 public-domain books drawn at random (printed 1819 to 1928), half have at least
+  99.75% of characters correct. Over all pages, including dense columns and maps, 1.2% of characters and 2.7% of words
   differ from proofread text. 30 of the books were used to develop or check the rules; on the 12 that weren't, it is
   1.6% and 2.8% (measured on macOS 27.3; [benchmark, method and known problems](docs/BENCHMARK.md)).
 - **Sources.** PDFs, DRM-free EPUBs, photos of a print book, and Apple Books titles, for books you're allowed to
@@ -162,11 +162,12 @@ What the tests prove, and what stays heuristic: [docs/TESTING.md](docs/TESTING.m
   about three key presses per page.
 - Built and tested on a personal library of about 80 books; the demo shows behaviour, not accuracy.
 - OCR isn't perfect. On 42 public-domain books drawn at random (1819 to 1928, 15 pages each), 1.2% of characters and
-  2.7% of words differ from proofread transcriptions; half the books have 0.25% of characters wrong or less, and 30 of the 42
-  are under 1%. The 12 books the rules were not developed or checked on have 1.6% of characters wrong (95% interval
-  0.5% to 3.3%) and 2.8% of words. All 42 are English works that volunteers proofread on Wikisource, so other books can
-  differ. The single worst book has 10.34%: a cookery book whose words are read nearly all correctly, but whose
-  ingredient lists, set side by side, come out in the wrong order. Two books in dense columns make up 28% of the
+  2.7% of words differ from proofread transcriptions; half the books have at least 99.75% of characters
+  correct, and 30 of the 42 have more than 99%. The 12 books the rules were not developed or checked on have 1.6% of
+  characters wrong (95% interval 0.5% to 3.3%) and 2.8% of words. All 42 are English works that volunteers
+  proofread on Wikisource, so other books can differ. The single worst book has 10.34% wrong: a cookery book
+  whose words are read nearly all correctly, but whose ingredient lists, set side by side, come out in the wrong
+  order. Two books in dense columns make up 28% of the
   character errors. Dictionaries and magazines in small type and two
   columns are harder: 4% on five of them, and 6% on the last 60 magazine pages with pictures, not counting where a caption
   stands. Apple Vision is part of macOS, so the figures can change with it.
