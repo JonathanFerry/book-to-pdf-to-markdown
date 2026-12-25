@@ -121,6 +121,7 @@ def main():
         ],
         work / "extract.log",
     )
+    run(["print_pages.py", ann, work / "report.json", work / "print_pages.json"], work / "print_pages.log")
     run(["verify_books.py", ann, out, work / "report.json", xlsx, work / "verify.json"], work / "verify.log")
     run(
         [
@@ -173,6 +174,7 @@ def main():
             else:
                 tsv.append([h, f] + ([""] * (len(tsv[0]) - 2) if tsv else []))
         open(DATA / "books_sha.tsv", "w").write("".join("\t".join(r) + "\n" for r in tsv))
+        shutil.copy2(work / "print_pages.json", DATA / "print_pages.json")  # for contrib/library/build_library.py
         lines += ["", f"Installed into {NOTES}: " + ", ".join(take)]
     (work / "REFRESH.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))

@@ -48,7 +48,9 @@ toc_baseline = ""                               # optional: JSON of chapter head
 
 Pages are cited by their printed number where the book has them: `[p. 105 · PDF 93]` starts PDF page 93, cited as
 p. 105. One PDF page can hold several printed ones (`[p. 1-2 · PDF 10]`), and one printed page can spread over
-several PDF pages. `[PDF 5]` is a page of such a book with no printed number. A book without printed numbers has
+several PDF pages. A captured book's PDF page often starts part way through a
+printed one, which the reader app doesn't name; the label then takes in that page too (`[p. 41-42 · PDF 37]`, where the
+reader says 42). `[PDF 5]` is a page of such a book with no printed number. A book without printed numbers has
 `[p. N]`, its PDF page; so has a captured book whose reader app showed only its own page numbers (they follow the
 window and font size, not a print edition). The numbers come from the captured book's print-edition labels, or, for
 a PDF or photographed book, from the ones the converter read on its pages. `page.py` and `check.py` take the page as
@@ -104,6 +106,18 @@ same files as before.
 so `extract_books.py` looks up where each of the older copy's highlights stands in the captured book's text, inside its
 chapter. A highlight whose words are not there exactly once, or a book that hasn't been captured, falls back to its
 place after the nearest shared highlight in the chapter. With no page text at all it prints a `CHECK` line.
+
+### A highlight's printed page
+
+Newer versions of Apple Books save the printed page with each highlight, in books that have print page numbers.
+`refresh_highlights.py` writes those pages to `<highlights_data>/print_pages.json` when it installs notes; the build
+cites that one page (p. 41) where it is among the pages on the highlight's PDF page (p. 41-42). Without the file, or for
+a highlight that has no saved page, the label of the PDF page is cited. If fewer than nine in ten of a book's saved
+pages fit, the highlights were made in another edition and none of its saved pages are used. To make the file by hand:
+
+```bash
+python3 -I contrib/highlights/print_pages.py <AEAnnotation.sqlite, a copy> <work>/report.json <highlights_data>/print_pages.json
+```
 
 ### A highlight on the wrong page
 
