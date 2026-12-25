@@ -2,7 +2,11 @@
 
 All notable changes, newest first.
 
-## Unreleased
+## v1.6.7 — 2026-12-25
+
+The searchable library and its Apple Books highlights (`contrib/`). How books are converted is unchanged, so the
+benchmark figures of 1.6.6 stand. To get the new page numbers and the highlight order, install the highlight notes again
+and rebuild the library; no book needs converting again.
 
 - Library: a highlight whose words are missing from its own page's text (they stand in a picture, or come from another
   edition) could be given a wrong page, and take its neighbours along. The build now prints a `CHECK` line for each
@@ -10,7 +14,6 @@ All notable changes, newest first.
   ([docs/LIBRARY.md](docs/LIBRARY.md#a-highlight-on-the-wrong-page)). A page that is only a picture can hold highlights.
 - Highlights: those merged in from an older copy of a book were placed by chapter only, so two highlights close
   together could stand in the wrong order. Where the book has been captured, its own text now decides the order.
-
 - Library: many printed page numbers of captured books were one too high. The reader app names only the printed pages that
   begin on a screen, so words above the first page break were cited as the next page. The label now takes in the page the
   screen starts on (`[p. 41-42 · PDF 37]`), and a highlight is cited by the exact page Apple Books saved with it, where

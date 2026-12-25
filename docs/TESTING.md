@@ -1,6 +1,6 @@
 # Testing: what is proven and what stays heuristic
 
-Run: `.venv/bin/python -m unittest discover -b -s tests -t .` (1,403 tests as of v1.6.6;
+Run: `.venv/bin/python -m unittest discover -b -s tests -t .` (1,436 tests as of v1.6.7;
 `-b` hides the output of passing tests). CI runs every test on a macOS runner. On Linux it
 runs the same discovery: tests that need macOS (Vision, PDFKit, textutil; 125 in that job) skip themselves with
 `skipUnless(native.is_macos())`, so a new portable test runs on both without being listed anywhere.
