@@ -11,6 +11,13 @@ All notable changes, newest first.
 - Highlights: those merged in from an older copy of a book were placed by chapter only, so two highlights close
   together could stand in the wrong order. Where the book has been captured, its own text now decides the order.
 
+- Library: many printed page numbers of captured books were one too high. The reader app names only the printed pages that
+  begin on a screen, so words above the first page break were cited as the next page. The label now takes in the page the
+  screen starts on (`[p. 41-42 · PDF 37]`), and a highlight is cited by the exact page Apple Books saved with it, where
+  there is one ([docs/LIBRARY.md](docs/LIBRARY.md#a-highlights-printed-page)).
+- Library: one misread label that runs backwards ("299-297") no longer stops `page.py` and `check.py` from finding a page
+  inside a range.
+
 ## v1.6.6 — 2026-12-23
 
 Scanned PDFs and photographed books, mostly magazines in two columns with pictures:

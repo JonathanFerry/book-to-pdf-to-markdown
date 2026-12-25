@@ -41,7 +41,7 @@ if __name__ == "__main__":  # --help before anything is read (the workspace's li
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "library"))
 import reader_gaps  # noqa: E402
 import settings as S  # noqa: E402
-from pageref import marker, ref  # noqa: E402
+from pageref import continued_labels, holds, marker, ref  # noqa: E402
 
 from bookcap.manifest import TERMINAL_OK  # noqa: E402  (the states a finished book can be in)
 from bookcap.util import is_cjk, normalize_text, read_jsonl, words as util_words  # noqa: E402  (settings put the repository on sys.path)
@@ -264,6 +264,34 @@ def fix_pages(highlights, pages, fixes):
     return problems
 
 
+def printed_pages(note):
+    """The printed page Apple Books saved with each highlight of a note: [{"text", "page"}], from print_pages.json
+    (contrib/highlights/print_pages.py); empty when there is none."""
+    f = S.HIGHLIGHTS_DATA / "print_pages.json"
+    return json.loads(f.read_text(encoding="utf-8"))["notes"].get(note, []) if note and f.is_file() else []
+
+
+def set_printed(highlights, saved, labels):
+    """Give each pinned highlight the one printed page Apple saved with it ("printed"), where it is among the pages
+    its PDF page holds. A book in which fewer than nine in ten agree was highlighted in another edition, so none of
+    its numbers are used. Returns how many got one."""
+    by_text = {}
+    for x in saved:
+        by_text.setdefault(norm(x["text"])[:150], set()).add(x["page"])
+    found = []
+    for h in highlights:
+        if h["kind"] == "text" and "page" in h and labels.get(h["page"]):
+            pages = by_text.get(norm(h["text"])[:150])
+            if pages:
+                found.append((h, [p for p in pages if holds(labels[h["page"]], p)]))
+    if sum(1 for _, fit in found if fit) < 0.9 * len(found):
+        return 0
+    for h, fit in found:
+        if len(fit) == 1:
+            h["printed"] = fit[0]
+    return sum(1 for h in highlights if "printed" in h)
+
+
 def page_doubts(highlights):
     """A line for each pinned highlight whose page needs a look: one out of order with the others (highlights are in
     book order, so their pages never go back), or one whose page is a guess, its words not found in the text. A
@@ -404,7 +432,7 @@ def highlights_section(hl, labels, unit="PDF"):
                 out.append(f"\n### {chap}\n")
         pg = "page unknown"
         if "page" in h:
-            pg = ref(h["page"], labels.get(h["page"], ""), bool(labels), unit)
+            pg = ref(h["page"], h.get("printed") or labels.get(h["page"], ""), bool(labels), unit)
             pg += ", approximate" if h.get("approx") else ""
         if h["kind"] == "text":
             out.append(f"\n- ({pg}) " + h["text"].replace("\n", " / "))
@@ -536,6 +564,11 @@ def reader_numbers_only(rec):
 
 
 PDF_MARK = re.compile(r"⟦PDF (\d+)(?: · p\. ([^⟧]+))?⟧")
+
+
+def captured(rec):
+    """Whether the book was captured from a reader app, whose screens don't end where the printed pages do."""
+    return json.loads((W / rec / "pages.json").read_text()).get("route") == "capture"
 
 
 def printed_numbers(rec, man):
@@ -1026,6 +1059,13 @@ def main():  # noqa: C901
         unsure = sum(1 for c in changes if c.page in kept_pages and c.kind == "unsure")
         if unsure:
             doubts.append(f"{bid}: printed lines not in its text: {unsure} (page_coverage.py {rec} lists them)")
+        if epub_divs is None and captured(rec):
+            titles = {}
+            for d in divs:
+                titles.setdefault(d["pdf_page"], []).append(d["title"])
+            whole = continued_labels(pages, titles)
+            for p in pages:
+                p["label"] = whole[p["page"]]
         labels = {p["page"]: p["label"] for p in pages if p["label"]}  # the printed page numbers
         unit = "PDF" if epub_divs is None else "file page"
         intro = "book_file_intro"
@@ -1038,6 +1078,7 @@ def main():  # noqa: C901
         checks += [f"{bid}: {x}" for x in fix_pages(hl, keep, fixes)]
         stats = pin(hl, keep) if hl else {}
         checks += [f"{bid}: {x}" for x in page_doubts(hl)]
+        exact_pages = set_printed(hl, printed_pages(nfile), labels)
         by_page = {}
         for h in hl:
             if "page" in h:
@@ -1157,6 +1198,7 @@ def main():  # noqa: C901
             "highlights": len(hl),
             "outline_notes": bool(outline),
             "pin": stats,
+            "printed": exact_pages,
             "files": files,
             "pdf_pages": pages[-1]["page"],
             "page_unit": unit,
