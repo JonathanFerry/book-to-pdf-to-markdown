@@ -48,7 +48,7 @@ jobs:
     # Every test, including the ones that need Apple Vision, PDFKit and textutil.
     # Fixtures are generated at run time; no book content is needed.
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
@@ -62,5 +62,7 @@ jobs:
         run: pip install -q -r requirements-dev.txt
       - name: Build the native helper
         run: python -c "from bookcap import native; print('native helper:', native.ensure_built())"
-      - name: All tests
-        run: python -m unittest discover -b -s tests -t .
+      - name: All tests with coverage
+        run: |
+          coverage run -m unittest discover -b -s tests -t .
+          coverage report
