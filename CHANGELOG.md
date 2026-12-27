@@ -2,6 +2,27 @@
 
 All notable changes, newest first.
 
+## v1.6.8 — 2026-12-28
+
+Tests, checks and safeguards. How books are converted is unchanged, so the benchmark figures of 1.6.6 stand and no book
+needs converting again.
+
+- Tests: 112 more (1,548), for what happens when things go wrong: interrupted runs, damaged PDFs, incomplete captures,
+  queues, approval, a text-recognition helper that hangs. Most run on Linux as well, with stand-ins for the Apple calls only.
+  Each of 23 deliberate breakages of the code makes at least one fail ([docs/TESTING.md](docs/TESTING.md#coverage)).
+- Coverage is now measured on macOS too. Lines and branches: Linux 71% to (being measured), macOS 84% to (being measured). CI fails under
+  (being measured) and (being measured) (Linux 65% before, macOS nothing).
+- CI audits the dependencies for known vulnerabilities. One is open, in Pillow, with no fixed version yet; nothing here
+  uses the part it is in ([docs/TESTING.md](docs/TESTING.md#known-vulnerabilities)).
+- Leak guard: refuses more book, archive, sound and key formats, saved web pages and plain-text files, renamed files by their
+  content, exported book text under any name, more kinds of token, home-folder paths, Google Drive links and denylisted
+  authors. CI checks the whole history. Fixed: a file already checked under one name wasn't checked again under another.
+- Releases are published by a workflow that refuses unless CI passed on the exact commit of `main`. A newer push no longer
+  cancels the run of an earlier commit on `main`.
+- Type checking covers 14 more modules; 8 remain to be cleaned up.
+- An EPUB whose package file lacks its manifest, spine, metadata or a file name now stops with a message that says so,
+  instead of a Python error.
+
 ## v1.6.7 — 2026-12-25
 
 The searchable library and its Apple Books highlights (`contrib/`). How books are converted is unchanged, so the

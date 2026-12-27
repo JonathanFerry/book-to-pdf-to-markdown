@@ -102,8 +102,9 @@ flowchart LR
   the owner's LLM summary workflow, off unless config.toml sets `summary_handoff = true`. It imports
   `bookcap`; `bookcap` loads it only for that opt-in hand-off. See [contrib/README.md](contrib/README.md).
 - **Leak guard.** `tools/check_no_content.py` runs in the pre-commit, commit-msg and pre-push hooks and
-  in CI. It refuses book files, images outside `docs/img/`, titles from a local list and secrets, to keep book
-  content out of the repository.
+  in CI, there over the whole history. It refuses book files (renamed ones too), images outside `docs/img/`,
+  exported book text, titles from a local list, secrets and private paths, to keep book content out of the
+  repository.
 
 More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -144,9 +145,11 @@ bash scripts/setup.sh --dev
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 ```
 
-- 1,436 tests. GitHub Actions runs two jobs on every pull request: Linux (leak guard, Ruff, mypy,
-  every test that doesn't need macOS, coverage, a package build) and macOS (the full suite, including
-  Vision OCR and PDFKit).
+- 1,548 tests. GitHub Actions runs three jobs on every pull request: Linux (leak guard, Ruff, mypy,
+  every test that doesn't need macOS, a package build), macOS (the full suite, including Vision OCR and
+  PDFKit) and safeguards (the leak guard over the whole history, a vulnerability audit of the dependencies).
+- Coverage, lines and branches: (being measured) on Linux, where the macOS-only tests skip, and (being measured) on macOS.
+- A release is published only from the commit of `main` that all three jobs passed on.
 - All fixtures are generated at run time; no book content is needed.
 - On Linux the tests need `poppler-utils`, `qpdf` and a system word list (`wamerican` on Debian and Ubuntu). Tests
   that need the word list are skipped without it.
