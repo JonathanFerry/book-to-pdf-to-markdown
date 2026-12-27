@@ -24,6 +24,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 
@@ -47,7 +48,7 @@ BLOCKING_ISSUES = ("missing-page", "order-uncertain", "unreadable", "figure-not-
 MAX_ROUNDS = 2
 
 
-def run_tool(script: str, args: list[str], out_json: Path) -> dict:
+def run_tool(script: str, args: Sequence[str | Path], out_json: Path) -> dict:
     """Run a framework checker (stdlib only, isolated interpreter) and return its JSON report."""
     r = subprocess.run(
         [
@@ -484,7 +485,7 @@ class Producer:
         )
 
     def stage_check(self, label: str) -> dict:
-        args = [self.summary, self.source_text]
+        args: list[str | Path] = [self.summary, self.source_text]
         perm = self.permanent().get("path")
         if perm and Path(perm).exists():
             args += ["--source", perm]
@@ -552,7 +553,7 @@ class Producer:
         if (task.out_dir / "validation.md").exists():
             shutil.copyfile(task.out_dir / "validation.md", self.qc / "validation.md")
         v = read_json(self.qc / "validation.json")
-        counts = {}
+        counts: dict[str, int] = {}
         for i in v["issues"]:
             counts[i.get("severity", "?")] = counts.get(i.get("severity", "?"), 0) + 1
         self.done(
@@ -660,7 +661,7 @@ class Producer:
         atomic_write_text(self.summary, after)
         rep = self.stage_check(f"check_round{r}")
         dec = read_json(self.qc / f"corrections_round{r}.json")["decisions"]
-        tally = {}
+        tally: dict[str, int] = {}
         for d in dec:
             tally[d.get("decision", "?")] = tally.get(d.get("decision", "?"), 0) + 1
         self.done(name, changed=bool(diff), decisions=tally, diff_lines=diff.count("\n"), fails_after=len(rep["fails"]))
@@ -720,7 +721,7 @@ class Producer:
         self._agent(task, name)
         shutil.copyfile(task.out_dir / "recheck.json", self.qc / f"recheck_{r}.json")
         v = read_json(self.qc / f"recheck_{r}.json")
-        sev = {}
+        sev: dict[str, int] = {}
         for p in v["problems"]:
             sev[p.get("severity", "?")] = sev.get(p.get("severity", "?"), 0) + 1
         self.done(name, passages_checked=v.get("passages_checked"), problems=sev)
@@ -741,8 +742,8 @@ class Producer:
         # recheck must explicitly verify that finding against the source, and
         # the corresponding correction round must have changed the document.
         # Significant rejected findings require operator adjudication.
-        verified_fixes = set()
-        verified_chapters = set()
+        verified_fixes: set = set()
+        verified_chapters: set = set()
         for r in self.all_rounds():
             if self.st(f"recheck-{r}").get("status") != "done":
                 continue
@@ -865,10 +866,10 @@ class Producer:
         return b.state
 
     def review_md(self, val, decisions, final, open_sig, accepted, blocking, open_minor=()) -> str:
-        sev = {}
+        sev: dict[str, int] = {}
         for i in val["issues"]:
             sev[i.get("severity", "?")] = sev.get(i.get("severity", "?"), 0) + 1
-        dec = {}
+        dec: dict[str, int] = {}
         for d in decisions.values():
             dec[d.get("decision", "?")] = dec.get(d.get("decision", "?"), 0) + 1
         from .agents import transcript_cost

@@ -26,6 +26,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from difflib import SequenceMatcher
+from typing import Any
 
 NUMBER_WORDS = {
     w: str(i)
@@ -378,7 +379,9 @@ class Openers:
             tier = max(r[0][:2] for r in out.values())
             dropped = sorted(lower + [k for k, r in out.items() if r[0][:2] < tier])
             out = {k: r for k, r in out.items() if r[0][:2] == tier}
-        runs, last, start = {}, None, None
+        runs: dict[int, dict] = {}
+        last: int | None = None
+        start = 0  # (set with the first run)
         for k in sorted(out):
             if last is not None and k - last <= 2:
                 runs[start]["run_pages"] = k - start + 1
@@ -467,7 +470,7 @@ def chain(cands: list[dict[int, dict]]) -> list[tuple[str, int | None]]:
         if a + b - 1 == best:
             through.setdefault(i, {}).setdefault(p, 0)
             through[i][p] += ca * cb
-    out = []
+    out: list[tuple[str, int | None]] = []
     for i, c in enumerate(cands):
         t = through.get(i, {})
         if not c:
@@ -516,7 +519,7 @@ def match_contents(pages: list[dict]) -> dict | None:
                     known.add(norm(t))
                     known.add(split_label(t)[1])
     index = Openers(pages, frozenset(k for k in known if len(k) >= 4))
-    best = None
+    best: Any = None
     for h in heads:
         front = h < len(pages) / 2
         lines = contents_lines(pages[h]["rows"], pages[h]["index"], True)
@@ -616,7 +619,7 @@ def _blocking(out: list[dict]) -> None:
             r["note"] = "part heading not printed as text (image page?); its chapters are the divisions"
             continue
         if not split_label(r["contents_title"])[0]:
-            before = next((x for x in reversed(out[:i]) if x["status"] == "resolved"), None)
+            before: Any = next((x for x in reversed(out[:i]) if x["status"] == "resolved"), None)
             after = next((x for x in out[i + 1 :] if x["status"] == "resolved"), None)
             nb = split_label(before["contents_title"])[0].split() if before else []
             na = split_label(after["contents_title"])[0].split() if after else []

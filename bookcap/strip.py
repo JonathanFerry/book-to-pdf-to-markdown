@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import re
 from pathlib import Path
+from typing import Any
 
 from PIL import Image
 
@@ -31,8 +32,8 @@ def matching_lines(ocr: dict | None, texts: list[str]) -> list[dict]:
 def _ring(im: Image.Image, x0: int, y0: int, x1: int, y1: int, w: int) -> list[tuple]:
     """The pixels of a band w wide just outside the rectangle."""
     W, H = im.size
-    px = im.load()
-    out = []
+    px: Any = im.load()
+    out: list[Any] = []
     for y in range(max(0, y0 - w), min(H, y1 + w)):
         for x in range(max(0, x0 - w), min(W, x1 + w)):
             if x0 <= x < x1 and y0 <= y < y1:

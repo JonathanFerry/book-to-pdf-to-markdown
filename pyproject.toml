@@ -96,26 +96,12 @@ ignore_missing_imports = true
 module = [
     "bookcap.analysis",
     "bookcap.capture.engine",
-    "bookcap.figures",
     "bookcap.imaging",
-    "bookcap.native",
-    "bookcap.ocr",
     "bookcap.ocrfix.lines",
-    "bookcap.ocrfix.quote_ink",
     "bookcap.ocrfix.reader_text",
-    "bookcap.ocrvote",
     "bookcap.pdfbuild",
-    "bookcap.pdfverify",
     "bookcap.pipeline",
-    "bookcap.readercheck",
-    "bookcap.routes.epub_source",
     "bookcap.scanclean",
-    "bookcap.strip",
-    "bookcap.structure",
-    "bookcap.structure_text",
-    "bookcap.textexport",
-    "bookcap.webaddress",
-    "bookcap_contrib.produce",
 ]
 ignore_errors = true
 

@@ -18,7 +18,9 @@ import difflib
 import json
 import logging
 import re
+from collections.abc import Set as AbstractSet
 from pathlib import Path
+from typing import Any
 
 from . import scorecard as sc
 from .util import join_line_hyphens
@@ -51,7 +53,11 @@ def clean_keys(words: list[str]) -> list[str]:
 
 
 def lost_runs(
-    reader_text: str, pdf_pages: list[str], i: int, skip: set = frozenset(), alt_pages: list[str] | None = None
+    reader_text: str,
+    pdf_pages: list[str],
+    i: int,
+    skip: AbstractSet[str] = frozenset(),
+    alt_pages: list[str] | None = None,
 ) -> tuple[int, list[str]]:
     """(reader words, runs of `LOST_RUN`+ reader words found in neither this PDF page nor the `NEAR` pages
     around it). Words in `skip` (a picture's words) never count towards a run."""
@@ -76,11 +82,12 @@ def lost_runs(
             + " "
         )
     sm = difflib.SequenceMatcher(None, R, P, autojunk=False)
-    miss = []
+    miss: list[int] = []
     for op, a0, a1, _, _ in sm.get_opcodes():
         if op in ("replace", "delete"):
             miss += range(a0, a1)
-    runs, run = [], []
+    runs: list[str] = []
+    run: list[int] = []
     for k in miss + [None]:
         if k is not None and (not run or k == run[-1] + 1):
             run.append(k)
@@ -182,8 +189,9 @@ def check(book_dir: Path, pages: list[dict], pdf_path: Path, figs: set | None = 
         alt = [t + "\n" + _ocr_text(book_dir, q + 1) for q, t in enumerate(alt)]
     import collections
 
-    tot = collections.Counter()
-    per, failed, noted = {}, [], []
+    tot: collections.Counter = collections.Counter()
+    per: dict[int, dict[str, Any]] = {}
+    failed, noted = [], []
     for i, e in enumerate(pages):
         rt = reader_text_of(e)
         if rt is None or i >= len(pp):
@@ -243,7 +251,7 @@ def clears(flag: dict, rc: dict, pages: list[dict]) -> str | None:
     - a duplicate page the reader shows twice as well (the book prints it twice)."""
     if not rc.get("available"):
         return None
-    p = flag.get("page")
+    p: Any = flag.get("page")
     info = rc["pages"].get(p) if p else None
     if info is None:
         return None

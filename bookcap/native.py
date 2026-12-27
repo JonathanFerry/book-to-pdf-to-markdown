@@ -15,6 +15,7 @@ import platform
 import subprocess
 import threading
 from pathlib import Path
+from typing import Any
 
 from .config import REPO_ROOT
 from .util import BookcapError, TransientError, run
@@ -60,7 +61,7 @@ class _OcrHelper:
 
     def __init__(self, opts: tuple):
         self.opts = opts
-        self.p = None
+        self.p: Any = None  # the running helper (a Popen with pipes), or None
         self.lock = threading.Lock()
 
     def _start(self):

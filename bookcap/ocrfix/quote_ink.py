@@ -156,7 +156,7 @@ def restore_quote_punctuation(ocr: dict, image_path) -> int:
         gmap = [bool(GARBAGE.search(t)) for t in raw] if len(raw) == len(ws) else None
         for wi, w in enumerate(ws):
             t = w.get("text", "")
-            core, op, oq = _QP_TAIL.match(t).groups()
+            core, op, oq = _QP_TAIL.match(t).groups()  # type: ignore[union-attr]  # (matches any text)
             if not core or not core[-1].isalnum() or not w.get("box") or _QP_NOTE.search(core):
                 continue  # (a footnote number after the quote: 'said."12')
             gw = garbled_line and (gmap[wi] if gmap else True)

@@ -150,7 +150,7 @@ def join_address(head: str, tail: str, words: set | None = None) -> str:
     words = dict_words() if words is None else words
     seg = re.split(r"[/_.=?&]", body)[-1]
     left = seg.split("-")[-1].lower()
-    right = re.match(r"[A-Za-z]*", tail).group(0).lower()
+    right = re.match(r"[A-Za-z]*", tail).group(0).lower()  # type: ignore[union-attr]  # (can match nothing, never fails)
 
     def word(w):  # the system list has few plurals: "polls", "companies", "functions"
         return (
