@@ -6,8 +6,9 @@ on:
 permissions:
   contents: read
 concurrency:
-  # a newer push to the same branch or pull request cancels the run it replaces
-  group: checks-${{ github.ref }}
+  # A newer push to the same pull request cancels the run it replaces. Each commit on main has a group of its own,
+  # so its run always finishes: a release needs it (tools/release_gate.py).
+  group: checks-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 jobs:
   checks:
@@ -66,3 +67,24 @@ jobs:
         run: |
           coverage run -m unittest discover -b -s tests -t .
           coverage report
+
+  safeguards:
+    # What needs no build: known vulnerabilities in the pinned packages, and the leak guard over the whole history.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # every commit, for --history
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0   # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Leak guard over every file version, message and author ever committed
+        run: python3 -I tools/check_no_content.py --history
+      - name: Known vulnerabilities in the pinned packages and what they need (pip-audit)
+        # The one exception, and why: docs/TESTING.md, "Known vulnerabilities". Remove it once Pillow has a fix.
+        run: |
+          pipx install -q pip-audit==2.10.1
+          pip-audit --strict --desc off --ignore-vuln GHSA-rr9w-vmjp-9cg9 \
+            -r requirements-dev.txt -r requirements-optional.txt
