@@ -60,14 +60,14 @@ class RenamedBinaries(unittest.TestCase):
 
     def test_renamed_small_pdf_is_refused(self):
         pdf = b"%PDF-1.7\n" + b"1 0 obj << /Length 5000 >> stream\n" + b"x" * 5000 + b"\x00\x01endstream\n"
-        for name in ("notes.txt", "notes", "docs/notes.md"):
+        for name in ("notes.md", "notes", "docs/notes.md"):
             problems = guard.check([(name, pdf)])
             self.assertEqual(problems, [f"{name}: binary file (PDF, by its content)"])
 
     def test_late_nul_byte_and_other_magic(self):
-        self.assertEqual(guard.check([("a.txt", b"plain text " * 600 + b"\x00")]), ["a.txt: binary file"])
-        self.assertIn("PNG image", guard.check([("a.txt", b"\x89PNG\r\n\x1a\n" + b"x" * 10)])[0])
-        self.assertIn("zip archive", guard.check([("a.txt", b"PK\x03\x04" + b"x" * 10)])[0])
+        self.assertEqual(guard.check([("a.md", b"plain text " * 600 + b"\x00")]), ["a.md: binary file"])
+        self.assertIn("PNG image", guard.check([("a.md", b"\x89PNG\r\n\x1a\n" + b"x" * 10)])[0])
+        self.assertIn("zip archive", guard.check([("a.md", b"PK\x03\x04" + b"x" * 10)])[0])
 
     def test_text_that_mentions_a_signature_is_fine(self):
         self.assertEqual(guard.check([("a.py", b'MAGIC = b"%PDF-"  # what a PDF starts with\n')]), [])

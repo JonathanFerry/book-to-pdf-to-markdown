@@ -582,8 +582,8 @@ class TestLeakGuard(TempWorkspace):
         self.assertEqual(self.run_guard({"docs/book-12 notes.md": b"chapter notes\n"})[0], 0)
 
 
-class TestPrePushGuard(TempWorkspace):
-    """The pre-push check reads the commits being pushed, not the working folder."""
+class GuardedRepo(TempWorkspace):
+    """A Git repository of its own to run the leak guard in."""
 
     def setUp(self):
         super().setUp()
@@ -619,6 +619,10 @@ class TestPrePushGuard(TempWorkspace):
             env=dict(os.environ, BOOKCAP_HOME=str(self.tmp / "ws")),
         )
         return r.returncode, r.stderr + r.stdout
+
+
+class TestPrePushGuard(GuardedRepo):
+    """The pre-push check reads the commits being pushed, not the working folder."""
 
     def test_file_added_then_removed_in_the_pushed_commits_is_refused(self):
         self.commit({"ok.py": b"print(1)\n"})
