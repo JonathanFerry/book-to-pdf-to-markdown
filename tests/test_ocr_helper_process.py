@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sys
+import unittest
 from pathlib import Path
 from unittest import mock
 
@@ -92,10 +93,21 @@ class Helper(TempWorkspace):
 class StandIns(TempWorkspace):
     def test_a_helper_left_running_never_answers_for_a_stand_in(self):
         """On a Mac the helper of an earlier test stays open. Real readings then got into simulated pages, and a
-        test passed or failed by what ran before it."""
+        test passed or failed by what ran before it. Afterwards everything is as it was, for the tests that follow."""
+        names = ("is_macos", "ensure_built", "_helpers", "ocr_batch", "pdfcheck", "pdftext", "exif", "normalize")
+        before = {n: getattr(native, n) for n in names}
         left = mock.Mock()
+
+        class Inner(unittest.TestCase):
+            def runTest(self):
+                AppleStandIns().start(self)
+                with self.assertRaises(BookcapError):
+                    native.call("ocr", "page.png")
+
         with mock.patch.object(native, "_helpers", {(): left}):
-            AppleStandIns().start(self)
-            with self.assertRaises(BookcapError):
-                native.call("ocr", "page.png")
+            result = Inner().run()
+            self.assertEqual(native._helpers, {(): left})
+        self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
         left.read.assert_not_called()
+        for n in names:
+            self.assertIs(getattr(native, n), before[n], n)
