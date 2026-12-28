@@ -13,7 +13,7 @@ coverage report. A third job, `safeguards`, runs the leak guard over the whole h
 ## Coverage
 
 Measured on both systems, lines and branches together, for the `bookcap` package (`contrib/` is tested but not
-counted). Nine lines were already marked as not counted; this release adds none. The two figures answer different questions:
+counted). No code is excluded by hand; coverage.py itself skips an interface's empty declarations (`capture/driver.py`). The two figures answer different questions:
 
 | Job | What it can run | v1.6.7 | v1.6.8 | CI fails under |
 |---|---|---|---|---|
