@@ -8,15 +8,27 @@
 A macOS command-line tool that turns a book into a **searchable PDF** and **Markdown where every passage
 cites its page**, and checks its own work before calling it done.
 
-- **Validated output.** Every PDF it builds is read back with independent tools. A book ends as `PDF_READY` when every
-  check passes; otherwise it stops at `NEEDS_REVIEW` with the reason, until you've looked and accepted it with
-  `bookcap accept` (your note is recorded).
-- **Measured accuracy.** On 42 public-domain books drawn at random (printed 1819 to 1928), half have at least
-  99.75% of characters correct. Over all pages, including dense columns and maps, 1.2% of characters and 2.7% of words
-  differ from proofread text. 30 of the books were used to develop or check the rules; on the 12 that weren't, it is
-  1.6% and 2.8% (measured on macOS 27.3; [benchmark, method and known problems](docs/BENCHMARK.md)).
+## At a glance
+
+- **Checked output.** On the Mac, every PDF it builds is read back with three independent PDF engines (Poppler, pypdf
+  and Apple PDFKit). A book ends as `PDF_READY` only when every check passes. Otherwise it stops at `NEEDS_REVIEW` with the
+  reason, until you've looked and accepted it with `bookcap accept` (your note is recorded).
+- **Measured accuracy.** 42 public-domain books, drawn at random (printed 1819 to 1928) and compared with proofread
+  text ([benchmark, method and known problems](docs/BENCHMARK.md), measured on macOS 27.3):
+
+  | Wrong, over all pages (95% interval) | Characters | Words |
+  |---|---|---|
+  | All 42 books | 1.19% (0.64% to 1.79%) | 2.67% (1.57% to 3.71%) |
+  | The 12 books not used to develop or check the rules | 1.58% (0.48% to 3.26%) | 2.81% (1.15% to 5.45%) |
+
+  That includes dense columns and maps. Half of the 42 books have at least 99.75% of characters correct; the worst has
+  10.34% wrong.
+- **Safe to interrupt, and it asks when in doubt.** An interrupted run or capture resumes where it stopped. Pages the
+  checks doubt are flagged for a person to look at; no heuristic can pass a book.
+- **Tests.** 1,549, covering 85% of the `bookcap` package on macOS and 82% on Linux, where the macOS-only tests can't
+  run (lines and branches). They include interrupted runs and damaged files.
 - **Sources.** PDFs, DRM-free EPUBs, photos of a print book, and Apple Books titles, for books you're allowed to
-  use. Text recognition runs on the Mac (Apple Vision), and an interrupted capture resumes where it stopped.
+  use. Text recognition runs on the Mac (Apple Vision).
 
 ![A scanned page with no text layer; the same page after conversion, with a phrase selected in its new text layer; and the Markdown that cites the phrase under the marker PDF 3](docs/img/before-after.png)
 
