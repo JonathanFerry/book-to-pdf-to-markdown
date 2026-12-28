@@ -175,6 +175,7 @@ class AppleStandIns:
         for target, name, new in (
             (native, "is_macos", lambda: False),
             (native, "ensure_built", lambda: no_helper),
+            (native, "_helpers", {}),  # one that an earlier test left running would still answer, with real Vision
             (native, "ocr_batch", self.ocr_batch),
             (native, "pdfcheck", self.pdfcheck),
             (native, "pdftext", lambda pdf, timeout=900: pdfverify.pdftotext_pages(Path(pdf))),

@@ -7,11 +7,11 @@ All notable changes, newest first.
 Tests, checks and safeguards. How books are converted is unchanged, so the benchmark figures of 1.6.6 stand and no book
 needs converting again.
 
-- Tests: 112 more (1,548), for what happens when things go wrong: interrupted runs, damaged PDFs, incomplete captures,
+- Tests: 113 more (1,549), for what happens when things go wrong: interrupted runs, damaged PDFs, incomplete captures,
   queues, approval, a text-recognition helper that hangs. Most run on Linux as well, with stand-ins for the Apple calls only.
   Each of 23 deliberate breakages of the code makes at least one fail ([docs/TESTING.md](docs/TESTING.md#coverage)).
-- Coverage is now measured on macOS too. Lines and branches: Linux 71% to (being measured), macOS 84% to (being measured). CI fails under
-  (being measured) and (being measured) (Linux 65% before, macOS nothing).
+- Coverage is now measured on macOS too. Lines and branches: Linux 71% to 82%, macOS 84% to 85%. CI fails under
+  80% and 83% (Linux 65% before, macOS nothing).
 - CI audits the dependencies for known vulnerabilities. One is open, in Pillow, with no fixed version yet; nothing here
   uses the part it is in ([docs/TESTING.md](docs/TESTING.md#known-vulnerabilities)).
 - Leak guard: refuses more book, archive, sound and key formats, saved web pages and plain-text files, renamed files by their

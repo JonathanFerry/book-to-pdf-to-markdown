@@ -1,8 +1,8 @@
 # Testing: what is proven and what stays heuristic
 
-Run: `.venv/bin/python -m unittest discover -b -s tests -t .` (1,548 tests as of v1.6.8;
+Run: `.venv/bin/python -m unittest discover -b -s tests -t .` (1,549 tests as of v1.6.8;
 `-b` hides the output of passing tests). CI runs every test on a macOS runner. On Linux it
-runs the same discovery: tests that need macOS (Vision, PDFKit, textutil; (being measured) in that job) skip themselves with
+runs the same discovery: tests that need macOS (Vision, PDFKit, textutil; 125 in that job) skip themselves with
 `skipUnless(native.is_macos())`, so a new portable test runs on both without being listed anywhere.
 Linux needs `poppler-utils`, `qpdf` and a system word list at `/usr/share/dict/words` (`wamerican` on Debian and
 Ubuntu; macOS has one). Tests that need the word list skip themselves with `tests.helpers.needs_word_list`.
@@ -13,19 +13,19 @@ coverage report. A third job, `safeguards`, runs the leak guard over the whole h
 ## Coverage
 
 Measured on both systems, lines and branches together, for the `bookcap` package (`contrib/` is tested but not
-counted). Nothing is excluded from the count. The two figures answer different questions:
+counted). Nine lines were already marked as not counted; this release adds none. The two figures answer different questions:
 
 | Job | What it can run | v1.6.7 | v1.6.8 | CI fails under |
 |---|---|---|---|---|
-| Linux (`checks`) | everything but the calls to Apple Vision, PDFKit, textutil and Apple Books | 71% | (being measured) | (being measured) |
-| macOS (`full-suite`) | everything but a live Apple Books window | 84% | (being measured) | (being measured) |
+| Linux (`checks`) | everything but the calls to Apple Vision, PDFKit, textutil and Apple Books | 71% | 82% | 80% |
+| macOS (`full-suite`) | everything but a live Apple Books window | 84% | 85% | 83% |
 
 The Linux figure is lower because the macOS-only tests skip there, not because the code is untested. Each threshold is
 about two points under what its own job measured, so it catches a loss without failing on noise.
 
 `tests/portable.py` lets the pipeline's own tests run on Linux: it stands in for the Apple calls only (what Vision reads
 on a page is known, because the test drew the page) and leaves the stages, the manifest, Poppler, pypdf and qpdf real.
-A pass there says that the pipeline handles a reading correctly, not that Vision reads correctly; that is proven on macOS.
+The stand-ins also shut out a real Vision process that an earlier test left running. A pass there says that the pipeline handles a reading correctly, not that Vision reads correctly; that is proven on macOS.
 
 | Test file | What it proves |
 |---|---|

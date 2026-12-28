@@ -145,10 +145,10 @@ bash scripts/setup.sh --dev
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 ```
 
-- 1,548 tests. GitHub Actions runs three jobs on every pull request: Linux (leak guard, Ruff, mypy,
+- 1,549 tests. GitHub Actions runs three jobs on every pull request: Linux (leak guard, Ruff, mypy,
   every test that doesn't need macOS, a package build), macOS (the full suite, including Vision OCR and
   PDFKit) and safeguards (the leak guard over the whole history, a vulnerability audit of the dependencies).
-- Coverage, lines and branches: (being measured) on Linux, where the macOS-only tests skip, and (being measured) on macOS.
+- Coverage, lines and branches: 82% on Linux, where the macOS-only tests skip, and 85% on macOS.
 - A release is published only from the commit of `main` that all three jobs passed on.
 - All fixtures are generated at run time; no book content is needed.
 - On Linux the tests need `poppler-utils`, `qpdf` and a system word list (`wamerican` on Debian and Ubuntu). Tests

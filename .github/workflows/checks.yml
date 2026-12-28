@@ -35,10 +35,10 @@ jobs:
           ruff format --check .
       - name: Type check (mypy; modules still being cleaned up are skipped in pyproject.toml)
         run: mypy
-      - name: Tests with coverage
+      - name: Tests with coverage (Linux)
         run: |
           coverage run -m unittest discover -b -s tests -t .
-          coverage report --fail-under=65   # about 2 points under this job's coverage (the macOS-only tests skip here)
+          coverage report --fail-under=80   # Linux: 82% measured (the macOS-only tests skip here)
       - name: Build the package with the oldest setuptools pyproject.toml allows
         run: |
           python -m venv "$RUNNER_TEMP/st"
@@ -63,10 +63,10 @@ jobs:
         run: pip install -q -r requirements-dev.txt
       - name: Build the native helper
         run: python -c "from bookcap import native; print('native helper:', native.ensure_built())"
-      - name: All tests with coverage
+      - name: All tests with coverage (macOS)
         run: |
           coverage run -m unittest discover -b -s tests -t .
-          coverage report
+          coverage report --fail-under=83   # macOS: 85% measured, every test runs
 
   safeguards:
     # What needs no build: known vulnerabilities in the pinned packages, and the leak guard over the whole history.

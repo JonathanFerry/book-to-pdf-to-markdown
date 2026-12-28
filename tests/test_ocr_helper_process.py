@@ -11,6 +11,7 @@ from unittest import mock
 from bookcap import native
 from bookcap.util import BookcapError, TransientError
 from tests.helpers import TempWorkspace
+from tests.portable import AppleStandIns
 
 SCRIPT = """#!{python}
 import json, pathlib, sys, time
@@ -86,3 +87,15 @@ class Helper(TempWorkspace):
         with self.assertRaisesRegex(TransientError, "timed out"):
             self.batch("hang", timeout=0.5)
         self.assertEqual(self.batch(), [])
+
+
+class StandIns(TempWorkspace):
+    def test_a_helper_left_running_never_answers_for_a_stand_in(self):
+        """On a Mac the helper of an earlier test stays open. Real readings then got into simulated pages, and a
+        test passed or failed by what ran before it."""
+        left = mock.Mock()
+        with mock.patch.object(native, "_helpers", {(): left}):
+            AppleStandIns().start(self)
+            with self.assertRaises(BookcapError):
+                native.call("ocr", "page.png")
+        left.read.assert_not_called()
