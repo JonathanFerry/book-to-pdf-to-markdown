@@ -6,8 +6,9 @@ on:
 permissions:
   contents: read
 concurrency:
-  # a newer push to the same branch or pull request cancels the run it replaces
-  group: checks-${{ github.ref }}
+  # A newer push to the same pull request cancels the run it replaces. Each commit on main has a group of its own,
+  # so its run always finishes: a release needs it (tools/release_gate.py).
+  group: checks-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 jobs:
   checks:
@@ -34,10 +35,10 @@ jobs:
           ruff format --check .
       - name: Type check (mypy; modules still being cleaned up are skipped in pyproject.toml)
         run: mypy
-      - name: Tests with coverage
+      - name: Tests with coverage (Linux)
         run: |
           coverage run -m unittest discover -b -s tests -t .
-          coverage report --fail-under=65   # about 2 points under this job's coverage (the macOS-only tests skip here)
+          coverage report --fail-under=80   # Linux: 82% measured (the macOS-only tests skip here)
       - name: Build the package with the oldest setuptools pyproject.toml allows
         run: |
           python -m venv "$RUNNER_TEMP/st"
@@ -48,7 +49,7 @@ jobs:
     # Every test, including the ones that need Apple Vision, PDFKit and textutil.
     # Fixtures are generated at run time; no book content is needed.
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
@@ -62,5 +63,28 @@ jobs:
         run: pip install -q -r requirements-dev.txt
       - name: Build the native helper
         run: python -c "from bookcap import native; print('native helper:', native.ensure_built())"
-      - name: All tests
-        run: python -m unittest discover -b -s tests -t .
+      - name: All tests with coverage (macOS)
+        run: |
+          coverage run -m unittest discover -b -s tests -t .
+          coverage report --fail-under=83   # macOS: 85% measured, every test runs
+
+  safeguards:
+    # What needs no build: known vulnerabilities in the pinned packages, and the leak guard over the whole history.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # every commit, for --history
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0   # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Leak guard over every file version, message and author ever committed
+        run: python3 -I tools/check_no_content.py --history
+      - name: Known vulnerabilities in the pinned packages and what they need (pip-audit)
+        # The one exception, and why: docs/TESTING.md, "Known vulnerabilities". Remove it once Pillow has a fix.
+        run: |
+          pipx install -q pip-audit==2.10.1
+          pip-audit --strict --desc off --ignore-vuln GHSA-rr9w-vmjp-9cg9 \
+            -r requirements-dev.txt -r requirements-optional.txt

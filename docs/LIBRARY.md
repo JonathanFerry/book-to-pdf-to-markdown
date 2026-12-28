@@ -247,9 +247,10 @@ python3 -I tools/check_no_content.py --build-titles "<notes_root>/source/booklis
 
 Short forms and nicknames go in `<workspace>/leakguard/titles-extra.txt`, one per line. Use a neutral
 label such as "Book 12" in code, tests, file and branch names, and commit messages. Data exports
-(`.csv`, `.tsv`, `.xls`, `.ods`, `.json`, `.jsonl`) are refused whatever they contain; the only JSON the
-repository may hold is the tool config listed in `ALLOW_DATA_FILES` in the guard (and un-ignored in
-`.gitignore`).
+(`.csv`, `.tsv`, `.xls`, `.ods`, `.json`, `.jsonl`) and plain text (`.txt`) are refused whatever they contain; the
+only ones the repository may hold are the config and requirements files listed in `ALLOW_DATA_FILES` in the guard (and
+un-ignored in `.gitignore`).
 
 Commit messages are checked like files for titles, for the strings in
-`<workspace>/leakguard/denylist.txt` and for secrets (API keys and tokens by pattern).
+`<workspace>/leakguard/denylist.txt` and for secrets (API keys and tokens by pattern). A push is also refused when
+a commit's author or committer is on the denylist. `--history` checks everything ever committed.

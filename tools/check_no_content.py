@@ -5,18 +5,22 @@ Usage:
   python3 -I tools/check_no_content.py --staged        # pre-commit hook
   python3 -I tools/check_no_content.py --all           # every tracked file (pre-push, CI)
   python3 -I tools/check_no_content.py --pre-push      # every file version + message being pushed (stdin from git)
+  python3 -I tools/check_no_content.py --history       # every file version, message and author ever committed (CI)
   python3 -I tools/check_no_content.py --paths a b     # specific files (tests)
   python3 -I tools/check_no_content.py --message FILE      # commit-msg hook
   python3 -I tools/check_no_content.py --build-titles BOOKLIST.xlsx
   python3 -I tools/check_no_content.py --build-fingerprints [ROOT ...]
 
 Checks, in order:
-1. forbidden file types (PDF, EPUB, images, archives, databases, office files, and data
-   exports such as .csv/.tsv/.json, apart from the config files in ALLOW_DATA_FILES);
+1. forbidden file types (books, images, audio, archives, databases, office files, keys, web pages, plain
+   text, and data exports such as .csv/.tsv/.json, apart from the config files in ALLOW_DATA_FILES), by name
+   and by content (a renamed one is refused too; a docs/img/ image must be the image its name says);
 2. forbidden names/paths (manifests, capture journals, OCR output, workspace folders,
    "Full Text …", "AI Summary …", highlight notes "Markdown: …");
-3. size: any file over 300 KB;
-4. secrets: tokens and private keys by pattern;
+3. size: any file over 300 KB; and text this tool or a reading app exports (a book's page-cited Markdown, Kindle
+   clippings), whatever the file is called;
+4. secrets: tokens, private keys and passwords in web addresses, by pattern; and a home folder's path or a Google
+   Drive link, which name a person or a private file;
 5. local denylist (optional): literal strings, one per line, in
    <workspace>/leakguard/denylist.txt — e-mail addresses, names, Drive ids you never
    want in Git. Kept outside the repository on purpose;
@@ -30,8 +34,9 @@ Checks, in order:
    quotation may not be (documented limitation).
 
 Commit messages get checks 4-6 (secrets, denylist, titles): --message for the commit-msg hook,
---pre-push for the messages being pushed, --all for every message on the branch. --pre-push also
-checks the names of the branches and tags being pushed (they are public once pushed).
+--pre-push for the messages being pushed, --all and --history for every message on the branch. --pre-push also
+checks the names of the branches and tags being pushed and an annotated tag's message (they are public once
+pushed). --pre-push and --history check each commit's author and committer against the denylist.
 
 Standard library only. Exit 1 if anything is found.
 """
@@ -103,6 +108,53 @@ FORBIDDEN_EXT = {
     ".mov",
     ".pem",
     ".p12",
+    # more book, comic and Kindle formats
+    ".kfx",
+    ".prc",
+    ".pdb",
+    ".lit",
+    ".fb2",
+    ".acsm",
+    ".cb7",
+    ".djv",
+    ".lrf",
+    # the parts of an unpacked EPUB, saved web pages, plain-text books and subtitles
+    ".xhtml",
+    ".html",
+    ".htm",
+    ".opf",
+    ".ncx",
+    ".txt",
+    ".srt",
+    ".vtt",
+    # more images, sound and video
+    ".avif",
+    ".jp2",
+    ".jxl",
+    ".psd",
+    ".dng",
+    ".m4b",
+    ".aax",
+    ".wav",
+    ".webm",
+    # more archives, databases and data
+    ".bz2",
+    ".xz",
+    ".zst",
+    ".dmg",
+    ".sqlite3",
+    ".parquet",
+    ".feather",
+    ".plist",
+    ".ndjson",
+    ".xlsm",
+    # more keys and key stores
+    ".pfx",
+    ".jks",
+    ".keystore",
+    ".ppk",
+    ".kdbx",
+    ".mobileprovision",
 }
 FORBIDDEN_NAME = [
     re.compile(r"(^|/)manifest\.json$"),
@@ -127,6 +179,11 @@ FORBIDDEN_NAME = [
     re.compile(r"(^|/)review\.html$"),
     re.compile(r"(^|/)(workspace|leakguard|queue|regression|locks|logs|qa|notes|drive)/"),
     re.compile(r"\.(sqlite3?|db)(-[a-z]+)?$"),
+    # credentials kept in files with fixed names, and a reading app's exports
+    re.compile(r"(^|/)(id_(rsa|dsa|ecdsa|ed25519)|\.netrc|\.pgpass|\.pypirc|\.npmrc|\.git-credentials|\.envrc)$"),
+    re.compile(r"(^|/)(\.aws|\.ssh|\.gnupg|\.config/gcloud)/"),
+    re.compile(r"(^|/)(cookies|service[_-]?account|storage_state)[^/]*$", re.I),
+    re.compile(r"(^|/)My Clippings", re.I),
 ]
 SECRET = [
     re.compile(r"gh[oprsu]_[A-Za-z0-9]{30,}"),  # GitHub OAuth, refresh, server, user and personal tokens
@@ -147,7 +204,37 @@ SECRET = [
     re.compile(r"\b[rs]k_live_[A-Za-z0-9]{20,}"),  # Stripe live secret or restricted key
     re.compile(r"\bnpm_[A-Za-z0-9]{36}\b"),  # npm
     re.compile(r"\bhf_[A-Za-z0-9]{34,}\b"),  # Hugging Face
+    re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}"),  # GitLab
+    re.compile(r"\bpypi-[A-Za-z0-9_-]{50,}"),  # PyPI
+    re.compile(r"\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{30,}"),  # SendGrid
+    re.compile(r"(?<![\w/])1//0[A-Za-z0-9_-]{30,}"),  # Google OAuth refresh token
+    re.compile(r"\beyJ[A-Za-z0-9_-]{15,}\.eyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{15,}"),  # JSON web token
+    re.compile(r"\bhttps?://[^\s/:@\"'<>{}]+:[^\s/:@\"'<>{}]{6,}@"),  # a password in a web address
 ]
+# What names a person or a private file, though it is no secret. Placeholders in examples pass.
+PERSONAL = [
+    (
+        re.compile(
+            r"(?:/Users/|/home/|[A-Z]:\\Users\\)(?!(?:you|me|name|user|username|runner|shared|example|someone)\b)[a-z][\w.-]+",
+            re.I,
+        ),
+        "a home folder's path (write ~ instead)",
+    ),
+    (
+        re.compile(r"(?:drive|docs)\.google\.com/[\w/?=&.-]*[\w-]{25,}"),
+        "a link to a file on Google Drive",
+    ),
+]
+# How exported book text starts or looks, whatever the file is called.
+GENERATED = [
+    (
+        re.compile(r"\A\ufeff?---\n(?:[^\n]*\n){0,40}?doc_type:\s*\"?book_", re.I),
+        "a book's text or summary made by this tool",
+    ),
+    (re.compile(r"^- Your (?:Highlight|Note|Bookmark) (?:on|at) ", re.M), "a Kindle clippings export"),
+]
+PAGE_MARK = re.compile(r"\u27e6(?:PDF \d+|p\. |\u00b6)[^\u27e7]*\u27e7")
+PAGE_MARKS_MAX = 40  # page markers in one file: the documentation shows a few, a book's text has one per page
 MAX_BYTES = 300_000
 SHINGLE_K = 10
 SAMPLE_MOD = 16
@@ -159,10 +246,17 @@ GUARD_DIR = workspace_root() / "leakguard"
 # Code folders are never fingerprinted as "book text" (they sit inside book-notes).
 NOT_BOOK_TEXT = [REPO, REPO.parent / "upstream-book-capture"]
 ALLOW_TEXT_FILES = {"LICENSE", "LICENSE-UPSTREAM-MIT", "NOTICE"}
-# The only paths that may have an otherwise refused data extension (.json): tool configuration the repo may
-# share. They still get every other check. Each needs a matching "!" line in .gitignore
+# The only paths that may have an otherwise refused data extension (.json, .txt): tool configuration and pins.
+# They still get every other check. Each needs a matching "!" line in .gitignore
 # (tests/test_gitignore_sync.py).
-ALLOW_DATA_FILES = (".claude-plugin/plugin.json", ".claude-plugin/marketplace.json")
+ALLOW_DATA_FILES = (
+    ".claude-plugin/plugin.json",
+    ".claude-plugin/marketplace.json",
+    "requirements.txt",
+    "requirements-dev.txt",
+    "requirements-optional.txt",
+    "contrib/tools/benchmark-works.txt",  # catalogue numbers only
+)
 # README screenshots and GIFs. Make them from the invented demo book (examples/demo.py) only.
 DOC_IMAGE_DIR = "docs/img/"
 DOC_IMAGE_EXT = {".png", ".gif", ".jpg", ".jpeg", ".webp"}
@@ -218,7 +312,11 @@ def title_hits(text: str, titles: list[str]) -> list[str]:
     split = CAMEL.sub(" ", text)
     if split != text:
         forms.append(norm(split))
-    return [t for t in titles if any(re.search(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])", n) for n in forms)]
+    return [
+        t
+        for t in titles
+        if any(t in n and re.search(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])", n) for n in forms)
+    ]
 
 
 def build_titles(xlsx: Path) -> int:
@@ -286,8 +384,8 @@ def outgoing_commits(push_lines: str) -> list[str]:
 
 def outgoing_files(commits: list[str]) -> list[tuple[str, bytes]]:
     """Every file version added or changed by these commits (merges compared with each parent),
-    each distinct blob once, whatever the working folder holds now."""
-    seen: set[str] = set()
+    each distinct blob once per name, whatever the working folder holds now."""
+    seen: set[tuple[str, str]] = set()
     out = []
     for c in commits:
         raw = git("diff-tree", "-r", "-m", "--root", "--no-commit-id", "-z", "--diff-filter=ACMRT", c)
@@ -304,11 +402,41 @@ def outgoing_files(commits: list[str]) -> list[tuple[str, bytes]]:
                 i += 1  # renames and copies list the old path first
             name = fields[i]
             i += 1
-            if blob in seen or blob == ZERO or meta[1] == "160000":
+            if (blob, name) in seen or blob == ZERO or meta[1] == "160000":
                 continue
-            seen.add(blob)
+            seen.add((blob, name))  # the same content under another name is checked again: names count too
             data = subprocess.run(["git", "cat-file", "blob", blob], capture_output=True, check=True).stdout
             out.append((name, data))
+    return out
+
+
+def identity_problems(commits: list[str], deny: set) -> list[str]:
+    """A denylisted name or address (a work account, say) as the author or committer of a commit: Git publishes
+    both with every commit."""
+    if not deny or not commits:
+        return []
+    out = []
+    log = subprocess.run(
+        ["git", "log", "--no-walk", "--stdin", "--format=%h%x00%an <%ae> %cn <%ce>"],
+        input="\n".join(commits),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    for line in log.splitlines():
+        sha, who = line.split("\0", 1)
+        if any(lit and lit.lower() in who.lower() for lit in deny):
+            out.append(f"commit {sha}: its author or committer is on the denylist (see {GUARD_DIR / 'denylist.txt'})")
+    return out
+
+
+def tag_messages(push_lines: str) -> list[tuple[str, str]]:
+    """(ref, message) of the annotated tags being pushed."""
+    out = []
+    for line in push_lines.splitlines():
+        parts = line.split()
+        if len(parts) == 4 and parts[1] != ZERO and git("cat-file", "-t", parts[1]).strip() == "tag":
+            out.append((parts[0], git("cat-file", "tag", parts[1])))
     return out
 
 
@@ -374,7 +502,25 @@ MAGIC = (
     (b"II*\x00", "TIFF image"),
     (b"MM\x00*", "TIFF image"),
     (b"SQLite format 3\x00", "SQLite database"),
+    (b"\x1f\x8b", "gzip archive"),
+    (b"BZh", "bzip2 archive"),
+    (b"\xfd7zXZ\x00", "xz archive"),
+    (b"7z\xbc\xaf\x27\x1c", "7-Zip archive"),
+    (b"Rar!\x1a\x07", "RAR archive"),
+    (b"\x28\xb5\x2f\xfd", "Zstandard archive"),
+    (b"bplist00", "Apple property list"),
+    (b"RIFF", "WebP, WAV or AVI"),
+    (b"ID3", "MP3 audio"),
+    (b"{\\rtf", "RTF document"),
 )
+# What an image in docs/img/ must start with, by its extension.
+IMAGE_MAGIC = {
+    ".png": (b"\x89PNG",),
+    ".gif": (b"GIF87a", b"GIF89a"),
+    ".jpg": (b"\xff\xd8\xff",),
+    ".jpeg": (b"\xff\xd8\xff",),
+    ".webp": (b"RIFF",),
+}
 
 
 def binary_kind(data: bytes) -> str | None:
@@ -387,6 +533,18 @@ def binary_kind(data: bytes) -> str | None:
     if b"\0" in data:  # the whole file: a small PDF can keep its first NUL past the first few KB
         return "binary file"
     return None
+
+
+def text_problems(name: str, text: str, deny: set, patterns: bool = True) -> list[str]:
+    """Secrets, personal paths and links (unless not `patterns`: this file spells them out) and denylisted strings."""
+    out = []
+    if patterns:
+        out += [f"{name}: looks like a secret ({pat.pattern[:30]}…)" for pat in SECRET if pat.search(text)]
+        out += [f"{name}: {what}" for pat, what in PERSONAL if pat.search(text)]
+    low = text.lower()
+    if any(lit and lit.lower() in low for lit in deny):
+        out.append(f"{name}: contains a denylisted string (see {GUARD_DIR / 'denylist.txt'})")
+    return out
 
 
 def check(files: list[tuple[str, bytes]]) -> list[str]:
@@ -402,6 +560,10 @@ def check(files: list[tuple[str, bytes]]) -> list[str]:
         if name.startswith(DOC_IMAGE_DIR) and ext in DOC_IMAGE_EXT:
             if len(data) > DOC_IMAGE_MAX_BYTES:
                 problems.append(f"{name}: {len(data):,} bytes (limit {DOC_IMAGE_MAX_BYTES:,} for docs images)")
+            if not data.startswith(IMAGE_MAGIC[ext]):
+                problems.append(f"{name}: not a {ext} image, by its content")
+            # an image can carry text (a caption, an author, a location's name) in its metadata
+            problems += text_problems(name, data.decode("latin-1"), deny)
             continue
         if ext in FORBIDDEN_EXT and name not in ALLOW_DATA_FILES:
             problems.append(
@@ -419,14 +581,12 @@ def check(files: list[tuple[str, bytes]]) -> list[str]:
             problems.append(f"{name}: {kind}")
             continue
         text = data.decode("utf-8", errors="replace")
+        problems += text_problems(name, text, deny, patterns=name != self_name)
         if name != self_name:
-            for pat in SECRET:
-                if pat.search(text):
-                    problems.append(f"{name}: looks like a secret ({pat.pattern[:30]}…)")
-        for lit in deny:
-            if lit and lit.lower() in text.lower():
-                problems.append(f"{name}: contains a denylisted string (see {GUARD_DIR / 'denylist.txt'})")
-                break
+            problems += [f"{name}: {what}" for pat, what in GENERATED if pat.search(text)]
+            marks = len(PAGE_MARK.findall(text))
+            if marks > PAGE_MARKS_MAX:
+                problems.append(f"{name}: {marks} page markers, as a book's exported text has")
         hits = title_hits(text, titles) if titles else []
         if hits:
             problems.append(f'{name}: names {len(hits)} book(s) from your reading list (e.g. "{hits[0].strip()}")')
@@ -512,6 +672,9 @@ def main(argv: list[str]) -> int:
             problems += path_problems(f"ref {ref}", ref, deny, titles)
         for c in commits:
             problems += message_problems(f"commit {c[:7]} message", git("show", "-s", "--format=%B", c), deny, titles)
+        problems += identity_problems(commits, deny)
+        for ref, text in tag_messages(push_lines):
+            problems += message_problems(f"tag {ref}", text, deny, titles)
         if problems:
             print(
                 f"leak guard: refusing push — {len(problems)} problem(s) in {len(commits)} outgoing commit(s):",
@@ -526,10 +689,18 @@ def main(argv: list[str]) -> int:
         files = staged_files()
     elif "--paths" in argv:
         files = [(p, Path(p).read_bytes()) for p in argv[argv.index("--paths") + 1 :]]
+    elif "--history" in argv:
+        if git("rev-parse", "--is-shallow-repository").strip() == "true":
+            print("leak guard: --history needs the whole history (this clone is shallow)", file=sys.stderr)
+            return 1
+        commits = git("rev-list", "HEAD").split()
+        files = outgoing_files(commits)
     else:
         files = tracked_files()
     problems = check(files)
-    if "--all" in argv:
+    if "--history" in argv:
+        problems += identity_problems(commits, load_set("denylist.txt"))
+    if "--all" in argv or "--history" in argv:
         titles, deny = load_titles(), load_set("denylist.txt")
         log = git("log", "--format=%H%x00%B%x01")
         for entry in log.split("\x01"):

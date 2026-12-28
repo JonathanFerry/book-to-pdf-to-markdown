@@ -96,7 +96,7 @@ class EpubReader:
 
 
 class _Text(HTMLParser):
-    def __init__(self, anchors: dict[str, str] | None = None):
+    def __init__(self, anchors: dict[str, list[str]] | None = None):
         super().__init__(convert_charrefs=True)
         self.blocks: list[tuple[str, str]] = []
         self.cur: list[str] = []
@@ -165,6 +165,30 @@ def _resolve(base: str, href: str) -> str:
     return posixpath.normpath(posixpath.join(base, unquote(href)))
 
 
+def _rootfile(container: ET.Element) -> str:
+    """Where container.xml says the package document is."""
+    el = container.find(".//c:rootfile", NS)
+    where = el.get("full-path") if el is not None else None
+    if not where:
+        raise BookcapError("this EPUB's META-INF/container.xml names no package document: it is not a complete EPUB")
+    return where
+
+
+def _part(opf: ET.Element, name: str) -> ET.Element:
+    """A part every package document has: its metadata, manifest or spine."""
+    el = opf.find(f"opf:{name}", NS)
+    if el is None:
+        raise BookcapError(f"this EPUB's package document has no {name}: it is not a complete EPUB")
+    return el
+
+
+def _href(item: ET.Element) -> str:
+    href = item.get("href")
+    if href is None:
+        raise BookcapError(f"this EPUB's manifest gives no file for its item {item.get('id')!r}")
+    return href
+
+
 def inspect_epub(path: Path) -> dict:
     r = EpubReader(path)
     try:
@@ -190,22 +214,22 @@ def inspect_epub(path: Path) -> dict:
             if algs - FONT_OBFUSCATION:
                 raise Skip(f"EPUB content is encrypted ({sorted(a for a in algs if a)}); it is not decrypted")
         cont = ET.fromstring(r.read("META-INF/container.xml"))
-        rootfile = cont.find(".//c:rootfile", NS).get("full-path")
+        rootfile = _rootfile(cont)
         opf = ET.fromstring(r.read(rootfile))
         base = posixpath.dirname(rootfile)
-        manifest = {it.get("id"): it for it in opf.find("opf:manifest", NS)}
+        manifest = {it.get("id"): it for it in _part(opf, "manifest")}
         spine = []
         missing = []
-        for ref in opf.find("opf:spine", NS):
+        for ref in _part(opf, "spine"):
             item = manifest.get(ref.get("idref"))
             if item is None:
                 missing.append(ref.get("idref"))
                 continue
-            href = _resolve(base, item.get("href"))
+            href = _resolve(base, _href(item))
             if href not in names:
                 missing.append(href)
             spine.append({"idref": ref.get("idref"), "href": href, "linear": ref.get("linear", "yes")})
-        md = opf.find("opf:metadata", NS)
+        md = _part(opf, "metadata")
         title = (md.findtext("dc:title", default="", namespaces=NS) or "").strip()
         creator = (md.findtext("dc:creator", default="", namespaces=NS) or "").strip()
         toc = _toc_targets(r, opf, manifest, base, names)
@@ -230,14 +254,14 @@ def _toc_targets(r, opf, manifest, base, names) -> list[str]:
     out = []
     nav = next((it for it in manifest.values() if "nav" in (it.get("properties") or "").split()), None)
     if nav is not None:
-        href = _resolve(base, nav.get("href"))
+        href = _resolve(base, _href(nav))
         doc = r.read(href).decode("utf-8", errors="replace")
         for m in re.finditer(r'<a[^>]+href="([^"#]+)', doc):
             out.append(_resolve(posixpath.dirname(href), m.group(1)))
         return out
-    ncx_id = opf.find("opf:spine", NS).get("toc")
+    ncx_id = _part(opf, "spine").get("toc")
     if ncx_id and ncx_id in manifest:
-        href = _resolve(base, manifest[ncx_id].get("href"))
+        href = _resolve(base, _href(manifest[ncx_id]))
         ncx = ET.fromstring(r.read(href))
         for c in ncx.iter("{http://www.daisy.org/z3986/2005/ncx/}content"):
             src = c.get("src", "").split("#")[0]
@@ -249,7 +273,7 @@ def spine_text(path: Path, spine: list[dict], page_map: dict | None = None):
     """Block text per spine item. With a print page map, also returns each item's page marks
     ([block, offset, label]) and the number of map targets found in the files."""
     r = EpubReader(path)
-    by_file: dict[str, dict[str, str]] = {}
+    by_file: dict[str, dict[str, list[str]]] = {}
     for t in (page_map or {}).get("targets", []):
         by_file.setdefault(t["href"], {}).setdefault(t["id"], []).append(t["label"])
     try:
@@ -280,15 +304,15 @@ def print_page_map(path: Path) -> dict:
     try:
         names = r.names()
         cont = ET.fromstring(r.read("META-INF/container.xml"))
-        rootfile = cont.find(".//c:rootfile", NS).get("full-path")
+        rootfile = _rootfile(cont)
         opf = ET.fromstring(r.read(rootfile))
         base = posixpath.dirname(rootfile)
-        manifest = {it.get("id"): it for it in opf.find("opf:manifest", NS)}
+        manifest = {it.get("id"): it for it in _part(opf, "manifest")}
         raw: list[tuple[str, str]] = []
         source = None
         nav = next((it for it in manifest.values() if "nav" in (it.get("properties") or "").split()), None)
         if nav is not None:
-            href = _resolve(base, nav.get("href"))
+            href = _resolve(base, _href(nav))
             doc = r.read(href).decode("utf-8", errors="replace")
             m = re.search(r'<nav\b[^>]*epub:type="[^"]*\bpage-list\b[^"]*"[^>]*>(.*?)</nav>', doc, re.S)
             if m:
@@ -303,13 +327,14 @@ def print_page_map(path: Path) -> dict:
                         )
                     )
         if not raw:
-            ncx_id = opf.find("opf:spine", NS).get("toc")
+            ncx_id = _part(opf, "spine").get("toc")
             if ncx_id and ncx_id in manifest:
-                href = _resolve(base, manifest[ncx_id].get("href"))
+                href = _resolve(base, _href(manifest[ncx_id]))
                 ncx = ET.fromstring(r.read(href))
                 q = "{http://www.daisy.org/z3986/2005/ncx/}"
                 for pt in ncx.iter(q + "pageTarget"):
-                    src = (pt.find(q + "content").get("src") or "") if pt.find(q + "content") is not None else ""
+                    content = pt.find(q + "content")
+                    src = (content.get("src") or "") if content is not None else ""
                     lab = "".join((pt.findtext(f"{q}navLabel/{q}text") or "").split())
                     raw.append(
                         (

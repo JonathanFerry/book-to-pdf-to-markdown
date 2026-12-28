@@ -190,7 +190,7 @@ def text_layer_pages(pdf: Path, timeout: float = 900) -> list[dict]:
         w, h, body = float(pm.group(1)), float(pm.group(2)), pm.group(3)
         lines = []
         for lm in _LINE.finditer(body):
-            words = []
+            words: list[dict] = []
             for wm in _WORD.finditer(lm.group(5)):
                 x0, y0, x1, y1 = (float(wm.group(i)) for i in range(1, 5))
                 words.append({"text": html.unescape(wm.group(5)), "box": [x0, y0, x1 - x0, y1 - y0]})

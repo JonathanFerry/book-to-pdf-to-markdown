@@ -290,21 +290,22 @@ def candidates(lines: list[dict], regions: list[dict], W: float, H: float) -> li
             if gap < 0.8 * lh and ov > 0.3 * min(bi[2], bj[2]):
                 par[find(i)] = find(j)
     blk = [find(i) for i in range(n)]
-    blk_n, blk_w = {}, {}
+    blk_n: dict[int, int] = {}
+    blk_w: dict[int, int] = {}
     for i in range(n):
         blk_n[blk[i]] = blk_n.get(blk[i], 0) + 1
         blk_w[blk[i]] = blk_w.get(blk[i], 0) + len(texts[i].split())
-    out: list[dict | None] = []
+    out: list[dict] = []
     for i, ((x, y, w, h), t) in enumerate(zip(boxes, texts, strict=False)):
-        best = (0.0, None, 99.0)
-        for r, dt in zip(figs, dists, strict=False):
-            fr = _frac_in((x, y, w, h), r)
-            cx, cy = r["cell"]
+        best: tuple[float, dict | None, float] = (0.0, None, 99.0)
+        for fig, dt in zip(figs, dists, strict=False):
+            fr = _frac_in((x, y, w, h), fig)
+            cx, cy = fig["cell"]
             x0, x1 = max(0, int(x / cx)), min(dt.shape[1], int((x + w) / cx) + 1)
             y0, y1 = max(0, int(y / cy)), min(dt.shape[0], int((y + h) / cy) + 1)
             d = float(dt[y0:y1, x0:x1].min()) if x1 > x0 and y1 > y0 else 99.0
             if (fr, -d) > (best[0], -best[2]):
-                best = (fr, r, d)
+                best = (fr, fig, d)
         fr, r, d = best
         nw = len(t.split())
         para = blk_w[blk[i]] >= 9 or blk_n[blk[i]] >= 3

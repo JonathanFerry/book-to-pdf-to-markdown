@@ -191,17 +191,19 @@ def print_label_starts(labels: list[str | None]) -> list[list[str]]:
     # Print pages never go backwards: a label below the highest one already seen is a misread (the
     # reader's own screen number read before it switched); drop it and let the gap-filling place the
     # page, as for an unlabelled screen.
-    clean, hi = [], None
+    clean: list[str | None] = []
+    hi: int | None = None
     for lab in labels:
         a = (lab or "").partition("-")[0]
         if a.isdigit() and hi is not None and int(a) < hi:
             clean.append(None)
             continue
         if a.isdigit():
-            hi = max(hi or 0, int(lab.partition("-")[2] or a))
+            hi = max(hi or 0, int((lab or "").partition("-")[2] or a))
         clean.append(lab)
     labels = clean
-    out, last = [], None
+    out: list[list[str]] = []
+    last: int | None = None
     for lab in labels:
         if not lab:
             out.append([])
@@ -209,12 +211,12 @@ def print_label_starts(labels: list[str | None]) -> list[list[str]]:
         a, _, b = lab.partition("-")
         b = b or a
         if a.isdigit() and b.isdigit():
-            a, b = int(a), int(b)
-            lo = a if last is None else max(a, last + 1)
-            if last is not None and a == last + 2:
+            first, final = int(a), int(b)
+            lo = first if last is None else max(first, last + 1)
+            if last is not None and first == last + 2:
                 lo = last + 1  # the blank page between
-            out.append([str(x) for x in range(lo, b + 1)])
-            last = max(b, last or 0)
+            out.append([str(x) for x in range(lo, final + 1)])
+            last = max(final, last or 0)
         else:  # roman front matter: one label per screen, no repeats
             out.append([] if out and out[-1] == [a.lower()] else [a.lower()])
     # Screens the reader left unlabelled between two labelled ones (back matter, for example): the
@@ -299,7 +301,7 @@ def export_full_text(pl) -> tuple[Path, Path | None]:  # noqa: C901
             out.append((f"{marker} {{Blank page}}" if e.get("blank") or p["chars"] == 0 else marker) + heads + "\n")
             continue
         lines = o["lines"]
-        suspects = {}
+        suspects: dict = {}
         for f in p["flags"]:
             if f["kind"] in ("possible_misread", "possible_dropcap"):
                 for li in f.get("lines", []):

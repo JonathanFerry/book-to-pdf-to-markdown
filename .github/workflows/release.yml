@@ -1,0 +1,37 @@
+name: release
+# The way to publish a release: Actions > release > Run workflow on main, or
+#   gh workflow run release.yml -f version=X.Y.Z
+# Publishes only if tools/release_gate.py finds that the `checks` workflow passed on this exact commit of main.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, without the v (must match the code, CITATION.cff and the changelog)"
+        required: true
+permissions: {}
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read     # read the CI runs
+      contents: write   # create the tag and the release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - name: CI passed on this exact commit, and the version is right everywhere
+        run: |
+          python3 -I tools/release_gate.py --sha "$GITHUB_SHA" --version "$VERSION" \
+            --repo "$GITHUB_REPOSITORY" --notes "$RUNNER_TEMP/notes.md"
+      - name: Publish
+        run: |
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"

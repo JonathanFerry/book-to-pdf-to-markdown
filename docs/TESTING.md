@@ -1,14 +1,45 @@
 # Testing: what is proven and what stays heuristic
 
-Run: `.venv/bin/python -m unittest discover -b -s tests -t .` (1,436 tests as of v1.6.7;
+Run: `.venv/bin/python -m unittest discover -b -s tests -t .` (1,549 tests as of v1.6.8;
 `-b` hides the output of passing tests). CI runs every test on a macOS runner. On Linux it
 runs the same discovery: tests that need macOS (Vision, PDFKit, textutil; 125 in that job) skip themselves with
 `skipUnless(native.is_macos())`, so a new portable test runs on both without being listed anywhere.
 Linux needs `poppler-utils`, `qpdf` and a system word list at `/usr/share/dict/words` (`wamerican` on Debian and
 Ubuntu; macOS has one). Tests that need the word list skip themselves with `tests.helpers.needs_word_list`.
 The Linux job also runs the leak guard, Ruff (`ruff check`, `ruff format --check`), mypy over `bookcap` and
-`contrib/bookcap_contrib` (modules with known errors are listed as skipped in `pyproject.toml`), and a
-coverage report. Dependabot proposes security updates only. Every fixture (page images, PDFs, photos) is generated at run time.
+`contrib/bookcap_contrib` (eight modules with known errors are listed as skipped in `pyproject.toml`), and a
+coverage report. A third job, `safeguards`, runs the leak guard over the whole history and the dependency audit. Dependabot proposes security updates only. Every fixture (page images, PDFs, photos) is generated at run time.
+
+## Coverage
+
+Measured on both systems, lines and branches together, for the `bookcap` package (`contrib/` is tested but not
+counted). No code is excluded by hand; coverage.py itself skips an interface's empty declarations (`capture/driver.py`). The two figures answer different questions:
+
+| Job | What it can run | v1.6.7 | v1.6.8 | CI fails under |
+|---|---|---|---|---|
+| Linux (`checks`) | everything but the calls to Apple Vision, PDFKit, textutil and Apple Books | 71% | 82% | 80% |
+| macOS (`full-suite`) | everything but a live Apple Books window | 84% | 85% | 83% |
+
+The Linux figure is lower because the macOS-only tests skip there, not because the code is untested. Each threshold is
+about two points under what its own job measured, so it catches a loss without failing on noise.
+
+`tests/portable.py` lets the pipeline's own tests run on Linux: it stands in for the Apple calls only (what Vision reads
+on a page is known, because the test drew the page) and leaves the stages, the manifest, Poppler, pypdf and qpdf real.
+The stand-ins also shut out a real Vision process that an earlier test left running. A pass there says that the pipeline handles a reading correctly, not that Vision reads correctly; that is proven on macOS.
+
+| Test file | What it proves |
+|---|---|
+| `test_recovery.py` | a run killed between two stages, or between moving a finished file and recording it, continues and redoes nothing; a damaged or missing PDF is rebuilt; a held book stays held until it is accepted, and only a book waiting for review can be; a changed language, a page no tool can read or an unproven end never passes |
+| `test_queues.py` | an unapproved batch converts nothing; a busy, crashing or failing book doesn't stop the others and is reported; retries end |
+| `test_review_import.py` | a reviewer may fill in what OCR could not read but not replace good text; every result is recorded with its verdict, an interrupted review goes on with what is left, and the token budget is a ceiling |
+| `test_pdf_verification.py` | a PDF with a missing line, pages out of order, a changed picture, misplaced words or encryption fails, each for its own reason |
+| `test_fulltext_check.py` | the Markdown check finds lost, repeated and unordered pages |
+| `test_portable_routes.py` | photos, EPUBs and the regression gate: what is missing from a source is found, a rebuild that differs is never called the same |
+| `test_ocr_helper_process.py` | a helper that hangs, dies or answers short is replaced or refused, never taken as complete |
+| `test_leakguard_protections.py`, `test_release_gate.py` | see below |
+
+These tests were checked by breaking the code on purpose, 23 times (a check switched off, a save left out, an off-by-one):
+each breakage makes at least one of them fail.
 
 ## The capture engine against a fault-injecting simulator
 
@@ -49,7 +80,7 @@ commits **exactly** the book's screens, once each, in order, with start and end 
 | 18 | `test_18_batch_with_one_failed_book` | one corrupt source fails, three books complete, the status files say so, a rerun skips finished books |
 | — | approval / duplicates / retries | unapproved batches don't run; duplicate jobs are refused; transient failures back off exponentially (bounded) and persistent ones end FAILED |
 | — | `TestManifest` | torn journal tails skipped on read and moved to `<journal>.torn` before the next append (also mid-UTF-8, missing newline, repeated), corrupt middles refused, atomic writes leave no partial file, legal transitions only, one process per book |
-| — | `TestLeakGuard` | PDFs, images, manifests, journals, tokens, denylisted strings and fingerprinted book text are refused |
+| — | `TestLeakGuard`, `test_leakguard_protections.py` | PDFs, images, manifests, journals, tokens, denylisted strings and fingerprinted book text are refused; also books and archives in other formats, files renamed to look like text, a tool's or a Kindle's exported text, credential files, a home folder's path, a Google Drive link, a denylisted author, and anything of this kind anywhere in the history |
 | — | `TestQuoteRepair`, `TestFolioRepair`, `TestSuspectFlags` | garbled closing quotes are repaired only inside an open quotation and never eat a real letter ("If", "Jimi", hyphenated words); a folio is corrected only to the predicted number and never duplicated; italic misreads and unread drop caps are flagged, never changed |
 | — | `test_margins.py` | in a scanned book, running heads, page numbers and scanner stamps that repeat or count on across neighbouring pages leave the text; what only looks like one stays: chapter titles, numbered poems, letters and exercises, dates, years, first lines of verse, table heads, repeated last lines; numbered poems don't number the pages; a reader app's screens are untouched; a book whose words are mostly misread is stopped for review, one with British spelling, new words or words broken over lines isn't |
 | — | `TestEpub` | a DRM-free EPUB is preserved byte for byte with paragraph markers; FairPlay, Adobe ADEPT and encrypted EPUBs are skipped; font obfuscation alone is allowed |
@@ -80,6 +111,8 @@ commits **exactly** the book's screens, once each, in order, with start and end 
 * Reading order on complex layouts, header/footer detection, table/figure/formula detection,
   footnote detection and chapter headings are heuristics; they flag, they do not prove.
 * OCR continuity across page boundaries is not used as proof of completeness anywhere.
+* The leak guard's lists of titles, private strings and book fingerprints exist only on the owner's Mac, so CI checks
+  file types, names, content signatures, secrets, paths and links, but not titles or book text.
 * The book-text leak check samples 1 in 16 ten-word shingles: long passages are caught with
   near certainty, a short quotation may not be.
 
@@ -106,11 +139,29 @@ connector-style metadata (`parentId`, `title`, `fileSize`) verifies. The transcr
 `scratch/`, and any tool not on its allow-list; a backticked command in a book title never reaches the CLI's
 allow-list or the audit's; the CLI gets no bare Glob, Grep, `ls` or `wc` rule.
 
+## Releases
+
+Publish with the `release` workflow, never by hand: `gh workflow run release.yml -f version=X.Y.Z`. It runs
+`tools/release_gate.py`, which refuses unless the `checks` workflow passed, with every job, on the exact commit `main`
+points at. A pull request's run doesn't count: it tested another commit. It also refuses when the code, the citation and
+the changelog don't name the same version, when the tag exists, or when GitHub doesn't answer. Every commit on `main` gets
+a run that later pushes don't cancel. The gate can't stop someone with write access from creating a release outside it.
+
+## Known vulnerabilities
+
+CI runs `pip-audit` over the pinned packages and everything they install, and fails on a known vulnerability. One is excepted:
+
+| Advisory | Package | Why it is excepted | Until |
+|---|---|---|---|
+| GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940, medium) | pillow, all versions up to 13.0.0 | No fixed version exists (checked 2026-12-27). A crafted image can crash a program that divides pixels with `ImageMath`. Nothing here uses `ImageMath`, and a test fails if that changes. | Pillow releases a fix: raise the pin and remove the exception |
+
+The audit covers Python packages. It doesn't cover Poppler, qpdf, macOS or the GitHub runners.
+
 ## Warnings and dependencies
 
 - CI runs on every pull request and every push to `main`. Check a change for unclosed files with
   `.venv/bin/python -W always::ResourceWarning -m unittest discover -s tests -t .`: it should report none.
-- GitHub Actions in `.github/workflows/checks.yml` are pinned to full commit SHAs, with the release they
+- GitHub Actions in `.github/workflows/` are pinned to full commit SHAs, with the release they
   came from in a comment. To update one, look up the new release's commit
   (`gh api repos/actions/checkout/commits/<tag> --jq .sha`), read its release notes, and change the SHA
   and the comment together.

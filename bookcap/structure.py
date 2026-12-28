@@ -75,7 +75,7 @@ def pair_number_column(lines: list[tuple[str, list[float]]]) -> list[str]:
         cy = b[1] + b[3] / 2
         j = min(range(len(texts)), key=lambda k: abs(texts[k][1][1] + texts[k][1][3] / 2 - cy))
         if abs(texts[j][1][1] + texts[j][1][3] / 2 - cy) <= max(texts[j][1][3], b[3]) * 0.9:
-            out[j] = out[j].rstrip(" .…") + " .... " + NUMBER_ONLY.match(t.strip()).group(1)
+            out[j] = out[j].rstrip(" .…") + " .... " + NUMBER_ONLY.match(t.strip()).group(1)  # type: ignore[union-attr]  # (t was chosen by it)
     return [out[i] for i in sorted(out, key=lambda k: texts[k][1][1])]
 
 
@@ -229,8 +229,8 @@ def resolve(entries: list[dict], pages: list[dict]) -> list[dict]:
                 conf = "confirmed"
             else:
                 # the printed page may sit one off (a title page before the chapter): look at neighbours
-                for d in (1, -1, 2):
-                    alt = idx + d
+                for step in (1, -1, 2):
+                    alt = idx + step
                     if alt in tops and len(want & sig(tops[alt])) / max(len(want), 1) >= 0.6:
                         idx, conf = alt, "confirmed_neighbour"
                         break

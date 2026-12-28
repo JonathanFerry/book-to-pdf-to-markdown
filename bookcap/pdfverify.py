@@ -406,7 +406,8 @@ def join_spaced_letters(layer: dict) -> tuple[dict, int]:
         if not runs:
             lines.append(ln)
             continue
-        new, k = [], 0
+        new: list[dict] = []
+        k = 0
         for i, j in runs:
             new.extend(ws[k:i])
             grouped = _join_run(ws[i:j])
@@ -688,16 +689,19 @@ def verify_pdf(  # noqa: C901
     if q.returncode != 0:
         problems.append(f"qpdf --check failed: {q.stdout[-300:]}")
     info = run(["pdfinfo", str(pdf)], timeout=120).stdout
-    n_pages = int(re.search(r"^Pages:\s+(\d+)", info, re.M).group(1))
+    n_pages = int(re.search(r"^Pages:\s+(\d+)", info, re.M).group(1))  # type: ignore[union-attr]  # (pdfinfo always prints it)
     checks["page_count"] = {"pdf": n_pages, "expected": len(pages)}
     if n_pages != len(pages):
         problems.append(f"PDF has {n_pages} pages, expected {len(pages)}")
-    t = re.search(r"^Title:\s+(.*)$", info, re.M)
-    a = re.search(r"^Author:\s+(.*)$", info, re.M)
-    checks["metadata"] = {"title": t.group(1).strip() if t else "", "author": a.group(1).strip() if a else ""}
-    if title and (not t or t.group(1).strip() != title):
+    title_line = re.search(r"^Title:\s+(.*)$", info, re.M)
+    author_line = re.search(r"^Author:\s+(.*)$", info, re.M)
+    checks["metadata"] = {
+        "title": title_line.group(1).strip() if title_line else "",
+        "author": author_line.group(1).strip() if author_line else "",
+    }
+    if title and (not title_line or title_line.group(1).strip() != title):
         problems.append("title metadata missing or wrong")
-    if author and (not a or a.group(1).strip() != author):
+    if author and (not author_line or author_line.group(1).strip() != author):
         problems.append("author metadata missing or wrong")
     if re.search(r"^Encrypted:\s+yes", info, re.M):
         problems.append("PDF is encrypted")
@@ -813,12 +817,12 @@ def verify_pdf(  # noqa: C901
                 soft = ImageFilter.GaussianBlur(1.5)
                 a = np.asarray(a_im.convert("L").filter(soft).resize(size, Image.Resampling.BOX), dtype=np.float32)
                 b = np.asarray(b_im.convert("L").filter(soft).resize(size, Image.Resampling.BOX), dtype=np.float32)
-            e = np.abs(a - b)
-            d = float(e.mean())
+            diff = np.abs(a - b)
+            d = float(diff.mean())
             # the worst band of rows (1/40 of the page): a line missing or added changes one band a lot and
             # the page's mean only a little (one line gone: mean 3.4, band 31; normal pages <= 6)
-            n = max(1, e.shape[0] // 40)
-            band = max(float(e[k : k + n].mean()) for k in range(0, max(1, e.shape[0] - n + 1), n))
+            n = max(1, diff.shape[0] // 40)
+            band = max(float(diff[k : k + n].mean()) for k in range(0, max(1, diff.shape[0] - n + 1), n))
             vis.append((i + 1, round(d, 2)))
             vis_band.append((i + 1, round(band, 1)))
     checks["visual"] = {

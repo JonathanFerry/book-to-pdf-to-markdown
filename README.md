@@ -8,15 +8,27 @@
 A macOS command-line tool that turns a book into a **searchable PDF** and **Markdown where every passage
 cites its page**, and checks its own work before calling it done.
 
-- **Validated output.** Every PDF it builds is read back with independent tools. A book ends as `PDF_READY` when every
-  check passes; otherwise it stops at `NEEDS_REVIEW` with the reason, until you've looked and accepted it with
-  `bookcap accept` (your note is recorded).
-- **Measured accuracy.** On 42 public-domain books drawn at random (printed 1819 to 1928), half have at least
-  99.75% of characters correct. Over all pages, including dense columns and maps, 1.2% of characters and 2.7% of words
-  differ from proofread text. 30 of the books were used to develop or check the rules; on the 12 that weren't, it is
-  1.6% and 2.8% (measured on macOS 27.3; [benchmark, method and known problems](docs/BENCHMARK.md)).
+## At a glance
+
+- **Checked output.** On the Mac, every PDF it builds is read back with three independent PDF engines (Poppler, pypdf
+  and Apple PDFKit). A book ends as `PDF_READY` only when every check passes. Otherwise it stops at `NEEDS_REVIEW` with the
+  reason, until you've looked and accepted it with `bookcap accept` (your note is recorded).
+- **Measured accuracy.** 42 public-domain books, drawn at random (printed 1819 to 1928) and compared with proofread
+  text ([benchmark, method and known problems](docs/BENCHMARK.md), measured on macOS 27.3):
+
+  | Wrong, over all pages (95% interval) | Characters | Words |
+  |---|---|---|
+  | All 42 books | 1.19% (0.64% to 1.79%) | 2.67% (1.57% to 3.71%) |
+  | The 12 books not used to develop or check the rules | 1.58% (0.48% to 3.26%) | 2.81% (1.15% to 5.45%) |
+
+  That includes dense columns and maps. Half of the 42 books have at least 99.75% of characters correct; the worst has
+  10.34% wrong.
+- **Safe to interrupt, and it asks when in doubt.** An interrupted run or capture resumes where it stopped. Pages the
+  checks doubt are flagged for a person to look at; no heuristic can pass a book.
+- **Tests.** 1,549, covering 85% of the `bookcap` package on macOS and 82% on Linux, where the macOS-only tests can't
+  run (lines and branches). They include interrupted runs and damaged files.
 - **Sources.** PDFs, DRM-free EPUBs, photos of a print book, and Apple Books titles, for books you're allowed to
-  use. Text recognition runs on the Mac (Apple Vision), and an interrupted capture resumes where it stopped.
+  use. Text recognition runs on the Mac (Apple Vision).
 
 ![A scanned page with no text layer; the same page after conversion, with a phrase selected in its new text layer; and the Markdown that cites the phrase under the marker PDF 3](docs/img/before-after.png)
 
@@ -102,8 +114,9 @@ flowchart LR
   the owner's LLM summary workflow, off unless config.toml sets `summary_handoff = true`. It imports
   `bookcap`; `bookcap` loads it only for that opt-in hand-off. See [contrib/README.md](contrib/README.md).
 - **Leak guard.** `tools/check_no_content.py` runs in the pre-commit, commit-msg and pre-push hooks and
-  in CI. It refuses book files, images outside `docs/img/`, titles from a local list and secrets, to keep book
-  content out of the repository.
+  in CI, there over the whole history. It refuses book files (renamed ones too), images outside `docs/img/`,
+  exported book text, titles from a local list, secrets and private paths, to keep book content out of the
+  repository.
 
 More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -144,9 +157,11 @@ bash scripts/setup.sh --dev
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 ```
 
-- 1,436 tests. GitHub Actions runs two jobs on every pull request: Linux (leak guard, Ruff, mypy,
-  every test that doesn't need macOS, coverage, a package build) and macOS (the full suite, including
-  Vision OCR and PDFKit).
+- 1,549 tests. GitHub Actions runs three jobs on every pull request: Linux (leak guard, Ruff, mypy,
+  every test that doesn't need macOS, a package build), macOS (the full suite, including Vision OCR and
+  PDFKit) and safeguards (the leak guard over the whole history, a vulnerability audit of the dependencies).
+- Coverage, lines and branches: 82% on Linux, where the macOS-only tests skip, and 85% on macOS.
+- A release is published only from the commit of `main` that all three jobs passed on.
 - All fixtures are generated at run time; no book content is needed.
 - On Linux the tests need `poppler-utils`, `qpdf` and a system word list (`wamerican` on Debian and Ubuntu). Tests
   that need the word list are skipped without it.

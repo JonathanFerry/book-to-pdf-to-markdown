@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 
 # name -> (scale, filter): the extra passes. Chosen on a bitonal 200-dpi scan whose thin strokes break up:
 # enlarging, thickening and softening each repair different words.
@@ -52,7 +53,7 @@ def make_variant(img, name: str):
     scale, filt = VARIANTS[name]
     im = img.convert("L")
     if scale != 1.0:
-        im = im.resize((round(im.width * scale), round(im.height * scale)), Image.LANCZOS)
+        im = im.resize((round(im.width * scale), round(im.height * scale)), Image.Resampling.LANCZOS)
     if filt.startswith("min"):
         im = im.filter(ImageFilter.MinFilter(int(filt[3:])))
     elif filt.startswith("blur"):
@@ -188,7 +189,7 @@ def vote_page(passes: list[dict], unknown: set[str]) -> dict:
     Returns {"replaced": n, "added": n, "samples": [(old, new), ...]}."""
     base = passes[0]
     n = len(passes)
-    stats = {"replaced": 0, "added": 0, "samples": []}
+    stats: dict[str, Any] = {"replaced": 0, "added": 0, "samples": []}
     if n < 3:
         return stats
     lines = base.get("lines", [])
@@ -292,7 +293,7 @@ def _set_words(ln: dict, words: list[dict]) -> None:
 
 def vocabulary(passes_by_page: list[list[dict]]) -> list[str]:
     """Every word core read by any pass (for one spell-checker call per book)."""
-    out = set()
+    out: set[str] = set()
     for passes in passes_by_page:
         for d in passes:
             for ln in d.get("lines", []):
